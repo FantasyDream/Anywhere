@@ -83,8 +83,11 @@ jobs:
           npm --prefix packages/plugin-sdk test
       - name: Check Windows GPUI and platform targets
         run: cargo clippy -p anywhere-gpui -p anywhere-platform --all-targets --locked -- -D warnings
-      - name: Run shared Core, GPUI and Windows platform regressions
-        run: cargo test -p anywhere-core -p anywhere-gpui -p anywhere-platform --lib --locked -- --test-threads=1
+      - name: Run Windows platform regressions
+        run: cargo test -p anywhere-platform --lib --locked -- --test-threads=1
+
+      - name: Run shared Core and GPUI regressions
+        run: cargo test -p anywhere-core -p anywhere-gpui --lib --locked -- --test-threads=1
       - name: Run Windows MVP integration regressions
         run: cargo test -p anywhere-core --test mvp --locked -- --test-threads=1
       - name: Build Windows executable
