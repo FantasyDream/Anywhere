@@ -430,15 +430,16 @@ mod tests {
     #[cfg(any(target_os = "macos", windows))]
     fn capture_and_open_verify_regular_file_and_detect_replacement_or_directory() {
         let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("sample.csv");
+        let root = dir.path().canonicalize().unwrap();
+        let file = root.join("sample.csv");
         std::fs::write(&file, "a,b\n1,2\n").unwrap();
 
         let id = SelectedFileIdentity::capture(&file).unwrap();
         assert!(id.open(&file).is_ok());
-        assert!(SelectedFileIdentity::capture(dir.path()).is_err());
+        assert!(SelectedFileIdentity::capture(&root).is_err());
         assert!(SelectedFileIdentity::capture(Path::new("relative.csv")).is_err());
 
-        let replacement = dir.path().join("replacement.csv");
+        let replacement = root.join("replacement.csv");
         std::fs::write(&replacement, "x,y\n").unwrap();
         std::fs::remove_file(&file).unwrap();
         std::fs::rename(&replacement, &file).unwrap();

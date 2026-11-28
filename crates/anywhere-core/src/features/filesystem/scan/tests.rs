@@ -457,7 +457,8 @@ fn unreadable_directory_is_skipped_and_other_files_remain_searchable() {
 fn authorized_scope_rejects_explicit_paths_and_links_that_escape_it() {
     let fixture = tempfile::tempdir().unwrap();
     let outside = tempfile::tempdir().unwrap();
-    let mut scoped = options(fixture.path());
+    let fixture_root = fixture.path().canonicalize().unwrap();
+    let mut scoped = options(&fixture_root);
     scoped.restrict_to_roots = true;
     std::fs::write(outside.path().join("report.txt"), "").unwrap();
     assert!(ScanStore::new(
@@ -487,9 +488,9 @@ fn authorized_scope_rejects_explicit_paths_and_links_that_escape_it() {
         )
         .is_err());
     }
-    std::fs::write(fixture.path().join("report.txt"), "").unwrap();
+    std::fs::write(fixture_root.join("report.txt"), "").unwrap();
     let store = ScanStore::new(
-        fixture.path().to_str().unwrap(),
+        fixture_root.to_str().unwrap(),
         FileSearchFilter::All,
         scoped,
     )
