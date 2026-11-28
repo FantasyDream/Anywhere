@@ -294,14 +294,23 @@ mod tests {
 
     #[test]
     fn design_token_argb_colors_keep_their_alpha() {
-        assert_eq!(selected(), rgba(0xffffff22).into());
-        assert_eq!(glass_surface(), rgba(0x16191e66).into());
-        assert_eq!(field(), rgba(0x20232a80).into());
-        assert_eq!(menu_surface(), rgba(0x2b2e35ff).into());
+        assert_eq!(
+            token(colors::GLASS_DARK.selected_surface),
+            rgba(0xffffff22).into()
+        );
+        assert_eq!(token(colors::GLASS_DARK.window), rgba(0x16191e66).into());
+        assert_eq!(token(colors::GLASS_DARK.field), rgba(0x20232a80).into());
+        assert_eq!(token(colors::FIXED.menu_surface), rgba(0x2b2e35ff).into());
         assert_eq!(token(colors::FIXED.content_scrim), rgba(0x30343800).into());
         assert_eq!(token(colors::FIXED.page_scrim), rgba(0x30343800).into());
-        assert_eq!(result_surface(false), rgba(0x282c3300).into());
-        assert_eq!(result_surface(true), rgba(0xffffff20).into());
+        assert_eq!(
+            token(colors::GLASS_DARK.result_surface),
+            rgba(0x282c3300).into()
+        );
+        assert_eq!(
+            token(colors::GLASS_DARK.result_surface_selected),
+            rgba(0xffffff20).into()
+        );
         assert_eq!(modal_scrim(), rgba(0x000000a8).into());
     }
 
