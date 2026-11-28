@@ -331,7 +331,15 @@ fn git_program() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::process::Command;
+    use std::{process::Command, sync::Mutex};
+
+    static GIT_PROCESS_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    fn serial_git_test() -> std::sync::MutexGuard<'static, ()> {
+        GIT_PROCESS_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
 
     #[test]
     fn git_execution_rejects_missing_repositories_before_starting_a_process() {
@@ -349,6 +357,7 @@ mod tests {
     }
     #[test]
     fn git_operations_report_real_repository_state() {
+        let _serial = serial_git_test();
         let Some(program) = git_program() else {
             return;
         };
@@ -396,6 +405,7 @@ mod tests {
     }
     #[test]
     fn git_operations_fail_cleanly_outside_a_repository() {
+        let _serial = serial_git_test();
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path().canonicalize().unwrap();
         assert!(run(&root, GitOperation::Status).is_err());
@@ -458,6 +468,7 @@ mod tests {
 
     #[test]
     fn read_only_worktree_queries_cannot_start_a_configured_clean_filter() {
+        let _serial = serial_git_test();
         let Some(repo) = Repository::new() else {
             return;
         };
@@ -490,6 +501,7 @@ mod tests {
 
     #[test]
     fn remote_url_prefers_origin_respects_rewrites_and_rejects_ambiguity() {
+        let _serial = serial_git_test();
         let Some(repo) = Repository::new() else {
             return;
         };
@@ -538,6 +550,7 @@ mod tests {
 
     #[test]
     fn branch_and_commit_values_handle_unborn_detached_and_ambiguous_refs() {
+        let _serial = serial_git_test();
         let Some(repo) = Repository::new() else {
             return;
         };
@@ -583,6 +596,7 @@ mod tests {
 
     #[test]
     fn staged_diff_reads_only_the_index_and_works_before_the_first_commit() {
+        let _serial = serial_git_test();
         let Some(repo) = Repository::new() else {
             return;
         };
@@ -604,6 +618,7 @@ mod tests {
 
     #[test]
     fn linked_worktrees_read_their_own_head() {
+        let _serial = serial_git_test();
         let Some(repo) = Repository::new() else {
             return;
         };
