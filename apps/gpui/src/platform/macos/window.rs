@@ -570,10 +570,11 @@ pub(in crate::platform) fn refresh_tool_window_materials() -> bool {
     let mut refreshed = false;
     for window in application.windows() {
         use objc2_app_kit::NSUserInterfaceItemIdentification as _;
-        if window
-            .identifier()
-            .is_some_and(|current| current.to_string() == crate::platform::TOOL_WINDOW_IDENTITY)
-        {
+        if window.identifier().is_some_and(|current| {
+            current
+                .to_string()
+                .starts_with(crate::platform::TOOL_WINDOW_IDENTITY_PREFIX)
+        }) {
             refreshed |= crate::platform::material::install_window_material(
                 &window,
                 f64::from(crate::ui::LAUNCHER_CORNER_RADIUS),
