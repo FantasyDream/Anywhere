@@ -80,7 +80,7 @@ impl LauncherView {
         let mut receiver = live.clipboard_inspector(item_id);
         self.scrolls
             .clipboard_inspector
-            .set_offset(gpui_kit::point(px(0.), px(0.)));
+            .set_offset(gpui_kit::Point::default());
         self.clipboard_inspector = Some(state::ClipboardInspector {
             item_id,
             revision,
