@@ -67,11 +67,12 @@ fn run_command(
         bail!("git {} timed out", operation.as_str());
     }
     let mut command = confined_command(&command)?;
-    command
+    let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut child = spawn_confined_git(&mut command)?;
+        .stderr(Stdio::piped())
+        .spawn()
+        .context("start confined read-only git command")?;
     #[cfg(windows)]
     let _confinement = confine_child(&child)?;
     #[cfg(not(windows))]
@@ -156,36 +157,6 @@ fn run_command(
     Ok((stdout, truncated))
 }
 
-#[cfg(windows)]
-fn spawn_confined_git(command: &mut Command) -> Result<std::process::Child> {
-    use std::os::windows::process::CommandExt;
-    use windows_sys::Win32::{
-        Foundation::ERROR_NOT_ENOUGH_QUOTA,
-        System::Threading::{CREATE_BREAKAWAY_FROM_JOB, CREATE_NO_WINDOW},
-    };
-
-    match command.spawn() {
-        Ok(child) => Ok(child),
-        Err(error) if error.raw_os_error() == Some(ERROR_NOT_ENOUGH_QUOTA as i32) => {
-            // Hosted runners can place the test process inside a process-count
-            // limited parent job. Break out before applying our own confinement
-            // job so the read-only Git operation is not counted against both.
-            command.creation_flags(CREATE_NO_WINDOW | CREATE_BREAKAWAY_FROM_JOB);
-            command
-                .spawn()
-                .context("start confined read-only git command")
-        }
-        Err(error) => Err(error).context("start confined read-only git command"),
-    }
-}
-
-#[cfg(not(windows))]
-fn spawn_confined_git(command: &mut Command) -> Result<std::process::Child> {
-    command
-        .spawn()
-        .context("start confined read-only git command")
-}
-
 #[cfg(target_os = "macos")]
 fn confined_command(command: &Command) -> Result<Command> {
     let mut binary_parameter = std::ffi::OsString::from("GIT_BINARY=");
@@ -267,6 +238,12 @@ fn git_program() -> Option<PathBuf> {
         .canonicalize()
         .ok()?;
     let binary = dunce::simplified(&binary).to_path_buf();
+    let binary = preferred_git_binary(binary);
+    binary.is_file().then_some(binary)
+}
+
+#[cfg(windows)]
+fn preferred_git_binary(binary: PathBuf) -> PathBuf {
     if let Some(root) = binary
         .parent()
         .filter(|dir| {
@@ -276,14 +253,14 @@ fn git_program() -> Option<PathBuf> {
         })
         .and_then(Path::parent)
     {
-        for arch in ["mingw64", "mingw32"] {
+        for arch in ["mingw64", "mingw32", "ucrt64"] {
             let real = root.join(arch).join("bin").join("git.exe");
             if real.is_file() {
-                return Some(real);
+                return real;
             }
         }
     }
-    binary.is_file().then_some(binary)
+    binary
 }
 
 #[cfg(windows)]
@@ -368,6 +345,20 @@ mod tests {
         GIT_PROCESS_TEST_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn git_program_prefers_the_ucrt_launcher_target() {
+        let directory = tempfile::tempdir().unwrap();
+        let launcher = directory.path().join("cmd/git.exe");
+        let target = directory.path().join("ucrt64/bin/git.exe");
+        std::fs::create_dir_all(launcher.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        std::fs::write(&launcher, []).unwrap();
+        std::fs::write(&target, []).unwrap();
+
+        assert_eq!(preferred_git_binary(launcher), target);
     }
 
     #[test]
