@@ -294,14 +294,23 @@ mod tests {
 
     #[test]
     fn design_token_argb_colors_keep_their_alpha() {
-        assert_eq!(selected(), rgba(0xffffff22).into());
-        assert_eq!(glass_surface(), rgba(0x16191e66).into());
-        assert_eq!(field(), rgba(0x20232a80).into());
-        assert_eq!(menu_surface(), rgba(0x2b2e35ff).into());
+        assert_eq!(
+            token(colors::GLASS_DARK.selected_surface),
+            rgba(0xffffff22).into()
+        );
+        assert_eq!(token(colors::GLASS_DARK.window), rgba(0x16191e66).into());
+        assert_eq!(token(colors::GLASS_DARK.field), rgba(0x20232a80).into());
+        assert_eq!(token(colors::FIXED.menu_surface), rgba(0x2b2e35ff).into());
         assert_eq!(token(colors::FIXED.content_scrim), rgba(0x30343800).into());
         assert_eq!(token(colors::FIXED.page_scrim), rgba(0x30343800).into());
-        assert_eq!(result_surface(false), rgba(0x282c3300).into());
-        assert_eq!(result_surface(true), rgba(0xffffff20).into());
+        assert_eq!(
+            token(colors::GLASS_DARK.result_surface),
+            rgba(0x282c3300).into()
+        );
+        assert_eq!(
+            token(colors::GLASS_DARK.result_surface_selected),
+            rgba(0xffffff20).into()
+        );
         assert_eq!(modal_scrim(), rgba(0x000000a8).into());
     }
 
@@ -324,10 +333,11 @@ mod tests {
         assert_eq!(on_dark_primary(), rgb(0xf9fafc).into());
         assert_eq!(on_dark_secondary(), rgb(0xedf0f5).into());
         assert_eq!(on_dark_muted(), rgb(0xdfe4ec).into());
-        assert_eq!(accent(), rgb(0xa7caff).into());
-        assert_eq!(warning(), rgb(0xffc66d).into());
-        assert_eq!(danger(), rgb(0xff8078).into());
-        assert_eq!(success(), rgb(0x73cc91).into());
+        let opaque = palette_for(WindowAppearance::Dark, true, false);
+        assert_eq!(token(opaque.accent), rgb(0xa7caff).into());
+        assert_eq!(token(opaque.warning), rgb(0xffc66d).into());
+        assert_eq!(token(opaque.danger), rgb(0xff8078).into());
+        assert_eq!(token(opaque.success), rgb(0x73cc91).into());
     }
 
     #[test]

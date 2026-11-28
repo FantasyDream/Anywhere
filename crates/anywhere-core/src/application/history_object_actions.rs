@@ -129,13 +129,14 @@ impl Application {
         })
         .await??;
         let started = Instant::now();
+        let budget = Duration::from_secs(5);
         let mut ticket = self.resolver.execution(session_id, revision);
         let policy = ticket.guard.take();
         let guard_epoch = generation.clone();
         ticket.guard = Some(Arc::new(move || {
             !cancelled()
                 && guard_epoch.load(Ordering::Acquire) == expected
-                && started.elapsed() < Duration::from_secs(2)
+                && started.elapsed() < budget
                 && policy.as_ref().is_none_or(|guard| guard())
         }));
         let mut run = ContextGraph::start(seed.clone().into_iter().collect(), &ticket);
@@ -155,7 +156,7 @@ impl Application {
                 GraphStep::Done { contexts, .. } => break contexts,
                 GraphStep::Pending => {
                     let outcome = run
-                        .await_pending(Some(started + Duration::from_secs(2)), None, started)
+                        .await_pending(Some(started + budget), None, started)
                         .await
                         .context("object resolution exceeded its budget")?;
                     run.settle(outcome);
