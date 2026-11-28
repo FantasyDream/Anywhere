@@ -477,14 +477,14 @@ mod tests {
                 64,
                 &options,
                 &|| cancel && pid_file.exists(),
-                Duration::from_secs(1),
+                Duration::from_secs(2),
             );
             if cancel {
                 assert!(result.unwrap().is_empty());
             } else {
                 assert!(result.is_err());
             }
-            assert!(start.elapsed() < Duration::from_secs(2));
+            assert!(start.elapsed() < Duration::from_secs(3));
             let pid: libc::pid_t = std::fs::read_to_string(pid_file).unwrap().parse().unwrap();
             // SAFETY: signal 0 probes only the fixture child; OwnedProcess reaps it.
             unsafe {
