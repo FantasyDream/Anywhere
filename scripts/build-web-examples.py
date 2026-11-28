@@ -13,7 +13,6 @@ BUILTIN_WEB_PLUGINS = (ROOT /
                        'crates/anywhere-core/resources/builtin-web-plugins')
 BUILTIN_IDS = {'dev.anywhere.json-workspace'}
 
-
 NPM = shutil.which('npm') or 'npm'
 
 

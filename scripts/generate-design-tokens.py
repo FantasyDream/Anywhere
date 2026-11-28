@@ -282,8 +282,8 @@ def main():
         (ROOT / 'apps/gpui/src/ui/design_tokens.rs', rust),
     ]:
         if args.check:
-            if (not path.exists() or path.read_text(
-                    encoding='utf-8').replace('\r\n', '\n') != content):
+            if (not path.exists() or path.read_text(encoding='utf-8').replace(
+                    '\r\n', '\n') != content):
                 print(
                     f'Outdated generated design tokens: {path.relative_to(ROOT)}',
                     file=sys.stderr)
