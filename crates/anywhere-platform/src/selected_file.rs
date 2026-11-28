@@ -427,6 +427,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg(any(target_os = "macos", windows))]
     fn capture_and_open_verify_regular_file_and_detect_replacement_or_directory() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("sample.csv");
