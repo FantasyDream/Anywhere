@@ -67,12 +67,11 @@ fn run_command(
         bail!("git {} timed out", operation.as_str());
     }
     let mut command = confined_command(&command)?;
-    let mut child = command
+    command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .context("start confined read-only git command")?;
+        .stderr(Stdio::piped());
+    let mut child = spawn_confined_git(&mut command)?;
     #[cfg(windows)]
     let _confinement = confine_child(&child)?;
     #[cfg(not(windows))]
@@ -155,6 +154,36 @@ fn run_command(
     }
     let truncated = stdout_truncated || stderr_truncated;
     Ok((stdout, truncated))
+}
+
+#[cfg(windows)]
+fn spawn_confined_git(command: &mut Command) -> Result<std::process::Child> {
+    use std::os::windows::process::CommandExt;
+    use windows_sys::Win32::{
+        Foundation::ERROR_NOT_ENOUGH_QUOTA,
+        System::Threading::{CREATE_BREAKAWAY_FROM_JOB, CREATE_NO_WINDOW},
+    };
+
+    match command.spawn() {
+        Ok(child) => Ok(child),
+        Err(error) if error.raw_os_error() == Some(ERROR_NOT_ENOUGH_QUOTA as i32) => {
+            // Hosted runners can place the test process inside a process-count
+            // limited parent job. Break out before applying our own confinement
+            // job so the read-only Git operation is not counted against both.
+            command.creation_flags(CREATE_NO_WINDOW | CREATE_BREAKAWAY_FROM_JOB);
+            command
+                .spawn()
+                .context("start confined read-only git command")
+        }
+        Err(error) => Err(error).context("start confined read-only git command"),
+    }
+}
+
+#[cfg(not(windows))]
+fn spawn_confined_git(command: &mut Command) -> Result<std::process::Child> {
+    command
+        .spawn()
+        .context("start confined read-only git command")
 }
 
 #[cfg(target_os = "macos")]
