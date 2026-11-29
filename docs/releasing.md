@@ -165,7 +165,8 @@ gh workflow run release-assets.yml --ref "$VERSION" \
 ```
 
 暂存流程校验来源提交、ZIP 和 SDK 哈希，重新下载草稿资产逐字节核对，再用下载的 SDK
-运行仓库外模板检查。流程通过后发布草稿：
+运行仓库外模板检查。需要用更新后的暂存流程重试已有草稿时，使用 `--ref main` 和
+`-f release_tag="$VERSION"`；资产和模板仍按发布标签对应的源码核对。流程通过后发布草稿：
 
 ```bash
 gh release edit "$VERSION" --draft=false --prerelease --latest=false

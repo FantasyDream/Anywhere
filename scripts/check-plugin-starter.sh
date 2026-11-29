@@ -60,5 +60,6 @@ if node "$CLI" init "$STARTER_WORK/my-web"; then
   echo 'Starter unexpectedly overwrote an existing directory.' >&2
   exit 1
 fi
+mkdir -p "$ROOT/build/plugin-sdk"
 cp "$STARTER_WORK/my-web/output/my-web.awplugin" "$ROOT/build/plugin-sdk/text-transform.awplugin"
 cargo run -p anywhere-core --example web_sdk_conformance --locked -- --background "$STARTER_WORK/my-background/output/my-background.awplugin"
