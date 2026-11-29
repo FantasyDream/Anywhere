@@ -2,7 +2,11 @@
 
 记录用户可感知的变化。开发里程碑不是正式发行日期，逐构建测试与限制见[文档索引](docs/README.md)。
 
-## Windows x64 开发预览（当前源码）
+## V0.15.0 多平台开发预览
+
+提供 macOS 15+ Apple Silicon / Intel 与 Windows 11 x64 构建，以及 API 2 / 协议 2 插件 SDK。
+
+### Windows
 
 - 新增通知区域图标、全局快捷键、单实例恢复、登录启动和可解压运行的 x64 ZIP。
 - 接入开始菜单、Shell 打包应用和自定义应用位置。Current App 可读取 Explorer
@@ -17,6 +21,13 @@
 - 接入 Windows 应用历史身份、只读 Git、后台任务 Job Object 和 WebView2，
   内置 JSON Workspace 可打开为独立窗口。已知缺陷和抽测范围见
   [Windows 功能进度](docs/windows-progress.md)。
+- 兼容新版 Git for Windows 的 UCRT64 布局，保留只读 Git 进程隔离。
+
+### Web 插件
+
+- 提供 Node CLI、浏览器 / 后台双 Mock 与仓库外模板，支持验证、测试和复现插件归档。
+- 接入工具输入、后台 Context 与命令、外链确认和选中文件读取；宿主继续按安装授权约束，
+  并在替换或撤销包时关闭旧文档。
 
 ## V0.14.1 开发预览 — 2026-11-24
 

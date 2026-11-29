@@ -1,10 +1,8 @@
-# V0.14.1 GPUI 交付范围与验收状态
+# V0.15.0 GPUI 交付范围与验收状态
 
-最后核对：2026-11-26。当前源码提供 macOS 15+ 与 Windows 11 x64 开发预览。已发布的
-[`v0.14.1`](https://github.com/FantasyDream/Anywhere/releases/tag/v0.14.1) 是
-Apple Silicon 开发预览包；上一版
-[`v0.14.0`](https://github.com/FantasyDream/Anywhere/releases/tag/v0.14.0)
-继续保留为历史。Windows 预览构建使用独立 x64 ZIP，功能和已知缺陷维护于
+[`v0.15.0`](https://github.com/FantasyDream/Anywhere/releases/tag/v0.15.0) 提供
+macOS 15+ Apple Silicon / Intel、Windows 11 x64 开发预览与 API 2 插件 SDK。
+Windows 功能和已知缺陷维护于
 [Windows 功能进度](windows-progress.md)。复验时记录实际被测 App / EXE、
 示例包摘要和源码差异。
 
@@ -23,6 +21,9 @@ Apple Silicon 开发预览包；上一版
 职责与实现地图见 [架构](architecture.md)，用户入口见 [使用指南](usage.md)。
 
 ## 自动化证据
+
+V0.15.0 的 Release 说明链接到相同源码提交的工程检查与打包记录。
+macOS 在两种架构的 runner 上分别构建、解压和核对签名，Windows x64 通过回归和 Release 打包。
 
 2026-11-24 在 macOS `v0.14.1` 发布基线（`9188f58`）执行 `scripts/check-gpui.sh` 和 `scripts/check.sh`，
 均通过。GPUI 316 项通过；完整 Rust workspace、Web SDK 55 项和 JSON

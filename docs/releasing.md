@@ -1,6 +1,6 @@
-# macOS 开发包与发布检查
+# 桌面开发包与发布检查
 
-当前为 macOS 15+ GPUI 开发预览。脚本提供本机架构 App、持久本机签名、ZIP 与
+当前发布覆盖 macOS 15+ Apple Silicon / Intel 与 Windows 11 x64。macOS 脚本提供本机架构 App、持久本机签名、ZIP 与
 SHA-256 校验；正式发行所需的 Developer ID、公证、干净机器升级和完整物理
 辅助技术矩阵尚未完成。Windows x64 的 ZIP 构建见 [Windows 指南](windows.md#构建与打包)，运行状态和剩余分发工作见 [Windows 功能进度](windows-progress.md)。
 
@@ -109,8 +109,10 @@ Actions 中手动运行 **macOS checks**，或：
 gh workflow run macos.yml --ref main
 ```
 
-PR / push 只执行检查；手动运行在完整检查通过后构建当前架构 App，并上传 ZIP、
-SHA-256、`package-provenance.json` 和独立 `.app.dSYM`，保留 30 天。工作流不创建或替换 Release。
+PR / push 只执行 macOS 检查。手动运行在完整检查通过后分别构建 Apple Silicon 与 Intel App，
+解压并核验签名，上传 ZIP、SHA-256、`package-provenance-macos-<arch>.json`
+和独立 `.app.dSYM`，保留 30 天。Windows ZIP 和 SHA-256 由 **Cross-platform compilation**
+工作流生成。
 
 仓库 Secrets 需要 `ANYWHERE_CI_SIGNING_P12` 与
 `ANYWHERE_CI_SIGNING_PASSWORD`。工作流使用临时 keychain 中的独立
@@ -119,10 +121,11 @@ Developer ID / 公证。
 
 ## 6. Release
 
-当前开发预览已经发布：
+开发预览记录：
 
 | 版本 | 日期 | 状态 | 资产 |
 |---|---|---|---|
+| [`v0.15.0`](https://github.com/FantasyDream/Anywhere/releases/tag/v0.15.0) | 2026-11-29 | Pre-release；macOS 15+ 与 Windows 11 x64 | 三个桌面 ZIP、SHA-256、macOS provenance、API 2 SDK |
 | [`v0.14.1`](https://github.com/FantasyDream/Anywhere/releases/tag/v0.14.1) | 2026-11-24 | Pre-release；macOS 15+ arm64 | `Anywhere-macos-arm64.zip`、SHA-256、`package-provenance.json` |
 | [`v0.14.0`](https://github.com/FantasyDream/Anywhere/releases/tag/v0.14.0) | 2026-11-18 | Pre-release；macOS 15+ arm64 | `Anywhere-macos-arm64.zip`、SHA-256、`package-provenance.json` |
 
@@ -144,9 +147,8 @@ Developer ID / 公证。
 或完整 Context。公开正式分发仍需 Developer ID 签名、公证、安装升级、权限身份
 和发布安全矩阵；`SECURITY.md` 的私密报告与分支保护也需在 GitHub 设置中启用。
 
-发布新版时把 `<version>` 与 `<final-main-commit>` 替换为本次不可变版本和提交。
-`v0.14.0` 与 `v0.14.1` 一旦发布，不得重写对应 tag、替换其资产或重复创建
-同名 Release。
+使用最终 `main` 提交上通过的 macOS 手动打包和跨平台检查运行。创建 annotated tag 和
+pre-release 草稿，然后用两个 Actions run ID 暂存资产：
 
 ```bash
 VERSION=vX.Y.Z
@@ -154,16 +156,22 @@ FINAL_MAIN_COMMIT=<final-main-commit>
 git tag -a "$VERSION" "$FINAL_MAIN_COMMIT" \
   -m "Anywhere $VERSION development preview"
 git push origin "$VERSION"
-gh release create "$VERSION" \
-  build/Anywhere-macos-arm64.zip \
-  build/Anywhere-macos-arm64.zip.sha256 \
-  build/package-provenance.json \
-  --title "Anywhere $VERSION — GPUI 开发预览（macOS arm64）" \
+gh release create "$VERSION" --verify-tag --draft \
+  --title "Anywhere $VERSION — 多平台开发预览" \
   --notes-file "build/release-notes-$VERSION.md" \
   --prerelease
+gh workflow run release-assets.yml --ref "$VERSION" \
+  -f macos_run="$MACOS_RUN_ID" -f portable_run="$PORTABLE_RUN_ID"
 ```
 
-发布后重新下载资产并复核 provenance，而不是只核对上传前文件：
+暂存流程校验来源提交、ZIP 和 SDK 哈希，重新下载草稿资产逐字节核对，再用下载的 SDK
+运行仓库外模板检查。流程通过后发布草稿：
+
+```bash
+gh release edit "$VERSION" --draft=false --prerelease --latest=false
+```
+
+可从公开发布再次核对任一 macOS 归档的签名。以下以 Apple Silicon 为例：
 
 ```bash
 gh release download "$VERSION" --dir /tmp/anywhere-release
@@ -173,5 +181,5 @@ ditto -x -k Anywhere-macos-arm64.zip app
 codesign --verify --deep --strict app/Anywhere.app
 ```
 
-`package-provenance.json` 的 `archive_sha256` 与 `executable_sha256` 必须分别
+`package-provenance-macos-<arch>.json` 的 `archive_sha256` 与 `executable_sha256` 必须分别
 匹配 ZIP 和解压后的主程序。

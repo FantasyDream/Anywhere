@@ -1,15 +1,15 @@
 # 使用指南
 
-macOS 现行使用指南；当前发布为 macOS 15+ Apple Silicon 的 V0.14.1 开发预览。
+macOS 现行使用指南适用于 macOS 15+ 的 V0.15.0 开发预览。
 Windows 操作见 [Windows 指南](windows.md)。实际版本与验收状态见[项目首页](../README.md)和
 [GPUI 技术方案与验收](mvp-gpui.md)。
 
 ## 1. 安装、启动与授权
 
-从 [`v0.14.1` Release](https://github.com/FantasyDream/Anywhere/releases/tag/v0.14.1)
-下载 `Anywhere-macos-arm64.zip`、同名 `.sha256` 和
-`package-provenance.json`。当前资产只支持 Apple Silicon（arm64），最低
-macOS 15.0；不要把它当作 Intel 或正式公证件。
+从 [`v0.15.0` Release](https://github.com/FantasyDream/Anywhere/releases/tag/v0.15.0)
+下载本机架构对应的 ZIP 和同名 `.sha256`。Apple Silicon 选择
+`Anywhere-macos-arm64.zip`，Intel 选择 `Anywhere-macos-x86_64.zip`。
+以下以 Apple Silicon 为例。
 
 ```bash
 cd ~/Downloads
@@ -24,7 +24,7 @@ open /Applications/Anywhere.app
 Launcher、状态栏菜单或对应 Action 进入。升级时先退出旧实例，再替换
 `/Applications/Anywhere.app`；用户数据仍保存在下述独立数据目录。
 
-当前包使用 `Anywhere Local Code Signing` 开发签名，不是 Developer ID，也未
+当前包使用 `Anywhere CI Development` 开发签名，尚未经过 Developer ID 签名和
 公证。macOS 可能阻止首次打开；只有在核对 checksum、确认下载来源可信时才使用
 Finder 右键 **Open** 或“系统设置 → 隐私与安全性 → 仍要打开”，不要全局关闭
 Gatekeeper 或批量移除 quarantine 属性。

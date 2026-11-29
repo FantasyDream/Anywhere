@@ -1,0 +1,100 @@
+name: Stage development release assets
+
+on:
+  workflow_dispatch:
+    inputs:
+      macos_run:
+        description: Successful macOS packaging workflow run ID
+        required: true
+        type: string
+      portable_run:
+        description: Successful cross-platform workflow run ID
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: release-assets-${{ github.ref }}
+
+jobs:
+  stage:
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+      MACOS_RUN: ${{ inputs.macos_run }}
+      PORTABLE_RUN: ${{ inputs.portable_run }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Verify source workflows and draft
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$(gh release view "$TAG" --json isDraft,isPrerelease --jq '.isDraft and .isPrerelease')" == true ]]
+          for run_id in "$MACOS_RUN" "$PORTABLE_RUN"; do
+            [[ "$run_id" =~ ^[0-9]+$ ]]
+            gh run view "$run_id" --json conclusion,headSha \
+              | jq -e --arg sha "$GITHUB_SHA" '.conclusion == "success" and .headSha == $sha'
+          done
+      - name: Download and verify packages
+        run: |
+          set -euo pipefail
+          mkdir release-assets
+          gh run download "$MACOS_RUN" --pattern "Anywhere-macOS-*-$GITHUB_SHA" --dir macos
+          gh run download "$MACOS_RUN" --name "Anywhere-plugin-sdk-$GITHUB_SHA" --dir release-assets
+          gh run download "$PORTABLE_RUN" --name "Anywhere-Windows-x64-$GITHUB_SHA" --dir release-assets
+          for target in ARM64:arm64 X64:x86_64; do
+            runner_arch=${target%:*}
+            package_arch=${target#*:}
+            cp "macos/Anywhere-macOS-$runner_arch-$GITHUB_SHA/Anywhere-macos-$package_arch.zip"{,.sha256} release-assets/
+            cp "macos/Anywhere-macOS-$runner_arch-$GITHUB_SHA/package-provenance-macos-$package_arch.json" release-assets/
+          done
+          cd release-assets
+          sha256sum --check --strict ./*.sha256
+          for arch in arm64 x86_64; do
+            archive="Anywhere-macos-$arch.zip"
+            archive_hash=$(sha256sum "$archive" | cut -d ' ' -f 1)
+            executable_hash=$(unzip -p "$archive" Anywhere.app/Contents/MacOS/Anywhere | sha256sum | cut -d ' ' -f 1)
+            jq -e --arg sha "$GITHUB_SHA" --arg version "${TAG#v}" --arg arch "$arch" \
+              --arg archive_hash "$archive_hash" --arg executable_hash "$executable_hash" \
+              '.commit == $sha and .version == $version and .architecture == $arch
+                and .archive_sha256 == $archive_hash and .executable_sha256 == $executable_hash' \
+              "package-provenance-macos-$arch.json"
+          done
+          unzip -tq Anywhere-windows-x64.zip
+          [[ -f Anywhere-windows-x64.zip.sha256 ]]
+          tar -tzf anywhere-sdk-*.tgz > sdk-contents.txt
+          test -s sdk-contents.txt
+          rm sdk-contents.txt
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.0-beta.7
+      - name: Upload draft assets and verify the downloaded SDK
+        run: |
+          set -euo pipefail
+          [[ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" == true ]]
+          assets=$(gh release view "$TAG" --json assets)
+          for asset in release-assets/*; do
+            if ! jq -e --arg name "${asset##*/}" '.assets | any(.name == $name)' <<< "$assets" >/dev/null; then
+              gh release upload "$TAG" "$asset"
+            fi
+          done
+          gh release download "$TAG" --pattern '*' --dir downloaded-release
+          for asset in release-assets/*; do
+            cmp "$asset" "downloaded-release/${asset##*/}"
+          done
+          archives=(downloaded-release/anywhere-sdk-*.tgz)
+          [[ ${#archives[@]} == 1 && -f "${archives[0]}.sha256" ]]
+          ANYWHERE_SDK_ARCHIVE="$PWD/${archives[0]}" scripts/check-plugin-starter.sh

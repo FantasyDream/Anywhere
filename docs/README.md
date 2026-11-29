@@ -1,6 +1,6 @@
 # 文档导航
 
-当前源码为 **V0.14.1 GPUI 开发预览**。macOS 15+ 和 Windows 11 x64 共用 GPUI 界面；
+当前源码为 **V0.15.0 GPUI 开发预览**。macOS 15+ 和 Windows 11 x64 共用 GPUI 界面；
 Rust Core 负责 Context、匹配、排序、授权和执行。自动化、构建和物理桌面矩阵
 分别记录，Development Preview 不等于正式发行。最后整理：2026-11-26。先从
 [项目首页](../README.md)了解功能和平台状态。
@@ -9,7 +9,7 @@ Rust Core 负责 Context、匹配、排序、授权和执行。自动化、构�
 
 | 文档 | 用途 |
 |---|---|
-| [V0.14.1 开发预览](https://github.com/FantasyDream/Anywhere/releases/tag/v0.14.1) | macOS 15+ Apple Silicon 下载、校验和、provenance 与已知限制 |
+| [V0.15.0 开发预览](https://github.com/FantasyDream/Anywhere/releases/tag/v0.15.0) | macOS Apple Silicon / Intel、Windows x64、插件 SDK 和校验文件 |
 | [macOS 使用指南](usage.md) | 唤醒、权限、Scope、快捷键、搜索、剪贴板、项目工具和本地数据 |
 | [开发与构建](development.md) | 环境、App / SDK 构建、测试、生成物和代码入口 |
 | [Windows 开发预览](windows.md) | x64 运行、依赖、构建和打包 |
@@ -17,7 +17,7 @@ Rust Core 负责 Context、匹配、排序、授权和执行。自动化、构�
 | [macOS 桌面验收](test-acceptance-macos.md) | 代理操作步骤、342 条用例、26 个模块和 18 来源矩阵 |
 | [Windows 桌面验收](test-acceptance-windows.md) | 代理操作步骤、47 条用例、Win32 / WebView2 场景、环境要求与证据模板 |
 | [代码规范](code-style.md) | Google / 官方语言规范、隔离工具、自动检查与生成文件边界 |
-| [macOS 发布检查](releasing.md) | 开发包、版本、签名 / 归档、验收与 GitHub 发布边界 |
+| [桌面发布检查](releasing.md) | 开发包、版本、签名 / 归档、验收与 GitHub 发布边界 |
 | [贡献指南](../CONTRIBUTING.md) | 改动约定、提交与 PR 验证 |
 | [更新记录](../CHANGELOG.md) | 用户可感知的变化与工程里程碑 |
 | [帮助](../SUPPORT.md) / [安全报告](../SECURITY.md) | 问题报告、敏感信息和维护边界 |

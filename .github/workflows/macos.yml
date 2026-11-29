@@ -73,7 +73,11 @@ jobs:
     # Signing credentials are available only for an explicit maintainer dispatch.
     if: github.event_name == 'workflow_dispatch'
     needs: validate
-    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
@@ -92,22 +96,25 @@ jobs:
         env:
           ANYWHERE_CODESIGN_IDENTITY: Anywhere CI Development
         run: |
-          package_version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' apps/gpui/macos/Info.plist)
-          package_build=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' apps/gpui/macos/Info.plist)
-          export ANYWHERE_APP_OUTPUT="$PWD/build/Anywhere-$package_version-build$package_build.app"
+          export ANYWHERE_APP_OUTPUT="$PWD/build/Anywhere.app"
           scripts/build-macos.sh
           scripts/package-macos.sh "$ANYWHERE_APP_OUTPUT"
           python3 scripts/write-package-provenance.py "$ANYWHERE_APP_OUTPUT"
           cd build
-          shasum -a 256 -c "$(basename "$ANYWHERE_APP_OUTPUT" .app)-macos-$(uname -m).zip.sha256"
+          archive="Anywhere-macos-$(uname -m).zip"
+          shasum -a 256 -c "$archive.sha256"
+          extracted=$(mktemp -d)
+          trap 'rm -rf "$extracted"' EXIT
+          ditto -x -k "$archive" "$extracted"
+          codesign --verify --deep --strict "$extracted/Anywhere.app"
       - uses: actions/upload-artifact@v7
         with:
           name: Anywhere-macOS-${{ runner.arch }}-${{ github.sha }}
           path: |
-            build/Anywhere-*-macos-*.zip
-            build/Anywhere-*-macos-*.zip.sha256
-            build/package-provenance.json
-            build/Anywhere-*.app.dSYM
+            build/Anywhere-macos-*.zip
+            build/Anywhere-macos-*.zip.sha256
+            build/package-provenance-macos-*.json
+            build/Anywhere.app.dSYM
           if-no-files-found: error
           compression-level: 0
           retention-days: 30

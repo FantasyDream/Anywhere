@@ -50,7 +50,8 @@ def package(executable):
                 digest.update(block)
         checksum = staging / checksum_name
         checksum.write_text(f'{digest.hexdigest()}  {archive_name}\n',
-                            encoding='ascii')
+                            encoding='ascii',
+                            newline='\n')
         archive.replace(output / archive_name)
         checksum.replace(output / checksum_name)
     return output / archive_name

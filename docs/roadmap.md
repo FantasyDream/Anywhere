@@ -1,6 +1,6 @@
 # Anywhere 产品路线图
 
-最后更新：2026-11-26。当前发布为 **V0.14.1 macOS 15+ GPUI 开发预览**，源码另有 Windows 11 x64 预览。已发布版本为 [`v0.14.1` pre-release](https://github.com/FantasyDream/Anywhere/releases/tag/v0.14.1)；
+当前开发预览覆盖 macOS 15+ 和 Windows 11 x64，下载见 [`v0.15.0`](https://github.com/FantasyDream/Anywhere/releases/tag/v0.15.0)。
 完整物理桌面矩阵、正式签名、公证和 Linux 桌面产物尚未完成。当前
 范围与证据见 [GPUI 技术方案与验收](mvp-gpui.md)，版本以
 [Cargo workspace](../Cargo.toml)和
@@ -32,7 +32,7 @@
 
 ## 下一阶段
 
-### V0.14.1 发布后验收
+### V0.15.0 发布后验收
 
 1. 保持 GPUI 快速门禁、完整 workspace 测试、Clippy、文档和架构检查持续通过。
 2. 在 Developer ID / 公证前继续使用开发签名包，并保持 Bundle ID、最低系统、

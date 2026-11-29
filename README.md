@@ -6,25 +6,22 @@
 
 ## 项目状态
 
-当前为 **V0.14.1 GPUI 开发预览**。macOS 15+ 产品界面已由原生 GPUI 实现，Rust Core 继续负责 Context、Action、匹配、排序、授权和执行；旧的嵌入 UI、桥接层和对应宿主代码已从工作树移除。Developer ID 公信、公证、自动更新和完整实机辅助技术矩阵尚未完成；开发预览不等于正式发行。
+当前为 **V0.15.0 GPUI 开发预览**。macOS 15+ 和 Windows 11 x64 共用原生 GPUI 界面，Rust Core 负责 Context、Action、匹配、排序、授权和执行。Developer ID 公信、公证、自动更新和完整实机辅助技术矩阵尚未完成；开发预览不等于正式发行。
 
 V0.14 已接入[应用历史与动作排序](docs/mvp-gpui.md)：通用文件读取器 + 官方配置 / JS 转换，共享历史页已接入 18 个来源，覆盖 JetBrains、VS Code 同类编辑器、Sublime Text 和 Obsidian 最近仓库。支持默认路径检测、自定义路径、逐来源 Action 开关与可信用户适配；Obsidian 最近笔记暂缓接入，多实例仍待验证；浏览器历史、书签与 Tab 管理调整为[后续独立功能](docs/browser-feature.md)。
 
 | 平台 | 状态 |
 |---|---|
-| macOS 15+ | 主要开发和验证平台；从源码构建本机架构的 GPUI App |
-| Windows 11 x64 | 源码提供 GPUI 预览与 x64 ZIP，已有单机抽测。见 [Windows 使用与构建](docs/windows.md)及[实现进度](docs/windows-progress.md) |
+| macOS 15+ | Apple Silicon（arm64）和 Intel（x86_64）开发预览 |
+| Windows 11 x64 | GPUI 开发预览，可解压运行。见 [Windows 使用与构建](docs/windows.md)及[实现进度](docs/windows-progress.md) |
 | Linux | 共享 Rust crate 保留编译和测试检查 |
 
 本地开发包使用持久本机签名，手动 GitHub 打包使用独立 CI 开发签名；公开分发所需的签名、公证、安装升级和完整辅助功能矩阵仍需验收。当前进度见 [GPUI 技术方案与验收](docs/mvp-gpui.md)，更早的界面阶段记录只作为[历史证据](docs/archive/README.md)。
 
-**下载提示：** 当前 GPUI 开发预览发布在
-[`v0.14.1`](https://github.com/FantasyDream/Anywhere/releases/tag/v0.14.1)；
-历史 [`latest`](https://github.com/FantasyDream/Anywhere/releases/tag/latest)
-仍是 2026-09-18 的 V0.3 开发包，不代表当前 macOS 或 Windows 支持状态。当前
-`v0.14.1` 是 pre-release，提供 Apple Silicon（arm64）ZIP；macOS 产物使用开发
-签名，未使用 Developer ID，也未公证。下载、校验和首次打开的步骤见
-[使用指南](docs/usage.md#1-安装启动与授权)。
+从 [`v0.15.0` 开发预览](https://github.com/FantasyDream/Anywhere/releases/tag/v0.15.0)
+下载适合本机的 ZIP、SHA-256 与 API 2 插件 SDK。macOS 包使用 CI 开发签名，尚未公证。
+下载、校验及启动步骤见 [macOS 指南](docs/usage.md#1-安装启动与授权)和 [Windows 指南](docs/windows.md)。
+[`latest`](https://github.com/FantasyDream/Anywhere/releases/tag/latest) 保留 V0.3 历史预览。
 
 ## 能做什么
 

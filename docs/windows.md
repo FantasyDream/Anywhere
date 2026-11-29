@@ -1,8 +1,7 @@
 # Anywhere Windows 开发预览
 
-适用环境为 Windows 11 x64。ZIP 可解压运行，由本地构建或 GitHub Actions 提供。
-GitHub Release `v0.14.1` 的下载包面向 macOS Apple Silicon。
-[V0.14.1 Release](https://github.com/FantasyDream/Anywhere/releases/tag/v0.14.1) ·
+适用环境为 Windows 11 x64。从 GitHub Release 下载 Windows ZIP 和同名校验文件。
+[V0.15.0 Release](https://github.com/FantasyDream/Anywhere/releases/tag/v0.15.0) ·
 [仓库文档导航](https://github.com/FantasyDream/Anywhere/tree/main/docs)
 
 ## 运行
