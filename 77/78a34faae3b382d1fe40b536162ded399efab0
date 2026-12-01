@@ -1,0 +1,43 @@
+.github/workflows/macos.yml
+  s_e75856afac8ac2::t_9bbdb2ecf7d6c1 5-9,81,87,90-91,99,104-110,112,114-116,118-134,142-145,148
+.github/workflows/portable.yml
+  s_e75856afac8ac2::t_3a561c32cde3c3 5-9,107-175
+.github/workflows/release-assets.yml
+  s_e75856afac8ac2::t_016ebe65fe8640 1,10,16-25,46-47,54-55,59-79,81-90,92-93,96-193,195-200,209,212-213
+apps/gpui/windows/Anywhere.wxs
+  s_e75856afac8ac2::t_753e6fc1def611 1-46
+docs/releasing.md
+  s_e75856afac8ac2::t_82b56befae98d0 4-6,123-168,234-252
+docs/windows-progress.md
+  s_e75856afac8ac2::t_1b67b78c99c69b 11-13,36
+docs/windows.md
+  s_e75856afac8ac2::t_40d3ba61684d6b 27-33
+scripts/build-gpui.sh
+  s_e75856afac8ac2::t_b5b8378d559585 55-59
+scripts/ci-macos-signing.sh
+  s_e75856afac8ac2::t_c0ce0d31cc5455 2,13-20,29,37,41-57,65
+scripts/notarize-macos.sh
+  s_e75856afac8ac2::t_4068a2c383800d 1-47
+scripts/package-windows.py
+  s_e75856afac8ac2::t_aa850e6dbcbc9c 2,6-7,9,27-64,66,68,72,81,95-101,110-112,115-117
+scripts/verify-windows-release.ps1
+  s_e75856afac8ac2::t_e7a2da28265a54 1-43
+scripts/write-package-provenance.py
+  s_e75856afac8ac2::t_95de65d188c617 2-3,12-16,53-60,65,72
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "7778a34faae3b382d1fe40b536162ded399efab0",
+  "prompts": {},
+  "sessions": {
+    "s_e75856afac8ac2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22f3d-43a6-75f1-958f-4eaab1b86455",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "diwen.zhang <diwen.zhang@lkcoffee.com>"
+    }
+  }
+}
