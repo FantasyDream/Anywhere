@@ -302,27 +302,32 @@ fn selected_installation_resolves_multiple_instances_without_guessing_and_preser
     std::fs::create_dir(&project).unwrap();
     let xml = root.join("recentProjects.xml");
     write_idea(&xml, &project);
+    let intellij = root.join("mock").join("IntelliJ IDEA.app");
+    let intellij_ce = root.join("mock").join("IntelliJ IDEA CE.app");
+    let missing = root.join("mock").join("Missing.app");
+    let intellij_text = intellij.to_string_lossy().into_owned();
+    let intellij_ce_text = intellij_ce.to_string_lossy().into_owned();
 
     let apps = Arc::new(Mutex::new(vec![
         BundleApplication {
             bundle_id: "com.jetbrains.intellij".into(),
             canonical_bundle_id: None,
             name: "IntelliJ IDEA".into(),
-            path: Some("/mock/IntelliJ IDEA.app".into()),
+            path: Some(intellij_text.clone()),
             ..Default::default()
         },
         BundleApplication {
             bundle_id: "windows.shortcut:idea-dup".into(),
             canonical_bundle_id: Some("com.jetbrains.intellij".into()),
             name: "IntelliJ IDEA".into(),
-            path: Some("/mock/IntelliJ IDEA.app".into()),
+            path: Some(intellij_text),
             ..Default::default()
         },
         BundleApplication {
             bundle_id: "windows.shortcut:idea-ce".into(),
             canonical_bundle_id: Some("com.jetbrains.intellij.ce".into()),
             name: "IntelliJ IDEA CE".into(),
-            path: Some("/mock/IntelliJ IDEA CE.app".into()),
+            path: Some(intellij_ce_text.clone()),
             ..Default::default()
         },
     ]));
@@ -348,14 +353,8 @@ fn selected_installation_resolves_multiple_instances_without_guessing_and_preser
         .find(|s| s.descriptor.id == "idea")
         .unwrap();
     assert_eq!(status.installations.len(), 2);
-    assert_eq!(
-        status.installations[0].path,
-        PathBuf::from("/mock/IntelliJ IDEA.app")
-    );
-    assert_eq!(
-        status.installations[1].path,
-        PathBuf::from("/mock/IntelliJ IDEA CE.app")
-    );
+    assert_eq!(status.installations[0].path, intellij);
+    assert_eq!(status.installations[1].path, intellij_ce);
     assert_eq!(
         status.installations[1].bundle_id,
         "com.jetbrains.intellij.ce"
@@ -367,15 +366,16 @@ fn selected_installation_resolves_multiple_instances_without_guessing_and_preser
     assert!(service
         .configure_application_path("idea", Some("IDEA.app"))
         .is_err());
+    let invalid = format!("{intellij_ce_text}\0.app");
     assert!(service
-        .configure_application_path("idea", Some("/mock/BAD\0.app"))
+        .configure_application_path("idea", Some(&invalid))
         .is_err());
     assert!(service
-        .configure_application_path("idea", Some("/mock/Missing.app"))
+        .configure_application_path("idea", Some(&missing.to_string_lossy()))
         .is_err());
 
     service
-        .configure_application_path("idea", Some("/mock/IntelliJ IDEA CE.app"))
+        .configure_application_path("idea", Some(&intellij_ce_text))
         .unwrap();
     // Changing the selected installation invalidates earlier row identities.
     assert!(service.use_item(&row.id, false, &recorder).is_err());
@@ -383,7 +383,7 @@ fn selected_installation_resolves_multiple_instances_without_guessing_and_preser
     service.use_item(&row.id, false, &recorder).unwrap();
     assert_eq!(
         *recorder.opened.lock().unwrap(),
-        vec![(PathBuf::from("/mock/IntelliJ IDEA CE.app"), project.clone())]
+        vec![(intellij_ce.clone(), project.clone())]
     );
 
     service.set_action_enabled("idea", true).unwrap();
@@ -395,15 +395,12 @@ fn selected_installation_resolves_multiple_instances_without_guessing_and_preser
         .into_iter()
         .find(|s| s.descriptor.id == "idea")
         .unwrap();
-    assert_eq!(
-        preserved.application_path,
-        Some(PathBuf::from("/mock/IntelliJ IDEA CE.app"))
-    );
+    assert_eq!(preserved.application_path, Some(intellij_ce.clone()));
 
     // Removing the configured installation fails closed instead of falling back.
     apps.lock()
         .unwrap()
-        .retain(|app| app.path.as_deref() != Some("/mock/IntelliJ IDEA CE.app"));
+        .retain(|app| app.path.as_deref() != Some(&intellij_ce_text));
     assert!(service.use_item(&row.id, false, &recorder).is_err());
     assert_eq!(recorder.opened.lock().unwrap().len(), 1);
 
@@ -412,7 +409,7 @@ fn selected_installation_resolves_multiple_instances_without_guessing_and_preser
         bundle_id: "com.jetbrains.intellij.ce".into(),
         canonical_bundle_id: None,
         name: "IntelliJ IDEA CE".into(),
-        path: Some("/mock/IntelliJ IDEA CE.app".into()),
+        path: Some(intellij_ce_text),
         ..Default::default()
     });
     service.configure_application_path("idea", None).unwrap();
@@ -428,6 +425,10 @@ fn selected_obsidian_installation_matches_canonical_bundle_id() {
     let vault = temp.path().join("Vault");
     std::fs::create_dir(&vault).unwrap();
     let source = temp.path().join("obsidian.json");
+    let canonical = temp.path().join("Applications").join("Obsidian.app");
+    let portable = temp.path().join("Portable").join("Obsidian.exe");
+    let canonical_text = canonical.to_string_lossy().into_owned();
+    let portable_text = portable.to_string_lossy().into_owned();
     std::fs::write(
         &source,
         json!({"vaults":{"0123456789abcdef":{"path":vault,"ts":1700000000000_i64}}}).to_string(),
@@ -438,14 +439,14 @@ fn selected_obsidian_installation_matches_canonical_bundle_id() {
             bundle_id: "md.obsidian".into(),
             canonical_bundle_id: None,
             name: "Obsidian".into(),
-            path: Some("/Applications/Obsidian.app".into()),
+            path: Some(canonical_text),
             ..Default::default()
         },
         BundleApplication {
             bundle_id: "windows.shortcut:obsidian-portable".into(),
             canonical_bundle_id: Some("md.obsidian".into()),
             name: "Obsidian Portable".into(),
-            path: Some("/mock/Portable/Obsidian.exe".into()),
+            path: Some(portable_text.clone()),
             ..Default::default()
         },
     ];
@@ -463,16 +464,13 @@ fn selected_obsidian_installation_matches_canonical_bundle_id() {
         .configure_mode("obsidian", SourceMode::Custom, source.to_str())
         .unwrap();
     service
-        .configure_application_path("obsidian", Some("/mock/Portable/Obsidian.exe"))
+        .configure_application_path("obsidian", Some(&portable_text))
         .unwrap();
     let row = service.search(0, "", "obsidian").unwrap().items[0].clone();
     let recorder = OpenRecorder::new(&[]);
     service.use_item(&row.id, false, &recorder).unwrap();
     assert_eq!(
         *recorder.urls.lock().unwrap(),
-        vec![(
-            PathBuf::from("/mock/Portable/Obsidian.exe"),
-            "obsidian://open?vault=0123456789abcdef".into()
-        )]
+        vec![(portable, "obsidian://open?vault=0123456789abcdef".into())]
     );
 }

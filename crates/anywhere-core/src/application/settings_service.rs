@@ -521,20 +521,24 @@ mod tests {
         use anywhere_platform::BundleApplication;
 
         let directory = tempfile::tempdir().unwrap();
+        let first_installation = directory.path().join("VS Code A.app");
+        let selected_installation = directory.path().join("VS Code B.app");
+        let first_installation_text = first_installation.to_string_lossy().into_owned();
+        let selected_installation_text = selected_installation.to_string_lossy().into_owned();
         let first_app = app();
         let (applications, installations) = index_catalog(vec![
             BundleApplication {
                 bundle_id: "com.microsoft.VSCode".into(),
                 canonical_bundle_id: None,
                 name: "Visual Studio Code".into(),
-                path: Some("/Applications/VS Code A.app".into()),
+                path: Some(first_installation_text),
                 ..Default::default()
             },
             BundleApplication {
                 bundle_id: "windows.shortcut:vscode-b".into(),
                 canonical_bundle_id: Some("com.microsoft.VSCode".into()),
                 name: "VS Code B".into(),
-                path: Some("/Users/work/VS Code B.app".into()),
+                path: Some(selected_installation_text.clone()),
                 ..Default::default()
             },
         ]);
@@ -563,7 +567,7 @@ mod tests {
             .configure_application_history_application(
                 &first_app,
                 "vscode",
-                Some("/Users/work/VS Code B.app"),
+                Some(&selected_installation_text),
             )
             .unwrap();
         drop(settings);
@@ -583,9 +587,6 @@ mod tests {
             .into_iter()
             .find(|s| s.descriptor.id == "vscode")
             .unwrap();
-        assert_eq!(
-            saved.application_path,
-            Some(std::path::PathBuf::from("/Users/work/VS Code B.app"))
-        );
+        assert_eq!(saved.application_path, Some(selected_installation));
     }
 }
