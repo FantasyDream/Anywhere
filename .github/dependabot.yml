@@ -5,6 +5,13 @@ updates:
     schedule:
       interval: monthly
     open-pull-requests-limit: 3
+    ignore:
+      # GPUI's Windows backend uses windows 0.62, whose Composition APIs
+      # require windows-numerics 0.3.x. The 0.100 line introduces incompatible
+      # Vector2/Vector3 types until the upstream Windows stack moves together.
+      - dependency-name: windows-numerics
+        update-types:
+          - version-update:semver-major
   - package-ecosystem: npm
     directories:
       - /packages/plugin-sdk
