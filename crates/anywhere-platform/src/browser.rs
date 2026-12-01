@@ -506,6 +506,7 @@ mod tests {
         let default_dir = root.path().join("Default");
         let work_dir = root.path().join("Profile 1");
         let corrupt_dir = root.path().join("Profile 2");
+        #[cfg(unix)]
         let outside_dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(&default_dir).unwrap();
         std::fs::create_dir_all(&work_dir).unwrap();
