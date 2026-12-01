@@ -17,7 +17,7 @@ serde_json.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-gpui-kit = { version = "=0.9.1", features = ["gpui-fast"] }
+gpui-kit = { version = "=0.10.0", features = ["gpui-fast"] }
 gpui-webview = { version = "=0.9.1", features = ["gpui-fast"] }
 image = { version = "0.25", default-features = false }
 smallvec = "1"
@@ -108,5 +108,5 @@ windows-sys = { version = "0.61.2", features = [
 ] }
 
 [dev-dependencies]
-gpui-kit = { version = "=0.9.1", features = ["gpui-fast", "test-support"] }
+gpui-kit = { version = "=0.10.0", features = ["gpui-fast", "test-support"] }
 tempfile = "3"
