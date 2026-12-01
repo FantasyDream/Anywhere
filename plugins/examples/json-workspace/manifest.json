@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "dev.anywhere.json-workspace",
   "name": "JSON Workspace",
-  "version": "0.7.3",
+  "version": "0.7.4",
   "apiVersion": "2",
   "platforms": [
     "macos",

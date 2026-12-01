@@ -57,6 +57,7 @@ async fn home_path_inputs_offer_file_and_directory_actions_for_the_expanded_targ
 
 struct ContextPlatform {
     application: ApplicationInfo,
+    directory: Option<PathBuf>,
     finder_paths: Vec<PathBuf>,
     selected: Mutex<Option<String>>,
     browser_url: Option<String>,
@@ -82,6 +83,7 @@ impl ContextPlatform {
                 pid: 42,
                 instance_id: Some("captured-instance".into()),
             },
+            directory: None,
             finder_paths: Vec::new(),
             selected: Mutex::new(None),
             browser_url: None,
@@ -117,7 +119,7 @@ impl ApplicationHost for ContextPlatform {
 }
 impl ContextReader for ContextPlatform {
     fn application_directory(&self, _: &ApplicationInfo) -> Result<Option<PathBuf>> {
-        Ok(None)
+        Ok(self.directory.clone())
     }
     fn file_selection_supported(&self, application: &ApplicationInfo) -> bool {
         application.bundle_id == "com.apple.finder" || application.bundle_id == "test.file-manager"
@@ -186,6 +188,7 @@ impl ResourceOpener for ContextPlatform {
 }
 impl MenuHost for ContextPlatform {}
 impl GitHost for ContextPlatform {}
+impl anywhere_platform::BrowserWorkbenchHost for ContextPlatform {}
 
 #[tokio::test]
 async fn file_selection_uses_adapter_capability_instead_of_finder_identity() {
@@ -212,6 +215,84 @@ async fn file_selection_uses_adapter_capability_instead_of_finder_identity() {
         .await
         .unwrap();
     assert!(result.succeeded());
+}
+
+#[tokio::test]
+async fn current_app_copy_distinguishes_a_selected_folder_from_the_open_folder() {
+    let fixture = tempfile::tempdir().unwrap();
+    let current = fixture
+        .path()
+        .join("deep".repeat(27))
+        .join("归档")
+        .join("Reports");
+    let selected = current.join("Reports");
+    std::fs::create_dir_all(&selected).unwrap();
+    let mut platform = ContextPlatform::new("test.file-manager");
+    platform.directory = Some(current.clone());
+    platform.finder_paths = vec![selected.clone()];
+    let platform = Arc::new(platform);
+    let app = application(platform.clone());
+    let initial = app.activate().await.unwrap().unwrap();
+    let captured = capture_state(
+        &app,
+        initial.session_id,
+        0,
+        ContextSource::FinderSelection,
+        DIRECTORY,
+    )
+    .await;
+    let scope = &captured
+        .scopes
+        .iter()
+        .find(|scope| scope.is_current_app)
+        .unwrap()
+        .id;
+    app.update_context_input(
+        initial.session_id,
+        "copy path".into(),
+        1,
+        Some(scope.clone()),
+        InputMode::Environment,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let state = settled(&app, initial.session_id, 1).await;
+
+    for (source, target) in [
+        (ContextSource::FinderSelection, selected.as_path()),
+        (ContextSource::ApplicationContext, current.as_path()),
+    ] {
+        let context = state
+            .context_summary
+            .iter()
+            .find(|context| context.source == source && context.type_id == DIRECTORY)
+            .expect("the captured folder has a presentation");
+        let offer = state
+            .candidates
+            .iter()
+            .find(|candidate| {
+                candidate.command_id.as_deref() == Some("core.directory.copy")
+                    && candidate.execution_context_id.as_deref() == Some(context.id.as_str())
+            })
+            .expect("copy path targets this specific directory");
+        let display = offer.execution_target_label.as_deref().unwrap();
+        let readable = anywhere_platform::paths::display_path(target);
+        let last = target
+            .strip_prefix(target.ancestors().nth(2).unwrap())
+            .unwrap();
+        assert!(display.ends_with(last.to_str().unwrap()), "{display}");
+        assert!(display.chars().count() <= 120);
+        assert!(app
+            .execute(state.session_id, state.revision, offer.id.clone())
+            .await
+            .unwrap()
+            .succeeded());
+        assert_eq!(
+            platform.copies.lock().unwrap().last().unwrap(),
+            readable.to_str().unwrap()
+        );
+    }
 }
 
 #[tokio::test]

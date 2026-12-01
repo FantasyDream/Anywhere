@@ -9,6 +9,7 @@ pub struct FeatureServices {
     saved_directories: Arc<SavedDirectoriesService>,
     clipboard: Arc<crate::features::clipboard::service::HistoryService>,
     application_history: Option<Arc<crate::features::application_history::service::HistoryService>>,
+    browser: Option<Arc<crate::features::browser::service::BrowserWorkbenchService>>,
 }
 
 impl FeatureServices {
@@ -16,11 +17,25 @@ impl FeatureServices {
     pub fn new(storage: Result<Arc<dyn ExtensionStorage>, String>) -> Self {
         Self {
             application_history: None,
+            browser: None,
             saved_directories: Arc::new(SavedDirectoriesService::pending(storage)),
             clipboard: Arc::new(crate::features::clipboard::service::HistoryService::new(
                 Err("not bound".into()),
             )),
         }
+    }
+    pub(crate) fn bind_browser(
+        &mut self,
+        service: Arc<crate::features::browser::service::BrowserWorkbenchService>,
+    ) {
+        self.browser = Some(service);
+    }
+    pub fn browser(
+        &self,
+    ) -> Result<Arc<crate::features::browser::service::BrowserWorkbenchService>> {
+        self.browser
+            .clone()
+            .ok_or_else(|| anyhow::anyhow!("browser workbench not bound"))
     }
     pub(crate) fn bind_clipboard(
         &mut self,

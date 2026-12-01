@@ -8,6 +8,7 @@
 pub mod app_actions;
 pub mod application_history;
 pub mod applications;
+pub mod browser;
 pub mod catalog;
 pub mod clipboard;
 pub mod contribution;

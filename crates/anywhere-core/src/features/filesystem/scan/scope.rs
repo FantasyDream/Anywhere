@@ -91,29 +91,36 @@ impl ScanStore {
         hit: &FileSearchHit,
         roots: &[PathBuf],
     ) -> Option<RankedHit> {
-        if hit.path.starts_with(self.workspace())
-            || self
-                .scope
-                .system_exclusions
-                .excludes(&hit.path, hit.is_directory)
-        {
+        if hit.path.starts_with(self.workspace()) {
             return None;
         }
         let ranked = self.query.rank(&hit.path, hit.is_directory)?;
-        let mut scoped = roots
-            .iter()
-            .filter_map(|root| {
-                let relative = hit.path.strip_prefix(root).ok()?;
-                relative
-                    .components()
-                    .all(|part| matches!(part, Component::Normal(_)))
-                    .then_some((root.as_path(), relative))
-            })
-            .peekable();
-        if scoped.peek().is_none()
-            || !self.scope.authorized_link_target(&hit.path)
-            || !scoped.any(|(root, relative)| self.index_path_allowed(hit, root, relative))
-        {
+        self.scope.validate_index_hit(hit, roots)?;
+        Some(ranked)
+    }
+}
+
+impl ScanScope {
+    pub(super) fn validate_index_hit(&self, hit: &FileSearchHit, roots: &[PathBuf]) -> Option<()> {
+        if self.system_exclusions.excludes(&hit.path, hit.is_directory) {
+            return None;
+        }
+        let in_scope = roots.iter().any(|root| {
+            let Ok(relative) = hit.path.strip_prefix(root) else {
+                return false;
+            };
+            relative
+                .components()
+                .all(|part| matches!(part, Component::Normal(_)))
+                && path_components_allowed(
+                    &self.options,
+                    root,
+                    &hit.path,
+                    hit.is_directory,
+                    relative,
+                )
+        });
+        if !in_scope || !self.authorized_link_target(&hit.path) {
             return None;
         }
         let kind = hit.path.symlink_metadata().ok()?.file_type();
@@ -122,7 +129,7 @@ impl ScanStore {
         {
             return None;
         }
-        if self.scope.options.restrict_to_roots {
+        if self.options.restrict_to_roots {
             let directory = if kind.is_dir() {
                 &hit.path
             } else {
@@ -130,38 +137,99 @@ impl ScanStore {
             };
             std::fs::read_dir(directory).ok()?;
         }
-        Some(ranked)
+        Some(())
     }
+}
 
-    fn index_path_allowed(&self, hit: &FileSearchHit, root: &Path, relative: &Path) -> bool {
-        let mut path = root.to_owned();
-        for name in relative.iter() {
-            path.push(name);
-            if !self.scope.options.include_hidden
-                && anywhere_platform::search_storage::is_hidden(&path, name).unwrap_or(true)
-            {
-                return false;
-            }
-            if (path != hit.path || hit.is_directory)
-                && self
-                    .scope
-                    .options
-                    .excluded_directory_names
-                    .iter()
-                    .any(|excluded| name == excluded.as_str())
-            {
-                return false;
-            }
-            if path != hit.path
-                && path
-                    .symlink_metadata()
-                    .map_or(true, |meta| meta.file_type().is_symlink())
-            {
-                return false;
-            }
+fn path_components_allowed(
+    options: &FileSearchOptions,
+    root: &Path,
+    target: &Path,
+    is_directory: bool,
+    relative: &Path,
+) -> bool {
+    let mut path = root.to_owned();
+    for name in relative.iter() {
+        path.push(name);
+        if !options.include_hidden
+            && anywhere_platform::search_storage::is_hidden(&path, name).unwrap_or(true)
+        {
+            return false;
         }
-        true
+        if (path != target || is_directory)
+            && options
+                .excluded_directory_names
+                .iter()
+                .any(|excluded| name == excluded.as_str())
+        {
+            return false;
+        }
+        if path != target
+            && path
+                .symlink_metadata()
+                .map_or(true, |meta| meta.file_type().is_symlink())
+        {
+            return false;
+        }
     }
+    true
+}
+
+pub(in crate::features::filesystem) fn regular_file_allowed_in_scope(
+    options: FileSearchOptions,
+    path: &Path,
+) -> bool {
+    path_hit_allowed(&options, path, false)
+}
+
+pub(in crate::features::filesystem) fn path_hit_allowed(
+    options: &FileSearchOptions,
+    path: &Path,
+    is_directory: bool,
+) -> bool {
+    let scope = ScanScope::new(options.clone(), false, None);
+    let Ok(roots) = scope.configured_roots() else {
+        return false;
+    };
+    let Ok(meta) = path.metadata() else {
+        return false;
+    };
+    if meta.is_dir() != is_directory || (!is_directory && !meta.is_file()) {
+        return false;
+    }
+    roots.iter().any(|root| {
+        let canonical_root = root.canonicalize().unwrap_or_else(|_| root.to_owned());
+        path.strip_prefix(&canonical_root)
+            .ok()
+            .filter(|relative| !relative.as_os_str().is_empty())
+            .is_some_and(|relative| {
+                path_components_allowed(
+                    &scope.options,
+                    &canonical_root,
+                    path,
+                    is_directory,
+                    relative,
+                )
+            })
+    })
+}
+
+pub(in crate::features::filesystem) fn validate_target_in_scope(
+    options: &FileSearchOptions,
+    context: &crate::core::context::ResolvedContext,
+) -> bool {
+    let Some(path) = context.value.path() else {
+        return false;
+    };
+    let scope = ScanScope::new(options.clone(), false, None);
+    if context.provider_id.starts_with("file-search-link:") {
+        return scope.authorized_link_target(path);
+    }
+    let is_directory = context.type_id == anywhere_protocol::DIRECTORY;
+    !path
+        .symlink_metadata()
+        .is_ok_and(|meta| meta.file_type().is_symlink())
+        && path_hit_allowed(options, path, is_directory)
 }
 
 pub(super) fn prepare_query(

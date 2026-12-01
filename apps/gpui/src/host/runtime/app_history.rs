@@ -38,6 +38,29 @@ impl LiveLauncher {
         })
     }
 
+    pub fn configure_app_history_application(
+        &self,
+        id: String,
+        application_path: Option<String>,
+    ) -> Receiver<LiveEvent> {
+        let application = self.application.clone();
+        self.spawn_blocking(move || {
+            {
+                let mut settings = application.settings().map_err(anyhow::Error::new)?;
+                settings.configure_application_history_application(
+                    application.application(),
+                    &id,
+                    application_path.as_deref(),
+                )?;
+            }
+            Ok(LiveEvent::AppHistorySources {
+                request: 0,
+                session_id: None,
+                sources: app_history_sources_from(&application)?,
+            })
+        })
+    }
+
     pub fn set_app_history_action_enabled(&self, id: String, enabled: bool) -> Receiver<LiveEvent> {
         let application = self.application.clone();
         self.spawn_blocking(move || {

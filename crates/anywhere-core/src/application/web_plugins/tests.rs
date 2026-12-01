@@ -753,3 +753,229 @@ async fn poisoned_locks_still_revoke_web_and_capture_while_denying_rpc() {
         .web_invocation(&bound_before_deactivate, source(&bound_before_deactivate))
         .is_err());
 }
+
+#[tokio::test]
+async fn catalog_republish_preserves_unchanged_packages_and_standalone_tool_windows() {
+    let app = Arc::new(self::app());
+    let keep = package_named(
+        "dev.example.keep",
+        serde_json::json!([]),
+        serde_json::json!([TEXT]),
+        "keep-body-v1",
+    );
+    let update_v1 = package_named(
+        "dev.example.update",
+        serde_json::json!([]),
+        serde_json::json!([TEXT]),
+        "update-body-v1",
+    );
+    let update_v2 = package_named(
+        "dev.example.update",
+        serde_json::json!([]),
+        serde_json::json!([TEXT]),
+        "update-body-v2",
+    );
+
+    let initial = WebPluginCatalog::prepare(
+        WebPlatform::Macos,
+        [(&keep, approval(&keep)), (&update_v1, approval(&update_v1))],
+    )
+    .unwrap();
+    app.publish_web_catalog(initial).unwrap();
+    let session_id = app.begin_activation().unwrap();
+    app.update_context_input(session_id, "secret".into(), 1, None, InputMode::Search)
+        .await
+        .unwrap();
+
+    // Open a standalone tool window for the unchanged package (`keep`), then open a
+    // second invocation + tool window for `update_v1`.
+    let mut ctx = context("secret");
+    ctx.session_id = session_id;
+    let registry = app.resolver.base_registry();
+    let keep_ref = match &registry.get("web:dev.example.keep:open").unwrap().executor {
+        ActionExecutor::WebCommand(command) => command.clone(),
+        _ => panic!("expected keep command"),
+    };
+    let keep_inv = start(&mut app.web_plugins.lock().unwrap(), &keep_ref, &ctx);
+    let keep_binding = app
+        .bind_web_document(&keep_inv, WebPlatform::Macos)
+        .unwrap();
+    let (keep_window, _, keep_win_inv) = app.tool_window(&keep_binding).unwrap();
+    let keep_win_binding = keep_window
+        .bind_web_document(&keep_win_inv, WebPlatform::Macos)
+        .unwrap();
+
+    // Re-open `keep_binding` as the parent document while updating `update` from v1 to v2.
+    let next = WebPluginCatalog::prepare(
+        WebPlatform::Macos,
+        [(&keep, approval(&keep)), (&update_v2, approval(&update_v2))],
+    )
+    .unwrap();
+    app.publish_web_catalog(next).unwrap();
+    assert!(app
+        .web_invocation(&keep_binding, source(&keep_binding))
+        .is_ok());
+    assert!(keep_window
+        .web_invocation(&keep_win_binding, source(&keep_win_binding))
+        .is_ok());
+
+    // Now open a standalone tool window for `update_v2`, then remove `update` only:
+    // `update_window` revokes while `keep_window` and parent `keep_binding` stay live.
+    let updated_registry = app.resolver.base_registry();
+    let update_ref = match &updated_registry
+        .get("web:dev.example.update:open")
+        .unwrap()
+        .executor
+    {
+        ActionExecutor::WebCommand(command) => command.clone(),
+        _ => panic!("expected update command"),
+    };
+    let update_inv = start(&mut app.web_plugins.lock().unwrap(), &update_ref, &ctx);
+    let update_binding = app
+        .bind_web_document(&update_inv, WebPlatform::Macos)
+        .unwrap();
+    let (update_window, _, update_win_inv) = app.tool_window(&update_binding).unwrap();
+    let update_win_binding = update_window
+        .bind_web_document(&update_win_inv, WebPlatform::Macos)
+        .unwrap();
+
+    let only_keep =
+        WebPluginCatalog::prepare(WebPlatform::Macos, [(&keep, approval(&keep))]).unwrap();
+    app.publish_web_catalog(only_keep).unwrap();
+
+    assert!(keep_window
+        .web_invocation(&keep_win_binding, source(&keep_win_binding))
+        .is_ok());
+    assert!(app
+        .web_invocation(&update_binding, source(&update_binding))
+        .is_err());
+    assert!(update_window
+        .web_invocation(&update_win_binding, source(&update_win_binding))
+        .is_err());
+}
+
+struct StaticFileSearchSource(Vec<anywhere_platform::FileSearchHit>, Arc<ActionRegistry>);
+
+#[async_trait::async_trait]
+impl crate::core::search::candidate_source::AsyncCandidateSource for StaticFileSearchSource {
+    fn accepts_mode(&self, mode: InputMode) -> bool {
+        mode == InputMode::FileSearch
+    }
+    fn id(&self) -> &'static str {
+        "files"
+    }
+    fn accepts(&self, query: &str) -> bool {
+        crate::features::filesystem::search::eligible_query(query)
+    }
+    async fn candidates(
+        &self,
+        query: &str,
+        _: crate::core::context::ExecutionContext,
+    ) -> anyhow::Result<Vec<Candidate>> {
+        Ok(crate::features::filesystem::search::file_candidates(
+            self.0.clone(),
+            query,
+            &self.1,
+        ))
+    }
+}
+
+#[tokio::test]
+async fn file_search_object_actions_include_web_commands_and_block_replaced_targets() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let file_path = root.join("readme.md");
+    let secret_path = root.join("secret.md");
+    std::fs::write(&file_path, "hello").unwrap();
+    std::fs::write(&secret_path, "secret").unwrap();
+
+    let pkg = package(
+        serde_json::json!([
+            {"name": "context.read", "types": ["core.file"]},
+            {"name": "resources.read"},
+            {"name": "preview.open"}
+        ]),
+        serde_json::json!(["core.file"]),
+        "<!doctype html><html><body>ok</body></html>",
+    );
+    let mut base = ActionRegistry::default();
+    for bundle in crate::features::builtin_action_bundles() {
+        base.register_bundle(bundle).unwrap();
+    }
+    let registry = Arc::new(base.clone());
+    let mut app = Application::new(
+        Arc::new(crate::application::source_catalog_tests::QuietPlatform),
+        base,
+        Box::<MemoryUsage>::default(),
+        vec![],
+    );
+    app.configure_file_search(
+        true,
+        anywhere_platform::FileSearchOptions {
+            roots: vec![root.clone()],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    app.register_async_candidate_source(Arc::new(StaticFileSearchSource(
+        vec![anywhere_platform::FileSearchHit {
+            path: file_path.clone(),
+            is_directory: false,
+        }],
+        registry,
+    )))
+    .unwrap();
+    let catalog = WebPluginCatalog::prepare(WebPlatform::Macos, [(&pkg, approval(&pkg))]).unwrap();
+    app.publish_web_catalog(catalog).unwrap();
+
+    let session = app.activate().await.unwrap().unwrap();
+    app.update_context_input(
+        session.session_id,
+        "readme".into(),
+        1,
+        None,
+        InputMode::FileSearch,
+    )
+    .await
+    .unwrap();
+    let file_row = tokio::time::timeout(Duration::from_secs(1), async {
+        loop {
+            let state = app.latest_state(session.session_id).unwrap();
+            if let Some(hit) = state
+                .candidates
+                .iter()
+                .find(|c| c.kind == CandidateKind::File)
+            {
+                break hit.clone();
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+
+    let actions = app
+        .file_actions(session.session_id, 1, file_row.id)
+        .unwrap();
+    let web_action = actions
+        .iter()
+        .find(|a| a.command_id.as_deref() == Some("web:dev.example.tool:open"))
+        .expect("matching WebCommand must appear in File Search actions");
+
+    let ok = app
+        .execute(session.session_id, 1, web_action.id.clone())
+        .await
+        .unwrap();
+    assert_eq!(ok.status, ActionStatus::Succeeded);
+    assert!(matches!(ok.view, Some(HostView::WebPlugin { .. })));
+
+    // Replacing the searched regular file with a symlink before execution must fail cleanly.
+    std::fs::remove_file(&file_path).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&secret_path, &file_path).unwrap();
+    let blocked = app
+        .execute(session.session_id, 1, web_action.id.clone())
+        .await
+        .unwrap();
+    assert_eq!(blocked.status, ActionStatus::Failed);
+}

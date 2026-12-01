@@ -2802,6 +2802,41 @@ pub fn app_history_action_enabled(locale: Locale) -> String {
     }
 }
 
+pub fn app_history_installation(locale: Locale) -> String {
+    match locale {
+        Locale::En => "App installation".to_string(),
+        Locale::Zh => "应用安装实例".to_string(),
+    }
+}
+
+pub fn app_history_install_auto(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Automatic (single install only)".to_string(),
+        Locale::Zh => "自动（仅单一安装）".to_string(),
+    }
+}
+
+pub fn app_history_install_multiple_hint(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Multiple installations found. Choose which one opens entries.".to_string(),
+        Locale::Zh => "检测到多个安装版本，请选择用于打开历史条目的应用。".to_string(),
+    }
+}
+
+pub fn app_history_install_selected_help(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Entries open in this selected installation.".to_string(),
+        Locale::Zh => "条目将使用所选应用实例打开。".to_string(),
+    }
+}
+
+pub fn app_history_install_unavailable(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Selected installation is no longer installed. Choose another installation or reset to Automatic.".to_string(),
+        Locale::Zh => "此前选择的安装版本已不存在，请改选其他实例或切回自动。".to_string(),
+    }
+}
+
 pub fn app_history_custom_adapters(locale: Locale) -> String {
     match locale {
         Locale::En => "Custom adapters".to_string(),
@@ -3476,6 +3511,13 @@ pub fn search_files_for(locale: Locale, query: &str) -> String {
     }
 }
 
+pub fn shift_enter(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Shift+Enter".to_string(),
+        Locale::Zh => "Shift+Enter".to_string(),
+    }
+}
+
 pub fn search_all_scopes(locale: Locale) -> String {
     match locale {
         Locale::En => "Search all scopes".to_string(),
@@ -3547,6 +3589,20 @@ pub fn copy_directory(locale: Locale) -> String {
     }
 }
 
+pub fn current_directory(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Current folder".to_string(),
+        Locale::Zh => "当前目录".to_string(),
+    }
+}
+
+pub fn selected_directory(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Selected folder".to_string(),
+        Locale::Zh => "所选目录".to_string(),
+    }
+}
+
 pub fn open_working_directory(locale: Locale) -> String {
     match locale {
         Locale::En => "Open working directory".to_string(),
@@ -3597,5 +3653,266 @@ pub fn shortcut_already_used(locale: Locale) -> String {
     }
 }
 
+pub fn web_list_search_placeholder(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Filter items...".to_string(),
+        Locale::Zh => "筛选条目...".to_string(),
+    }
+}
+
+pub fn home_search_files(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Include files in global search".to_string(),
+        Locale::Zh => "在全局搜索中显示文件".to_string(),
+    }
+}
+
+pub fn home_search_files_description(locale: Locale) -> String {
+    match locale {
+        Locale::En => {
+            "Show up to 5 fast-indexed files below matching apps and actions in the default scope."
+                .to_string()
+        }
+        Locale::Zh => {
+            "在默认范围下输入时，在匹配的应用和操作下方显示最多 5 个快速索引文件。".to_string()
+        }
+    }
+}
+
+pub fn browser_workbench_tabs(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Tabs".to_string(),
+        Locale::Zh => "标签页".to_string(),
+    }
+}
+
+pub fn browser_workbench_bookmarks(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Bookmarks".to_string(),
+        Locale::Zh => "书签".to_string(),
+    }
+}
+
+pub fn browser_workbench_history(locale: Locale) -> String {
+    match locale {
+        Locale::En => "History".to_string(),
+        Locale::Zh => "历史记录".to_string(),
+    }
+}
+
+pub fn browser_search_tabs_placeholder(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Search open tabs...".to_string(),
+        Locale::Zh => "搜索已打开标签页...".to_string(),
+    }
+}
+
+pub fn browser_search_bookmarks_placeholder(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Search bookmarks by title, URL, or folder...".to_string(),
+        Locale::Zh => "按标题、网址或文件夹搜索书签...".to_string(),
+    }
+}
+
+pub fn browser_search_history_placeholder(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Search browsing history...".to_string(),
+        Locale::Zh => "搜索浏览历史...".to_string(),
+    }
+}
+
+pub fn browser_all_profiles(locale: Locale) -> String {
+    match locale {
+        Locale::En => "All profiles".to_string(),
+        Locale::Zh => "全部个人资料".to_string(),
+    }
+}
+
+pub fn browser_not_running(locale: Locale, browser: &str) -> String {
+    let values = &[("browser", browser.to_string())];
+    match locale {
+        Locale::En => fill("{browser} is not running", values),
+        Locale::Zh => fill("{browser} 未运行", values),
+    }
+}
+
+pub fn browser_not_running_hint(locale: Locale, browser: &str) -> String {
+    let values = &[("browser", browser.to_string())];
+    match locale {
+        Locale::En => fill("Launch {browser} to inspect and switch live tabs.", values),
+        Locale::Zh => fill("请启动 {browser} 以查看和切换已打开的标签页。", values),
+    }
+}
+
+pub fn browser_permission_denied(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Automation permission required".to_string(),
+        Locale::Zh => "需要自动化权限".to_string(),
+    }
+}
+
+pub fn browser_permission_denied_hint(locale: Locale, browser: &str) -> String {
+    let values = &[("browser", browser.to_string())];
+    match locale {
+        Locale::En => fill("Allow Anywhere to control {browser} in System Settings -> Privacy & Security -> Automation.", values),
+        Locale::Zh => fill("请在“系统设置 -> 隐私与安全性 -> 自动化”中允许 Anywhere 控制 {browser}。", values),
+    }
+}
+
+pub fn browser_tabs_unsupported(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Live tabs unavailable on this platform".to_string(),
+        Locale::Zh => "当前平台不支持实时标签页管理".to_string(),
+    }
+}
+
+pub fn browser_tabs_unsupported_hint(locale: Locale, browser: &str) -> String {
+    let values = &[("browser", browser.to_string())];
+    match locale {
+        Locale::En => fill(
+            "Use Bookmarks and History above to search and open pages in {browser}.",
+            values,
+        ),
+        Locale::Zh => fill(
+            "可使用上方的「书签」和「历史记录」在 {browser} 中搜索并打开页面。",
+            values,
+        ),
+    }
+}
+
+pub fn browser_no_profiles(locale: Locale, browser: &str) -> String {
+    let values = &[("browser", browser.to_string())];
+    match locale {
+        Locale::En => fill("No {browser} profiles found", values),
+        Locale::Zh => fill("未找到 {browser} 个人资料", values),
+    }
+}
+
+pub fn browser_no_profiles_hint(locale: Locale) -> String {
+    match locale {
+        Locale::En => {
+            "Bookmarks or browsing history appear after creating a browser profile.".to_string()
+        }
+        Locale::Zh => "在浏览器中建立个人资料并产生书签或历史记录后将自动显示。".to_string(),
+    }
+}
+
+pub fn browser_disabled_notice(locale: Locale, browser: &str) -> String {
+    let values = &[("browser", browser.to_string())];
+    match locale {
+        Locale::En => fill("Browser workbench is disabled for {browser}", values),
+        Locale::Zh => fill("{browser} 工作台已停用", values),
+    }
+}
+
+pub fn browser_activate_tab(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Switch to Tab".to_string(),
+        Locale::Zh => "切换到此标签页".to_string(),
+    }
+}
+
+pub fn browser_close_tab(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Close Tab".to_string(),
+        Locale::Zh => "关闭标签页".to_string(),
+    }
+}
+
+pub fn browser_close_tab_title(locale: Locale, title: &str) -> String {
+    let values = &[("title", title.to_string())];
+    match locale {
+        Locale::En => fill("Close tab “{title}”?", values),
+        Locale::Zh => fill("关闭标签页「{title}」？", values),
+    }
+}
+
+pub fn browser_close_tab_detail(locale: Locale, browser: &str) -> String {
+    let values = &[("browser", browser.to_string())];
+    match locale {
+        Locale::En => fill("This closes only that single tab in {browser}.", values),
+        Locale::Zh => fill("仅关闭 {browser} 中的这一个标签页。", values),
+    }
+}
+
+pub fn browser_tab_closed(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Tab closed".to_string(),
+        Locale::Zh => "已关闭标签页".to_string(),
+    }
+}
+
+pub fn browser_open_in_profile(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Open in Profile".to_string(),
+        Locale::Zh => "在来源个人资料中打开".to_string(),
+    }
+}
+
+pub fn browser_open_in_default(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Open in Default Browser".to_string(),
+        Locale::Zh => "在默认浏览器中打开".to_string(),
+    }
+}
+
+pub fn browser_copy_url(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Copy URL".to_string(),
+        Locale::Zh => "复制网址".to_string(),
+    }
+}
+
+pub fn browser_url_copied(locale: Locale) -> String {
+    match locale {
+        Locale::En => "URL copied".to_string(),
+        Locale::Zh => "已复制网址".to_string(),
+    }
+}
+
+pub fn browser_chrome_enabled(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Google Chrome workbench".to_string(),
+        Locale::Zh => "Google Chrome 工作台".to_string(),
+    }
+}
+
+pub fn browser_edge_enabled(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Microsoft Edge workbench".to_string(),
+        Locale::Zh => "Microsoft Edge 工作台".to_string(),
+    }
+}
+
+pub fn browser_override_description(locale: Locale) -> String {
+    match locale {
+        Locale::En => {
+            "Enabled automatically when installed; toggle to force on or off.".to_string()
+        }
+        Locale::Zh => "已安装时默认启用；可手动开关以强制开启或停用。".to_string(),
+    }
+}
+
+pub fn browser_incognito_badge(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Incognito".to_string(),
+        Locale::Zh => "无痕".to_string(),
+    }
+}
+
+pub fn browser_active_tab_badge(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Active".to_string(),
+        Locale::Zh => "当前".to_string(),
+    }
+}
+
+pub fn browser_results_truncated(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Showing top matches; refine query to narrow down".to_string(),
+        Locale::Zh => "仅显示前列匹配，请输入更精确关键词缩小范围".to_string(),
+    }
+}
+
 /// Stable message count for generated-resource verification.
-pub const MESSAGE_COUNT: usize = 488;
+pub const MESSAGE_COUNT: usize = 530;

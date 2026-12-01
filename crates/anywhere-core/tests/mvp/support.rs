@@ -143,6 +143,7 @@ impl ApplicationCatalog for TestPlatform {
         Ok(Some(BundleApplication {
             localized_names: Default::default(),
             bundle_id: format!("app.{}.com", stem.replace(' ', "").to_lowercase()),
+            canonical_bundle_id: None,
             name: stem,
             aliases: Vec::new(),
             path: Some(bundle.to_string_lossy().into_owned()),
@@ -243,6 +244,7 @@ impl ClipboardHost for TestPlatform {
     }
 }
 impl FileSearchHost for TestPlatform {}
+impl anywhere_platform::BrowserWorkbenchHost for TestPlatform {}
 impl GitHost for TestPlatform {
     fn git_available(&self) -> bool {
         if self.git_panics {

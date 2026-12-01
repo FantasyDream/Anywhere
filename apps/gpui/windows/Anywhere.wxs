@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <Package Name="Anywhere" Manufacturer="Anywhere" Version="$(ReleaseVersion)"
+           UpgradeCode="F19CE130-F25E-41CF-BA9D-C5862C219323" Scope="perUser">
+    <MediaTemplate EmbedCab="yes" />
+    <MajorUpgrade Schedule="afterInstallInitialize" AllowSameVersionUpgrades="yes"
+                  DowngradeErrorMessage="A newer version of Anywhere is already installed." />
+    <Property Id="VCREDIST_X64_64">
+      <RegistrySearch Id="VcRedistX64Native" Root="HKLM" Bitness="always64" Type="raw"
+                      Key="SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64" Name="Installed" />
+    </Property>
+    <Property Id="VCREDIST_X64_32">
+      <RegistrySearch Id="VcRedistX64Redirected" Root="HKLM" Bitness="always32" Type="raw"
+                      Key="SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64" Name="Installed" />
+    </Property>
+    <Launch Condition='Installed OR VCREDIST_X64_64 = "#1" OR VCREDIST_X64_32 = "#1"'
+            Message="Install the Microsoft Visual C++ Redistributable (x64) from https://aka.ms/vc14/vc_redist.x64.exe, then run Anywhere Setup again." />
+
+    <Icon Id="AnywhereIcon" SourceFile="$(RepoRoot)\resources\icon\Anywhere.ico" />
+    <Property Id="ARPPRODUCTICON" Value="AnywhereIcon" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/FantasyDream/Anywhere/blob/main/docs/windows.md" />
+    <WixVariable Id="WixUILicenseRtf" Value="$(LicenseRtf)" />
+    <ui:WixUI Id="WixUI_Minimal" />
+
+    <StandardDirectory Id="PerUserProgramFilesFolder">
+      <Directory Id="INSTALLFOLDER" Name="Anywhere">
+        <Component Id="AnywhereApp" Guid="459B99CD-4594-4A8B-A5E3-6FA9792106DF">
+          <File Id="AnywhereExe.exe" Name="Anywhere.exe" Source="$(Executable)" />
+          <File Source="$(RepoRoot)\LICENSE" />
+          <File Name="README.md" Source="$(RepoRoot)\docs\windows.md" />
+          <File Source="$(Notices)" />
+          <Shortcut Id="AnywhereShortcut" Directory="ProgramMenuFolder" Name="Anywhere"
+                    Target="[#AnywhereExe.exe]" WorkingDirectory="INSTALLFOLDER" />
+          <RemoveFolder Id="RemoveInstallFolder" On="uninstall" />
+          <RegistryValue Root="HKCU" Key="Software\Anywhere\Installer" Name="Installed"
+                         Type="integer" Value="1" KeyPath="yes" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+    <Feature Id="Anywhere" Title="Anywhere">
+      <ComponentRef Id="AnywhereApp" />
+    </Feature>
+  </Package>
+</Wix>

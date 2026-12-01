@@ -99,18 +99,24 @@ impl SettingsService {
                 .full_catalog()
                 .map(|catalog| {
                     catalog
-                        .applications()
+                        .installations()
                         .iter()
-                        .map(|application| application.bundle_id.clone())
+                        .flat_map(|application| {
+                            std::iter::once(application.bundle_id.clone())
+                                .chain(application.canonical_bundle_id.clone())
+                        })
                         .collect::<Vec<_>>()
                 })
                 .unwrap_or_default()
         } else {
             let scanned = crate::features::applications::index::scan(app.platform.as_ref());
             let ids = scanned
-                .applications
+                .installations
                 .iter()
-                .map(|application| application.bundle_id.clone())
+                .flat_map(|application| {
+                    std::iter::once(application.bundle_id.clone())
+                        .chain(application.canonical_bundle_id.clone())
+                })
                 .collect::<Vec<_>>();
             app.resolver.application_index.seed(scanned);
             ids
@@ -129,11 +135,14 @@ impl SettingsService {
                         .full_catalog()
                         .map(|catalog| {
                             catalog
-                                .applications()
+                                .installations()
                                 .iter()
-                                .filter(|application| ids.contains(&application.bundle_id))
+                                .filter(|application| {
+                                    ids.iter().any(|id| application.matches_bundle_id(id))
+                                })
                                 .map(|application| anywhere_platform::BundleApplication {
                                     bundle_id: application.bundle_id.clone(),
+                                    canonical_bundle_id: application.canonical_bundle_id.clone(),
                                     name: application.name.clone(),
                                     path: Some(application.path.clone()),
                                     icon: None,
@@ -145,7 +154,16 @@ impl SettingsService {
                         .unwrap_or_default()
                 })
             })
-            .with_installed_applications(installed),
+            .with_installed_applications(installed.clone()),
+        ));
+        let chrome_installed = installed.iter().any(|id| id == "com.google.Chrome");
+        let edge_installed = installed.iter().any(|id| id == "com.microsoft.edgemac");
+        services.bind_browser(Arc::new(
+            crate::features::browser::service::BrowserWorkbenchService::new(app.platform.clone())
+                .with_history_reader(Arc::new(
+                    crate::persistence::browser_history::SqliteBrowserHistoryReader,
+                ))
+                .with_installed_applications(chrome_installed, edge_installed),
         ));
         let catalog = BuiltinCatalog::assemble(&mut services)?;
         let native = FeatureSettings::open(feature_path, legacy_path);
@@ -185,6 +203,22 @@ impl SettingsService {
     ) -> Result<Arc<crate::features::application_history::service::HistoryService>> {
         self.services.application_history()
     }
+    pub fn browser(
+        &self,
+    ) -> Result<Arc<crate::features::browser::service::BrowserWorkbenchService>> {
+        self.services.browser()
+    }
+    pub fn configure_browser(
+        &mut self,
+        app: &Application,
+        chrome: Option<bool>,
+        edge: Option<bool>,
+    ) -> Result<()> {
+        if self.browser()?.set_browser_overrides(chrome, edge)? {
+            self.publish(app, self.native.policy.clone(), || Ok(()))?;
+        }
+        Ok(())
+    }
     pub fn application_history_directory(&self) -> PathBuf {
         self.storage_path
             .with_file_name("application-history-sources")
@@ -198,6 +232,16 @@ impl SettingsService {
         path: Option<&str>,
     ) -> Result<()> {
         self.application_history()?.configure_mode(id, mode, path)?;
+        self.publish_application_history(app)
+    }
+    pub fn configure_application_history_application(
+        &mut self,
+        app: &Application,
+        id: &str,
+        application_path: Option<&str>,
+    ) -> Result<()> {
+        self.application_history()?
+            .configure_application_path(id, application_path)?;
         self.publish_application_history(app)
     }
     pub fn set_application_history_action_enabled(
@@ -238,8 +282,7 @@ impl SettingsService {
                 if let Err(e) = host.reopen() {
                     self.storage = Err(format!("{e:#}"));
                 }
-            }
-            if self.storage.is_err() {
+            } else {
                 self.storage =
                     ModuleStorageHost::open(&self.storage_path).map_err(|e| format!("{e:#}"));
             }
@@ -320,9 +363,16 @@ impl SettingsService {
         let clipboard_enabled = policy.is_enabled("clipboard");
         let history_enabled = policy.is_enabled("application_history")
             && !self.data_errors.contains_key("application_history");
+        let browser_enabled = policy.is_enabled("browser");
         let mut registry = self.catalog.registry.clone();
         let hidden = self.services.application_history()?.disabled_action_ids();
-        registry.retain_actions(|action| !hidden.contains(&action.id));
+        let hidden_browser = self
+            .services
+            .browser()?
+            .disabled_action_ids(browser_enabled);
+        registry.retain_actions(|action| {
+            !hidden.contains(&action.id) && !hidden_browser.contains(&action.id)
+        });
         app.publish_selected_catalog(
             super::feature_catalog::CatalogSelection {
                 registry,
@@ -333,6 +383,9 @@ impl SettingsService {
             },
             persist,
         )?;
+        self.services
+            .browser()?
+            .set_feature_enabled(browser_enabled);
         self.services
             .application_history()?
             .set_enabled(history_enabled);
@@ -368,6 +421,32 @@ mod tests {
             vec![],
         )
     }
+    #[test]
+    fn browser_actions_return_on_the_first_reenable() {
+        let directory = tempfile::tempdir().unwrap();
+        let app = app();
+        let mut settings =
+            SettingsService::open(directory.path().join("extensions.json"), &app).unwrap();
+        settings.configure_browser(&app, Some(true), None).unwrap();
+        let action_id = "core.browser.chrome.tabs";
+        assert!(app.resolver.base_registry().get_shared(action_id).is_some());
+        for enabled in [false, true] {
+            settings
+                .change(
+                    &app,
+                    SettingsChange::Enable {
+                        key: "first-party:browser".into(),
+                        enabled,
+                    },
+                )
+                .unwrap();
+            assert_eq!(
+                app.resolver.base_registry().get_shared(action_id).is_some(),
+                enabled
+            );
+        }
+    }
+
     #[test]
     fn switches_refresh_and_data_repair_reuse_startup_actions_and_sources() {
         let directory = tempfile::tempdir().unwrap();
@@ -434,5 +513,79 @@ mod tests {
             .statuses()
             .iter()
             .any(|s| s.id == "url" && s.active));
+    }
+
+    #[test]
+    fn application_history_installation_selection_roundtrips_through_settings_and_full_catalog() {
+        use crate::features::applications::index::{index_catalog, ScanReport};
+        use anywhere_platform::BundleApplication;
+
+        let directory = tempfile::tempdir().unwrap();
+        let first_app = app();
+        let (applications, installations) = index_catalog(vec![
+            BundleApplication {
+                bundle_id: "com.microsoft.VSCode".into(),
+                canonical_bundle_id: None,
+                name: "Visual Studio Code".into(),
+                path: Some("/Applications/VS Code A.app".into()),
+                ..Default::default()
+            },
+            BundleApplication {
+                bundle_id: "windows.shortcut:vscode-b".into(),
+                canonical_bundle_id: Some("com.microsoft.VSCode".into()),
+                name: "VS Code B".into(),
+                path: Some("/Users/work/VS Code B.app".into()),
+                ..Default::default()
+            },
+        ]);
+        first_app.resolver.application_index.seed(ScanReport {
+            applications,
+            installations,
+            ..Default::default()
+        });
+        // Excluding from Launcher search keeps physical installations available to history settings.
+        first_app.set_excluded_apps(vec!["com.microsoft.VSCode".into()]);
+
+        let feature_path = directory.path().join("extensions.json");
+        let mut settings = SettingsService::open(feature_path.clone(), &first_app).unwrap();
+        let initial = settings
+            .application_history()
+            .unwrap()
+            .try_sources()
+            .unwrap()
+            .into_iter()
+            .find(|s| s.descriptor.id == "vscode")
+            .unwrap();
+        assert_eq!(initial.installations.len(), 2);
+        assert_eq!(initial.application_path, None);
+
+        settings
+            .configure_application_history_application(
+                &first_app,
+                "vscode",
+                Some("/Users/work/VS Code B.app"),
+            )
+            .unwrap();
+        drop(settings);
+
+        let restarted_app = app();
+        restarted_app.resolver.application_index.seed(ScanReport {
+            applications: vec![],
+            installations: vec![],
+            ..Default::default()
+        });
+        let reopened = SettingsService::open(feature_path, &restarted_app).unwrap();
+        let saved = reopened
+            .application_history()
+            .unwrap()
+            .try_sources()
+            .unwrap()
+            .into_iter()
+            .find(|s| s.descriptor.id == "vscode")
+            .unwrap();
+        assert_eq!(
+            saved.application_path,
+            Some(std::path::PathBuf::from("/Users/work/VS Code B.app"))
+        );
     }
 }

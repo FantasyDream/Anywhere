@@ -2,6 +2,11 @@ name: Cross-platform compilation
 
 on:
   workflow_dispatch:
+    inputs:
+      release_candidate:
+        description: Build a signed Windows MSI and portable ZIP
+        type: boolean
+        default: false
   pull_request:
   push:
     branches: [main]
@@ -98,4 +103,73 @@ jobs:
         with:
           name: Anywhere-Windows-x64-${{ github.sha }}
           path: build/windows/Anywhere-windows-x64.zip*
+          if-no-files-found: error
+
+  windows-release-candidate:
+    if: github.event_name == 'workflow_dispatch' && inputs.release_candidate
+    needs: windows-desktop
+    runs-on: windows-2025
+    environment: windows-release
+    permissions:
+      contents: read
+      id-token: write
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: Anywhere-Windows-x64-${{ github.sha }}
+          path: build/windows-input
+      - name: Verify and extract the build from this run
+        run: |
+          $zip = 'build/windows-input/Anywhere-windows-x64.zip'
+          $expected = (Get-Content "$zip.sha256" -Raw).Split(' ')[0]
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $expected) {
+            throw 'Windows build archive checksum mismatch.'
+          }
+          Expand-Archive -LiteralPath $zip -DestinationPath build/windows-input
+      - name: Install WiX and its UI extension
+        run: |
+          dotnet tool install wix --version 6.0.2 --tool-path build/wix
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & ./build/wix/wix.exe extension add -g WixToolset.UI.wixext/6.0.2
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Sign the executable
+        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2
+        with:
+          endpoint: ${{ vars.ANYWHERE_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.ANYWHERE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.ANYWHERE_SIGNING_PROFILE }}
+          files: ${{ github.workspace }}\build\windows-input\Anywhere\Anywhere.exe
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+      - name: Package the signed executable
+        run: >-
+          python scripts/package-windows.py build/windows-input/Anywhere/Anywhere.exe
+          --wix build/wix/wix.exe
+      - name: Sign the MSI
+        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2
+        with:
+          endpoint: ${{ vars.ANYWHERE_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.ANYWHERE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.ANYWHERE_SIGNING_PROFILE }}
+          files: ${{ github.workspace }}\build\windows-release\Anywhere-windows-x64.msi
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+      - name: Verify Authenticode signatures and record provenance
+        run: ./scripts/verify-windows-release.ps1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Anywhere-RC-Windows-x64-${{ github.sha }}
+          path: |
+            build/windows-release/Anywhere-windows-x64.zip*
+            build/windows-release/Anywhere-windows-x64.msi*
+            build/windows-release/package-provenance-windows-x64.json
           if-no-files-found: error

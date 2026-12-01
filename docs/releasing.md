@@ -1,8 +1,9 @@
 # 桌面开发包与发布检查
 
 当前发布覆盖 macOS 15+ Apple Silicon / Intel 与 Windows 11 x64。macOS 脚本提供本机架构 App、持久本机签名、ZIP 与
-SHA-256 校验；正式发行所需的 Developer ID、公证、干净机器升级和完整物理
-辅助技术矩阵尚未完成。Windows x64 的 ZIP 构建见 [Windows 指南](windows.md#构建与打包)，运行状态和剩余分发工作见 [Windows 功能进度](windows-progress.md)。
+SHA-256 校验。正式候选包已有 macOS Developer ID / 公证和 Windows Authenticode /
+MSI 的构建入口，待配置发布凭据并完成候选包验收。Windows x64 的 ZIP 构建和运行状态见
+[Windows 指南](windows.md#构建与打包)和 [Windows 功能进度](windows-progress.md)。
 
 ## 1. 确认范围与版本
 
@@ -119,6 +120,52 @@ PR / push 只执行 macOS 检查。手动运行在完整检查通过后分别构
 **Anywhere CI Development** 自签身份，运行后清理。CI 开发签名不是
 Developer ID / 公证。
 
+## 正式候选包
+
+在 GitHub Actions 的 `macos-release` 与 `windows-release` 环境中配置各自的
+发布凭据，并将环境的部署范围限制到受信任的主分支或发布标签。使用同一受测提交
+运行两个工作流，在 **Actions** 下载含完整源码 SHA 的 `Anywhere-RC-*` 产物。
+[GitHub 环境配置](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)
+
+### macOS Developer ID 与公证
+
+- `macos-release` 的 Secrets 为 `ANYWHERE_DEVELOPER_ID_P12`（base64 编码的 Developer ID
+  Application 证书、私钥和所需证书链）、`ANYWHERE_DEVELOPER_ID_PASSWORD`、
+  `ANYWHERE_NOTARY_KEY`（base64 编码的 App Store Connect 团队 API 私钥 .p8）、
+  `ANYWHERE_NOTARY_KEY_ID` 和 `ANYWHERE_NOTARY_ISSUER`。
+- 手动运行 **macOS checks**，将 `release_candidate` 设为 `true`。工作流在两种架构
+  的 runner 上启用 Hardened Runtime 和安全时间戳，向 Apple 提交公证，
+  装订票据后再生成 ZIP。解压后校验签名、票据和 Gatekeeper 评估，provenance 记录公证提交 ID。
+  [Apple 公证流程](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow/)
+
+### Windows Authenticode 与 MSI
+
+- `windows-release` 使用 Azure Artifact Signing 的 Public Trust 证书配置文件。
+  配置 `AZURE_CLIENT_ID` Secret 和 `AZURE_TENANT_ID`、`AZURE_SUBSCRIPTION_ID`、
+  `ANYWHERE_SIGNING_ENDPOINT`、`ANYWHERE_SIGNING_ACCOUNT` 和 `ANYWHERE_SIGNING_PROFILE`
+  Variables。将 **Artifact Signing Certificate Profile Signer** 角色授予 OIDC
+  身份，并将默认的联邦 subject 绑定到
+  `repo:FantasyDream/Anywhere:environment:windows-release`。
+  [Artifact Signing OIDC](https://github.com/Azure/artifact-signing-action/blob/main/docs/OIDC.md)
+- 手动运行 **Cross-platform compilation**，将 `release_candidate` 设为 `true`。
+  产物包括使用同一份已签名 EXE 的 MSI 和便携 ZIP、SHA-256 及 provenance。
+  MSI 使用 WiX 6.0.2，支持当前用户安装和 Windows Installer 的升级失败回退。
+- 使用其他 Authenticode 签名服务时，可在 Windows 构建机上先签署 Release EXE，再生成
+  MSI 和 ZIP。签署 MSI 后运行验证脚本。签名时为 EXE 和 MSI 都提供 RFC 3161 时间戳。
+  [SignTool 指南](https://learn.microsoft.com/en-us/windows/win32/seccrypto/using-signtool-to-sign-a-file)
+
+```powershell
+dotnet tool install wix --version 6.0.2 --tool-path build/wix
+./build/wix/wix.exe extension add -g WixToolset.UI.wixext/6.0.2
+python scripts/package-windows.py target/x86_64-pc-windows-msvc/release/anywhere-gpui.exe --wix build/wix/wix.exe
+# 签署 build/windows-release/Anywhere-windows-x64.msi 后执行
+./scripts/verify-windows-release.ps1
+```
+
+正式发行前，先在 Actions 候选包上完成对应平台的干净机器安装、保留数据升级、
+失败回退、卸载和其他桌面验收。
+[macOS 桌验](test-acceptance-macos.md) · [Windows 桌验](test-acceptance-windows.md)
+
 ## 6. Release
 
 开发预览记录：
@@ -184,3 +231,22 @@ codesign --verify --deep --strict app/Anywhere.app
 
 `package-provenance-macos-<arch>.json` 的 `archive_sha256` 与 `executable_sha256` 必须分别
 匹配 ZIP 和解压后的主程序。
+
+### 正式版草稿与资产
+
+验收通过后，创建指向候选提交的版本标签和正式版草稿。在 **Stage release assets**
+中选择 `release_kind=stable` 和已通过验收的 `platforms`（`all`、`macos` 或
+`windows`）。提供同一提交的 `macos_run`，以及选择 Windows 时的
+`portable_run`。仅发布 Windows 时，`macos_run` 可以使用同一提交上只运行检查
+的 macOS 工作流，供草稿取得 SDK。仅发布 macOS 时可留空 `portable_run`。
+
+```bash
+gh workflow run release-assets.yml --ref "$VERSION" \
+  -f release_kind=stable -f platforms=all \
+  -f macos_run="$MACOS_RUN_ID" -f portable_run="$PORTABLE_RUN_ID"
+```
+
+工作流按标签核对应用版本和源码提交，检查已选平台的签名状态记录与 SHA-256，
+逐字节比较草稿附件，并验证下载后的 SDK 模板。已有同名附件时必须内容一致，工作流会
+补传缺失件。改用 `--ref main -f release_tag="$VERSION"` 可以重试已存在的草稿。
+验收结论和暂存记录齐备后，手动发布草稿并将正式版设为 GitHub 上的最新发行版。

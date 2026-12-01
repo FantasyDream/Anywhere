@@ -30,6 +30,7 @@ use tokio::sync::mpsc::{channel, Receiver};
 
 mod actions;
 mod app_history;
+mod browser;
 mod clipboard;
 mod launcher;
 mod settings;
@@ -98,6 +99,27 @@ pub enum LiveEvent {
     WebState {
         handle: String,
         frame: String,
+    },
+    WebListSnapshot(anywhere_protocol::web_plugin::WebListSnapshot),
+    WebListError {
+        invocation_id: String,
+        revision: u64,
+        message: String,
+    },
+    WebListActionResult {
+        invocation_id: String,
+        outcome: anywhere_protocol::web_plugin::WebListActionOutcome,
+    },
+    BrowserSnapshot(anywhere_core::features::browser::model::BrowserWorkbenchSnapshot),
+    BrowserError {
+        revision: u64,
+        message: String,
+    },
+    BrowserTabClosed {
+        id: String,
+    },
+    BrowserActionDone {
+        copied_url: bool,
     },
     DirectoriesAuthorized {
         roots: Vec<String>,

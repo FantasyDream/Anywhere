@@ -218,7 +218,10 @@ impl ApplicationIndex {
         match scanned {
             ScanStatus::Complete(report) => {
                 let skipped = report.skipped;
-                state.full = Arc::new(ApplicationCatalog::new(report.applications));
+                state.full = Arc::new(ApplicationCatalog::with_installations(
+                    report.applications,
+                    report.installations,
+                ));
                 state.visible = filtered(&state.full, &state.excluded);
                 let count = state.visible.applications().len();
                 self.updates.send_replace(generation);

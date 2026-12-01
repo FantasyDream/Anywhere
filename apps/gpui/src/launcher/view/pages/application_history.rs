@@ -80,6 +80,7 @@ impl LauncherView {
                 .into_any_element(),
             )
         } else if self.app_history.fallback_actions_open {
+            let generation = self.app_history.action_menu_generation();
             let title = self
                 .app_history
                 .selected_item()
@@ -107,7 +108,7 @@ impl LauncherView {
                             )
                             .on_click(cx.listener(
                                 move |this, _, _, cx| {
-                                    this.execute_fallback_app_history_action(index, cx)
+                                    this.execute_rendered_history_action(generation, index, cx)
                                 },
                             ))
                         }),
@@ -186,16 +187,15 @@ impl LauncherView {
     }
 
     fn render_history_footer(&self, cx: &mut Context<Self>) -> AnyElement {
-        let selected = self.app_history.selected_item();
-        let can_open = selected.is_some_and(|item| item.can_open);
-        let has_selection = selected.is_some();
-        let primary_label = if can_open {
-            l10n::open(self.locale)
-        } else {
-            l10n::copy(self.locale)
-        };
         let mut trailing = Vec::new();
-        if has_selection {
+        if let Some(item) = self.app_history.item_for_action() {
+            let primary_label = if item.can_open {
+                l10n::open(self.locale)
+            } else {
+                l10n::copy(self.locale)
+            };
+            let id = item.id.clone();
+            let index = self.app_history.selected;
             trailing.push(
                 components::footer_action_button(
                     "app-history-footer-primary",
@@ -204,10 +204,8 @@ impl LauncherView {
                     true,
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    if can_open {
-                        this.open_selected_history_item(cx);
-                    } else {
-                        this.copy_selected_history_item(cx);
+                    if this.select_rendered_history_item(index, &id) {
+                        this.use_selected_history_item(cx);
                     }
                 }))
                 .into_any_element(),
@@ -293,6 +291,7 @@ impl LauncherView {
             Locale::Zh => "zh",
         };
         let history = &self.app_history;
+        let generation = history.action_menu_generation();
         let title = history
             .selected_item()
             .map(|item| item.title.clone())
@@ -333,8 +332,7 @@ impl LauncherView {
                 )
                 .when(action.enabled, |row| {
                     row.on_click(cx.listener(move |this, _, _, cx| {
-                        this.app_history.object_action_selected = index;
-                        this.execute_selected_app_history_action(cx);
+                        this.execute_rendered_history_action(generation, index, cx);
                     }))
                 }),
             );
@@ -359,8 +357,7 @@ impl LauncherView {
                 rows = rows.child(
                     components::action_popover_row(id, label, icon, selected == index, true, None)
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.app_history.object_action_selected = index;
-                            this.execute_selected_app_history_action(cx);
+                            this.execute_rendered_history_action(generation, index, cx);
                         })),
                 );
             }
@@ -385,7 +382,7 @@ impl LauncherView {
         let item = &self.app_history.items[index];
         let selected = self.app_history.selected == index;
         let can_open = item.can_open;
-        let item_id = &item.id;
+        let item_id = SharedString::from(item.id.clone());
         let title = SharedString::from(item.title.clone());
         let path = SharedString::from(item.value.clone());
         let open_label = if can_open {
@@ -396,7 +393,10 @@ impl LauncherView {
         let display_path = if item.kind == "remote" {
             path.clone()
         } else {
-            SharedString::from(format_path_middle_truncated(&item.value))
+            self.app_history.distinct_location(&item_id).map_or_else(
+                || SharedString::from(format_path_middle_truncated(&item.value)),
+                |location| SharedString::from(location.to_owned()),
+            )
         };
         let (icon_name, icon_tint) = match item.kind {
             "directory" => (IconName::Folder, theme::icon_blue()),
@@ -418,7 +418,9 @@ impl LauncherView {
             .title_highlight_query(self.app_history.query.clone())
             .subtitle(display_path)
             .subtitle_tooltip(path);
-        if selected {
+        if selected && !self.app_history.loading {
+            let primary_id = item_id.clone();
+            let menu_id = item_id.clone();
             row = row.trailing(
                 div()
                     .pl(px(metrics::SPACE_XS))
@@ -432,11 +434,8 @@ impl LauncherView {
                         .test_support()
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
-                            this.app_history.selected = index;
-                            if can_open {
-                                this.open_selected_history_item(cx);
-                            } else {
-                                this.copy_selected_history_item(cx);
+                            if this.select_rendered_history_item(index, &primary_id) {
+                                this.use_selected_history_item(cx);
                             }
                         }))
                         .child(open_label)
@@ -457,7 +456,9 @@ impl LauncherView {
                         .gap(px(metrics::SPACE_XS))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
-                            this.app_history.selected = index;
+                            if !this.select_rendered_history_item(index, &menu_id) {
+                                return;
+                            }
                             if can_open {
                                 this.request_app_history_object_actions(cx);
                             } else {
@@ -472,9 +473,13 @@ impl LauncherView {
                     ),
             );
         }
+        let select_id = item_id.clone();
+        let context_menu_id = item_id.clone();
         row.build()
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.app_history.selected = index;
+                if !this.select_rendered_history_item(index, &select_id) {
+                    return;
+                }
                 this.app_history.close_object_actions();
                 this.notice = None;
                 cx.notify();
@@ -482,7 +487,9 @@ impl LauncherView {
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, _, _, cx| {
-                    this.app_history.selected = index;
+                    if !this.select_rendered_history_item(index, &context_menu_id) {
+                        return;
+                    }
                     this.notice = None;
                     if can_open {
                         this.request_app_history_object_actions(cx);
@@ -492,11 +499,8 @@ impl LauncherView {
                 }),
             )
             .on_double_click(cx.listener(move |this, _, _, cx| {
-                this.app_history.selected = index;
-                if can_open {
-                    this.open_selected_history_item(cx);
-                } else {
-                    this.copy_selected_history_item(cx);
+                if this.select_rendered_history_item(index, &item_id) {
+                    this.use_selected_history_item(cx);
                 }
             }))
             .test_support()

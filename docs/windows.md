@@ -24,6 +24,13 @@
 在正常数据目录启用登录启动后，当前用户的 Run 注册项以 `--background` 启动
 Anywhere。移动程序前先关闭该选项，移动后从新位置运行并重新启用。
 
+正式候选 MSI 按当前用户安装，默认目录为 `%LOCALAPPDATA%\Programs\Anywhere`，并在开始菜单
+添加入口。MSI 升级或卸载会保留 `%LOCALAPPDATA%\Anywhere`。从便携 ZIP 迁移时，
+先在设置中关闭登录启动，再从托盘退出；如有需要，可在启动 MSI 安装的应用后重新启用。
+卸载前也可在应用设置中关闭登录启动。系统缺少 x64 VC++ 运行库时，MSI 会提示安装。
+Web 工具所需的 WebView2 Runtime 仍通过上面的 Microsoft 链接获取。
+[候选包构建与签名](releasing.md#windows-authenticode-与-msi)
+
 桌面代理若只能枚举任务栏窗口，可在验收会话中同时设置
 `ANYWHERE_QA_SHOW_IN_TASKBAR=1`。该开关仅让 Launcher 出现在任务栏，便于检查
 界面和发送输入，不改变默认的托盘式窗口样式。

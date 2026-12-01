@@ -22,6 +22,32 @@ pub(super) fn frontmost_application() -> Result<Option<ApplicationInfo>> {
     result.map(Some).context("decode frontmost application")
 }
 
+pub(super) fn running_applications(bundle_id: &str) -> Result<Vec<ApplicationInfo>> {
+    let bundle = super::c_path(bundle_id)?;
+    // SAFETY: bundle stays valid across the call; native side returns a malloc-owned JSON string.
+    let result = unsafe {
+        let raw = launcher_running_applications(bundle.as_ptr());
+        if raw.is_null() {
+            return Ok(Vec::new());
+        }
+        let result = serde_json::from_slice(CStr::from_ptr(raw).to_bytes());
+        launcher_free_string(raw);
+        result
+    };
+    result.context("decode running applications")
+}
+
+pub(super) fn activate_running_application(application: &ApplicationInfo) -> Result<()> {
+    let bundle = super::c_path(&application.bundle_id)?;
+    let instance = super::c_path(application.instance_id.as_deref().unwrap_or_default())?;
+    // SAFETY: CStrings remain valid across synchronous activation.
+    let status = unsafe {
+        launcher_activate_running_application(application.pid, bundle.as_ptr(), instance.as_ptr())
+    };
+    anyhow::ensure!(status == 1, "browser application instance changed");
+    Ok(())
+}
+
 pub(super) fn installed_applications(roots: &[PathBuf]) -> crate::InstalledApplications {
     let mut applications = Vec::new();
     let mut skipped = 0usize;
@@ -103,6 +129,7 @@ fn read_bundle(bundle: &Path) -> Result<Option<BundleApplication>> {
         aliases,
         localized_names,
         bundle_id,
+        canonical_bundle_id: None,
         name,
         path: string("path"),
         icon: None,

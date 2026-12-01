@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Record the immutable source and development-signing boundary of a CI package."""
+"""Record the immutable source and signing status of a macOS CI package."""
+import argparse
 import hashlib
 import json
 import os
@@ -8,7 +9,11 @@ import plistlib
 import subprocess
 import sys
 
-app = Path(sys.argv[1]).resolve()
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('app', type=Path)
+parser.add_argument('--notarization', type=Path)
+args = parser.parse_args()
+app = args.app.resolve()
 info = plistlib.loads((app / 'Contents/Info.plist').read_bytes())
 commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'],
                                  text=True).strip()
@@ -45,17 +50,23 @@ result = {
     'workflow':
         f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}",
 }
+if args.notarization:
+    submission = json.loads(args.notarization.read_text(encoding='utf-8'))
+    if submission.get('status') != 'Accepted' or not submission.get('id'):
+        sys.exit('Expected an accepted Apple notarization submission.')
+    subprocess.run(['xcrun', 'stapler', 'validate', app], check=True)
+    result['signing'] = 'Developer ID Application (notarized and stapled)'
+    result['notarization_id'] = submission['id']
+
 (app.parent / f'package-provenance-macos-{architecture}.json').write_text(
     json.dumps(result, indent=2) + '\n', encoding='utf-8')
 with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
     summary.write(
-        f"## macOS development package\n\nVersion: {result['version']}+{result['build']}\n\n"
+        f"## macOS package\n\nVersion: {result['version']}+{result['build']}\n\n"
     )
     summary.write(
         f"Source: `{commit}`\n\nArchitecture: `{result['architecture']}`\n\n")
     summary.write(
         'ZIP, SHA-256 and source metadata are available in this run’s artifact.\n\n'
     )
-    summary.write(
-        'Signed with the persistent CI development identity; not Developer ID notarized.\n'
-    )
+    summary.write(f"Signing: {result['signing']}\n")

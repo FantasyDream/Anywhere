@@ -23,6 +23,11 @@ extern "C" {
         application: *const c_char,
         operation: i32,
     ) -> i32;
+    pub fn launcher_open_browser_profile_url(
+        application_path: *const c_char,
+        profile_id: *const c_char,
+        url_string: *const c_char,
+    ) -> i32;
     pub fn launcher_run_compiled_script(
         source: *const c_char,
         pid: i32,
@@ -33,7 +38,26 @@ extern "C" {
         length: *mut c_uint,
         status: *mut i32,
     ) -> *mut u8;
+    pub fn launcher_run_compiled_subroutine(
+        source: *const c_char,
+        subroutine: *const c_char,
+        arg1: *const c_char,
+        arg2: *const c_char,
+        pid: i32,
+        bundle: *const c_char,
+        instance: *const c_char,
+        timeout_ms: c_uint,
+        capacity: c_uint,
+        length: *mut c_uint,
+        status: *mut i32,
+    ) -> *mut u8;
     pub fn launcher_frontmost_application() -> *mut c_char;
+    pub fn launcher_running_applications(bundle_id: *const c_char) -> *mut c_char;
+    pub fn launcher_activate_running_application(
+        pid: i32,
+        bundle_id: *const c_char,
+        instance_id: *const c_char,
+    ) -> i32;
     pub fn launcher_application_identity_matches(
         pid: i32,
         bundle_id: *const c_char,
@@ -44,6 +68,7 @@ extern "C" {
         bundle_id: *const c_char,
         instance_id: *const c_char,
     ) -> i32;
+    pub fn launcher_process_belongs_to(child_pid: i32, root_pid: i32) -> i32;
     pub fn launcher_free_string(value: *mut c_char);
     pub fn launcher_free_bytes(value: *mut u8);
     pub fn launcher_bundle_application(path: *const c_char) -> *mut c_char;

@@ -50,6 +50,8 @@ for directory in [text_tool, csv_tool]:
                     dirs_exist_ok=True)
 issue_tool = ROOT / 'plugins/examples/issue-link'
 run(['node', 'build.mjs'], issue_tool)
+snippets_tool = ROOT / 'plugins/examples/quick-snippets'
+run(['node', 'build.mjs'], snippets_tool)
 background_tool = ROOT / 'plugins/examples/background-context'
 run([
     'npm', 'ci', '--registry=https://registry.npmjs.org', '--ignore-scripts',
@@ -57,7 +59,10 @@ run([
 ], background_tool)
 run(['npm', 'run', 'check'], background_tool)
 run(['npm', 'run', 'build'], background_tool)
-for directory in [json_tool, text_tool, background_tool, issue_tool, csv_tool]:
+for directory in [
+        json_tool, text_tool, background_tool, issue_tool, snippets_tool,
+        csv_tool
+]:
     manifest = json.loads(
         (directory / 'manifest.json').read_text(encoding='utf-8'))
     destination = OUT / (manifest['id'] + '.awplugin')

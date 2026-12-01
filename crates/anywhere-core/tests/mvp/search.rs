@@ -325,6 +325,7 @@ async fn a_disabled_candidate_cannot_execute() {
         }
     }
     impl FileSearchHost for NoGit {}
+    impl anywhere_platform::BrowserWorkbenchHost for NoGit {}
     impl GitHost for NoGit {
         fn git_available(&self) -> bool {
             false

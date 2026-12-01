@@ -4,9 +4,14 @@ use crate::host::{
 };
 use anywhere_core::features::application_history::model::Notice as HistoryNotice;
 use anywhere_protocol::FileSearchFilter;
+use std::collections::HashMap;
 
+mod browser;
+pub use browser::{BrowserPageModel, BrowserRowAction};
 mod tasks;
 pub use tasks::TasksPageModel;
+mod web_list;
+pub use web_list::WebListPageModel;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum ClipboardKindFilter {
@@ -188,6 +193,7 @@ pub struct AppHistoryPageModel {
     pub sources: Vec<AppHistorySource>,
     pub selected_source: Option<String>,
     pub items: Vec<AppHistoryItem>,
+    distinct_locations: HashMap<String, String>,
     pub selected: usize,
     pub notice: Option<HistoryNotice>,
     pub failed_sources: bool,
@@ -221,6 +227,7 @@ impl AppHistoryPageModel {
         self.query.clear();
         self.reset_selection_on_next_snapshot = true;
         self.items.clear();
+        self.distinct_locations.clear();
         self.selected = 0;
         self.loading = true;
         self.notice = None;
@@ -275,6 +282,7 @@ impl AppHistoryPageModel {
         } else {
             self.selected_item().map(|item| item.object_key.clone())
         };
+        self.distinct_locations = history_location_overrides(&snapshot.items);
         self.items = snapshot.items;
         self.selected_source = Some(snapshot.source_id);
         self.selected = previous_object_key
@@ -311,9 +319,30 @@ impl AppHistoryPageModel {
         self.items.get(self.selected)
     }
 
+    pub(crate) fn item_for_action(&self) -> Option<&AppHistoryItem> {
+        (!self.loading).then(|| self.selected_item()).flatten()
+    }
+
+    pub(crate) fn select_rendered_item(&mut self, index: usize, id: &str) -> bool {
+        if self.loading || self.items.get(index).is_none_or(|item| item.id != id) {
+            return false;
+        }
+        self.selected = index;
+        true
+    }
+
+    pub(crate) fn distinct_location(&self, id: &str) -> Option<&str> {
+        self.distinct_locations.get(id).map(String::as_str)
+    }
+
+    pub(crate) fn action_menu_generation(&self) -> u64 {
+        self.object_actions_request
+    }
+
     pub fn fail(&mut self) {
         self.loading = false;
         self.items.clear();
+        self.distinct_locations.clear();
         self.selected = 0;
         self.page_actions_open = false;
         self.fallback_actions_open = false;
@@ -431,6 +460,77 @@ impl AppHistoryPageModel {
         self.fallback_actions_open = false;
         self.fallback_action_selected = 0;
         self.object_action_selected = 0;
+    }
+}
+
+fn history_location_overrides(items: &[AppHistoryItem]) -> HashMap<String, String> {
+    use super::presentation::format_path_middle_truncated;
+
+    let mut by_title = HashMap::<&str, Vec<&AppHistoryItem>>::new();
+    for item in items.iter().filter(|item| item.kind != "remote") {
+        by_title.entry(&item.title).or_default().push(item);
+    }
+    let mut locations = HashMap::new();
+    for same_title in by_title.into_values().filter(|group| group.len() > 1) {
+        let mut by_preview = HashMap::<String, Vec<&AppHistoryItem>>::new();
+        for item in same_title {
+            by_preview
+                .entry(format_path_middle_truncated(&item.value))
+                .or_default()
+                .push(item);
+        }
+        for collision in by_preview.into_values().filter(|group| group.len() > 1) {
+            add_distinct_history_locations(&collision, &mut locations);
+        }
+    }
+    locations
+}
+
+fn add_distinct_history_locations(
+    items: &[&AppHistoryItem],
+    locations: &mut HashMap<String, String>,
+) {
+    let paths: Vec<Vec<&str>> = items
+        .iter()
+        .map(|item| {
+            item.value
+                .split(std::path::is_separator)
+                .filter(|part| !part.is_empty())
+                .collect()
+        })
+        .collect();
+    let [first, rest @ ..] = paths.as_slice() else {
+        return;
+    };
+    // Keep the entire middle where these paths differ. Compacting it again can
+    // turn different workspaces back into identical subtitles.
+    let prefix = rest.iter().fold(first.len(), |prefix, path| {
+        first[..prefix]
+            .iter()
+            .zip(path)
+            .take_while(|(a, b)| a == b)
+            .count()
+    });
+    let suffix = rest.iter().fold(first.len() - prefix, |suffix, path| {
+        first
+            .iter()
+            .rev()
+            .take(suffix)
+            .zip(path[prefix..].iter().rev())
+            .take_while(|(a, b)| a == b)
+            .count()
+    });
+    for (item, path) in items.iter().zip(&paths) {
+        let distinct = &path[prefix..path.len() - suffix];
+        if distinct.is_empty() {
+            continue;
+        }
+        let leading = if prefix > 0 { "… › " } else { "" };
+        let trailing = if suffix > 0 { " › …" } else { "" };
+        locations.insert(
+            item.id.clone(),
+            format!("{leading}{}{trailing}", distinct.join(" › ")),
+        );
     }
 }
 
@@ -926,6 +1026,48 @@ mod tests {
                 crate::l10n::Locale::Zh
             ))
         );
+    }
+
+    #[test]
+    fn app_history_disambiguates_same_named_workspaces_and_rejects_old_rows() {
+        let item = |id: &str, team: &str| AppHistoryItem {
+            id: id.into(),
+            object_key: team.into(),
+            source_id: "vscode".into(),
+            title: "Shared".into(),
+            value: std::path::PathBuf::from("projects")
+                .join(team)
+                .join("2026")
+                .join("workspaces")
+                .join("Shared.code-workspace")
+                .to_str()
+                .unwrap()
+                .to_owned(),
+            kind: "workspace",
+            can_open: true,
+        };
+        let snapshot = |items| AppHistorySnapshot {
+            source_id: "vscode".into(),
+            items,
+            failed_sources: vec![],
+            notice: None,
+        };
+        let mut model = AppHistoryPageModel::default();
+        model.apply(snapshot(vec![item("1:a", "团队 A"), item("1:b", "团队 B")]));
+        assert_eq!(model.distinct_location("1:a"), Some("… › 团队 A › …"));
+        assert_eq!(model.distinct_location("1:b"), Some("… › 团队 B › …"));
+        assert!(model.select_rendered_item(0, "1:a"));
+
+        model.loading = true;
+        assert!(model.item_for_action().is_none());
+        assert!(!model.select_rendered_item(0, "1:a"));
+        model.apply(snapshot(vec![item("2:b", "团队 B"), item("2:a", "团队 A")]));
+        assert!(!model.select_rendered_item(0, "1:a"));
+        assert_eq!(model.item_for_action().unwrap().id, "2:a");
+        assert_eq!(model.distinct_location("2:a"), Some("… › 团队 A › …"));
+
+        model.apply(snapshot(vec![item("3:a", "团队 A")]));
+        assert_eq!(model.distinct_location("3:a"), None);
     }
 
     #[test]

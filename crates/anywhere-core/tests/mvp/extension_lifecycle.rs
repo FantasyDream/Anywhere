@@ -72,7 +72,7 @@ async fn native_status_uses_app_version_and_preserves_metadata_through_disable_a
         .into_iter()
         .filter(|s| s.first_party)
         .collect();
-    let expected: [(&str, &str, &[&str]); 10] = [
+    let expected: [(&str, &str, &[&str]); 11] = [
         ("git", "Git", &["git.read", "clipboard.write"]),
         ("url", "URL", &["url.open", "clipboard.write"]),
         ("rust", "Rust", &["process.start"]),
@@ -94,6 +94,11 @@ async fn native_status_uses_app_version_and_preserves_metadata_through_disable_a
             "application_history",
             "App History",
             &["storage", "ui.render", "file.open", "clipboard.write"],
+        ),
+        (
+            "browser",
+            "Browser Workbench",
+            &["ui.render", "url.open", "clipboard.write"],
         ),
     ];
     assert_eq!(native.len(), expected.len());

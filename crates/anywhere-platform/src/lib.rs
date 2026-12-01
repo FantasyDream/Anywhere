@@ -2,6 +2,7 @@
 //!
 //! Every capability has an explicitly unsupported default so test doubles compile
 //! without implementing unused methods; macOS implements the ones the product uses.
+pub mod browser;
 pub mod clipboard;
 pub mod paths;
 pub mod private_storage;
@@ -10,14 +11,20 @@ pub mod search_storage;
 pub mod selected_file;
 mod traits;
 use anyhow::Result;
+pub use browser::{
+    BrowserBookmark, BrowserKind, BrowserProfile, BrowserTab, BrowserTabTarget,
+    BrowserTabsAvailability, BrowserTabsSnapshot, BrowserUserDataSnapshot, RunningBrowserInstance,
+};
 pub use file_search::{FileSearchBackend, FileSearchQuery};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 pub use traits::{
-    ApplicationCatalog, ApplicationHost, ClipboardHost, ContextReader, FileSearchHost,
-    FileSearchIndex, GitHost, MenuHost, Platform, ResourceOpener,
+    ApplicationCatalog, ApplicationHost, BrowserWorkbenchHost, ClipboardHost, ContextReader,
+    FileSearchHost, FileSearchIndex, GitHost, MenuHost, Platform, ResourceOpener,
 };
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", windows, test))]
+pub(crate) mod editor_bridge;
+#[cfg(any(target_os = "macos", windows, test))]
 pub(crate) mod editor_context;
 #[cfg(any(windows, test))]
 mod everything_wire;
@@ -132,9 +139,11 @@ impl MenuDiscovery {
 }
 
 /// Metadata read from one installed application.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BundleApplication {
     pub bundle_id: String,
+    /// Shared canonical identity when multiple installations keep distinct catalog IDs.
+    pub canonical_bundle_id: Option<String>,
     pub name: String,
     /// Bundle-supplied display names by language. Never used as execution identity.
     pub localized_names: std::collections::BTreeMap<String, String>,
@@ -148,6 +157,12 @@ pub struct BundleApplication {
     pub path: Option<String>,
     /// Opaque icon reference; resolved lazily through `application_icon`.
     pub icon: Option<String>,
+}
+
+impl BundleApplication {
+    pub fn matches_bundle_id(&self, id: &str) -> bool {
+        self.bundle_id == id || self.canonical_bundle_id.as_deref() == Some(id)
+    }
 }
 
 /// Read-only Git operations. Never a general command channel.
@@ -435,6 +450,7 @@ mod tests {
             fn bundle_application(&self, path: &Path) -> Result<Option<BundleApplication>> {
                 Ok(Some(BundleApplication {
                     bundle_id: "test.forwarding".into(),
+                    canonical_bundle_id: None,
                     name: path
                         .file_stem()
                         .unwrap_or_default()

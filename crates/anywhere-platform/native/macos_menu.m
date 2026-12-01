@@ -593,7 +593,9 @@ char *launcher_editor_project_window(const char *application_json) {
     NSDictionary *identity = parse_dictionary(application_json);
     NSString *bundle = identity[@"bundle_id"];
     if (![@[
-          @"com.jetbrains.intellij", @"com.jetbrains.intellij.ce", @"com.jetbrains.intellij-EAP"
+          @"com.jetbrains.intellij", @"com.jetbrains.intellij.ce", @"com.jetbrains.intellij-EAP",
+          @"com.microsoft.VSCode", @"com.microsoft.VSCodeInsiders",
+          @"com.todesktop.230313mzl4w4u92", @"com.exafunction.windsurf", @"com.vscodium"
         ] containsObject:bundle ?: @""]) {
       return dup_status(@"unsupported", nil);
     }

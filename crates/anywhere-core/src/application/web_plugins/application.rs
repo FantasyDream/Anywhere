@@ -63,13 +63,14 @@ impl Application {
     }
     /// Trusted Host composition boundary. No bridge exposes package approval/registration.
     /// Prepare every definition before swapping either catalog; errors leave both unchanged.
-    pub fn publish_web_catalog(&self, catalog: WebPluginCatalog) -> Result<()> {
+    pub fn publish_web_catalog(&self, mut catalog: WebPluginCatalog) -> Result<()> {
         let (session_id, restart) = {
             let mut session = self.session()?;
             let mut web = self
                 .web_plugins
                 .lock()
                 .map_err(|_| anyhow::anyhow!("Web service unavailable"))?;
+            web.preserve_matching(&mut catalog);
             let registry = web.prepare_registry(&catalog, &self.resolver.base_registry())?;
             let mut providers = self
                 .resolver
@@ -82,15 +83,28 @@ impl Application {
                 self.platform.clone(),
                 &web.diagnostics,
             )?;
-            let restart = [&web.catalog, &catalog].iter().any(|catalog| {
-                catalog.entries.values().any(|entry| {
-                    entry
-                        .manifest
-                        .background
-                        .as_ref()
-                        .is_some_and(|b| !b.resolvers.is_empty())
-                })
-            });
+            let has_resolvers = |entry: &super::catalog::Registration| {
+                entry
+                    .manifest
+                    .background
+                    .as_ref()
+                    .is_some_and(|b| !b.resolvers.is_empty())
+            };
+            let old_resolvers: std::collections::BTreeSet<String> = web
+                .catalog
+                .entries
+                .iter()
+                .filter(|(_, entry)| has_resolvers(entry))
+                .map(|(id, _)| id.clone())
+                .collect();
+            let preserved = web.replace_catalog(catalog);
+            let updated_catalog = web.catalog.clone();
+            let restart = updated_catalog
+                .entries
+                .iter()
+                .filter(|(_, entry)| has_resolvers(entry))
+                .any(|(id, _)| !preserved.contains_key(id))
+                || old_resolvers.iter().any(|id| !preserved.contains_key(id));
             let revision = if restart && !self.resolver.is_abandoned() {
                 Some(
                     session
@@ -102,10 +116,9 @@ impl Application {
             } else {
                 None
             };
-            web.replace_catalog(catalog);
             *providers = next_providers;
             drop(providers);
-            self.revoke_tool_windows();
+            self.revoke_tool_windows_except(&updated_catalog, &preserved);
             self.resolver.catalog.replace_registry(registry);
             self.resolver.session.advance_execution();
             session.actions = self.resolver.base_registry();
@@ -209,6 +222,7 @@ impl Application {
                 .web_plugins
                 .lock()
                 .map_err(|_| anyhow::anyhow!("Web service unavailable"))?;
+            web.ensure_document_bindable(invocation_id)?;
             match old {
                 Some(old) => web.resume(old, platform)?,
                 None => web.bind(invocation_id, platform)?,

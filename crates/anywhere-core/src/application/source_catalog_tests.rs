@@ -56,6 +56,7 @@ impl ResourceOpener for QuietPlatform {
 }
 impl MenuHost for QuietPlatform {}
 impl GitHost for QuietPlatform {}
+impl anywhere_platform::BrowserWorkbenchHost for QuietPlatform {}
 struct EmptySource(&'static str);
 impl CandidateSource for EmptySource {
     fn id(&self) -> &'static str {

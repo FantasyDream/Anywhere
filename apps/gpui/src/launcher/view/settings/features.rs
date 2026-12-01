@@ -25,6 +25,46 @@ impl LauncherView {
                         })),
                 )
             })
+            .chain([
+                self.settings_row_bare(
+                    l10n::browser_chrome_enabled(self.locale),
+                    l10n::browser_override_description(self.locale),
+                    Switch::new("browser-chrome-enabled")
+                        .checked(
+                            self.settings_editor
+                                .draft
+                                .browser_chrome_enabled
+                                .unwrap_or(self.settings_editor.model.browser_chrome_installed),
+                        )
+                        .disabled(self.settings_editor.model.saving)
+                        .accessibility_label(l10n::browser_chrome_enabled(self.locale))
+                        .on_change(cx.listener(|this, checked, _, cx| {
+                            this.save_instant_preferences(
+                                |preferences| preferences.browser_chrome_enabled = Some(*checked),
+                                cx,
+                            );
+                        })),
+                ),
+                self.settings_row_bare(
+                    l10n::browser_edge_enabled(self.locale),
+                    l10n::browser_override_description(self.locale),
+                    Switch::new("browser-edge-enabled")
+                        .checked(
+                            self.settings_editor
+                                .draft
+                                .browser_edge_enabled
+                                .unwrap_or(self.settings_editor.model.browser_edge_installed),
+                        )
+                        .disabled(self.settings_editor.model.saving)
+                        .accessibility_label(l10n::browser_edge_enabled(self.locale))
+                        .on_change(cx.listener(|this, checked, _, cx| {
+                            this.save_instant_preferences(
+                                |preferences| preferences.browser_edge_enabled = Some(*checked),
+                                cx,
+                            );
+                        })),
+                ),
+            ])
             .collect::<Vec<_>>();
         div()
             .flex()

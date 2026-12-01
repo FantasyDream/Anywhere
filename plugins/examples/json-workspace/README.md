@@ -1,6 +1,6 @@
 # JSON Workspace
 
-第三方混合插件示例：Preact 页面、jsonc-parser 格式化、jsonpath-js 查询、SandboxJS 计算、统一 Anywhere SDK；QuickJS 按需识别 Context 和执行复制命令，无 JSON 专用 Rust API，无 Node 运行时。当前包版本为 0.7.3，面向当前 V0.14 GPUI Host；安装时批准剪贴板权限后即可直接后台执行，无逐次确认，并使用 Host 的共享工作区样式与图标。计算和结果复制直接可见；缩进与复制变体收在输入区的“JSON 操作”中。
+第三方混合插件示例：Preact 页面、jsonc-parser 格式化、jsonpath-js 查询、SandboxJS 计算、统一 Anywhere SDK；QuickJS 按需识别 Context 和执行复制命令，无 JSON 专用 Rust API，无 Node 运行时。当前包版本为 0.7.4，适用于支持 API 2 的 GPUI Host；安装时批准剪贴板权限后即可直接后台执行，无逐次确认，并使用 Host 的共享工作区样式与图标。计算和结果复制直接可见；缩进与复制变体收在输入区的“JSON 操作”中。
 
 源码使用 `@anywhere/sdk` 标准包导入；本仓库开发时用 npm `file:` 依赖连接 SDK，独立工程可改为 SDK `.tgz`。通用打包器与新项目模板见 [第三方插件开发指南](../../../docs/plugin-development.md)。
 
@@ -32,7 +32,7 @@
 
 | 模式 / 输入内容（不写前缀） | 右侧结果 |
 | --- | --- |
-| JSONPath / 留空 | 整个文档 |
+| JavaScript 或 JSONPath / 留空 | 完整格式化文档，保留原始 JSON token |
 | JSONPath / `.users[0].name` | `"Ada"` |
 | JSONPath / `.users[*].name` | `["Ada", "林"]` |
 | JSONPath / `.users[?(@.age >= 25)].name` | `"Ada"` |
@@ -42,7 +42,7 @@
 | JavaScript / `.users.reduce((sum, x) => sum + x.age, 0)` | `50` |
 | JavaScript / `.users.map(x => x.name).join(", ")` | `"Ada, 林"` |
 
-单个匹配直接展示该 JSON 值，多个匹配组成数组；复制保留显示的 JSON 表达形式，包括字符串引号。标题区分“未匹配”与“匹配到一个空数组”。重复键按最后一个值选择；选择整个对象时仍保留其原始重复键。
+公式留空或只写根时，右侧「格式化 JSON」直接展示完整文档，复制保留数字精度、重复键和转义。填写公式后，单个匹配直接展示该 JSON 值，多个匹配组成数组；复制保留显示的 JSON 表达形式，包括字符串引号。标题区分“未匹配”与“匹配到一个空数组”。重复键按最后一个值选择；选择整个对象时仍保留其原始重复键。
 
 输入与输出上限各为 1 MiB，嵌套最多 128 层；查询最多 50,000 个 JSON 值、10,000 个匹配、1,024 字符的路径，并限制 AST 复杂度和访问次数。超限报错、不截断。仅缓存一个文档和一条编译后的查询。
 

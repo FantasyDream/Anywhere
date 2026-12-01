@@ -326,7 +326,7 @@ function validateSemantics(manifest, schema, warn) {
     } = command;
     check(segment(id), `Invalid command id: ${id}`);
     check(
-      runtime === 'background'
+      runtime === 'background' || runtime === 'list'
         ? background && exportName(entrypoint)
         : entry && segment(entrypoint),
       `Missing or invalid command entrypoint: ${id}`,

@@ -443,6 +443,9 @@ pub(crate) fn action_icon_appearance(key: &str, kind: CandidateKind) -> RowIconA
         "developer-package" => plain_icon(IconName::Package, theme::icon_amber),
         "developer-run" => plain_icon(IconName::Play, theme::icon_green),
         "developer-script" => plain_icon(IconName::SquareTerminal, theme::icon_purple),
+        "tabs" => plain_icon(IconName::Globe, theme::icon_blue),
+        "bookmarks" => plain_icon(IconName::BookOpen, theme::icon_amber),
+        "history" => plain_icon(IconName::Clock3, theme::icon_purple),
         _ if kind == CandidateKind::Application => {
             plain_icon(IconName::AppWindow, theme::icon_blue)
         }
@@ -542,7 +545,10 @@ pub(crate) fn action_result_message(result: &ActionResult, locale: Locale) -> St
     }
     if matches!(
         result.view,
-        Some(anywhere_protocol::HostView::WebPlugin { .. })
+        Some(
+            anywhere_protocol::HostView::WebPlugin { .. }
+                | anywhere_protocol::HostView::WebList { .. }
+        )
     ) {
         return l10n::opening_web_tool(locale);
     }

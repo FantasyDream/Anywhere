@@ -54,6 +54,25 @@ impl Application {
         for source in sources {
             let id = source.id();
             let resolver = self.resolver.clone();
+            let valid: Arc<dyn Fn() -> bool + Send + Sync> = if id == "home-files" {
+                let policy = self.file_search_policy.clone();
+                let guard = policy.read().ok();
+                let Some((generation, active)) =
+                    guard.map(|p| (p.generation, p.enabled && p.home_files))
+                else {
+                    continue;
+                };
+                if !active {
+                    continue;
+                }
+                Arc::new(move || {
+                    policy
+                        .read()
+                        .is_ok_and(|p| p.generation == generation && p.enabled && p.home_files)
+                })
+            } else {
+                Arc::new(|| true)
+            };
             super::source_runtime::spawn_source(
                 source,
                 AsyncSearchRequest {
@@ -62,7 +81,7 @@ impl Application {
                 },
                 self.resolver.execution(session_id, revision),
                 self.resolver.source_workers.clone(),
-                Arc::new(|| true),
+                valid,
                 Arc::new(move |batch| {
                     commit_plain_batch(&resolver, session_id, revision, id, batch)
                 }),

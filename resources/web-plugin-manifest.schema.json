@@ -53,7 +53,8 @@
     "PluginRuntime": {
       "enum": [
         "webview",
-        "background"
+        "background",
+        "list"
       ],
       "type": "string"
     },

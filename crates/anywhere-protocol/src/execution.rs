@@ -66,6 +66,10 @@ pub enum HostView {
     WebPlugin {
         invocation_id: String,
     },
+    /// Native host list driven by a finite QuickJS command entrypoint.
+    WebList {
+        invocation_id: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

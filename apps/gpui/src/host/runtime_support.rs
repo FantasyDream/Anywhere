@@ -53,8 +53,10 @@ pub(super) fn apply_preferences(
         .application()
         .set_excluded_apps(preferences.excluded_apps.clone());
     let enabled = preferences.file_search_enabled && !authorized_roots.is_empty();
-    application.application().configure_file_search(
+    let home_files = enabled && preferences.home_search_files;
+    application.application().configure_file_search_with_home(
         enabled,
+        home_files,
         anywhere_platform::FileSearchOptions {
             roots: authorized_roots.to_vec(),
             excluded_directory_names: preferences.file_search_excluded_names.clone(),
@@ -62,6 +64,10 @@ pub(super) fn apply_preferences(
             include_hidden: preferences.file_search_include_hidden,
             restrict_to_roots: true,
         },
+    )?;
+    application.configure_browser(
+        preferences.browser_chrome_enabled,
+        preferences.browser_edge_enabled,
     )?;
     Ok(())
 }
@@ -88,8 +94,23 @@ pub(super) fn settings_snapshot_from(application: &ApplicationRuntime) -> Result
             enabled: status.enabled,
         })
         .collect();
+    let (browser_chrome_installed, browser_edge_installed) = settings
+        .browser()
+        .map(|browser| {
+            (
+                browser
+                    .browser_status(anywhere_platform::BrowserKind::Chrome)
+                    .0,
+                browser
+                    .browser_status(anywhere_platform::BrowserKind::Edge)
+                    .0,
+            )
+        })
+        .unwrap_or((false, false));
     Ok(SettingsSnapshot {
         clipboard_recording,
+        browser_chrome_installed,
+        browser_edge_installed,
         features,
     })
 }
@@ -147,6 +168,16 @@ pub(super) fn app_history_sources_from(
             action_enabled: status.action_enabled,
             path: status.path,
             mode: status.mode,
+            application_path: status.application_path,
+            installations: status
+                .installations
+                .into_iter()
+                .map(|item| crate::host::AppHistoryInstallation {
+                    bundle_id: item.bundle_id,
+                    name: item.name,
+                    path: item.path,
+                })
+                .collect(),
         })
         .collect())
 }

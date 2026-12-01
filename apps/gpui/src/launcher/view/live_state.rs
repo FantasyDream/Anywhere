@@ -10,6 +10,7 @@ pub(super) struct LiveState {
     pub cancel: Option<oneshot::Sender<()>>,
     pub snapshot_gate: Option<SnapshotGate>,
     pub awaiting_query_layout: bool,
+    pub selection_to_restore: Option<String>,
 }
 
 impl LiveState {
@@ -23,6 +24,7 @@ impl LiveState {
 
     pub(super) fn cancel_stream(&mut self) {
         self.awaiting_query_layout = false;
+        self.selection_to_restore = None;
         if let Some(cancel) = self.cancel.take() {
             let _ = cancel.send(());
         }

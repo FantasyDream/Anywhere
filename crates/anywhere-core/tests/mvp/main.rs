@@ -1,4 +1,5 @@
 mod application_history;
+mod browser;
 mod context_sources;
 mod developer;
 mod extension_lifecycle;

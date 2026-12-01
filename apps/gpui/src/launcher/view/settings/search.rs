@@ -249,6 +249,25 @@ impl LauncherView {
                                 })),
                         ),
                     )
+                    .chain(std::iter::once(
+                        self.settings_row_bare(
+                            l10n::home_search_files(self.locale),
+                            l10n::home_search_files_description(self.locale),
+                            Switch::new("home-search-files")
+                                .disabled(
+                                    self.settings_editor.model.saving
+                                        || !self.settings_editor.draft.file_search_enabled,
+                                )
+                                .checked(self.settings_editor.draft.home_search_files)
+                                .accessibility_label(l10n::home_search_files(self.locale))
+                                .on_change(cx.listener(|this, checked, _, cx| {
+                                    this.save_instant_preferences(
+                                        |preferences| preferences.home_search_files = *checked,
+                                        cx,
+                                    );
+                                })),
+                        ),
+                    ))
                     .chain(
                         (engines.len() > 1).then(|| self.file_search_engine_settings(engines, cx)),
                     )

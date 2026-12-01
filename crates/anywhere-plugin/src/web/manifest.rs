@@ -121,14 +121,16 @@ pub fn validate_manifest(manifest: &WebPluginManifest) -> Result<()> {
         ensure!(
             match command.runtime {
                 PluginRuntime::Webview => segment(&command.entrypoint),
-                PluginRuntime::Background => export_name(&command.entrypoint),
+                PluginRuntime::Background | PluginRuntime::List => {
+                    export_name(&command.entrypoint)
+                }
             },
             "invalid plugin entrypoint"
         );
         ensure!(
             match command.runtime {
                 PluginRuntime::Webview => !manifest.entry.is_empty(),
-                PluginRuntime::Background => manifest.background.is_some(),
+                PluginRuntime::Background | PluginRuntime::List => manifest.background.is_some(),
             },
             "command runtime has no entry resource"
         );

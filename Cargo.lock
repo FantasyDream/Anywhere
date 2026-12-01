@@ -209,6 +209,7 @@ dependencies = [
  "anywhere-plugin",
  "anywhere-protocol",
  "async-trait",
+ "dunce",
  "getrandom 0.4.3",
  "glob",
  "hex",

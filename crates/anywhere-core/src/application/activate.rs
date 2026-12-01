@@ -346,6 +346,7 @@ mod tests {
     }
     impl MenuHost for HeldClipboard {}
     impl GitHost for HeldClipboard {}
+    impl anywhere_platform::BrowserWorkbenchHost for HeldClipboard {}
 
     #[tokio::test]
     async fn old_clipboard_result_cannot_modify_a_new_session() {

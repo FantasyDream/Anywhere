@@ -79,4 +79,28 @@ impl Application {
             let _ = child.deactivate(id);
         }
     }
+
+    pub(super) fn revoke_tool_windows_except(
+        &self,
+        catalog: &super::web_plugins::WebPluginCatalog,
+        preserved: &std::collections::BTreeMap<String, String>,
+    ) {
+        let mut windows = crate::core::sync::lock_for_revoke(&self.tool_windows, "tool_windows");
+        let existing = std::mem::take(&mut *windows);
+        for weak in existing {
+            let Some(child) = weak.upgrade() else {
+                continue;
+            };
+            let keep = child
+                .web_plugins
+                .lock()
+                .is_ok_and(|mut web| web.retain_tool_window_catalog(catalog.clone(), preserved));
+            if keep {
+                windows.push(weak);
+            } else {
+                let id = child.resolver.session.access_for_revoke().state.session_id;
+                let _ = child.deactivate(id);
+            }
+        }
+    }
 }

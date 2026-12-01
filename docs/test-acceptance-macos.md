@@ -83,8 +83,8 @@ Result：Pending / Pass / Fail / Blocked / N/A
 
 ### 1.3 覆盖概览与跳转
 
-共 **342 条基础用例、26 个模块**，其中 P0 82 条、P1 245 条、P2 15 条；方式为
-M 159 条、H 151 条、A 32 条。另有 18 个来源和环境参数矩阵，展开后执行次数会更多。
+共 **346 条基础用例、26 个模块**，其中 P0 82 条、P1 249 条、P2 15 条；方式为
+M 163 条、H 151 条、A 32 条。另有 18 个来源和环境参数矩阵，展开后执行次数会更多。
 所有基础用例和来源矩阵初始均为 Pending。
 
 | 模块 | 基础用例数 |
@@ -92,23 +92,23 @@ M 159 条、H 151 条、A 32 条。另有 18 个来源和环境参数矩阵，�
 | [ENV：身份、启动、权限与隔离](#61-env身份启动权限与隔离) | 12 |
 | [LCH：Launcher、导航、Scope 与保留](#62-lchlauncher导航scope-与保留) | 15 |
 | [KEY：物理键盘、IME 与焦点](#63-key物理键盘ime-与焦点) | 14 |
-| [CTX：来源、默认输入与对象语义](#64-ctx来源默认输入与对象语义) | 15 |
+| [CTX：来源、默认输入与对象语义](#64-ctx来源默认输入与对象语义) | 16 |
 | [APP：应用索引、启动与图标](#65-app应用索引启动与图标) | 8 |
 | [MENU：Current App 菜单与安全降级](#66-menucurrent-app-菜单与安全降级) | 10 |
 | [ACT：URL、原生对象动作、Usage 与输出](#67-acturl原生对象动作usage-与输出) | 10 |
-| [FILE：文件搜索、授权、遍历与对象动作](#68-file文件搜索授权遍历与对象动作) | 24 |
+| [FILE：文件搜索、授权、遍历与对象动作](#68-file文件搜索授权遍历与对象动作) | 25 |
 | [PRE：Quick Look 与预览资源](#69-prequick-look-与预览资源) | 12 |
 | [CLIP：剪贴板采集、历史与存储策略](#610-clip剪贴板采集历史与存储策略) | 17 |
 | [SHELF：独立悬浮窗](#611-shelf独立悬浮窗) | 10 |
 | [SET：设置、草稿、保存与登录项](#612-set设置草稿保存与登录项) | 18 |
 | [HOT：快捷键、Context 分派与配置兼容](#613-hot快捷键context-分派与配置兼容) | 13 |
-| [HIST：应用历史、来源设置与目标权威](#614-hist应用历史来源设置与目标权威) | 20 |
+| [HIST：应用历史、来源设置与目标权威](#614-hist应用历史来源设置与目标权威) | 21 |
 | [GIT：仓库识别与只读 Git 动作](#615-git仓库识别与只读-git-动作) | 10 |
 | [DEV：项目识别、构建 / 运行与收藏目录](#616-dev项目识别构建--运行与收藏目录) | 12 |
 | [TASK：后台进程与 Running Tasks](#617-task后台进程与-running-tasks) | 14 |
 | [PKG：Web 包安装、批准、更新和撤销](#618-pkgweb-包安装批准更新和撤销) | 12 |
 | [WEB：WebView、SDK、权限与生命周期](#619-webwebviewsdk权限与生命周期) | 20 |
-| [JSON：JSON Workspace 与三个后台复制命令](#620-jsonjson-workspace-与三个后台复制命令) | 16 |
+| [JSON：JSON Workspace 与三个后台复制命令](#620-jsonjson-workspace-与三个后台复制命令) | 17 |
 | [BG：第三方 Context 与有限后台执行](#621-bg第三方-context-与有限后台执行) | 10 |
 | [DSL：内置模块开关与未知目标隔离](#622-dsl内置模块开关与未知目标隔离) | 3 |
 | [UI：布局、材质、本地化与可访问性](#623-ui布局材质本地化与可访问性) | 17 |
@@ -119,7 +119,7 @@ M 159 条、H 151 条、A 32 条。另有 18 个来源和环境参数矩阵，�
 首轮冒烟建议至少执行：ENV-001/002/005、LCH-001/002/008/010/014、KEY-001、
 ACT-002、FILE-001/005/017、CLIP-001/002/007、SHELF-001/006、SET-004/005、
 HIST-002/008/011、DEV-010、TASK-001/005/006、PKG-001/003、WEB-001/012/015、
-JSON-008、REL-005/006。此子集通过只表示冒烟通过，不代表 342 项完整验收。
+JSON-008、REL-005/006。此子集通过只表示冒烟通过，不代表 346 项完整验收。
 
 ### 1.4 功能入口核对
 
@@ -266,7 +266,7 @@ Obsidian 使用 `vaults` 下 16 位十六进制 ID 和测试路径。测试文�
 | 剪贴板删除 | [input.rs](../apps/gpui/src/launcher/view/input.rs)当前 Shelf 使用 `⌘⇧Backspace` 或对象菜单 / 删除按钮；裸 Backspace / Delete 不应作为列表删除快捷键，编辑器内仍是文本编辑 |
 | 应用历史键位 | 行内更多 / 右键打开对象菜单；不假定 `⌘K` 是历史行快捷键；PageUp / PageDown 按可见页移动 |
 | 快捷键导入导出 | 当前使用指南和 GPUI 设置都不承诺导入 / 导出；只验现有绑定编辑、持久化与旧配置兼容，不虚构入口 |
-| JSON 示例 | 当前 0.7.3 包通过后台 resolver 产生一个 `.json` Context，三个复制 Action 在后台执行；没有单独 Unescape Action；旧 Host `inputMatchers` 兼容能力与此包实现分别验 |
+| JSON 示例 | 当前 0.7.4 包通过后台 resolver 产生一个 `.json` Context，三个复制 Action 在后台执行；没有单独 Unescape Action；旧 Host `inputMatchers` 兼容能力与此包实现分别验 |
 | 安装批准 | Web 包批准后立即生效；旧配置迁移只导入内置功能禁用键 |
 | 登录项 | 显式数据目录保存偏好及重试时跳过系统登录项注册；真实注册使用专用测试用户的默认目录 |
 
@@ -346,10 +346,11 @@ Obsidian 使用 `vaults` 下 16 位十六进制 ID 和测试路径。测试文�
 | CTX-009 | P1 / H | 输入绝对路径、`~/`、全角 `～/`、带空格 / 波浪号文件名 | 仅规范支持的主目录语义；真实对象类型保留 | Pending |
 | CTX-010 | P0 / H | 输入 `~其他用户`、变量、shell 表达式、裸域名、不存在路径 | 不执行 shell / 环境展开，不猜测路径或 URL | Pending |
 | CTX-011 | P0 / H | file、directory、workspace、多根 workspace、remote URI 逐类派生动作 | workspace 仍是文件，不任选第一个根；remote 不变成本地路径 | Pending |
-| CTX-012 | P1 / M | IDEA 有明确项目路径和 `.idea`；再测标题缺路径 / 窗口切换 / 不可读 | 仅明确且匹配冻结窗口时识别；失败不猜项目目录 | Pending |
+| CTX-012 | P1 / M | IDEA 有明确项目路径和 `.idea`（另测标题缺路径 / 窗口切换 / 不可读）；并从本地加载了 [Editor Companion](../packages/editor-companion/README.md) 的 VS Code / Cursor 分别验证单根、双窗口切换、多根 `.code-workspace`（有/无匹配活动文件）与 SSH/WSL 远端窗口 | IDEA 仅明确且匹配冻结窗口时识别；Companion 仅返回当前焦点所属且绑定运行中主进程的本地根目录，多根未定位时不猜 `roots[0]`，远端与超时/失焦窗口不产生本机目录 | Pending |
 | CTX-013 | P1 / H | 分别关闭 Finder / 选区 / 浏览器 / 剪贴板来源后保存再唤醒 | 相应来源停止参与；其他来源继续；旧采集不发布 | Pending |
 | CTX-014 | P0 / A | 查看 Settings 快照、Usage、偏好和日志中的合成敏感标记 | 正文不被复制到设置、Usage、快捷键配置或诊断日志 | Pending |
 | CTX-015 | P0 / A | 用受控回包在旧识别在途时更新 capture；分别在用户切 Scope / 打字 / 隐藏 / 新激活及剪贴板到期后释放旧回包 | 以新来源重新判定；迟到结果不能切到内容页、覆盖用户输入或使用过期剪贴板 | Pending |
+| CTX-016 | P1 / M | Finder 打开深层 `Reports` 目录并选中同名子目录 `Reports`，唤醒 Current App 搜索「复制路径」，分别执行「当前目录」与「所选目录」候选 | 候选以「当前目录」/「所选目录」和优先保留尾部的路径区分目标；两次粘贴结果分别精确对应各自绑定的原始路径 | Pending |
 
 ### 6.5 APP：应用索引、启动与图标
 
@@ -422,6 +423,7 @@ Obsidian 使用 `vaults` 下 16 位十六进制 ID 和测试路径。测试文�
 | FILE-022 | P1 / H | 查询取消 / 隐藏 / 超期 / 异常退出后检查临时区，再重启 | 在 worker 实际结束后释放租约；无活租约废目录可回收，不删活查询 | Pending |
 | FILE-023 | P1 / H | 对同一 F1 查询逐一保存并重启验证 System Index、Ripgrep、Combined；让 rg 缺失并重试；加入快批重复和未索引项 | 选择持久化；快批受当前范围和版本约束且去重；快批不可用时完整遍历仍可交付这些项 | Pending |
 | FILE-024 | P1 / H | F1 跨至少三批，连续加载后用 PageUp / PageDown 在已交付结果内移动；在一次加载在途时变更查询 | 已交付行保持稳定连续和可定位；旧批次不污染新查询，返回旧显示位置时无需重新搜索 | Pending |
+| FILE-025 | P1 / M | 授权目录放置 `Code-review.md`，全局搜索 `Code`（与同名应用/动作碰撞）：分别验证普通 Enter 执行原选中项、点击「文件」或按 `Shift+Enter`（含零匹配下 Enter / `Shift+Enter`）带原词进入文件页定位并复制路径、Esc 逐层返回恢复原查询与选择；另测同名越界文件、搜索关闭、快速改词返回和中文组字 | 重新输入 0 次、进文件页显式操作 1 次、误执行 0 次；越界/关闭/组字不误触发；普通路径与文件页分别记录 p50/p95 对照同机 V0.15 基线 | Pending |
 
 ### 6.9 PRE：Quick Look 与预览资源
 
@@ -533,7 +535,7 @@ Obsidian 使用 `vaults` 下 16 位十六进制 ID 和测试路径。测试文�
 | HIST-009 | P1 / M | 标题、路径、中文 / 拼音检索，快速改词、IME 组合 | 按来源结果查询；组合不触发搜索，旧结果不回灌 | Pending |
 | HIST-010 | P1 / M | ↑↓、PageUp / PageDown、Enter / 双击、Esc 清查询再返回、页头直接返回 | 分页按可见高度；按键不越界，查询和父页返回链准确 | Pending |
 | HIST-011 | P0 / M | directory、file、workspace、Rider solution 在来源应用打开 | 固定目标应用；workspace / solution 保持文件语义，不猜首个目录 | Pending |
-| HIST-012 | P0 / H | 本地目标复制 / 打开前删除、改类型、换 symlink；应用缺失 / 多安装 | 重新读取 key 和目标，拒绝变更 / 歧义；不误开另一对象 | Pending |
+| HIST-012 | P0 / H | 本地目标复制 / 打开前删除、改类型、换 symlink；应用缺失；存在两份同应用安装时先未选、再于 **设置 → 应用历史** 指定目标安装、移除所选安装或切回自动 | 重新读取 key 和目标，拒绝变更与未选多实例歧义；显式选择后准确用选定安装打开；所选安装移除后拒绝退回另一份安装 | Pending |
 | HIST-013 | P0 / M | remote 条目执行 / 复制；Obsidian 同名 vault 的不同 ID | remote 只复制原 URI；vault 按校验 ID / 路径交给 Obsidian，不扫笔记树 | Pending |
 | HIST-014 | P1 / H | 右键 / 更多操作派生 File / Directory、Git、Developer；执行后返回 | 只对明确对象按需派生；保留历史查询 / 选择，重新读有效来源 | Pending |
 | HIST-015 | P0 / H | 来源关闭、刷新、改路径 / key / 目标、开另一对象菜单后执行旧动作 | 旧权威立即撤销；实际进程启动前也复验，不靠稳定 ID 放行 | Pending |
@@ -542,6 +544,7 @@ Obsidian 使用 `vaults` 下 16 位十六进制 ID 和测试路径。测试文�
 | HIST-018 | P1 / A | 8 MiB / 2 MiB / 4,096 条与 XML / JS / 截止各边界；阻塞读未返回 | 超限 / 超时准确；旧等待者可取消；物理读槽至实际返回才释放 | Pending |
 | HIST-019 | P1 / H | 新增用户 source / extends，同 ID 覆盖、移除 / 恢复，重启 | 可信用户适配按契约生效；设置稳定 ID 保留；不获得 Web 或原生文件权限 | Pending |
 | HIST-020 | P0 / A | schema1→2 配置迁移、损坏 / 未来 schema；检查业务持久化 | 保留旧关闭 / 自定义路径，不覆盖未知数据；不把历史正文镜像进模块存储 | Pending |
+| HIST-021 | P1 / M | 在 `projects/Team A/2026/workspaces/` 与 `projects/Team B/2026/workspaces/` 下各打开一个 `Shared.code-workspace` 进入 VS Code 最近记录；从 VS Code 唤醒 Current App 搜索「最近项目」，分别用 Enter 与双击打开两行，再输入新查询并尝试操作旧行 | 两行以目录片段区分、悬停可见完整路径；Enter 与双击打开对应工作区文件；查询刷新期间旧行不可操作，更新后旧条目点击被丢弃 | Pending |
 
 ### 6.15 GIT：仓库识别与只读 Git 动作
 
@@ -610,6 +613,7 @@ Obsidian 使用 `vaults` 下 16 位十六进制 ID 和测试路径。测试文�
 | PKG-010 | P1 / M | 空列表、损坏包列表、开关失败、导入选择取消 / 连点 | 可恢复操作；取消不清空原列表，选择器不重入 | Pending |
 | PKG-011 | P1 / H | 从 Settings 管理区和 Web Packages 页分别操作启用 / 列表选择 | 当前安装状态一致，旧 review / 错误不污染新操作 | Pending |
 | PKG-012 | P0 / H | 无网络环境重复导入 / 使用本地包；同 ID 不同本地包 | 功能不依赖市场；明确本地批准不等于验证发布者身份 / OS 进程沙箱 | Pending |
+| PKG-013 | P1 / H | 打开已安装内置 JSON Workspace 的 `package.awplugin` 副本；分别在启用和禁用状态进入审查，再替换为同 ID 不同字节包重试 | 同摘要显示已安装版本且不再出现覆盖错误，禁用版本可批准恢复；不同摘要继续拒绝覆盖，不改变当前内置包 | Pass（2026-12-01，0.15.0+3） |
 
 Phase 1 桌验补充（Pending）见[插件验收矩阵](web-plugin-phase-1.md#逐项验收矩阵)。
 使用独立数据目录，从选择器、设置拖放、文件结果“审查 Anywhere 插件”和系统双击
@@ -661,6 +665,7 @@ Phase 1 桌验补充（Pending）见[插件验收矩阵](web-plugin-phase-1.md#�
 | JSON-014 | P1 / M | 粘贴几十行含长值的 JSON，拖动滚动条横向和纵向滚动。选区跨行复制到纯文本，使用中文输入法编辑并取消候选 | 高亮始终和文字位置对齐。粘贴内容保留原字符与转义，候选和原生光标正常，组合期间显示普通文字 | Pending |
 | JSON-015 | P1 / M | 用包含 70,000 个字符的字符串值和包含 4,100 个零的数组分别测试。返回到短文档 | 大文档显示完整纯文本，格式化和复制仍可用。缩小内容后高亮恢复 | Pending |
 | JSON-016 | P1 / M | 在能缩到 560 CSS px 以下的 WebKit 视口验证，或用同包的受控窄视口夹具。在插件内用 Tab 和方向键打开“JSON 操作”，修改缩进并复制；分别用 Esc 关闭文档菜单及宿主工具菜单，再退出 | 输入与结果上下排列，公式、计算按钮和菜单项可滚动访问。第一次 Esc 关闭当前菜单并恢复焦点，直接按 Esc 可从正文返回原搜索 | Pending |
+| JSON-017 | P1 / M | 在编辑器选中 `{"n":900719925474099312345,"n":1e9999,"s":"\u0041"}`，唤醒 Current App 打开 JSON Workspace 0.7.4，公式留空后用右侧复制按钮或快捷键复制贴回编辑器；另用 Launcher 后台「复制格式化 JSON」对同一输入对照执行 | 两条路径均无损保留两个 `n`、大整数、超大指数与 `\u0041` 转义，粘贴结果一致 | Pending |
 
 ### 6.21 BG：第三方 Context 与有限后台执行
 
@@ -828,7 +833,8 @@ JSON 高亮另见
 | Windows GPUI App | 在 [Windows 桌面验收指南](test-acceptance-windows.md)执行 |
 | Linux GPUI App | 待接入 |
 | PTY / 交互式终端、任务跨重启恢复 | 未实现；Tasks不按终端或恢复系统验收 |
-| 浏览器历史、书签与Tab管理、Obsidian最近笔记、多个Profile / 实例选择 | 未交付；不能用最近项目 / vault列表冒充 |
+| 浏览器历史、书签与Tab管理（Chrome / Edge） | B0–B3 已接入源码与自动化单测；真机 Chrome / Edge 多 Profile 与自动化授权桌验仍为 Pending |
+| Obsidian最近笔记、多个实例选择 | 未交付；不能用最近项目 / vault列表冒充 |
 | 插件市场、自动更新、第三方进程沙箱、Shell / Node / 任意文件与网络能力 | 未交付；需要验证边界拒绝，不提供成功能力用例 |
 | 菜单长期Usage与持久快捷键 | 当前安全隔离，不把“恢复旧菜单频次”当预期 |
 | 快捷键配置导入 / 导出UI | 当前不承诺此入口；只验现有配置兼容，不虚构成功UI流程 |
@@ -850,3 +856,5 @@ Pass / Fail / Blocked / Pending / N/A 数、缺陷与复验、18来源真实覆�
 | WKWebView 确认卡 | 调用 `url.open`，检查 WebView 原生表面让出确认卡，Enter 确认、Esc 取消，取消后回到启动焦点 | Pending |
 | Finder 与 Quick Look | 单选 CSV 读取并预览，原窗口与独立窗口分别运行，退出预览检查焦点；再用多选、符号链接和 iCloud 占位复验 | Pending |
 | 双平台键帽和中文 IME | 打开 JSON Workspace，确认键帽与按键一致，Ime 组词时操作不会执行 | Pending |
+| 插件列表与命令内原生列表 | 打开试点包 `dev.example.quick-snippets` (`Screen::WebList`)，输入拼音/英文筛选并验证 `⌘K` 动作与预览；并在 File Search 中验证单文件 `⌘K` Web 命令读取 | Pending |
+| 首页文件混排与浏览器工作台 | Settings -> Search 开启“在全局搜索中显示文件”后核验首页最多 5 条快批文件排在应用/动作之下；在 Chrome / Edge 运行中核验 `Tabs` 切换与确认关闭、`Bookmarks` / `History` 多 Profile 过滤及无自动化权限降级 | Pending |

@@ -170,7 +170,20 @@ impl Application {
     }
 
     fn resolve_object_actions(&self, request: ObjectActionRequest) -> Result<LauncherState> {
-        let ObjectActionRequest { ticket, file } = request;
+        let ObjectActionRequest { ticket, mut file } = request;
+        if search::is_search_target(&file) {
+            let policy =
+                crate::core::sync::read_or_deny(&self.file_search_policy, "file_search_policy")?
+                    .clone();
+            if let crate::core::search::candidate::CandidateTarget::Action {
+                ref mut context, ..
+            } = file.target
+            {
+                let mut enriched = (**context).clone();
+                enriched.selected_file = search::authorize_single_file(&enriched, &policy);
+                *context = Arc::new(enriched);
+            }
+        }
         let object_context = file.context().expect("validated object context");
         let (expanded, _) = ticket
             .registry

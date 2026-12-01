@@ -39,6 +39,7 @@ pub struct FileSearchSource {
 #[derive(Debug, Clone)]
 pub struct FileSearchPolicy {
     pub enabled: bool,
+    pub home_files: bool,
     pub generation: u64,
     pub options: anywhere_platform::FileSearchOptions,
 }
@@ -46,6 +47,7 @@ impl Default for FileSearchPolicy {
     fn default() -> Self {
         Self {
             enabled: true,
+            home_files: false,
             generation: 0,
             options: anywhere_platform::FileSearchOptions {
                 include_hidden: true,
@@ -101,6 +103,37 @@ pub fn validate_target(context: &ResolvedContext) -> Result<()> {
     }
     Ok(())
 }
+
+pub(crate) fn authorize_single_file(
+    context: &ResolvedContext,
+    policy: &FileSearchPolicy,
+) -> Option<anywhere_platform::selected_file::SelectedFileIdentity> {
+    if !policy.enabled
+        || context.source != ContextSource::UserInput
+        || context.provider_id != "file-search"
+        || context.type_id != FILE
+        || context.depth != 0
+        || context.source_context_id.is_some()
+    {
+        return None;
+    }
+    let path = context.value.path()?;
+    validate_target(context).ok()?;
+    if !super::scan::regular_file_allowed_in_scope(policy.options.clone(), path) {
+        return None;
+    }
+    anywhere_platform::selected_file::SelectedFileIdentity::capture(path).ok()
+}
+
+pub fn validate_in_scope(context: &ResolvedContext, policy: &FileSearchPolicy) -> Result<()> {
+    if policy.options.roots.is_empty()
+        || super::scan::validate_target_in_scope(&policy.options, context)
+    {
+        Ok(())
+    } else {
+        anyhow::bail!("file search target outside configured roots")
+    }
+}
 impl FileSearchSource {
     pub fn new(platform: Arc<dyn FileSearchHost>, actions: Arc<ActionRegistry>) -> Self {
         Self {
@@ -118,6 +151,14 @@ impl FileSearchSource {
         Self {
             active: Default::default(),
             ..self.clone()
+        }
+    }
+
+    pub fn home_source(&self) -> HomeFileSearchSource {
+        HomeFileSearchSource {
+            platform: self.platform.clone(),
+            actions: self.actions.clone(),
+            policy: self.policy.clone(),
         }
     }
 
@@ -155,6 +196,82 @@ impl FileSearchSource {
         }
         let page = store.more(displayed, &|| !execution.is_current())?;
         Ok(scan_batch(page, &self.actions, &store))
+    }
+}
+
+/// Opt-in bounded fast-index hits in empty-scope Home Search.
+/// Scores stay strictly below matched Applications and Actions (`< 1000.0`).
+#[derive(Clone)]
+pub struct HomeFileSearchSource {
+    platform: Arc<dyn FileSearchHost>,
+    actions: Arc<ActionRegistry>,
+    policy: Arc<std::sync::RwLock<FileSearchPolicy>>,
+}
+
+pub const MAX_HOME_FILE_HITS: usize = 5;
+const HOME_FILE_FLOOR: f32 = 620.0;
+const HOME_FILE_CEILING: f32 = 940.0;
+
+#[async_trait::async_trait]
+impl AsyncCandidateSource for HomeFileSearchSource {
+    fn id(&self) -> &'static str {
+        "home-files"
+    }
+    fn accepts_mode(&self, mode: InputMode) -> bool {
+        matches!(
+            mode,
+            InputMode::Search | InputMode::CapturedEnvironment | InputMode::Environment
+        )
+    }
+    fn accepts(&self, query: &str) -> bool {
+        eligible_query(query)
+            && crate::core::sync::read_or_deny(&self.policy, "file_search_policy")
+                .is_ok_and(|policy| policy.enabled && policy.home_files)
+    }
+    fn debounce(&self) -> std::time::Duration {
+        std::time::Duration::from_millis(80)
+    }
+    fn timeout(&self) -> Option<std::time::Duration> {
+        Some(std::time::Duration::from_millis(800))
+    }
+    async fn candidates(&self, query: &str, execution: ExecutionContext) -> Result<Vec<Candidate>> {
+        let policy = crate::core::sync::read_or_deny(&self.policy, "file_search_policy")?.clone();
+        if !policy.enabled || !policy.home_files || !eligible_query(query) {
+            return Ok(Vec::new());
+        }
+        let platform = self.platform.clone();
+        let actions = self.actions.clone();
+        let options = policy.options.clone();
+        let generation = policy.generation;
+        let query_text = query.to_owned();
+        let exec = execution.clone();
+        let ranked = tokio::task::spawn_blocking(move || {
+            super::scan::home_provisional_hits(
+                platform.as_ref(),
+                &query_text,
+                &options,
+                MAX_HOME_FILE_HITS,
+                &|| !exec.is_current(),
+            )
+        })
+        .await??;
+        let current = crate::core::sync::read_or_deny(&self.policy, "file_search_policy")?;
+        if !execution.is_current()
+            || !current.enabled
+            || !current.home_files
+            || current.generation != generation
+        {
+            return Ok(Vec::new());
+        }
+        let scores: Vec<u16> = ranked.iter().map(|hit| hit.score).collect();
+        let hits: Vec<FileSearchHit> = ranked.into_iter().map(|hit| hit.hit()).collect();
+        let mut candidates = file_candidates(hits, query, &actions);
+        for (candidate, rank_score) in candidates.iter_mut().zip(scores) {
+            let normalized = (f32::from(rank_score) / 1000.0).clamp(0.0, 1.0);
+            candidate.presentation.score =
+                HOME_FILE_FLOOR + normalized * (HOME_FILE_CEILING - HOME_FILE_FLOOR);
+        }
+        Ok(candidates)
     }
 }
 
@@ -500,18 +617,28 @@ pub fn result_actions(
         };
         let offers = search.search(&Query::parse(""), std::slice::from_ref(context), &[]);
         for mut offer in offers.candidates {
-            if !matches!(
-                offer.presentation.command_id.as_deref(),
-                Some(
-                    "core.file.open"
-                        | "core.file.reveal"
-                        | "core.file.inspect_web_package"
-                        | "core.file.copy"
-                        | "core.directory.open"
-                        | "core.directory.copy"
-                        | "core.directory.terminal"
+            let web_command = matches!(
+                offer.target,
+                CandidateTarget::Action { ref action, .. }
+                    if matches!(
+                        action.executor,
+                        crate::core::action::descriptor::ActionExecutor::WebCommand(_)
+                    )
+            );
+            if !web_command
+                && !matches!(
+                    offer.presentation.command_id.as_deref(),
+                    Some(
+                        "core.file.open"
+                            | "core.file.reveal"
+                            | "core.file.inspect_web_package"
+                            | "core.file.copy"
+                            | "core.directory.open"
+                            | "core.directory.copy"
+                            | "core.directory.terminal"
+                    )
                 )
-            ) {
+            {
                 continue;
             }
             if let (Some(command), Some(path)) =

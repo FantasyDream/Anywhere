@@ -108,7 +108,7 @@ test('query and result budgets fail without truncation and a simpler query can r
   assert.throws(() => engine.evaluate(bigArray, '$[*]'), /10,000 matches/);
   assert.equal(engine.evaluate(bigArray, '$[0]').output, '0');
   assert.throws(
-    () => engine.evaluate('[' + Array(50001).fill('0').join(',') + ']'),
+    () => engine.evaluate('[' + Array(50001).fill('0').join(',') + ']', '$[0]'),
     /too many values/,
   );
   const largeValue = '["' + 'a'.repeat(600000) + '"]';

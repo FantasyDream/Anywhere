@@ -629,3 +629,106 @@ fn file_page_and_follow_share_cursor_without_reverting_selection(cx: &mut TestAp
         });
     }
 }
+
+#[gpui_kit::test]
+fn browser_workbench_switches_modes_and_requires_confirm_for_close_tab(cx: &mut TestAppContext) {
+    use crate::host::{
+        BrowserKind, BrowserTabTarget, BrowserWorkbenchAvailability, BrowserWorkbenchEntryKind,
+        BrowserWorkbenchItem, BrowserWorkbenchMode, BrowserWorkbenchViewSnapshot,
+    };
+    use crate::launcher::BrowserRowAction;
+
+    let (window, view) = open_view(cx);
+    window
+        .update(cx, |_, window, cx| {
+            view.update(cx, |view, cx| {
+                let route = serde_json::json!({"browser": "chrome", "mode": "tabs"}).to_string();
+                view.open_browser_workbench(&route, window, cx);
+                assert_eq!(view.screen, Screen::BrowserWorkbench);
+                assert_eq!(view.browser.browser, BrowserKind::Chrome);
+                assert_eq!(view.browser.mode, BrowserWorkbenchMode::Tabs);
+                let rev = view.browser.next_query_revision();
+                assert!(view.browser.apply_snapshot(BrowserWorkbenchViewSnapshot {
+                    revision: rev,
+                    browser: BrowserKind::Chrome,
+                    mode: BrowserWorkbenchMode::Tabs,
+                    query: String::new(),
+                    availability: BrowserWorkbenchAvailability::Ready,
+                    truncated: false,
+                    warnings: vec![],
+                    profiles: vec![],
+                    selected_profile_id: None,
+                    items: vec![BrowserWorkbenchItem {
+                        id: "tab:100:1:2".into(),
+                        kind: BrowserWorkbenchEntryKind::Tab,
+                        browser: BrowserKind::Chrome,
+                        title: "Spec".into(),
+                        url: "https://example.org/spec".into(),
+                        subtitle: "Work · https://example.org/spec".into(),
+                        location_label: "Work".into(),
+                        profile_id: None,
+                        profile_name: None,
+                        active: true,
+                        incognito: false,
+                        visit_count: 0,
+                        timestamp_ms: 0,
+                        tab_target: Some(BrowserTabTarget {
+                            browser: BrowserKind::Chrome,
+                            pid: 100,
+                            instance_id: "proc:100:1".into(),
+                            window_id: "1".into(),
+                            tab_id: "2".into(),
+                        }),
+                    }],
+                }));
+
+                view.toggle_browser_actions(cx);
+                assert!(view.browser.actions_open);
+                view.execute_browser_row_action(BrowserRowAction::CloseTab, cx);
+                assert!(!view.browser.actions_open);
+                assert!(view.browser.close_confirmation.is_some());
+
+                view.cancel_close_browser_tab(cx);
+                assert!(view.browser.close_confirmation.is_none());
+
+                view.select_browser_mode(BrowserWorkbenchMode::Bookmarks, cx);
+                assert_eq!(view.browser.mode, BrowserWorkbenchMode::Bookmarks);
+            });
+        })
+        .unwrap();
+}
+
+#[gpui_kit::test]
+fn completed_native_list_hides_from_its_parent_and_ignores_replacement(cx: &mut TestAppContext) {
+    let (window, view) = open_view(cx);
+    window
+        .update(cx, |_, window, cx| {
+            view.update(cx, |view, cx| {
+                view.presence.presented = true;
+                view.open_web_list("old".into(), window, cx);
+                view.finish_native_list(Screen::WebList, cx);
+                view.open_web_list("new".into(), window, cx);
+            });
+        })
+        .unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let view = view.read(cx);
+        assert_eq!(view.screen, Screen::WebList);
+        assert_eq!(view.web_list.invocation_id.as_deref(), Some("new"));
+        assert!(view.presence.presented);
+    });
+
+    window
+        .update(cx, |_, _, cx| {
+            view.update(cx, |view, cx| view.finish_native_list(Screen::WebList, cx));
+        })
+        .unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let view = view.read(cx);
+        assert_eq!(view.screen, Screen::Launcher);
+        assert!(view.web_list.invocation_id.is_none());
+        assert!(!view.presence.presented);
+    });
+}

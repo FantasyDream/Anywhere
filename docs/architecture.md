@@ -29,9 +29,9 @@ flowchart TD
 | `anywhere-core/core` | Context Graph、候选、Ranking、SessionFacts、ExecutionSession | 不依赖 application、Feature 或平台实现 |
 | `anywhere-core/application` | 激活、Context 采集、查询、快照、取消、执行和装配 | 协调用例；不决定像素或窗口外观 |
 | `frontend_runtime` | Application、设置、Usage、剪贴板与 Web document 的共同所有权 | 不拥有窗口、IME 或页面导航 |
-| `features` | 应用、文件、文本、URL、Git、Developer、剪贴板与应用历史 | 静态注册；通过贡献接入统一目录 |
-| `persistence` | Usage、设置、历史、剪贴板、模块存储与 Web 包 | 有界读写、事务与损坏恢复 |
-| `anywhere-platform` | 系统目录、前台应用、Context、文件搜索、剪贴板、资源、菜单与 Git | 窄能力接口；OS 差异留在适配器 |
+| `features` | 应用、文件、文本、URL、Git、Developer、剪贴板、应用历史与浏览器工作台 | 静态注册；通过贡献与窄端口接入统一目录，不直接依赖持久化实现 |
+| `persistence` | Usage、设置、历史、剪贴板、模块存储、浏览器历史只读查询与 Web 包 | 有界读写、WAL 一致只读事务与损坏恢复 |
+| `anywhere-platform` | 系统目录、前台应用、Context、文件搜索、剪贴板、资源、菜单、Git 与 Chrome/Edge 适配 | 窄能力接口；OS 差异与自动化权限留在适配器 |
 | `apps/gpui` | 页面、选择、焦点、设置、窗口、状态栏、热键与 Web 文档 | 消费 Core 排序与资格；不复制业务策略 |
 | `packages/plugin-sdk` | Web UI、按需后台任务和权限受限 API | 不直接取得文件或进程权限 |
 

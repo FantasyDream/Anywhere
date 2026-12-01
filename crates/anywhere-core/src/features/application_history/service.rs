@@ -11,6 +11,7 @@ use anyhow::{ensure, Result};
 mod execution;
 mod query;
 pub use query::InteractiveSearch;
+use std::path::Path;
 use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
     Arc, Mutex,
@@ -229,27 +230,22 @@ impl HistoryService {
             .loader
             .descriptors()
             .into_iter()
-            .map(|d| SourceStatus {
-                action_enabled: self
-                    .action_enabled(&d, state.configurations.iter().find(|s| s.id == d.id)),
-                mode: state
-                    .configurations
-                    .iter()
-                    .find(|p| p.id == d.id)
-                    .map_or(SourceMode::Automatic, |s| s.mode),
-                path: state
-                    .sources
-                    .iter()
-                    .find(|p| p.id == d.id)
-                    .map(|s| s.path.clone())
-                    .or_else(|| {
-                        state
-                            .configurations
-                            .iter()
-                            .find(|s| s.id == d.id)
-                            .and_then(|s| s.path.clone())
-                    }),
-                descriptor: d,
+            .map(|d| {
+                let setting = state.configurations.iter().find(|p| p.id == d.id);
+                let installations = self.matching_installations(&d.applications);
+                SourceStatus {
+                    action_enabled: self.action_enabled(&d, setting),
+                    mode: setting.map_or(SourceMode::Automatic, |s| s.mode),
+                    path: state
+                        .sources
+                        .iter()
+                        .find(|p| p.id == d.id)
+                        .map(|s| s.path.clone())
+                        .or_else(|| setting.and_then(|s| s.path.clone())),
+                    application_path: setting.and_then(|s| s.application_path.clone()),
+                    installations,
+                    descriptor: d,
+                }
             })
             .collect())
     }
@@ -262,10 +258,51 @@ impl HistoryService {
                     action_enabled: false,
                     mode: SourceMode::Disabled,
                     path: None,
+                    application_path: None,
+                    installations: Vec::new(),
                     descriptor: d,
                 })
                 .collect()
         })
+    }
+    fn matching_installations(&self, applications: &[String]) -> Vec<SourceInstallation> {
+        let Some(lookup) = &self.application_lookup else {
+            return Vec::new();
+        };
+        let mut items: Vec<SourceInstallation> = lookup(applications)
+            .into_iter()
+            .filter_map(|app| {
+                if !applications.iter().any(|id| app.matches_bundle_id(id)) {
+                    return None;
+                }
+                let path = app.path?;
+                if path.is_empty() {
+                    return None;
+                }
+                Some(SourceInstallation {
+                    bundle_id: app.canonical_bundle_id.unwrap_or(app.bundle_id),
+                    name: app.name,
+                    path: std::path::PathBuf::from(path),
+                })
+            })
+            .collect();
+        items.sort_by(|left, right| {
+            left.name
+                .to_lowercase()
+                .cmp(&right.name.to_lowercase())
+                .then_with(|| left.path.cmp(&right.path))
+                .then_with(|| left.bundle_id.cmp(&right.bundle_id))
+        });
+        let mut deduplicated: Vec<SourceInstallation> = Vec::with_capacity(items.len());
+        for item in items {
+            if !deduplicated
+                .iter()
+                .any(|existing| same_application_path(&existing.path, &item.path))
+            {
+                deduplicated.push(item);
+            }
+        }
+        deduplicated
     }
     pub fn page_input(&self, id: &str) -> Result<PageInput> {
         ensure!(
@@ -320,6 +357,43 @@ impl HistoryService {
             // including one committed by another service during validation.
             action_enabled: mode != SourceMode::Disabled
                 && self.action_enabled(&descriptor, current),
+            application_path: current.and_then(|s| s.application_path.clone()),
+        })
+    }
+    pub fn configure_application_path(&self, id: &str, path: Option<&str>) -> Result<()> {
+        let _configuration =
+            crate::core::sync::lock_state(&self.configuration, "history_configuration")?;
+        let descriptor = self
+            .loader
+            .descriptors()
+            .into_iter()
+            .find(|source| source.id == id)
+            .ok_or_else(|| anyhow::anyhow!("unknown source"))?;
+        let selected = if let Some(raw) = path.map(str::trim).filter(|raw| !raw.is_empty()) {
+            ensure!(!raw.contains('\0'), "invalid application installation path");
+            let expanded = anywhere_platform::paths::expand_home(raw)
+                .ok_or_else(|| anyhow::anyhow!("invalid application installation path"))?;
+            ensure!(
+                expanded.is_absolute(),
+                "application installation path must be absolute"
+            );
+            let installations = self.matching_installations(&descriptor.applications);
+            let matched = installations
+                .into_iter()
+                .find(|item| same_application_path(&item.path, &expanded))
+                .ok_or_else(|| {
+                    anyhow::anyhow!("selected application installation is unavailable")
+                })?;
+            Some(matched.path)
+        } else {
+            None
+        };
+        self.save_configuration(id, |current| SourceConfiguration {
+            id: id.into(),
+            mode: current.map_or(SourceMode::Automatic, |s| s.mode),
+            path: current.and_then(|s| s.path.clone()),
+            action_enabled: self.action_enabled(&descriptor, current),
+            application_path: selected.clone(),
         })
     }
     pub fn set_action_enabled(&self, id: &str, enabled: bool) -> Result<()> {
@@ -335,6 +409,7 @@ impl HistoryService {
                 mode: SourceMode::Automatic,
                 path: None,
                 action_enabled: true,
+                application_path: None,
             });
             next.action_enabled = enabled;
             if enabled && next.mode == SourceMode::Disabled {
@@ -413,6 +488,24 @@ impl HistoryService {
         self.advance_epoch();
         state.items = Arc::default();
     }
+}
+
+pub(super) fn same_application_path(left: &Path, right: &Path) -> bool {
+    if left == right {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        let left_text = dunce::simplified(left).to_string_lossy();
+        let right_text = dunce::simplified(right).to_string_lossy();
+        if left_text.eq_ignore_ascii_case(&right_text) {
+            return true;
+        }
+    }
+    matches!(
+        (left.canonicalize(), right.canonicalize()),
+        (Ok(left), Ok(right)) if left == right
+    )
 }
 
 #[cfg(test)]

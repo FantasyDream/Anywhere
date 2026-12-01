@@ -1,7 +1,16 @@
+pub use anywhere_core::features::browser::model::{
+    BrowserAvailabilityState as BrowserWorkbenchAvailability,
+    BrowserEntryKind as BrowserWorkbenchEntryKind, BrowserItem as BrowserWorkbenchItem,
+    BrowserMode as BrowserWorkbenchMode, BrowserProfileSummary as BrowserWorkbenchProfile,
+    BrowserQueryRequest as BrowserWorkbenchQueryRequest,
+    BrowserWorkbenchInput as BrowserWorkbenchRouteInput,
+    BrowserWorkbenchSnapshot as BrowserWorkbenchViewSnapshot,
+};
 use anywhere_core::features::{
     application_history::model::{Notice as HistoryNotice, SourceMode},
     clipboard::service::HistoryNotice as ClipboardNotice,
 };
+pub use anywhere_platform::{BrowserKind, BrowserTabTarget};
 use anywhere_protocol::{ContextSource, ExecutionSessionStatus};
 use gpui_kit::SharedString;
 use std::path::PathBuf;
@@ -28,6 +37,13 @@ pub struct ClipboardSnapshot {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppHistoryInstallation {
+    pub bundle_id: String,
+    pub name: String,
+    pub path: PathBuf,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AppHistorySource {
     pub id: String,
     pub title: String,
@@ -35,6 +51,8 @@ pub struct AppHistorySource {
     pub action_enabled: bool,
     pub path: Option<PathBuf>,
     pub mode: SourceMode,
+    pub application_path: Option<PathBuf>,
+    pub installations: Vec<AppHistoryInstallation>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

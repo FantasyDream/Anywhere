@@ -14,9 +14,13 @@ pub(crate) mod native;
 mod shell;
 
 use crate::{
-    ApplicationCatalog, ApplicationHost, ApplicationInfo, BundleApplication, ClipboardHost,
-    ContextReader, FileSearchHost, GitHost, GitOperation, GitOutput, InstalledApplications,
-    MenuHost, ResourceOpener,
+    browser::{
+        default_user_data_roots, BrowserKind, BrowserTabTarget, BrowserTabsSnapshot,
+        RunningBrowserInstance,
+    },
+    ApplicationCatalog, ApplicationHost, ApplicationInfo, BrowserWorkbenchHost, BundleApplication,
+    ClipboardHost, ContextReader, FileSearchHost, GitHost, GitOperation, GitOutput,
+    InstalledApplications, MenuHost, ResourceOpener,
 };
 use anyhow::{Context, Result};
 use std::{
@@ -222,6 +226,40 @@ impl MenuHost for MacOsPlatform {
         locator: &crate::MenuLocator,
     ) -> Result<()> {
         application::perform_menu_action(app, locator)
+    }
+}
+
+impl BrowserWorkbenchHost for MacOsPlatform {
+    fn browser_user_data_roots(&self, browser: BrowserKind) -> Vec<PathBuf> {
+        default_user_data_roots(browser)
+    }
+
+    fn browser_running_instances(
+        &self,
+        browser: BrowserKind,
+    ) -> Result<Vec<RunningBrowserInstance>> {
+        browser::running_instances(browser)
+    }
+
+    fn browser_live_tabs(&self, browser: BrowserKind) -> Result<BrowserTabsSnapshot> {
+        browser::live_tabs(browser)
+    }
+
+    fn activate_browser_tab(&self, target: &BrowserTabTarget) -> Result<()> {
+        browser::activate_tab(target)
+    }
+
+    fn close_browser_tab(&self, target: &BrowserTabTarget) -> Result<()> {
+        browser::close_tab(target)
+    }
+
+    fn open_url_in_browser_profile(
+        &self,
+        browser: BrowserKind,
+        profile_id: Option<&str>,
+        url: &str,
+    ) -> Result<()> {
+        browser::open_url_in_profile(browser, profile_id, url)
     }
 }
 

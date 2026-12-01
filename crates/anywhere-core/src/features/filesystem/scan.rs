@@ -25,10 +25,12 @@ mod storage;
 mod tests;
 mod traversal;
 
+pub(super) use index::home_provisional_hits;
 pub use query::{normalize, NameQuery, RankedHit};
 pub(super) use record::{read_match_record, write_match_record};
 #[cfg(test)]
 use record::{read_record, write_record};
+pub(super) use scope::{regular_file_allowed_in_scope, validate_target_in_scope};
 
 pub const PAGE_SIZE: usize = 64;
 const BUFFER: usize = 64 * 1024;

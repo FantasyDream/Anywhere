@@ -2,7 +2,7 @@
 
 当前源码为 **V0.15.0 GPUI 开发预览**。macOS 15+ 和 Windows 11 x64 共用 GPUI 界面；
 Rust Core 负责 Context、匹配、排序、授权和执行。自动化、构建和物理桌面矩阵
-分别记录，Development Preview 不等于正式发行。最后整理：2026-11-26。先从
+分别记录，Development Preview 不等于正式发行。最后整理：2026-11-30。先从
 [项目首页](../README.md)了解功能和平台状态。
 
 ## 使用与参与
@@ -14,8 +14,8 @@ Rust Core 负责 Context、匹配、排序、授权和执行。自动化、构�
 | [开发与构建](development.md) | 环境、App / SDK 构建、测试、生成物和代码入口 |
 | [Windows 开发预览](windows.md) | x64 运行、依赖、构建和打包 |
 | [Windows 功能实现进度](windows-progress.md) | 已实现 / 未实现 / 待修复，附桌面证据范围与复验入口 |
-| [macOS 桌面验收](test-acceptance-macos.md) | 代理操作步骤、342 条用例、26 个模块和 18 来源矩阵 |
-| [Windows 桌面验收](test-acceptance-windows.md) | 代理操作步骤、47 条用例、Win32 / WebView2 场景、环境要求与证据模板 |
+| [macOS 桌面验收](test-acceptance-macos.md) | 代理操作步骤、346 条用例、26 个模块和 18 来源矩阵 |
+| [Windows 桌面验收](test-acceptance-windows.md) | 代理操作步骤、51 条用例、Win32 / WebView2 场景、环境要求与证据模板 |
 | [代码规范](code-style.md) | Google / 官方语言规范、隔离工具、自动检查与生成文件边界 |
 | [桌面发布检查](releasing.md) | 开发包、版本、签名 / 归档、验收与 GitHub 发布边界 |
 | [贡献指南](../CONTRIBUTING.md) | 改动约定、提交与 PR 验证 |
@@ -50,8 +50,8 @@ Rust Core 负责 Context、匹配、排序、授权和执行。自动化、构�
 | [第三方 Web 插件 Phase 1 实施手册](web-plugin-phase-1.md) | 开工契约、11 项实施任务、逐步检查、平台矩阵和交接格式 |
 | [GPUI UI 优化方案](ui-optimization-plan.md) | 视觉美观度、键鼠便捷性、锚定操作浮层与全界面一致性演进方案及四阶段路线图 |
 | [路线图](roadmap.md) | 后续功能、依赖与 1.0 门槛 |
-| [应用历史设计](application-history.md) | V0.14：IDE / 编辑器 / 笔记最近对象与原应用打开；当前已有 18 个配置化来源 |
-| [独立浏览器规划](browser-feature.md) | 后续单独实现历史、书签与 Tab 管理；尚未实现，版本待定 |
+| [应用历史设计](application-history.md) | V0.14：IDE / 编辑器 / 笔记最近对象与原应用打开；当前已有 18 个配置化来源，支持多实例路径与 VS Code / Cursor 伴侣扩展目录 |
+| [浏览器工作台](browser-feature.md) | Chrome / Edge 标签页、多 Profile 书签与 WAL 只读历史记录，含 [B0 能力矩阵](research/browser-workbench-b0.md) |
 | [应用历史来源指南](application-history-sources.md) | 内置 / 用户配置、通用读取器、安装默认开关、自定义路径与当前限额 |
 
 ## 历史与研究

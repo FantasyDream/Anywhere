@@ -20,6 +20,8 @@ pub use anywhere_protocol::{ContextSource, ContextTypeId, ProviderId};
 use anywhere_protocol::*;
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
+const MAX_DISPLAY_DETAIL_CHARS: usize = 120;
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum ContextValue {
     Text(Arc<str>),
@@ -139,7 +141,6 @@ impl ResolvedContext {
         }
     }
     pub fn display_detail(&self) -> String {
-        const MAX: usize = 120;
         // Clipboard values remain available to actions and providers, but neither
         // the context summary nor candidate subtitles should echo their contents.
         let text = if self.source == ContextSource::Clipboard {
@@ -152,6 +153,10 @@ impl ResolvedContext {
             }
         } else {
             match &self.value {
+                ContextValue::File(path) | ContextValue::Directory(path) => {
+                    let readable = anywhere_platform::paths::display_path(path).to_string_lossy();
+                    return path_display_detail(&readable);
+                }
                 ContextValue::Application { name, .. } => Arc::from(name.as_str()),
                 ContextValue::FileSelection(paths) => {
                     Arc::from(format!("{} selected items", paths.len()))
@@ -161,7 +166,7 @@ impl ResolvedContext {
         };
         let mut shortened = String::new();
         let mut chars = text.chars();
-        for _ in 0..MAX {
+        for _ in 0..MAX_DISPLAY_DETAIL_CHARS {
             match chars.next() {
                 Some(ch) => shortened.push(ch),
                 None => return shortened,
@@ -199,6 +204,21 @@ impl ResolvedContext {
             primary_candidate_id: None,
         }
     }
+}
+
+fn path_display_detail(path: &str) -> String {
+    if path.char_indices().nth(MAX_DISPLAY_DETAIL_CHARS).is_none() {
+        return path.to_owned();
+    }
+    let prefix_chars = MAX_DISPLAY_DETAIL_CHARS / 4;
+    let suffix_chars = MAX_DISPLAY_DETAIL_CHARS - prefix_chars - 1;
+    let prefix: String = path.chars().take(prefix_chars).collect();
+    let suffix_start = path
+        .char_indices()
+        .rev()
+        .nth(suffix_chars - 1)
+        .map_or(0, |(index, _)| index);
+    format!("{prefix}…{}", &path[suffix_start..])
 }
 
 /// The contexts one resolution pass has produced.

@@ -9,7 +9,7 @@ use std::{
 
 #[derive(Clone)]
 pub struct ModuleStorageHost {
-    connection: Arc<Mutex<Connection>>,
+    connection: Arc<Mutex<Option<Connection>>>,
     path: Option<PathBuf>,
 }
 impl ModuleStorageHost {
@@ -24,15 +24,15 @@ impl ModuleStorageHost {
     fn connection(connection: Connection) -> Result<Self> {
         Self::configure(&connection)?;
         Ok(Self {
-            connection: Arc::new(Mutex::new(connection)),
+            connection: Arc::new(Mutex::new(Some(connection))),
             path: None,
         })
     }
     fn configure(connection: &Connection) -> Result<()> {
-        connection.busy_timeout(std::time::Duration::from_secs(2))?;
+        connection.busy_timeout(std::time::Duration::from_secs(10))?;
         let version: u32 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         ensure!(version <= 1, "unsupported module storage version");
-        connection.execute_batch("PRAGMA cache_size=-256; CREATE TABLE IF NOT EXISTS extension_values (namespace TEXT NOT NULL, key TEXT NOT NULL, value BLOB NOT NULL, PRIMARY KEY(namespace,key)); PRAGMA user_version=1;")?;
+        connection.execute_batch("PRAGMA journal_mode=DELETE; PRAGMA cache_size=-256; CREATE TABLE IF NOT EXISTS extension_values (namespace TEXT NOT NULL, key TEXT NOT NULL, value BLOB NOT NULL, PRIMARY KEY(namespace,key)); PRAGMA user_version=1;")?;
         Ok(())
     }
     /// Trusted Host cleanup only, never exported to a module or browser.
@@ -41,6 +41,8 @@ impl ModuleStorageHost {
         self.connection
             .lock()
             .map_err(|_| anyhow::anyhow!("module storage unavailable"))?
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("module storage unavailable"))?
             .execute(
                 "DELETE FROM extension_values WHERE namespace=?1",
                 params![namespace],
@@ -55,9 +57,13 @@ impl ModuleStorageHost {
                 .connection
                 .lock()
                 .map_err(|_| anyhow::anyhow!("module storage unavailable"))?;
+            let connection = slot
+                .take()
+                .ok_or_else(|| anyhow::anyhow!("module storage unavailable"))?;
+            drop(connection);
             let replacement = Connection::open(path)?;
             Self::configure(&replacement)?;
-            *slot = replacement;
+            *slot = Some(replacement);
         }
         Ok(())
     }
@@ -85,6 +91,7 @@ impl ModuleStorageHost {
         }))
     }
 }
+
 struct ScopedStorage {
     host: ModuleStorageHost,
     namespace: String,
@@ -110,7 +117,13 @@ impl ExtensionStorage for ScopedStorage {
             .connection
             .lock()
             .map_err(|_| anyhow::anyhow!("module storage unavailable"))?;
-        read_value(&connection, &self.namespace, key)
+        read_value(
+            connection
+                .as_ref()
+                .ok_or_else(|| anyhow::anyhow!("module storage unavailable"))?,
+            &self.namespace,
+            key,
+        )
     }
     fn put(&self, key: &str, value: &[u8]) -> Result<()> {
         ensure!(value.len() <= MAX_VALUE_BYTES, StorageQuotaExceeded);
@@ -123,6 +136,8 @@ impl ExtensionStorage for ScopedStorage {
             .connection
             .lock()
             .map_err(|_| anyhow::anyhow!("module storage unavailable"))?
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("module storage unavailable"))?
             .execute(
                 "DELETE FROM extension_values WHERE namespace=?1 AND key=?2",
                 params![self.namespace, key],
@@ -136,6 +151,9 @@ impl ExtensionStorage for ScopedStorage {
             .connection
             .lock()
             .map_err(|_| anyhow::anyhow!("module storage unavailable"))?;
+        let connection = connection
+            .as_mut()
+            .ok_or_else(|| anyhow::anyhow!("module storage unavailable"))?;
         // Reserve the write before reading; deferred transactions can race other connections.
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let previous = read_value(&transaction, &self.namespace, key)?;
@@ -189,6 +207,11 @@ mod tests {
             .unwrap()
             .bind("counter")
             .unwrap();
+        let observer = Connection::open(&path).unwrap();
+        let journal_mode: String = observer
+            .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(journal_mode, "delete");
         let threads: Vec<_> = [a.clone(), b]
             .into_iter()
             .map(|storage| {
@@ -271,5 +294,21 @@ mod tests {
         store.put("k0", b"updated").unwrap();
         store.remove("k1").unwrap();
         store.put("replacement", b"x").unwrap();
+    }
+    #[cfg(unix)]
+    #[test]
+    fn external_database_replacement_cannot_reuse_previous_connection() {
+        let temporary = tempfile::tempdir().unwrap();
+        let database = temporary.path().join("modules.sqlite3");
+        let detached = temporary.path().join("detached.sqlite3");
+        let host = ModuleStorageHost::open(&database).unwrap();
+        let storage = host.bind("saved_directories").unwrap();
+        storage.put("directories", b"original").unwrap();
+        std::fs::rename(&database, detached).unwrap();
+        std::fs::write(&database, b"broken database").unwrap();
+
+        assert!(host.reopen().is_err());
+        assert_eq!(std::fs::read(&database).unwrap(), b"broken database");
+        assert!(storage.get("directories").is_err());
     }
 }

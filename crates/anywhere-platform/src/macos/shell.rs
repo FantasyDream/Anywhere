@@ -108,6 +108,39 @@ pub(super) fn open_url_in_application(application: &Path, value: &str) -> Result
     open_in_application(&application, OsStr::new(url.as_str()))
 }
 
+pub(super) fn open_url_in_browser_profile(
+    application: &Path,
+    profile_id: Option<&str>,
+    value: &str,
+) -> Result<()> {
+    let application = application_path(application)?;
+    let url = crate::browser::validate_browser_url(value).context("invalid browser URL")?;
+    if let Some(profile) = profile_id {
+        anyhow::ensure!(
+            crate::browser::valid_profile_dir_name(profile),
+            "invalid browser profile directory"
+        );
+        let app_c = CString::new(
+            application
+                .to_str()
+                .context("application path is not UTF-8")?,
+        )?;
+        let profile_c = CString::new(profile)?;
+        let url_c = CString::new(url.as_str())?;
+        // SAFETY: CStrings remain valid during synchronous LaunchServices / NSTask dispatch.
+        let ok = unsafe {
+            super::native::launcher_open_browser_profile_url(
+                app_c.as_ptr(),
+                profile_c.as_ptr(),
+                url_c.as_ptr(),
+            )
+        };
+        anyhow::ensure!(ok == 1, "native browser profile URL open failed");
+        return Ok(());
+    }
+    open_in_application(&application, OsStr::new(url.as_str()))
+}
+
 fn application_path(application: &Path) -> Result<std::path::PathBuf> {
     anyhow::ensure!(
         application.is_absolute()

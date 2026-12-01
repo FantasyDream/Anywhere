@@ -7,6 +7,8 @@ pub(super) struct ToolListScrolls {
     pub(super) clipboard: gpui_kit::UniformListScrollHandle,
     pub(super) clipboard_shelf: gpui_kit::UniformListScrollHandle,
     pub(super) history: gpui_kit::UniformListScrollHandle,
+    pub(super) browser: gpui_kit::UniformListScrollHandle,
+    pub(super) web_list: gpui_kit::UniformListScrollHandle,
     pub(super) tasks: gpui_kit::UniformListScrollHandle,
     pub(super) tasks_output: gpui_kit::UniformListScrollHandle,
 }
@@ -17,8 +19,10 @@ pub(super) struct ScrollHandles {
     pub(super) notice: ScrollHandle,
     pub(super) file_filter: ScrollHandle,
     pub(super) web_packages: ScrollHandle,
+    pub(super) web_list_actions: ScrollHandle,
     pub(super) unsupported_tool: ScrollHandle,
     pub(super) history_actions: ScrollHandle,
+    pub(super) browser_actions: ScrollHandle,
     pub(super) clipboard_inspector: ScrollHandle,
     pub(super) tool_lists: ToolListScrolls,
 }
@@ -46,6 +50,14 @@ impl ScrollHandles {
 
     pub(super) fn history_base(&self) -> ScrollHandle {
         Self::base(&self.tool_lists.history)
+    }
+
+    pub(super) fn browser_base(&self) -> ScrollHandle {
+        Self::base(&self.tool_lists.browser)
+    }
+
+    pub(super) fn web_list_base(&self) -> ScrollHandle {
+        Self::base(&self.tool_lists.web_list)
     }
 
     pub(super) fn tasks_base(&self) -> ScrollHandle {

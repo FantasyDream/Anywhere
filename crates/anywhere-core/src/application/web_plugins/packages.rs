@@ -147,13 +147,17 @@ impl WebPackageStore {
             package.manifest().platforms.contains(&self.platform),
             "unsupported Web platform"
         );
+        let package_id = &package.manifest().id;
         ensure!(
-            !self.repository.is_builtin(&package.manifest().id),
+            !self.repository.is_builtin(package_id)
+                || self
+                    .receipts
+                    .get(package_id)
+                    .is_some_and(|receipt| receipt.digest == package.digest()),
             "built-in Web package cannot be overwritten"
         );
         ensure!(
-            self.repository
-                .can_insert(&self.receipts, &package.manifest().id),
+            self.repository.can_insert(&self.receipts, package_id),
             "too many Web packages"
         );
         let token = super::token()?;

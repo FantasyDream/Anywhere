@@ -115,9 +115,244 @@ fn validate_url(output: &str) -> Option<String> {
     Some(output.to_owned())
 }
 
+const CHROME_TABS_SCRIPT: &str = include_str!("../../native/chrome_tabs.applescript");
+const EDGE_TABS_SCRIPT: &str = include_str!("../../native/edge_tabs.applescript");
+const TAB_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+const TAB_LIST_CAPACITY: u32 = 512 * 1024;
+const TAB_ACTION_CAPACITY: u32 = 1024;
+
+fn tabs_script(browser: crate::BrowserKind) -> &'static str {
+    match browser {
+        crate::BrowserKind::Chrome => CHROME_TABS_SCRIPT,
+        crate::BrowserKind::Edge => EDGE_TABS_SCRIPT,
+    }
+}
+
+pub(super) fn running_instances(
+    browser: crate::BrowserKind,
+) -> Result<Vec<crate::RunningBrowserInstance>> {
+    let mut instances = Vec::new();
+    for bundle_id in browser.bundle_ids() {
+        for application in super::application::running_applications(bundle_id)? {
+            instances.push(crate::RunningBrowserInstance {
+                browser,
+                application,
+            });
+        }
+    }
+    Ok(instances)
+}
+
+pub(super) fn live_tabs(browser: crate::BrowserKind) -> Result<crate::BrowserTabsSnapshot> {
+    let instances = running_instances(browser)?;
+    if instances.is_empty() {
+        return Ok(crate::BrowserTabsSnapshot {
+            browser,
+            availability: crate::BrowserTabsAvailability::NotRunning,
+            tabs: Vec::new(),
+        });
+    }
+    let script = tabs_script(browser);
+    let mut tabs = Vec::new();
+    let mut permission_denied = false;
+    let mut any_ready = false;
+    let mut last_error: Option<String> = None;
+
+    for instance in &instances {
+        match super::automation::run_subroutine(
+            script,
+            "list_tabs",
+            &[],
+            &instance.application,
+            TAB_TIMEOUT,
+            TAB_LIST_CAPACITY,
+        ) {
+            Ok(reply) => {
+                any_ready = true;
+                tabs.extend(parse_live_tabs(browser, &instance.application, &reply));
+            }
+            Err(error) => {
+                if error.downcast_ref::<crate::ContextReadError>()
+                    == Some(&crate::ContextReadError::PermissionDenied)
+                {
+                    permission_denied = true;
+                } else {
+                    last_error = Some(error.to_string());
+                }
+            }
+        }
+    }
+
+    let availability = if any_ready {
+        crate::BrowserTabsAvailability::Ready
+    } else if permission_denied {
+        crate::BrowserTabsAvailability::PermissionDenied
+    } else if let Some(reason) = last_error {
+        crate::BrowserTabsAvailability::Unavailable { reason }
+    } else {
+        crate::BrowserTabsAvailability::NotRunning
+    };
+
+    Ok(crate::BrowserTabsSnapshot {
+        browser,
+        availability,
+        tabs,
+    })
+}
+
+pub(super) fn parse_live_tabs(
+    browser: crate::BrowserKind,
+    application: &ApplicationInfo,
+    raw: &str,
+) -> Vec<crate::BrowserTab> {
+    let Some(instance_id) = application
+        .instance_id
+        .as_deref()
+        .filter(|id| !id.is_empty())
+    else {
+        return Vec::new();
+    };
+    let mut tabs = Vec::new();
+    for record in raw.trim_end_matches('\n').split('\x1e') {
+        if record.is_empty() {
+            continue;
+        }
+        let fields: Vec<&str> = record.split('\x1f').collect();
+        if fields.len() < 9 {
+            continue;
+        }
+        let window_id = fields[0].trim();
+        let tab_id = fields[4].trim();
+        if !crate::browser::valid_target_id(window_id) || !crate::browser::valid_target_id(tab_id) {
+            continue;
+        }
+        let window_index = fields[1].trim().parse::<u32>().unwrap_or(0);
+        let incognito = fields[2].trim().eq_ignore_ascii_case("incognito");
+        let window_title = fields[3].trim().to_owned();
+        let tab_index = fields[5].trim().parse::<u32>().unwrap_or(0);
+        let active = fields[6].trim() == "1";
+        let raw_title = fields[7].trim();
+        let url = crate::browser::sanitize_tab_display_url(fields[8]).unwrap_or_default();
+        let title = if raw_title.is_empty() {
+            if url.is_empty() {
+                "Tab".to_owned()
+            } else {
+                url.clone()
+            }
+        } else {
+            raw_title.to_owned()
+        };
+        tabs.push(crate::BrowserTab {
+            target: crate::BrowserTabTarget {
+                browser,
+                pid: application.pid,
+                instance_id: instance_id.to_owned(),
+                window_id: window_id.to_owned(),
+                tab_id: tab_id.to_owned(),
+            },
+            window_title,
+            title,
+            url,
+            active,
+            incognito,
+            window_index,
+            tab_index,
+        });
+    }
+    tabs
+}
+
+fn verified_running_target(target: &crate::BrowserTabTarget) -> Result<ApplicationInfo> {
+    anyhow::ensure!(
+        target.pid > 0
+            && !target.instance_id.is_empty()
+            && crate::browser::valid_target_id(&target.window_id)
+            && crate::browser::valid_target_id(&target.tab_id),
+        "invalid browser tab target identity"
+    );
+    running_instances(target.browser)?
+        .into_iter()
+        .map(|item| item.application)
+        .find(|app| {
+            app.pid == target.pid && app.instance_id.as_deref() == Some(target.instance_id.as_str())
+        })
+        .ok_or_else(|| anyhow::anyhow!("browser instance restarted or exited"))
+}
+
+pub(super) fn activate_tab(target: &crate::BrowserTabTarget) -> Result<()> {
+    let application = verified_running_target(target)?;
+    let reply = super::automation::run_subroutine(
+        tabs_script(target.browser),
+        "activate_tab",
+        &[&target.window_id, &target.tab_id],
+        &application,
+        TAB_TIMEOUT,
+        TAB_ACTION_CAPACITY,
+    )?;
+    anyhow::ensure!(reply.trim() == "1", "browser tab no longer exists");
+    super::application::activate_running_application(&application)
+}
+
+pub(super) fn close_tab(target: &crate::BrowserTabTarget) -> Result<()> {
+    let application = verified_running_target(target)?;
+    let reply = super::automation::run_subroutine(
+        tabs_script(target.browser),
+        "close_tab",
+        &[&target.window_id, &target.tab_id],
+        &application,
+        TAB_TIMEOUT,
+        TAB_ACTION_CAPACITY,
+    )?;
+    anyhow::ensure!(reply.trim() == "1", "browser tab no longer exists");
+    Ok(())
+}
+
+pub(super) fn open_url_in_profile(
+    browser: crate::BrowserKind,
+    profile_id: Option<&str>,
+    url: &str,
+) -> Result<()> {
+    let roots = crate::ApplicationCatalog::application_roots(&super::MacOsPlatform);
+    let installed = super::application::installed_applications(&roots);
+    let app_path = installed
+        .applications
+        .into_iter()
+        .find(|app| browser.bundle_ids().contains(&app.bundle_id.as_str()))
+        .and_then(|app| app.path)
+        .map(std::path::PathBuf::from)
+        .ok_or_else(|| anyhow::anyhow!("{} is not installed", browser.display_name()))?;
+    super::shell::open_url_in_browser_profile(&app_path, profile_id, url)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_live_tab_rows_and_preserves_window_tab_identities() {
+        let app = ApplicationInfo {
+            bundle_id: CHROME_BUNDLE_ID.into(),
+            name: "Google Chrome".into(),
+            pid: 4242,
+            instance_id: Some("proc:4242:100".into()),
+        };
+        let raw = concat!(
+            "101\x1f1\x1fnormal\x1fDocs\x1f555\x1f1\x1f1\x1fRust Book\x1fhttps://doc.rust-lang.org/book/\x1e",
+            "101\x1f1\x1fnormal\x1fDocs\x1f556\x1f2\x1f0\x1fDuplicate URL\x1fhttps://doc.rust-lang.org/book/\x1e",
+            "102\x1f2\x1fincognito\x1fPrivate\x1f701\x1f1\x1f0\x1fUnsafe\x1fjavascript:alert(1)\x1e",
+            "bad\"id\x1f1\x1fnormal\x1fX\x1f9\x1f1\x1f0\x1fSkip\x1fhttps://example.com\n"
+        );
+        let parsed = parse_live_tabs(crate::BrowserKind::Chrome, &app, raw);
+        assert_eq!(parsed.len(), 3);
+        assert_eq!(parsed[0].target.window_id, "101");
+        assert_eq!(parsed[0].target.tab_id, "555");
+        assert!(parsed[0].active);
+        assert_eq!(parsed[1].target.tab_id, "556");
+        assert!(!parsed[1].active);
+        assert_eq!(parsed[1].url, parsed[0].url);
+        assert!(parsed[2].incognito);
+        assert_eq!(parsed[2].url, "");
+    }
 
     #[test]
     fn only_web_urls_are_context_and_exact_query_is_preserved() {

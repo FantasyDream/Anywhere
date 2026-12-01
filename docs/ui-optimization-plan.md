@@ -2,6 +2,8 @@
 
 本文档基于当前 GPUI 前端实现（[apps/gpui/src/](../apps/gpui/src/)）、共享设计令牌（[design-tokens.json](../resources/design-tokens.json)）、Web 默认样式（[web-controls.css](../resources/web-controls.css)）以及视觉契约文档（[ui-design.md](ui-design.md)）的全量代码走查编写，围绕**更美观、更便捷人性化、全方位一致**三大目标给出可落地的演进方案。
 
+> **实施状态（2026-11-30）**：Phases 1–4 的核心令牌收敛、公共组件（`filter_chip`、`search_field`、`modal_shell`、`ActionPopover`）、Windows `~` 路径缩写与 Settings 表单/弹窗交互调整已在 V0.15.0 发布前的提交 `6e67b025` 中落地源码。当前剩余工作为跨平台物理桌面验证（深浅主题、透明/对比度可访问性、物理中文 IME），由 [macOS 桌面验收](test-acceptance-macos.md) 与 [Windows 桌面验收](test-acceptance-windows.md) 跟踪；后续 UI 打磨仅针对可复现的用户摩擦展开，不再基于本文档做无明确痛点的二次大改。
+
 ---
 
 ## 一、设计原则与架构护栏

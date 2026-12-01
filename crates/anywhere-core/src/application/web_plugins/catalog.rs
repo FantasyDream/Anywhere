@@ -33,6 +33,16 @@ pub(super) struct Registration {
     pub active: Arc<std::sync::atomic::AtomicBool>,
 }
 
+impl Registration {
+    pub(super) fn same_package_state(&self, other: &Self) -> bool {
+        self.platform == other.platform
+            && self.digest == other.digest
+            && self.source_id == other.source_id
+            && self.manifest == other.manifest
+            && self.background_file == other.background_file
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct WebPluginCatalog {
     pub(super) entries: BTreeMap<String, Registration>,

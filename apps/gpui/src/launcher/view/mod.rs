@@ -23,8 +23,8 @@ use crate::{
     },
     l10n::{self, Locale},
     launcher::{
-        AppHistoryPageModel, ClipboardKindFilter, ClipboardPageModel, FileSearchPageModel,
-        TasksPageModel, WebPageModel,
+        AppHistoryPageModel, BrowserPageModel, ClipboardKindFilter, ClipboardPageModel,
+        FileSearchPageModel, TasksPageModel, WebListPageModel, WebPageModel,
     },
     platform::{open_privacy_settings, PreviewHost, PreviewPoll, PrivacySettingsPane},
     settings::{SettingsCategory, SettingsModel},
@@ -60,6 +60,8 @@ use tokio::sync::{mpsc::Receiver, oneshot};
 mod actions;
 #[path = "controllers/activation_prefill.rs"]
 mod activation_prefill_controller;
+#[path = "controllers/browser.rs"]
+mod browser_controller;
 mod candidate_row;
 #[path = "controllers/clipboard.rs"]
 mod clipboard_controller;
@@ -91,6 +93,8 @@ mod tool_window;
 mod web_controller;
 #[path = "controllers/web_interaction.rs"]
 mod web_interaction;
+#[path = "controllers/web_list.rs"]
+mod web_list_controller;
 mod web_surface;
 
 pub(crate) use actions::bind_keys;
@@ -248,6 +252,8 @@ fn is_tool_page_tab_shortcut(screen: Screen, key: &str, modifiers: KeyModifiers)
         Screen::Clipboard
             | Screen::ClipboardShelf
             | Screen::ApplicationHistory
+            | Screen::BrowserWorkbench
+            | Screen::WebList
             | Screen::UnsupportedTool
     ) && key.eq_ignore_ascii_case("tab")
         && !modifiers.command
@@ -263,9 +269,11 @@ enum Screen {
     Clipboard,
     ClipboardShelf,
     ApplicationHistory,
+    BrowserWorkbench,
     Tasks,
     WebPackages,
     WebTool,
+    WebList,
     UnsupportedTool,
     Settings,
 }
@@ -300,6 +308,8 @@ pub struct LauncherView {
     content_input: Entity<TextareaState>,
     clipboard_input: Entity<InputState>,
     history_input: Entity<InputState>,
+    browser_input: Entity<InputState>,
+    web_list_input: Entity<InputState>,
     tasks_filter_input: Entity<InputState>,
     model: LauncherModel,
     file_search: FileSearchPageModel,
@@ -307,8 +317,10 @@ pub struct LauncherView {
     clipboard_inspector: Option<state::ClipboardInspector>,
     tasks_actions_return_focus: Option<FocusHandle>,
     app_history: AppHistoryPageModel,
+    browser: BrowserPageModel,
     tasks: TasksPageModel,
     web: WebPageModel,
+    web_list: WebListPageModel,
     web_surface: WebSurfaceState,
     icons: IconLoader,
     object_action_generation: u64,
@@ -581,6 +593,21 @@ impl LauncherView {
         } else {
             cx.new(|cx| InputState::new(window, cx).placeholder(l10n::app_history_search(locale)))
         };
+        let web_list_input = if auxiliary {
+            input.clone()
+        } else {
+            cx.new(|cx| {
+                InputState::new(window, cx).placeholder(l10n::web_list_search_placeholder(locale))
+            })
+        };
+        let browser_input = if auxiliary {
+            input.clone()
+        } else {
+            cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder(l10n::browser_search_tabs_placeholder(locale))
+            })
+        };
         let tasks_filter_input = if auxiliary {
             input.clone()
         } else {
@@ -607,9 +634,13 @@ impl LauncherView {
         let (_input_subscription, mut editor_subscriptions) = Self::build_editor_subscriptions(
             &input,
             &content_input,
-            &clipboard_input,
-            &history_input,
-            &tasks_filter_input,
+            [
+                &clipboard_input,
+                &history_input,
+                &web_list_input,
+                &browser_input,
+                &tasks_filter_input,
+            ],
             &editor_sync_guard,
             cx,
         );
@@ -639,6 +670,8 @@ impl LauncherView {
             content_input,
             clipboard_input,
             history_input,
+            browser_input,
+            web_list_input,
             tasks_filter_input,
             model,
             file_search: FileSearchPageModel::default(),
@@ -646,8 +679,10 @@ impl LauncherView {
             clipboard_inspector: None,
             tasks_actions_return_focus: None,
             app_history: AppHistoryPageModel::default(),
+            browser: BrowserPageModel::default(),
             tasks: TasksPageModel::default(),
             web: WebPageModel::default(),
+            web_list: WebListPageModel::default(),
             web_surface: WebSurfaceState::default(),
             icons: IconLoader::default(),
             object_action_generation: 0,
@@ -698,9 +733,8 @@ impl LauncherView {
     fn build_editor_subscriptions(
         input: &Entity<InputState>,
         content_input: &Entity<TextareaState>,
-        clipboard_input: &Entity<InputState>,
-        history_input: &Entity<InputState>,
-        tasks_filter_input: &Entity<InputState>,
+        [clipboard_input, history_input, web_list_input, browser_input, tasks_filter_input]: [&Entity<InputState>;
+            5],
         editor_sync_guard: &Rc<Cell<bool>>,
         cx: &mut Context<Self>,
     ) -> (Subscription, Vec<Subscription>) {
@@ -847,6 +881,40 @@ impl LauncherView {
                 }
             },
         );
+        let (
+            history_subscription,
+            web_list_subscription,
+            browser_subscription,
+            tasks_filter_subscription,
+        ) = Self::build_tool_input_subscriptions(
+            history_input,
+            web_list_input,
+            browser_input,
+            tasks_filter_input,
+            cx,
+        );
+        (
+            input_subscription,
+            vec![
+                clipboard_subscription,
+                history_subscription,
+                web_list_subscription,
+                browser_subscription,
+                input_edits_subscription,
+                clipboard_edits_subscription,
+                content_subscription,
+                tasks_filter_subscription,
+            ],
+        )
+    }
+
+    fn build_tool_input_subscriptions(
+        history_input: &Entity<InputState>,
+        web_list_input: &Entity<InputState>,
+        browser_input: &Entity<InputState>,
+        tasks_filter_input: &Entity<InputState>,
+        cx: &mut Context<Self>,
+    ) -> (Subscription, Subscription, Subscription, Subscription) {
         let history_subscription = cx.subscribe(
             history_input,
             |this: &mut Self, _, event: &InputEvent, cx| {
@@ -857,6 +925,20 @@ impl LauncherView {
                     this.app_history
                         .set_query(this.history_input.read(cx).value().to_string());
                     this.schedule_app_history_search(cx);
+                    cx.notify();
+                }
+            },
+        );
+        let web_list_subscription = cx.subscribe(
+            web_list_input,
+            |this: &mut Self, _, event: &InputEvent, cx| {
+                if this.screen != Screen::WebList {
+                    return;
+                }
+                if matches!(event, InputEvent::Change) {
+                    this.web_list
+                        .set_query(this.web_list_input.read(cx).value().to_string());
+                    this.schedule_web_list_query(cx);
                     cx.notify();
                 }
             },
@@ -880,16 +962,25 @@ impl LauncherView {
                 cx.notify();
             },
         );
+        let browser_subscription = cx.subscribe(
+            browser_input,
+            |this: &mut Self, _, event: &InputEvent, cx| {
+                if this.screen != Screen::BrowserWorkbench {
+                    return;
+                }
+                if matches!(event, InputEvent::Change) {
+                    this.browser
+                        .set_query(this.browser_input.read(cx).value().to_string());
+                    this.schedule_browser_query(cx);
+                    cx.notify();
+                }
+            },
+        );
         (
-            input_subscription,
-            vec![
-                clipboard_subscription,
-                history_subscription,
-                input_edits_subscription,
-                clipboard_edits_subscription,
-                content_subscription,
-                tasks_filter_subscription,
-            ],
+            history_subscription,
+            web_list_subscription,
+            browser_subscription,
+            tasks_filter_subscription,
         )
     }
 
@@ -1027,6 +1118,19 @@ impl LauncherView {
             return;
         }
         if is_tool_page_tab_shortcut(self.screen, event.keystroke.key.as_str(), modifiers) {
+            if self.screen == Screen::BrowserWorkbench {
+                use crate::host::BrowserWorkbenchMode;
+                let backwards = event.keystroke.modifiers.shift;
+                let next = match (self.browser.mode, backwards) {
+                    (BrowserWorkbenchMode::Tabs, false) => BrowserWorkbenchMode::Bookmarks,
+                    (BrowserWorkbenchMode::Bookmarks, false) => BrowserWorkbenchMode::History,
+                    (BrowserWorkbenchMode::History, false) => BrowserWorkbenchMode::Tabs,
+                    (BrowserWorkbenchMode::Tabs, true) => BrowserWorkbenchMode::History,
+                    (BrowserWorkbenchMode::Bookmarks, true) => BrowserWorkbenchMode::Tabs,
+                    (BrowserWorkbenchMode::History, true) => BrowserWorkbenchMode::Bookmarks,
+                };
+                self.select_browser_mode(next, cx);
+            }
             window.prevent_default();
             cx.stop_propagation();
             return;
@@ -1052,6 +1156,18 @@ impl LauncherView {
             window,
             cx,
         ) {
+            window.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
+        if matches!(input.key, "enter" | "return")
+            && modifiers.shift
+            && !modifiers.command
+            && !modifiers.control
+            && !modifiers.alt
+            && self.active_editor_focused(window, cx)
+            && self.search_files_from_launcher(window, cx)
+        {
             window.prevent_default();
             cx.stop_propagation();
             return;
@@ -1146,6 +1262,11 @@ impl LauncherView {
     ) -> super::LauncherApply {
         let previous_index = self.model.selected;
         let mut applied = self.model.apply_shared(state);
+        let restored_selection = self
+            .live_state
+            .selection_to_restore
+            .take()
+            .is_some_and(|id| self.model.select_enabled_row_by_id(&id));
         if self.apply_pending_current_app_scope(cx) {
             applied.rows_changed = true;
         }
@@ -1156,7 +1277,7 @@ impl LauncherView {
             self.reveal_selected_scope();
         }
         if self.screen == Screen::Launcher
-            && self.model.selected != previous_index
+            && (restored_selection || self.model.selected != previous_index)
             && self.model.selection_id().is_some()
         {
             self.reveal_result_row(self.model.selected);
@@ -1528,6 +1649,12 @@ impl LauncherView {
             }
             Screen::Clipboard => return gpui_kit::size(px(LAUNCHER_WIDTH), px(600.)),
             Screen::ApplicationHistory => return gpui_kit::size(px(760.), px(520.)),
+            Screen::BrowserWorkbench => {
+                return gpui_kit::size(px(LAUNCHER_WIDTH), px(SETTINGS_HEIGHT));
+            }
+            Screen::WebList => {
+                return gpui_kit::size(px(LAUNCHER_WIDTH), px(SETTINGS_HEIGHT));
+            }
             Screen::WebTool => {
                 return gpui_kit::size(
                     px(crate::ui::TASKS_WINDOW_WIDTH),
@@ -1759,6 +1886,8 @@ impl LauncherView {
             Screen::Clipboard => Some(&self.scrolls.tool_lists.clipboard),
             Screen::ClipboardShelf => Some(&self.scrolls.tool_lists.clipboard_shelf),
             Screen::ApplicationHistory => Some(&self.scrolls.tool_lists.history),
+            Screen::BrowserWorkbench => Some(&self.scrolls.tool_lists.browser),
+            Screen::WebList => Some(&self.scrolls.tool_lists.web_list),
             Screen::Tasks => Some(&self.scrolls.tool_lists.tasks),
             _ => None,
         };
@@ -1805,6 +1934,13 @@ impl LauncherView {
         });
         self.history_input.update(cx, |input, cx| {
             input.set_placeholder(l10n::app_history_search(locale), window, cx)
+        });
+        self.web_list_input.update(cx, |input, cx| {
+            input.set_placeholder(l10n::web_list_search_placeholder(locale), window, cx)
+        });
+        let browser_placeholder = self.browser_search_placeholder();
+        self.browser_input.update(cx, |input, cx| {
+            input.set_placeholder(browser_placeholder, window, cx)
         });
         self.tasks_filter_input.update(cx, |input, cx| {
             input.set_placeholder(l10n::find_atask(locale), window, cx)
@@ -1933,6 +2069,16 @@ impl LauncherView {
                 .is_focused(window),
             Screen::ApplicationHistory => self
                 .history_input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window),
+            Screen::BrowserWorkbench => self
+                .browser_input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window),
+            Screen::WebList => self
+                .web_list_input
                 .read(cx)
                 .focus_handle(cx)
                 .is_focused(window),
@@ -2156,6 +2302,9 @@ impl LauncherView {
                     self.poll_web_document(receiver, cx);
                 }
             }
+            anywhere_protocol::HostView::WebList { invocation_id } => {
+                self.open_web_list(invocation_id, window, cx);
+            }
             anywhere_protocol::HostView::NativeTool { id, input } => match id.as_str() {
                 "clipboard.history" => self.open_screen(Screen::Clipboard, window, cx),
                 "clipboard.shelf" => cx.emit(LauncherEvent::OpenClipboardShelf),
@@ -2174,6 +2323,9 @@ impl LauncherView {
                         tracing::warn!("application_history_destination_invalid");
                     }
                     self.open_screen(Screen::ApplicationHistory, window, cx);
+                }
+                "browser.workbench" => {
+                    self.open_browser_workbench(&input, window, cx);
                 }
                 _ => {
                     self.web_surface.unsupported_tool = Some((id, input));
@@ -2228,6 +2380,8 @@ impl LauncherView {
             Screen::FileSearch | Screen::Launcher => &self.input,
             Screen::Clipboard | Screen::ClipboardShelf => &self.clipboard_input,
             Screen::ApplicationHistory => &self.history_input,
+            Screen::BrowserWorkbench => &self.browser_input,
+            Screen::WebList => &self.web_list_input,
             _ => return None,
         }
         .into()
@@ -2464,19 +2618,45 @@ impl LauncherView {
             .into_any_element()
     }
 
+    fn can_route_launcher_query(&self) -> bool {
+        self.screen == Screen::Launcher
+            && self.input_mode == InputMode::Search
+            && !self.model.query.trim().is_empty()
+            && self.model.menu_path().is_none()
+            && !self.model.object_actions_active
+            && !self.root_navigation_open
+            && !self.model.loading
+    }
+
+    fn can_search_launcher_query_in_files(&self) -> bool {
+        self.can_route_launcher_query()
+            && self.model.selected_scope.is_none()
+            && self.preferences.file_search_enabled
+            && self.live.is_some()
+    }
+
+    fn search_files_from_launcher(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.can_search_launcher_query_in_files()
+            || self.input.update(cx, |input, cx| {
+                gpui_kit::EntityInputHandler::marked_text_range(input, window, cx).is_some()
+            })
+        {
+            return false;
+        }
+        self.open_screen(Screen::FileSearch, window, cx);
+        true
+    }
+
     fn launcher_empty_action(&self) -> Option<LauncherEmptyAction> {
-        if self.input_mode != InputMode::Search
-            || self.model.query.trim().is_empty()
-            || self.model.menu_path().is_some()
-            || self.model.object_actions_active
-            || self.model.loading
+        if !self.can_route_launcher_query()
+            || self.model.query_differs_from_snapshot()
             || !self.model.rows.is_empty()
         {
             return None;
         }
         if self.model.selected_scope.is_some() {
             Some(LauncherEmptyAction::SearchAllScopes)
-        } else if self.preferences.file_search_enabled && self.live.is_some() {
+        } else if self.can_search_launcher_query_in_files() {
             Some(LauncherEmptyAction::SearchFiles)
         } else {
             None
@@ -2486,7 +2666,7 @@ impl LauncherView {
     fn use_launcher_empty_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.launcher_empty_action() {
             Some(LauncherEmptyAction::SearchFiles) => {
-                self.open_screen(Screen::FileSearch, window, cx);
+                self.search_files_from_launcher(window, cx);
             }
             Some(LauncherEmptyAction::SearchAllScopes) => {
                 self.mark_scope_user_controlled();
@@ -2499,6 +2679,22 @@ impl LauncherView {
             None => return,
         }
         cx.notify();
+    }
+
+    fn render_search_files_shortcut(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let label = l10n::search_files_for(self.locale, self.model.query.trim());
+        let shortcut = l10n::shift_enter(self.locale);
+        let hint = l10n::shortcut_hint(self.locale, &label, &shortcut);
+        Button::new("launcher-search-files")
+            .ghost()
+            .small()
+            .label(l10n::files(self.locale))
+            .child(components::keycap(shortcut))
+            .accessibility_label(label)
+            .tooltip(hint)
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.search_files_from_launcher(window, cx);
+            }))
     }
 
     fn render_launcher_rows(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -2754,29 +2950,40 @@ impl LauncherView {
                     ),
             )
             .child(div().w(px(14.)))
-            .child(if self.model.loading && self.presence.presented {
-                div()
-                    .size(px(16.))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(Spinner::new().xsmall().color(theme::secondary()))
-                    .into_any_element()
-            } else {
-                div()
-                    .id("launcher-escape")
-                    .test_support()
-                    .role(gpui_kit::Role::Button)
-                    .aria_label(escape_label.clone())
-                    .cursor_pointer()
-                    .tooltip(components::text_tooltip(escape_label))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.handle_key("escape", KeyModifiers::default(), window, cx);
-                    }))
-                    .child(self.keycap("esc"))
-                    .into_any_element()
-            })
+            .when(
+                self.can_search_launcher_query_in_files() && !self.model.rows.is_empty(),
+                |header| {
+                    header
+                        .child(self.render_search_files_shortcut(cx))
+                        .child(div().w(px(metrics::SPACE_SM)))
+                },
+            )
+            .child(self.render_launcher_escape_control(escape_label, cx))
+            .into_any_element()
+    }
+
+    fn render_launcher_escape_control(&self, label: String, cx: &mut Context<Self>) -> AnyElement {
+        if self.model.loading && self.presence.presented {
+            return div()
+                .size(px(16.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(Spinner::new().xsmall().color(theme::secondary()))
+                .into_any_element();
+        }
+        div()
+            .id("launcher-escape")
+            .test_support()
+            .role(gpui_kit::Role::Button)
+            .aria_label(label.clone())
+            .cursor_pointer()
+            .tooltip(components::text_tooltip(label))
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.handle_key("escape", KeyModifiers::default(), window, cx);
+            }))
+            .child(self.keycap("esc"))
             .into_any_element()
     }
 
@@ -2785,7 +2992,7 @@ impl LauncherView {
     }
 }
 
-#[derive(Clone, Copy, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum LauncherEmptyAction {
     SearchAllScopes,
     SearchFiles,
@@ -2795,13 +3002,23 @@ impl Render for LauncherView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_search_placeholder(window, cx);
         self.sync_launcher_window_after_render(window, cx);
-        if matches!(self.screen, Screen::Clipboard | Screen::ApplicationHistory)
-            && self.page_actions_visible()
+        if matches!(
+            self.screen,
+            Screen::Clipboard
+                | Screen::ApplicationHistory
+                | Screen::BrowserWorkbench
+                | Screen::WebList
+        ) && self.page_actions_visible()
             && self.active_editor_focused(window, cx)
         {
             cx.defer_in(window, |this, window, cx| {
-                if matches!(this.screen, Screen::Clipboard | Screen::ApplicationHistory)
-                    && this.page_actions_visible()
+                if matches!(
+                    this.screen,
+                    Screen::Clipboard
+                        | Screen::ApplicationHistory
+                        | Screen::BrowserWorkbench
+                        | Screen::WebList
+                ) && this.page_actions_visible()
                 {
                     this.surface_focus_handle.focus(window, cx);
                 }
@@ -2820,9 +3037,11 @@ impl Render for LauncherView {
             Screen::Clipboard => self.render_clipboard(cx),
             Screen::ClipboardShelf => self.render_clipboard_shelf(cx),
             Screen::ApplicationHistory => self.render_app_history(cx),
+            Screen::BrowserWorkbench => self.render_browser_workbench(cx),
             Screen::Tasks => self.render_tasks(window, cx),
             Screen::WebPackages => self.render_web_packages(cx),
             Screen::WebTool => self.render_web_tool(window, cx),
+            Screen::WebList => self.render_web_list(cx),
             Screen::UnsupportedTool => self.render_unsupported_tool(cx),
             Screen::Settings => self.render_settings(cx),
         };
@@ -2923,9 +3142,11 @@ impl Render for LauncherView {
                         | Screen::Clipboard
                         | Screen::ClipboardShelf
                         | Screen::ApplicationHistory
+                        | Screen::BrowserWorkbench
                         | Screen::Tasks
                         | Screen::WebPackages
                         | Screen::WebTool
+                        | Screen::WebList
                         | Screen::UnsupportedTool
                 ),
                 |element| element.h_full(),

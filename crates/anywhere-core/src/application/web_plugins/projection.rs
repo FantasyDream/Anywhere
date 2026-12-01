@@ -44,8 +44,10 @@ pub(super) fn build_with_resources(
             } else {
                 WebResourceKind::Directory
             };
+            let file_search_handle =
+                source == ContextSource::UserInput && context.provider_id == "file-search";
             let identity = (kind == WebResourceKind::File
-                && source == ContextSource::FinderSelection
+                && (source == ContextSource::FinderSelection || file_search_handle)
                 && context.depth == 0
                 && context.source_context_id.is_none())
             .then_some(context.selected_file)
@@ -122,4 +124,192 @@ fn resources<'a>(
         });
     }
     Ok((WebInput::Resources { source, items }, None))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::features::filesystem::search::{authorize_single_file, FileSearchPolicy};
+    use anywhere_platform::{selected_file::SelectedFileIdentity, FileSearchOptions};
+    use anywhere_protocol::{DIRECTORY, FILE};
+
+    #[test]
+    fn file_search_handle_authorization_rejects_links_hidden_excluded_and_out_of_root() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let regular = root.join("notes.md");
+        std::fs::write(&regular, "# notes\n").unwrap();
+        let hidden = root.join(".secret.md");
+        std::fs::write(&hidden, "hidden").unwrap();
+        let ignored_dir = root.join("node_modules");
+        std::fs::create_dir(&ignored_dir).unwrap();
+        let in_ignored = ignored_dir.join("mod.js");
+        std::fs::write(&in_ignored, "export {};\n").unwrap();
+        let outside = temp.path().parent().unwrap();
+        let outside_file = root.join("subdir");
+        std::fs::create_dir(&outside_file).unwrap();
+        let linked = root.join("alias.md");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&regular, &linked).unwrap();
+
+        let policy = FileSearchPolicy {
+            enabled: true,
+            home_files: false,
+            generation: 1,
+            options: FileSearchOptions {
+                roots: vec![root.clone()],
+                excluded_directory_names: vec!["node_modules".into()],
+                include_hidden: false,
+                ..Default::default()
+            },
+        };
+
+        let make_ctx =
+            |path: PathBuf, provider: &str, source: ContextSource, type_id: &str, depth: u8| {
+                let value = if type_id == DIRECTORY {
+                    ContextValue::Directory(path)
+                } else {
+                    ContextValue::File(path)
+                };
+                let mut ctx = ResolvedContext::new(type_id, value, source, provider);
+                ctx.depth = depth;
+                ctx
+            };
+
+        // Disabled policy rejects regular in-root file.
+        let disabled = FileSearchPolicy {
+            enabled: false,
+            ..policy.clone()
+        };
+        assert!(authorize_single_file(
+            &make_ctx(
+                regular.clone(),
+                "file-search",
+                ContextSource::UserInput,
+                FILE,
+                0
+            ),
+            &disabled,
+        )
+        .is_none());
+
+        // Authorized link provider, symlink path, wrong source, directory, hidden, excluded, depth > 0, out-of-root all return None.
+        assert!(authorize_single_file(
+            &make_ctx(
+                regular.clone(),
+                "file-search-link:0123456789abcdef",
+                ContextSource::UserInput,
+                FILE,
+                0
+            ),
+            &policy
+        )
+        .is_none());
+        assert!(authorize_single_file(
+            &make_ctx(
+                linked.clone(),
+                "file-search",
+                ContextSource::UserInput,
+                FILE,
+                0
+            ),
+            &policy
+        )
+        .is_none());
+        assert!(authorize_single_file(
+            &make_ctx(
+                regular.clone(),
+                "file-search",
+                ContextSource::Clipboard,
+                FILE,
+                0
+            ),
+            &policy
+        )
+        .is_none());
+        assert!(authorize_single_file(
+            &make_ctx(
+                outside_file,
+                "file-search",
+                ContextSource::UserInput,
+                DIRECTORY,
+                0
+            ),
+            &policy
+        )
+        .is_none());
+        assert!(authorize_single_file(
+            &make_ctx(hidden, "file-search", ContextSource::UserInput, FILE, 0),
+            &policy
+        )
+        .is_none());
+        assert!(authorize_single_file(
+            &make_ctx(in_ignored, "file-search", ContextSource::UserInput, FILE, 0),
+            &policy
+        )
+        .is_none());
+        assert!(authorize_single_file(
+            &make_ctx(
+                regular.clone(),
+                "file-search",
+                ContextSource::UserInput,
+                FILE,
+                1
+            ),
+            &policy
+        )
+        .is_none());
+        assert!(authorize_single_file(
+            &make_ctx(
+                outside.join("outside.txt"),
+                "file-search",
+                ContextSource::UserInput,
+                FILE,
+                0
+            ),
+            &policy
+        )
+        .is_none());
+
+        // Identity projection respects depth, provider and captured SelectedFileIdentity.
+        let perms = vec![
+            WebPermission::ContextRead {
+                types: vec![FILE.into()],
+            },
+            WebPermission::ResourcesRead {},
+            WebPermission::PreviewOpen {},
+        ];
+        let mut link_ctx = make_ctx(
+            regular.clone(),
+            "file-search-link:0123456789abcdef",
+            ContextSource::UserInput,
+            FILE,
+            0,
+        );
+        let captured = SelectedFileIdentity::capture(&regular).ok();
+        link_ctx.selected_file = captured;
+        let (link_input, _) = build_with_resources(&link_ctx, &perms).unwrap();
+        let WebInput::Resources { items, .. } = link_input else {
+            panic!("expected resources input");
+        };
+        assert!(!items[0].readable && !items[0].previewable);
+
+        let mut search_ctx = make_ctx(regular, "file-search", ContextSource::UserInput, FILE, 0);
+        search_ctx.selected_file = None;
+        let (no_id_input, _) = build_with_resources(&search_ctx, &perms).unwrap();
+        let WebInput::Resources { items, .. } = no_id_input else {
+            panic!("expected resources input");
+        };
+        assert!(!items[0].readable && !items[0].previewable);
+
+        if let Some(identity) = captured {
+            search_ctx.selected_file = Some(identity);
+            let (ok_input, _) = build_with_resources(&search_ctx, &perms).unwrap();
+            let WebInput::Resources { source, items } = ok_input else {
+                panic!("expected resources input");
+            };
+            assert_eq!(source, ContextSource::UserInput);
+            assert!(items[0].readable && items[0].previewable);
+        }
+    }
 }

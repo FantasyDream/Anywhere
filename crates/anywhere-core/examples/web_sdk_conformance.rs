@@ -62,6 +62,7 @@ impl ResourceOpener for SyntheticPlatform {
 }
 impl MenuHost for SyntheticPlatform {}
 impl GitHost for SyntheticPlatform {}
+impl anywhere_platform::BrowserWorkbenchHost for SyntheticPlatform {}
 fn source(binding: &WebDocumentBinding) -> WebMessageSource<'_> {
     WebMessageSource {
         runtime_id: binding.runtime_id(),

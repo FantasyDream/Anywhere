@@ -79,3 +79,56 @@ int launcher_open_resource(const char *target, int is_file, const char *applicat
     return wait_open_completion(done, &opened);
   }
 }
+
+int launcher_open_browser_profile_url(const char *application_path, const char *profile_id,
+                                      const char *url_string) {
+  @autoreleasepool {
+    if (!application_path || !url_string) return 0;
+    NSString *appPath = [NSString stringWithUTF8String:application_path];
+    NSString *target = [NSString stringWithUTF8String:url_string];
+    NSString *profile = profile_id ? [NSString stringWithUTF8String:profile_id] : nil;
+    if (!appPath.length || !target.length) return 0;
+    NSURL *appURL = [NSURL fileURLWithPath:appPath];
+    NSURL *targetURL = [NSURL URLWithString:target];
+    if (!appURL || !targetURL) return 0;
+    if (!profile.length) {
+      return launcher_open_resource(url_string, 0, application_path, 0);
+    }
+    NSString *profileArg = [NSString stringWithFormat:@"--profile-directory=%@", profile];
+    NSBundle *bundle = [NSBundle bundleWithURL:appURL];
+    NSString *bundleID = bundle.bundleIdentifier;
+    BOOL running = NO;
+    if (bundleID.length) {
+      for (NSRunningApplication *app in
+           [NSRunningApplication runningApplicationsWithBundleIdentifier:bundleID]) {
+        if (!app.terminated) {
+          running = YES;
+          break;
+        }
+      }
+    }
+    if (running && bundle.executableURL) {
+      @try {
+        NSTask *task = [NSTask new];
+        task.executableURL = bundle.executableURL;
+        task.arguments = @[ profileArg, @"--", target ];
+        NSError *error = nil;
+        if ([task launchAndReturnError:&error]) return 1;
+      } @catch (NSException *exception) {
+      }
+    }
+    NSWorkspaceOpenConfiguration *config = [NSWorkspaceOpenConfiguration configuration];
+    config.activates = YES;
+    config.createsNewApplicationInstance = NO;
+    config.arguments = @[ profileArg, @"--", target ];
+    __block int opened = 0;
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    [NSWorkspace.sharedWorkspace openApplicationAtURL:appURL
+                                        configuration:config
+                                    completionHandler:^(NSRunningApplication *app, NSError *error) {
+                                      opened = app != nil && error == nil;
+                                      dispatch_semaphore_signal(done);
+                                    }];
+    return wait_open_completion(done, &opened);
+  }
+}

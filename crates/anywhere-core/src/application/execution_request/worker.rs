@@ -46,14 +46,16 @@ impl ExecutionRequest {
         let mut output = match &candidate.target {
             crate::core::search::candidate::CandidateTarget::Action { action, context } => {
                 if crate::features::filesystem::search::is_search_target(candidate) {
-                    if !self
+                    let policy = self
                         .file_policy
                         .read()
-                        .is_ok_and(|p| p.enabled && p.generation == self.file_generation)
-                    {
+                        .map_err(|_| anyhow::anyhow!("search settings unavailable"))?
+                        .clone();
+                    if !policy.enabled || policy.generation != self.file_generation {
                         bail!("file search settings changed; search again");
                     }
                     crate::features::filesystem::search::validate_target(context)?;
+                    crate::features::filesystem::search::validate_in_scope(context, &policy)?;
                 }
                 crate::core::action::execute::execute(
                     &action.executor,

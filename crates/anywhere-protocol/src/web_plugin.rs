@@ -270,6 +270,7 @@ pub enum PluginRuntime {
     #[default]
     Webview,
     Background,
+    List,
 }
 impl PluginRuntime {
     pub fn is_webview(&self) -> bool {
@@ -287,10 +288,82 @@ pub struct PluginResolver {
     pub entrypoint: String,
 }
 
+pub const MAX_LIST_ITEMS: usize = 64;
+pub const MAX_LIST_ACTIONS: usize = 8;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "web-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PluginListAction {
+    pub id: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(default)]
+    pub close_window: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "web-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PluginListItem {
+    pub id: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtitle: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badge: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keywords: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub actions: Vec<PluginListAction>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "web-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PluginListResponse {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placeholder: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub empty_title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub empty_subtitle: Option<String>,
+    #[serde(default)]
+    pub items: Vec<PluginListItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WebListSnapshot {
+    pub invocation_id: String,
+    pub plugin_id: String,
+    pub command_id: String,
+    pub title: String,
+    pub placeholder: Option<String>,
+    pub empty_title: Option<String>,
+    pub empty_subtitle: Option<String>,
+    pub query: String,
+    pub revision: u64,
+    pub items: Vec<PluginListItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WebListActionOutcome {
+    pub message: Option<String>,
+    pub close_window: bool,
+}
+
 impl WebCommand {
     pub fn needs_context(&self) -> bool {
         self.require_context
             || self.require_input_match
-            || (self.runtime == PluginRuntime::Background && !self.accepts.is_empty())
+            || (matches!(
+                self.runtime,
+                PluginRuntime::Background | PluginRuntime::List
+            ) && !self.accepts.is_empty())
     }
 }

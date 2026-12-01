@@ -30,6 +30,12 @@ impl LauncherView {
             self.app_history.fallback_actions_open = false;
             self.release_app_history_session();
         }
+        if self.screen == Screen::WebList {
+            self.close_web_list(cx);
+        }
+        if self.screen == Screen::BrowserWorkbench {
+            self.close_browser_workbench(cx);
+        }
         self.capture_parent_workspace(cx);
         if self.screen == Screen::FileSearch {
             self.reset_file_search_browsing(cx);
@@ -61,6 +67,10 @@ impl LauncherView {
         if screen == Screen::FileSearch {
             self.file_search.browsing = false;
             self.model.selected = 0;
+            if self.live.is_some() {
+                self.model.loading = true;
+                self.model.clear_rows_until_snapshot();
+            }
             self.input.update(cx, |input, cx| input.focus(window, cx));
             self.request_live_update(cx);
         } else if matches!(screen, Screen::Clipboard | Screen::ClipboardShelf) {
@@ -69,6 +79,12 @@ impl LauncherView {
                 .update(cx, |input, cx| input.focus(window, cx));
         } else if screen == Screen::ApplicationHistory {
             self.history_input
+                .update(cx, |input, cx| input.focus(window, cx));
+        } else if screen == Screen::WebList {
+            self.web_list_input
+                .update(cx, |input, cx| input.focus(window, cx));
+        } else if screen == Screen::BrowserWorkbench {
+            self.browser_input
                 .update(cx, |input, cx| input.focus(window, cx));
         } else if matches!(
             screen,
@@ -133,7 +149,8 @@ impl LauncherView {
             }
             return;
         }
-        if self.screen == Screen::FileSearch {
+        let from_file_search = self.screen == Screen::FileSearch;
+        if from_file_search {
             self.reset_file_search_browsing(cx);
         } else if matches!(self.screen, Screen::Clipboard | Screen::ClipboardShelf) {
             self.reset_clipboard_browsing(cx);
@@ -141,14 +158,65 @@ impl LauncherView {
         if self.screen == Screen::WebTool {
             self.close_web_surface(cx);
         }
+        if self.screen == Screen::WebList {
+            self.close_web_list(cx);
+        }
+        if self.screen == Screen::BrowserWorkbench {
+            self.close_browser_workbench(cx);
+        }
         self.web_surface.unsupported_tool = None;
         self.screen = Screen::Launcher;
+        let selection = if from_file_search {
+            self.parent_workspace
+                .as_ref()
+                .and_then(|workspace| workspace.launcher.selection_id.clone())
+        } else {
+            None
+        };
         self.restore_parent_workspace(window, cx);
+        if from_file_search && self.live.is_some() {
+            self.model.loading = true;
+            self.model.clear_rows_until_snapshot();
+            self.request_live_update(cx);
+            self.live_state.selection_to_restore = selection;
+        }
         self.request_application_icons(cx);
         self.notice = None;
         self.focus_launcher_input(window, cx);
         self.resize_window_for_screen(window, cx);
         cx.notify();
+    }
+
+    pub(super) fn finish_native_list(&mut self, screen: Screen, cx: &mut Context<Self>) {
+        let view = cx.weak_entity();
+        let window_handle = self.window_handle;
+        let revision = match screen {
+            Screen::BrowserWorkbench => self.browser.revision,
+            Screen::WebList => self.web_list.revision,
+            _ => return,
+        };
+        cx.defer(move |cx| {
+            let _ = window_handle.update(cx, |_, window, cx| {
+                let _ = view.update(cx, |this, cx| {
+                    if !this.presence.presented || this.screen != screen {
+                        return;
+                    }
+                    let current = match screen {
+                        Screen::BrowserWorkbench => this.browser.revision,
+                        Screen::WebList => this.web_list.revision,
+                        _ => return,
+                    };
+                    if current != revision {
+                        return;
+                    }
+                    this.go_back(window, cx);
+                    if !this.standalone_tool {
+                        this.prepare_hide(cx);
+                        crate::platform::hide_main_window();
+                    }
+                });
+            });
+        });
     }
 
     pub(super) fn capture_parent_workspace(&mut self, cx: &Context<Self>) {

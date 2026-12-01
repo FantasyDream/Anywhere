@@ -833,3 +833,61 @@ async fn real_spring_boot_services_start_and_stop_without_surviving_children() {
         assert!(!alive, "{kind} Spring Boot child survived Stop");
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn editor_workspace_directory_unlocks_git_and_project_actions_without_guessing() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    std::fs::create_dir(root.join(".git")).unwrap();
+    std::fs::create_dir(root.join("src")).unwrap();
+    std::fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = 'anywhere-editor-bridge-fixture'\nversion = '0.1.0'\nedition = '2021'\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("src/lib.rs"), "pub fn ready() -> bool { true }\n").unwrap();
+
+    for bundle in ["com.microsoft.VSCode", "com.todesktop.230313mzl4w4u92"] {
+        let mut platform = TestPlatform::new(root.clone(), false);
+        platform.frontmost_bundle = Some(bundle);
+        let app = Application::new(
+            Arc::new(platform),
+            registry(),
+            Box::<MemoryUsage>::default(),
+            vec![],
+        );
+        let initial = app.activate().await.unwrap().unwrap();
+        let state = settled(&app, initial.session_id, 0).await;
+        assert!(state
+            .scopes
+            .iter()
+            .any(|scope| scope.id == format!("app.{bundle}") && scope.is_current_app));
+        assert!(state.scopes.iter().any(|scope| scope.id == "git"));
+        assert!(state.scopes.iter().any(|scope| scope.id == "rust"));
+        assert!(state
+            .context_candidates
+            .iter()
+            .any(|candidate| candidate.command_id.as_deref() == Some("core.git.status")));
+        assert!(state
+            .context_candidates
+            .iter()
+            .any(|candidate| candidate.command_id.as_deref() == Some("developer.cargo.check")));
+    }
+
+    // When the editor reports no resolvable local workspace (e.g. remote SSH or multi-root
+    // without a bound active file), Core never guesses a directory or exposes project actions.
+    let mut unresolved = TestPlatform::new(PathBuf::new(), false);
+    unresolved.frontmost_bundle = Some("com.todesktop.230313mzl4w4u92");
+    *unresolved.directory_error.lock().unwrap() =
+        Some(anywhere_platform::ContextReadError::Unsupported);
+    let app = Application::new(
+        Arc::new(unresolved),
+        registry(),
+        Box::<MemoryUsage>::default(),
+        vec![],
+    );
+    let initial = app.activate().await.unwrap().unwrap();
+    let state = settled(&app, initial.session_id, 0).await;
+    assert!(!state.scopes.iter().any(|scope| scope.id == "git"));
+    assert!(!state.scopes.iter().any(|scope| scope.id == "rust"));
+}

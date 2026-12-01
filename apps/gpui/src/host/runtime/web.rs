@@ -199,4 +199,56 @@ impl LiveLauncher {
             Ok(LiveEvent::Ignored)
         })
     }
+
+    pub fn query_web_list(
+        &self,
+        invocation_id: String,
+        query: String,
+        revision: u64,
+    ) -> Receiver<LiveEvent> {
+        let application = self.application.clone();
+        self.spawn(async move {
+            match application
+                .query_web_list(&invocation_id, &query, revision)
+                .await
+            {
+                Ok(snapshot) => LiveEvent::WebListSnapshot(snapshot),
+                Err(error) => LiveEvent::WebListError {
+                    invocation_id,
+                    revision,
+                    message: format!("{error:#}"),
+                },
+            }
+        })
+    }
+
+    pub fn execute_web_list_action(
+        &self,
+        invocation_id: String,
+        revision: u64,
+        item_id: String,
+        action_id: String,
+    ) -> Receiver<LiveEvent> {
+        let application = self.application.clone();
+        self.spawn(async move {
+            match application
+                .execute_web_list_action(&invocation_id, revision, &item_id, &action_id)
+                .await
+            {
+                Ok(outcome) => LiveEvent::WebListActionResult {
+                    invocation_id,
+                    outcome,
+                },
+                Err(error) => LiveEvent::Error(format!("{error:#}")),
+            }
+        })
+    }
+
+    pub fn close_web_list(&self, invocation_id: String) -> Receiver<LiveEvent> {
+        let application = self.application.clone();
+        self.spawn_blocking(move || {
+            application.close_web_list(&invocation_id)?;
+            Ok(LiveEvent::Ignored)
+        })
+    }
 }

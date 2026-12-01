@@ -1,5 +1,6 @@
 //! Storage. The domain depends on the repository interface, not on SQLite.
 pub(crate) mod application_history;
+pub mod browser_history;
 pub mod clipboard;
 pub(crate) mod config_file;
 pub mod features;

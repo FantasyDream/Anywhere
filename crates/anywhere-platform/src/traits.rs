@@ -328,6 +328,47 @@ pub trait GitHost: Send + Sync {
     }
 }
 
+/// Chrome/Edge Browser Workbench host boundary.
+pub trait BrowserWorkbenchHost: Send + Sync {
+    fn browser_user_data_roots(&self, browser: crate::BrowserKind) -> Vec<PathBuf> {
+        let _ = browser;
+        Vec::new()
+    }
+
+    fn browser_running_instances(
+        &self,
+        browser: crate::BrowserKind,
+    ) -> Result<Vec<crate::RunningBrowserInstance>> {
+        let _ = browser;
+        Ok(Vec::new())
+    }
+
+    fn browser_live_tabs(&self, browser: crate::BrowserKind) -> Result<crate::BrowserTabsSnapshot> {
+        Ok(crate::BrowserTabsSnapshot {
+            browser,
+            availability: crate::BrowserTabsAvailability::UnsupportedPlatform,
+            tabs: Vec::new(),
+        })
+    }
+
+    fn activate_browser_tab(&self, _target: &crate::BrowserTabTarget) -> Result<()> {
+        bail!("browser live tab activation is unsupported on this platform")
+    }
+
+    fn close_browser_tab(&self, _target: &crate::BrowserTabTarget) -> Result<()> {
+        bail!("browser single-tab close is unsupported on this platform")
+    }
+
+    fn open_url_in_browser_profile(
+        &self,
+        _browser: crate::BrowserKind,
+        _profile_id: Option<&str>,
+        _url: &str,
+    ) -> Result<()> {
+        bail!("opening a URL in a browser profile is unsupported on this platform")
+    }
+}
+
 /// Complete platform adapter used by application-level composition.
 pub trait Platform:
     ApplicationCatalog
@@ -338,6 +379,7 @@ pub trait Platform:
     + ResourceOpener
     + MenuHost
     + GitHost
+    + BrowserWorkbenchHost
     + Send
     + Sync
 {
@@ -352,6 +394,7 @@ impl<T> Platform for T where
         + ResourceOpener
         + MenuHost
         + GitHost
+        + BrowserWorkbenchHost
         + Send
         + Sync
         + ?Sized

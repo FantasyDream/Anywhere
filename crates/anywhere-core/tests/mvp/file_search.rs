@@ -1289,6 +1289,7 @@ impl ResourceOpener for SlowIndex {
 }
 impl MenuHost for SlowIndex {}
 impl GitHost for SlowIndex {}
+impl anywhere_platform::BrowserWorkbenchHost for SlowIndex {}
 fn slow_index(path: PathBuf) -> Arc<SlowIndex> {
     Arc::new(SlowIndex {
         engines: Mutex::new(Vec::new()),
@@ -1743,4 +1744,245 @@ async fn duplicate_source_registration_is_rejected_without_replacing_the_first()
         .await
         .unwrap();
     assert_eq!(first.calls.load(Ordering::Acquire), 1);
+}
+
+#[tokio::test]
+async fn home_search_files_are_opt_in_bounded_ranked_below_apps_and_revalidated_on_execute() {
+    struct HomePlatform {
+        hits: Vec<FileSearchHit>,
+        apps: anywhere_platform::InstalledApplications,
+        opened: Mutex<Vec<PathBuf>>,
+        index_calls: AtomicUsize,
+    }
+    impl ApplicationCatalog for HomePlatform {
+        fn installed_applications(&self) -> anywhere_platform::InstalledApplications {
+            self.apps.clone()
+        }
+    }
+    impl ApplicationHost for HomePlatform {
+        fn frontmost_application(&self) -> Result<Option<ApplicationInfo>> {
+            Ok(None)
+        }
+    }
+    impl ContextReader for HomePlatform {
+        fn application_directory(&self, _: &ApplicationInfo) -> Result<Option<PathBuf>> {
+            Ok(None)
+        }
+    }
+    impl ClipboardHost for HomePlatform {
+        fn copy_text(&self, _: &str) -> Result<()> {
+            Ok(())
+        }
+    }
+    impl FileSearchHost for HomePlatform {
+        fn file_search_supported(&self) -> bool {
+            true
+        }
+        fn search_files_with_options(
+            &self,
+            query: &str,
+            limit: usize,
+            _: &anywhere_platform::FileSearchOptions,
+            cancelled: &(dyn Fn() -> bool + Sync),
+        ) -> Result<Vec<FileSearchHit>> {
+            self.search_files(query, limit, cancelled)
+        }
+        fn search_files(
+            &self,
+            _: &str,
+            _: usize,
+            _: &(dyn Fn() -> bool + Sync),
+        ) -> Result<Vec<FileSearchHit>> {
+            self.index_calls.fetch_add(1, Ordering::AcqRel);
+            Ok(self.hits.clone())
+        }
+    }
+    impl ResourceOpener for HomePlatform {
+        fn open_url(&self, _: &str) -> Result<()> {
+            Ok(())
+        }
+        fn open_file(&self, path: &std::path::Path) -> Result<()> {
+            self.opened.lock().unwrap().push(path.to_path_buf());
+            Ok(())
+        }
+        fn reveal_file(&self, _: &std::path::Path) -> Result<()> {
+            Ok(())
+        }
+        fn open_directory(&self, _: &std::path::Path) -> Result<()> {
+            Ok(())
+        }
+        fn open_terminal(&self, _: &std::path::Path) -> Result<()> {
+            Ok(())
+        }
+    }
+    impl MenuHost for HomePlatform {}
+    impl GitHost for HomePlatform {}
+    impl anywhere_platform::BrowserWorkbenchHost for HomePlatform {}
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let exact_file = root.join("notes");
+    std::fs::write(&exact_file, "exact").unwrap();
+    let mut hits = vec![FileSearchHit {
+        path: exact_file.clone(),
+        is_directory: false,
+    }];
+    for i in 0..7 {
+        let p = root.join(format!("notes-{i}.md"));
+        std::fs::write(&p, "item").unwrap();
+        hits.push(FileSearchHit {
+            path: p,
+            is_directory: false,
+        });
+    }
+    let outside_dir = tempfile::tempdir().unwrap();
+    let outside = outside_dir
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("notes-outside.txt");
+    std::fs::write(&outside, "outside").unwrap();
+    let link = root.join("notes-link.txt");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, &link).unwrap();
+    hits.push(FileSearchHit {
+        path: link,
+        is_directory: false,
+    });
+    hits.push(FileSearchHit {
+        path: outside,
+        is_directory: false,
+    });
+    #[cfg(unix)]
+    {
+        let excluded = root.join("ignored-home-files");
+        std::fs::create_dir(&excluded).unwrap();
+        let link = excluded.join("notes");
+        std::os::unix::fs::symlink(&exact_file, &link).unwrap();
+        hits.insert(
+            0,
+            FileSearchHit {
+                path: link,
+                is_directory: false,
+            },
+        );
+    }
+
+    let platform = Arc::new(HomePlatform {
+        hits,
+        apps: anywhere_platform::InstalledApplications {
+            applications: vec![anywhere_platform::BundleApplication {
+                bundle_id: "com.apple.Notes".into(),
+                canonical_bundle_id: None,
+                name: "Notes".into(),
+                localized_names: Default::default(),
+                aliases: vec![],
+                path: Some("/System/Applications/Notes.app".into()),
+                icon: None,
+            }],
+            skipped: 0,
+        },
+        opened: Mutex::new(Vec::new()),
+        index_calls: AtomicUsize::new(0),
+    });
+    let app = Application::new(
+        platform.clone(),
+        registry(),
+        Box::<MemoryUsage>::default(),
+        vec![],
+    );
+    let options = anywhere_platform::FileSearchOptions {
+        roots: vec![root.clone()],
+        excluded_directory_names: vec!["ignored-home-files".into()],
+        ..Default::default()
+    };
+
+    // Opt-in default is false: normal Search must not query fast index or return file candidates.
+    app.configure_file_search(true, options.clone()).unwrap();
+    let session = app.activate().await.unwrap().unwrap().session_id;
+    app.update_context_input(session, "notes".into(), 1, None, InputMode::Search)
+        .await
+        .unwrap();
+    let off = settled(&app, session, 1).await;
+    assert_eq!(platform.index_calls.load(Ordering::Acquire), 0);
+    assert!(off.candidates.iter().all(|c| c.kind != CandidateKind::File));
+
+    // Opting in enables fast-batch file hits capped at 5, below the matched "Notes" app.
+    app.configure_file_search_with_home(true, true, options)
+        .unwrap();
+    app.update_context_input(session, "notes".into(), 2, None, InputMode::Search)
+        .await
+        .unwrap();
+    let on = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let state = app.latest_state(session).unwrap();
+            if state
+                .candidates
+                .iter()
+                .any(|c| c.kind == CandidateKind::File)
+                && state
+                    .search_sources
+                    .iter()
+                    .find(|s| s.id == "home-files")
+                    .is_some_and(|s| s.state == SearchSourceState::Ready)
+            {
+                break state;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let files: Vec<_> = on
+        .candidates
+        .iter()
+        .filter(|c| c.kind == CandidateKind::File)
+        .collect();
+    assert_eq!(files.len(), 5, "home search file hits must be capped at 5");
+    assert_eq!(
+        files.iter().filter(|file| file.title == "notes").count(),
+        1,
+        "the link to notes in the excluded folder must be filtered"
+    );
+    assert!(files
+        .iter()
+        .all(|c| !c.title.contains("link") && !c.title.contains("outside")));
+    let app_pos = on
+        .candidates
+        .iter()
+        .position(|c| c.kind == CandidateKind::Application && c.title == "Notes")
+        .expect("Notes application must appear");
+    let first_file_pos = on
+        .candidates
+        .iter()
+        .position(|c| c.kind == CandidateKind::File)
+        .unwrap();
+    assert!(
+        app_pos < first_file_pos,
+        "exact file match must never displace matched application"
+    );
+
+    // Executing a valid Home Search file hit opens it; mutating into a symlink fails re-validation.
+    let target = files
+        .iter()
+        .find(|c| c.title == "notes")
+        .expect("exact regular file in bounded top 5");
+    let ok = app
+        .execute(session, on.revision, target.id.clone())
+        .await
+        .unwrap();
+    assert!(ok.succeeded());
+    assert_eq!(
+        platform.opened.lock().unwrap().as_slice(),
+        std::slice::from_ref(&exact_file)
+    );
+
+    std::fs::remove_file(&exact_file).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(root.join("notes-0.md"), &exact_file).unwrap();
+    let blocked = app
+        .execute(session, on.revision, target.id.clone())
+        .await
+        .unwrap();
+    assert_eq!(blocked.status, anywhere_protocol::ActionStatus::Failed);
 }

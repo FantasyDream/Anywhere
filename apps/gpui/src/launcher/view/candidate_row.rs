@@ -12,6 +12,7 @@ impl LauncherView {
         let enabled = row.enabled;
         let is_menu = row.is_menu;
         let is_file = row.kind == CandidateKind::File;
+        let has_path_subtitle = is_file || row.subtitle_is_path;
         let source_label = row.source_label.clone().filter(|label| {
             !label.trim().is_empty()
                 && !(is_file
@@ -23,7 +24,7 @@ impl LauncherView {
         let readable_extended_subtitle = row_subtitle
             .as_deref()
             .and_then(crate::launcher::presentation::readable_extended_path);
-        let raw_subtitle_tooltip = if is_file {
+        let raw_subtitle_tooltip = if has_path_subtitle {
             row_subtitle.as_deref().map(|path| {
                 SharedString::from(crate::launcher::presentation::readable_file_path(path))
             })
@@ -32,7 +33,7 @@ impl LauncherView {
         } else {
             row_subtitle.clone()
         };
-        let display_subtitle = if is_file {
+        let display_subtitle = if has_path_subtitle {
             row_subtitle
                 .as_deref()
                 .map(|path| SharedString::from(format_path_middle_truncated(path)))

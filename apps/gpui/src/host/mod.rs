@@ -20,10 +20,13 @@ use anywhere_core::application::frontend_runtime::RuntimePaths;
 pub use anywhere_core::application::frontend_runtime::WebPackageOperation;
 
 pub use dto::{
-    ActivationInput, AppHistoryItem, AppHistoryObjectAction, AppHistorySnapshot, AppHistorySource,
-    ClipboardItem, ClipboardSnapshot, ExecutionDetail, ExecutionRow, PreviewFile,
-    ShortcutCandidate, ShortcutCatalogAction, WebDocument, WebPackage, WebPackageReview,
-    WebReviewDetails,
+    ActivationInput, AppHistoryInstallation, AppHistoryItem, AppHistoryObjectAction,
+    AppHistorySnapshot, AppHistorySource, BrowserKind, BrowserTabTarget,
+    BrowserWorkbenchAvailability, BrowserWorkbenchEntryKind, BrowserWorkbenchItem,
+    BrowserWorkbenchMode, BrowserWorkbenchProfile, BrowserWorkbenchQueryRequest,
+    BrowserWorkbenchRouteInput, BrowserWorkbenchViewSnapshot, ClipboardItem, ClipboardSnapshot,
+    ExecutionDetail, ExecutionRow, PreviewFile, ShortcutCandidate, ShortcutCatalogAction,
+    WebDocument, WebPackage, WebPackageReview, WebReviewDetails,
 };
 pub use hotkeys::{registered_preferences, HotKeyAction, HotKeyController};
 pub use login_item::LoginItemState;

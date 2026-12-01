@@ -1,8 +1,8 @@
 //! Revalidate the offered object before copying or opening its source application.
-use super::HistoryService;
+use super::{same_application_path, HistoryService};
 use crate::features::application_history::model::{Cancelled, Item, Target};
 use anyhow::{bail, ensure, Result};
-use std::sync::atomic::Ordering;
+use std::{path::Path, sync::atomic::Ordering};
 
 impl HistoryService {
     pub fn use_item(
@@ -11,8 +11,8 @@ impl HistoryService {
         copy: bool,
         platform: &dyn anywhere_platform::Platform,
     ) -> Result<()> {
-        self.with_validated_item(id, |item, cancelled| {
-            self.use_validated_item(item, cancelled, copy, platform)
+        self.with_validated_item_and_config(id, |item, application_path, cancelled| {
+            self.use_validated_item(item, application_path, cancelled, copy, platform)
         })
     }
 
@@ -23,12 +23,20 @@ impl HistoryService {
         id: &str,
         use_item: impl FnOnce(&Item, &Cancelled) -> Result<T>,
     ) -> Result<T> {
+        self.with_validated_item_and_config(id, |item, _, cancelled| use_item(item, cancelled))
+    }
+
+    fn with_validated_item_and_config<T>(
+        &self,
+        id: &str,
+        use_item: impl FnOnce(&Item, Option<&Path>, &Cancelled) -> Result<T>,
+    ) -> Result<T> {
         let epoch = self.epoch.load(Ordering::Acquire);
         ensure!(
             self.enabled.load(Ordering::Acquire),
             "history feature disabled"
         );
-        let (item, source) = {
+        let (item, source, application_path) = {
             let state = crate::core::sync::lock_state(&self.state, "history_state")?;
             let item = state
                 .items
@@ -42,7 +50,12 @@ impl HistoryService {
                 .find(|s| s.id == item.source_id)
                 .cloned()
                 .ok_or_else(|| anyhow::anyhow!("history source disabled"))?;
-            (item, source)
+            let application_path = state
+                .configurations
+                .iter()
+                .find(|config| config.id == item.source_id)
+                .and_then(|config| config.application_path.clone());
+            (item, source, application_path)
         };
         let cancelled = self.cancellation(epoch);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
@@ -63,12 +76,13 @@ impl HistoryService {
                 }),
             "history target changed"
         );
-        use_item(&item, &cancelled)
+        use_item(&item, application_path.as_deref(), &cancelled)
     }
 
     fn use_validated_item(
         &self,
         item: &Item,
+        configured_app_path: Option<&Path>,
         cancelled: &Cancelled,
         copy: bool,
         platform: &dyn anywhere_platform::Platform,
@@ -99,27 +113,77 @@ impl HistoryService {
         };
         let matches: Vec<_> = apps
             .iter()
-            .filter(|app| descriptor.applications.contains(&app.bundle_id))
+            .filter(|app| {
+                app.path.as_deref().is_some_and(|p| !p.is_empty())
+                    && descriptor
+                        .applications
+                        .iter()
+                        .any(|id| app.matches_bundle_id(id))
+            })
             .collect();
-        ensure!(
-            matches.len() == 1 && !cancelled(),
-            "source application unavailable or ambiguous"
-        );
-        let app = matches[0]
+        let selected = resolve_application_target(&matches, configured_app_path, cancelled)?;
+        let app = selected
             .path
-            .as_ref()
+            .as_deref()
             .ok_or_else(|| anyhow::anyhow!("application path unavailable"))?;
         if let Target::ObsidianVault { vault_id, .. } = &item.entry.target {
             ensure!(
-                matches[0].bundle_id == "md.obsidian",
+                selected.matches_bundle_id("md.obsidian"),
                 "vault target requires Obsidian"
             );
             let mut uri = url::Url::parse("obsidian://open")?;
             uri.query_pairs_mut().append_pair("vault", vault_id);
-            return platform.open_url_in_application(std::path::Path::new(app), uri.as_str());
+            return platform.open_url_in_application(Path::new(app), uri.as_str());
         }
         platform
-            .open_file_in_application(std::path::Path::new(app), path)
+            .open_file_in_application(Path::new(app), path)
             .map_err(|_| anyhow::anyhow!("history open could not be submitted"))
     }
+}
+
+fn resolve_application_target<'a>(
+    matches: &[&'a anywhere_platform::BundleApplication],
+    configured: Option<&Path>,
+    cancelled: &Cancelled,
+) -> Result<&'a anywhere_platform::BundleApplication> {
+    let mut distinct: Vec<&'a anywhere_platform::BundleApplication> =
+        Vec::with_capacity(matches.len());
+    for app in matches {
+        let Some(candidate) = app.path.as_deref() else {
+            continue;
+        };
+        let path = Path::new(candidate);
+        if !distinct.iter().any(|existing| {
+            existing
+                .path
+                .as_deref()
+                .is_some_and(|known| same_application_path(Path::new(known), path))
+        }) {
+            distinct.push(app);
+        }
+    }
+    if let Some(configured) = configured {
+        let mut selected = distinct
+            .into_iter()
+            .filter(|app| {
+                app.path.as_deref().is_some_and(|candidate| {
+                    same_application_path(Path::new(candidate), configured)
+                })
+            })
+            .collect::<Vec<_>>();
+        ensure!(
+            selected.len() == 1 && !cancelled(),
+            "configured application installation is unavailable"
+        );
+        return Ok(selected.swap_remove(0));
+    }
+    ensure!(
+        distinct.len() == 1 && !cancelled(),
+        if distinct.len() > 1 {
+            "multiple source applications installed; select one in Settings"
+        } else {
+            "source application unavailable"
+        }
+    );
+    Ok(distinct[0])
 }

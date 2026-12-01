@@ -2,6 +2,11 @@ name: macOS checks
 
 on:
   workflow_dispatch:
+    inputs:
+      release_candidate:
+        description: Build Developer ID signed and notarized release candidates
+        type: boolean
+        default: false
   pull_request:
   push:
     branches: [main]
@@ -73,14 +78,17 @@ jobs:
     # Signing credentials are available only for an explicit maintainer dispatch.
     if: github.event_name == 'workflow_dispatch'
     needs: validate
+    environment: ${{ inputs.release_candidate && 'macos-release' || 'macos-development' }}
     strategy:
       fail-fast: false
       matrix:
         runner: [macos-15, macos-15-intel]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.100.0-beta.7
@@ -88,18 +96,42 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install dedicated CI signing identity
+        if: '!inputs.release_candidate'
         env:
           ANYWHERE_CI_SIGNING_P12: ${{ secrets.ANYWHERE_CI_SIGNING_P12 }}
           ANYWHERE_CI_SIGNING_PASSWORD: ${{ secrets.ANYWHERE_CI_SIGNING_PASSWORD }}
         run: scripts/ci-macos-signing.sh install
-      - name: Build and verify development package
+      - name: Install Developer ID Application identity
+        if: inputs.release_candidate
         env:
-          ANYWHERE_CODESIGN_IDENTITY: Anywhere CI Development
+          ANYWHERE_DEVELOPER_ID_P12: ${{ secrets.ANYWHERE_DEVELOPER_ID_P12 }}
+          ANYWHERE_DEVELOPER_ID_PASSWORD: ${{ secrets.ANYWHERE_DEVELOPER_ID_PASSWORD }}
+        run: scripts/ci-macos-signing.sh install-developer-id
+      - name: Build and sign app
+        env:
+          ANYWHERE_MACOS_DISTRIBUTION: ${{ inputs.release_candidate && 'developer-id' || 'development' }}
         run: |
-          export ANYWHERE_APP_OUTPUT="$PWD/build/Anywhere.app"
+          if [[ "$ANYWHERE_MACOS_DISTRIBUTION" == development ]]; then
+            export ANYWHERE_CODESIGN_IDENTITY='Anywhere CI Development'
+          fi
           scripts/build-macos.sh
-          scripts/package-macos.sh "$ANYWHERE_APP_OUTPUT"
-          python3 scripts/write-package-provenance.py "$ANYWHERE_APP_OUTPUT"
+      - name: Notarize and staple release candidate
+        if: inputs.release_candidate
+        env:
+          ANYWHERE_NOTARY_KEY: ${{ secrets.ANYWHERE_NOTARY_KEY }}
+          ANYWHERE_NOTARY_KEY_ID: ${{ secrets.ANYWHERE_NOTARY_KEY_ID }}
+          ANYWHERE_NOTARY_ISSUER: ${{ secrets.ANYWHERE_NOTARY_ISSUER }}
+        run: bash scripts/notarize-macos.sh build/Anywhere.app build/notarization.json
+      - name: Archive app and verify the extracted bundle
+        env:
+          RELEASE_CANDIDATE: ${{ inputs.release_candidate }}
+        run: |
+          scripts/package-macos.sh build/Anywhere.app
+          provenance_args=()
+          if [[ "$RELEASE_CANDIDATE" == true ]]; then
+            provenance_args+=(--notarization build/notarization.json)
+          fi
+          python3 scripts/write-package-provenance.py build/Anywhere.app "${provenance_args[@]}"
           cd build
           archive="Anywhere-macos-$(uname -m).zip"
           shasum -a 256 -c "$archive.sha256"
@@ -107,9 +139,13 @@ jobs:
           trap 'rm -rf "$extracted"' EXIT
           ditto -x -k "$archive" "$extracted"
           codesign --verify --deep --strict "$extracted/Anywhere.app"
+          if [[ "$RELEASE_CANDIDATE" == true ]]; then
+            xcrun stapler validate "$extracted/Anywhere.app"
+            spctl --assess --type execute --verbose "$extracted/Anywhere.app"
+          fi
       - uses: actions/upload-artifact@v7
         with:
-          name: Anywhere-macOS-${{ runner.arch }}-${{ github.sha }}
+          name: ${{ inputs.release_candidate && 'Anywhere-RC-macOS' || 'Anywhere-macOS' }}-${{ runner.arch }}-${{ github.sha }}
           path: |
             build/Anywhere-macos-*.zip
             build/Anywhere-macos-*.zip.sha256

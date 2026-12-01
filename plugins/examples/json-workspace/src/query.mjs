@@ -189,6 +189,11 @@ export class QueryEngine {
     path = formula(path, mode);
     if (path.length > MAX_QUERY_LENGTH)
       throw new QueryError('JSONPath exceeds 1,024 characters');
+    // The root alone is a formatting request. Reuse the token-preserving text
+    // so the default copy never round-trips the document through JS values.
+    if (path === 'this' || path === '$') {
+      return {output: this.format(text, spaces).text, count: 1};
+    }
     if (text !== this.#text) {
       this.#text = this.#document = undefined;
       const document = prepare(text);

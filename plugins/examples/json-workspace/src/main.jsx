@@ -314,6 +314,7 @@ function App() {
   const error = fresh ? processed.error : null;
   const inputInvalid = !!error && !processed.queryError;
   const isJavaScript = mode === 'javascript';
+  const isFormatting = !stripRoot(path).trim();
   const summary =
     error ||
     (!input.trim()
@@ -322,11 +323,13 @@ function App() {
         ? composing
           ? t('editing')
           : t('updating')
-        : count === 0
-          ? t('noMatches')
-          : isJavaScript
-            ? t('jsSummary')
-            : t('pathSummary', {count}));
+        : isFormatting
+          ? t('formattedDocument')
+          : count === 0
+            ? t('noMatches')
+            : isJavaScript
+              ? t('jsSummary')
+              : t('pathSummary', {count}));
   return (
     <main class="aw-ui aw-workspace json-workspace" lang={language}>
       <nav class="json-query-toolbar" aria-label={t('tools')}>
@@ -411,10 +414,16 @@ function App() {
           class="aw-button--action"
           disabled={busy || composing || !input.trim()}
           onClick={run}
-          title={t('calculateHint', {shortcut: hint('calculate')})}
+          title={t(isFormatting ? 'formatHint' : 'calculateHint', {
+            shortcut: hint('calculate'),
+          })}
         >
           <span class="aw-icon aw-icon--run" aria-hidden="true" />
-          {isJavaScript ? t('calculate') : t('query')}{' '}
+          {isFormatting
+            ? t('format')
+            : isJavaScript
+              ? t('calculate')
+              : t('query')}{' '}
           <kbd>{hint('calculate')}</kbd>
         </button>
       </nav>
@@ -609,13 +618,19 @@ function App() {
         <article class="aw-pane">
           <header class="aw-pane-header">
             <div class="json-pane-heading">
-              <label for="json-output">{t('result')}</label>
+              <label for="json-output">
+                {t(isFormatting ? 'formattedDocument' : 'result')}
+              </label>
               {output && (
                 <span>
-                  {isJavaScript
-                    ? t('resultCount', {count: 1})
-                    : t('match', {count})}
-                  {' · '}
+                  {!isFormatting && (
+                    <>
+                      {isJavaScript
+                        ? t('resultCount', {count: 1})
+                        : t('match', {count})}
+                      {' · '}
+                    </>
+                  )}
                   {t('bytes', {count: outputBytes})}
                 </span>
               )}

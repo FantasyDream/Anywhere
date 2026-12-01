@@ -8,6 +8,9 @@
 证据、状态数和未执行条件保存在
 `build/windows-physical-20261127-r16/report.md`。
 
+2026-12-01 已在工作树接入 WiX MSI 与 Authenticode 候选包流程。真实签名构建、安装、
+升级回退及卸载验收均待执行。[候选包构建与签名](releasing.md#windows-authenticode-与-msi)
+
 ## 已实现
 
 | 功能 | 当前源码范围 | r16 实机与回归证据 |
@@ -30,7 +33,7 @@
 | 系统内置预览、多文件预览 | 依赖外部 QuickLook，一次预览一个路径 |
 | 任意私有剪贴板格式、虚拟文件与延迟文件对象 | 只实现当前声明的文本、文件列表、图像、HTML 与 RTF 能力 |
 | 浏览器历史 / 书签 / Tab 管理、Obsidian 最近笔记、多安装实例或 Profile 选择、交互式 PTY | 属于共享产品的后续范围 |
-| 正式 Windows 分发 | 不包含安装程序、Authenticode 签名、自动更新或运行库随包部署，当前发布物为 x64 ZIP |
+| 自动更新与运行库随包部署 | x64 开发预览通过 ZIP 交付。MSI 候选流程使用系统运行库并提示安装缺失的 VC++ Redistributable |
 
 ## 待修复或待验证
 

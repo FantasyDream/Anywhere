@@ -11,8 +11,8 @@ mod view;
 
 pub use model::{LauncherApply, LauncherModel, LauncherRow, LauncherScope, LauncherWorkspace};
 pub use pages::{
-    AppHistoryPageModel, ClipboardKindFilter, ClipboardPageModel, FileSearchPageModel,
-    TasksPageModel, WebPageModel,
+    AppHistoryPageModel, BrowserPageModel, BrowserRowAction, ClipboardKindFilter,
+    ClipboardPageModel, FileSearchPageModel, TasksPageModel, WebListPageModel, WebPageModel,
 };
 pub(crate) use presentation::locale_for_language;
 pub use snapshot_gate::SnapshotGate;

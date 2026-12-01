@@ -51,6 +51,101 @@ int launcher_application_identity_matches(int pid, const char *bundle_id, const 
   return launcher_application_identity_status(pid, bundle_id, instance_id) == 1;
 }
 
+char *launcher_running_applications(const char *bundle_id) {
+  @autoreleasepool {
+    if (!bundle_id) return NULL;
+    NSString *identifier = [NSString stringWithUTF8String:bundle_id];
+    if (!identifier.length) return NULL;
+    NSArray<NSRunningApplication *> *apps =
+        [NSRunningApplication runningApplicationsWithBundleIdentifier:identifier];
+    NSMutableArray *items = [NSMutableArray arrayWithCapacity:apps.count];
+    for (NSRunningApplication *application in apps) {
+      if (application.terminated) continue;
+      NSString *instance = launcher_process_instance(application.processIdentifier);
+      if (!instance.length) continue;
+      [items addObject:@{
+        @"bundle_id" : application.bundleIdentifier ?: identifier,
+        @"name" : application.localizedName ?: @"Unknown application",
+        @"pid" : @(application.processIdentifier),
+        @"instance_id" : instance
+      }];
+    }
+    NSData *data = [NSJSONSerialization dataWithJSONObject:items options:0 error:NULL];
+    if (!data) return NULL;
+    NSString *json = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+    return json ? strdup(json.UTF8String) : NULL;
+  }
+}
+
+int launcher_activate_running_application(int pid, const char *bundle_id, const char *instance_id) {
+  @autoreleasepool {
+    if (launcher_application_identity_status(pid, bundle_id, instance_id) != 1) return 0;
+    NSRunningApplication *running =
+        [NSRunningApplication runningApplicationWithProcessIdentifier:(pid_t)pid];
+    if (!running || running.terminated) return 0;
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    [running activateWithOptions:NSApplicationActivateAllWindows];
+#pragma clang diagnostic pop
+    for (NSUInteger attempt = 0; attempt < 15 && !running.active; attempt++) usleep(10000);
+    if (!running.active && running.bundleURL) {
+      NSWorkspaceOpenConfiguration *config = [NSWorkspaceOpenConfiguration configuration];
+      config.activates = YES;
+      config.createsNewApplicationInstance = NO;
+      dispatch_semaphore_t done = dispatch_semaphore_create(0);
+      [NSWorkspace.sharedWorkspace
+          openApplicationAtURL:running.bundleURL
+                 configuration:config
+             completionHandler:^(NSRunningApplication *activated, NSError *error) {
+               (void)activated;
+               (void)error;
+               dispatch_semaphore_signal(done);
+             }];
+      if (NSThread.isMainThread) {
+        CFTimeInterval deadline = NSProcessInfo.processInfo.systemUptime + 1.0;
+        while (dispatch_semaphore_wait(done, DISPATCH_TIME_NOW) != 0) {
+          if (NSProcessInfo.processInfo.systemUptime >= deadline) break;
+          CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, true);
+        }
+      } else {
+        dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC));
+      }
+    }
+    return launcher_application_identity_status(pid, bundle_id, instance_id) == 1 ? 1 : 0;
+  }
+}
+
+int launcher_process_belongs_to(int child_pid, int root_pid) {
+  if (child_pid <= 0 || root_pid <= 0) return 0;
+  struct proc_bsdinfo root_info = {0};
+  if (proc_pidinfo((pid_t)root_pid, PROC_PIDTBSDINFO, 0, &root_info, sizeof(root_info)) !=
+      sizeof(root_info)) {
+    return 0;
+  }
+  struct proc_bsdinfo child_info = {0};
+  if (proc_pidinfo((pid_t)child_pid, PROC_PIDTBSDINFO, 0, &child_info, sizeof(child_info)) !=
+      sizeof(child_info)) {
+    return 0;
+  }
+  if (child_info.pbi_start_tvsec < root_info.pbi_start_tvsec ||
+      (child_info.pbi_start_tvsec == root_info.pbi_start_tvsec &&
+       child_info.pbi_start_tvusec < root_info.pbi_start_tvusec)) {
+    return 0;
+  }
+  pid_t current = (pid_t)child_pid;
+  for (int depth = 0; depth < 8; depth++) {
+    if (current == (pid_t)root_pid) return 1;
+    struct proc_bsdinfo info = {0};
+    if (proc_pidinfo(current, PROC_PIDTBSDINFO, 0, &info, sizeof(info)) != sizeof(info)) {
+      return 0;
+    }
+    pid_t parent = (pid_t)info.pbi_ppid;
+    if (parent <= 1 || parent == current) break;
+    current = parent;
+  }
+  return current == (pid_t)root_pid ? 1 : 0;
+}
+
 // One installed application bundle. Metadata only: no icon is extracted here.
 char *launcher_bundle_application(const char *utf8_path) {
   @autoreleasepool {

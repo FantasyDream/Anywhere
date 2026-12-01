@@ -269,6 +269,10 @@ impl LauncherView {
             Screen::Clipboard | Screen::ClipboardShelf => self.clipboard.actions_open,
             Screen::Tasks => self.tasks.tool_options_open || self.tasks.task_actions_open,
             Screen::WebTool => self.web_surface.actions_open,
+            Screen::WebList => self.web_list.actions_open,
+            Screen::BrowserWorkbench => {
+                self.browser.actions_open || self.browser.close_confirmation.is_some()
+            }
             Screen::FileSearch => self.model.object_actions_active,
             _ => false,
         }
@@ -317,6 +321,8 @@ impl LauncherView {
         if self.handle_app_history_overlay_keys(input, cx) == KeyFlow::Handled
             || self.handle_clipboard_overlay_keys(input, cx) == KeyFlow::Handled
             || self.handle_tasks_overlay_keys(input, cx) == KeyFlow::Handled
+            || self.handle_web_list_overlay_keys(input, cx) == KeyFlow::Handled
+            || self.handle_browser_overlay_keys(input, cx) == KeyFlow::Handled
             || self.handle_web_overlay_keys(input, window, cx) == KeyFlow::Handled
         {
             if had_candidates && !self.page_actions_visible() && input.key == "escape" {
@@ -388,6 +394,8 @@ impl LauncherView {
                 self.handle_clipboard_key(input, window, cx)
             }
             Screen::ApplicationHistory => self.handle_app_history_key(input, window, cx),
+            Screen::WebList => self.handle_web_list_key(input, window, cx),
+            Screen::BrowserWorkbench => self.handle_browser_key(input, window, cx),
             Screen::Tasks => self.handle_tasks_key(input.key, window, cx),
             Screen::WebPackages => self.handle_web_packages_key(input, window, cx),
             Screen::WebTool | Screen::UnsupportedTool if input.key == "escape" => {

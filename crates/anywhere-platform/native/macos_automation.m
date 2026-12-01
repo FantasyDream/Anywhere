@@ -108,7 +108,7 @@ static int script_error_status(ComponentInstance component, OSAError error) {
 // terminology. Use the same captured process/deadline as execution, and restore
 // callbacks before their stack-owned context can leave this function.
 static OSAError script_compile(LauncherCompiledScript *compiled, const AEDesc *source,
-                               LauncherScriptCall *call) {
+                               LauncherScriptCall *call, BOOL compile_into_context) {
   OSAActiveUPP active = NULL;
   SRefCon activeRef = 0;
   if (OSAGetSendProc(compiled.component, &call->originalSend, &call->originalRef) != noErr ||
@@ -122,9 +122,9 @@ static OSAError script_compile(LauncherCompiledScript *compiled, const AEDesc *s
   }
   @try {
     OSAID script = kOSANullScript;
-    OSAError error = OSACompile(
-        compiled.component, source,
-        kOSAModeNeverInteract | kOSAModeDontReconnect | kOSAModeCantSwitchLayer, &script);
+    SInt32 flags = kOSAModeNeverInteract | kOSAModeDontReconnect | kOSAModeCantSwitchLayer;
+    if (compile_into_context) flags |= kOSAModeCompileIntoContext;
+    OSAError error = OSACompile(compiled.component, source, flags, &script);
     compiled.script = script;
     return error;
   } @finally {
@@ -135,6 +135,8 @@ static OSAError script_compile(LauncherCompiledScript *compiled, const AEDesc *s
 
 typedef struct LauncherOsaJob {
   NSString *text;
+  NSString *subroutine;
+  NSArray<NSString *> *args;
   pid_t pid;
   NSString *bundleID;
   NSString *start;
@@ -152,6 +154,32 @@ static pthread_cond_t osa_queue_cond = PTHREAD_COND_INITIALIZER;
 static LauncherOsaJob *osa_queue_head = NULL;
 static LauncherOsaJob *osa_queue_tail = NULL;
 
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+static OSAError execute_script_or_subroutine(LauncherCompiledScript *compiled, LauncherOsaJob *job,
+                                             OSAID *result) {
+  SInt32 flags = kOSAModeNeverInteract | kOSAModeDontReconnect | kOSAModeCantSwitchLayer;
+  if (!job->subroutine.length) {
+    return OSAExecute(compiled.component, compiled.script, kOSANullScript, flags, result);
+  }
+  NSAppleEventDescriptor *params = [NSAppleEventDescriptor listDescriptor];
+  NSInteger index = 1;
+  for (NSString *arg in job->args) {
+    [params insertDescriptor:[NSAppleEventDescriptor descriptorWithString:arg] atIndex:index++];
+  }
+  NSAppleEventDescriptor *event = [NSAppleEventDescriptor
+      appleEventWithEventClass:kASAppleScriptSuite
+                       eventID:kASSubroutineEvent
+              targetDescriptor:NSAppleEventDescriptor.currentProcessDescriptor
+                      returnID:kAutoGenerateReturnID
+                 transactionID:kAnyTransactionID];
+  [event setParamDescriptor:[NSAppleEventDescriptor descriptorWithString:job->subroutine]
+                 forKeyword:keyASSubroutineName];
+  [event setParamDescriptor:params forKeyword:keyDirectObject];
+  return OSAExecuteEvent(compiled.component, event.aeDesc, compiled.script, flags, result);
+}
+#pragma clang diagnostic pop
+
 static void execute_osa_job_on_worker(
     LauncherOsaJob *job, NSMutableDictionary<NSString *, LauncherCompiledScript *> *cache) {
   @autoreleasepool {
@@ -164,7 +192,10 @@ static void execute_osa_job_on_worker(
       job->status = 5;
       return;
     }
-    LauncherCompiledScript *compiled = cache[job->text];
+    BOOL intoContext = job->subroutine.length > 0;
+    NSString *cacheKey =
+        [NSString stringWithFormat:@"%@:%@", intoContext ? @"ctx" : @"run", job->text];
+    LauncherCompiledScript *compiled = cache[cacheKey];
     if (!compiled) {
       compiled = [LauncherCompiledScript new];
       compiled.component = script_component();
@@ -172,15 +203,15 @@ static void execute_osa_job_on_worker(
       NSData *utf8 = [job->text dataUsingEncoding:NSUTF8StringEncoding];
       AEDesc input = {typeNull, NULL};
       OSAError error = AECreateDesc(typeUTF8Text, utf8.bytes, utf8.length, &input);
-      if (error == noErr) error = script_compile(compiled, &input, &call);
+      if (error == noErr) error = script_compile(compiled, &input, &call, intoContext);
       AEDisposeDesc(&input);
       if (error != noErr) {
         job->status =
             !script_identity_matches(&call) ? 5 : script_error_status(compiled.component, error);
         return;
       }
-      if (cache.count >= 8) [cache removeAllObjects];
-      cache[job->text] = compiled;
+      if (cache.count >= 12) [cache removeAllObjects];
+      cache[cacheKey] = compiled;
     }
     if (script_active((SRefCon)&call) != noErr) {
       job->status = 2;
@@ -200,9 +231,7 @@ static void execute_osa_job_on_worker(
     OSAID result = kOSANullScript;
     OSAError error;
     @try {
-      error = OSAExecute(compiled.component, compiled.script, kOSANullScript,
-                         kOSAModeNeverInteract | kOSAModeDontReconnect | kOSAModeCantSwitchLayer,
-                         &result);
+      error = execute_script_or_subroutine(compiled, job, &result);
     } @finally {
       OSASetSendProc(compiled.component, call.originalSend, call.originalRef);
       OSASetActiveProc(compiled.component, oldActive, oldActiveRef);
@@ -270,10 +299,11 @@ static BOOL ensure_osa_worker_started(void) {
 
 // Status: 1 success, 2 deadline, 3 selection limit, 4 permission, 5 changed
 // process, 6 output limit, 0 unavailable. The Rust caller frees returned bytes.
-unsigned char *launcher_run_compiled_script(const char *source, int pid, const char *bundle,
-                                            const char *instance, unsigned int timeout_ms,
-                                            unsigned int capacity, unsigned int *length,
-                                            int *status) {
+static unsigned char *run_compiled_osa_job(const char *source, const char *subroutine,
+                                           const char *arg1, const char *arg2, int pid,
+                                           const char *bundle, const char *instance,
+                                           unsigned int timeout_ms, unsigned int capacity,
+                                           unsigned int *length, int *status) {
   @autoreleasepool {
     if (length) *length = 0;
     if (status) *status = 0;
@@ -281,6 +311,20 @@ unsigned char *launcher_run_compiled_script(const char *source, int pid, const c
     NSString *text = [NSString stringWithUTF8String:source];
     NSString *bundleID = [NSString stringWithUTF8String:bundle];
     NSString *start = instance ? [NSString stringWithUTF8String:instance] : nil;
+    NSString *handler =
+        subroutine ? [[NSString stringWithUTF8String:subroutine] lowercaseString] : nil;
+    if (subroutine && (!handler || !handler.length)) return NULL;
+    NSMutableArray<NSString *> *args = [NSMutableArray array];
+    if (arg1) {
+      NSString *first = [NSString stringWithUTF8String:arg1];
+      if (!first) return NULL;
+      [args addObject:first];
+    }
+    if (arg2) {
+      NSString *second = [NSString stringWithUTF8String:arg2];
+      if (!second) return NULL;
+      [args addObject:second];
+    }
     if (!text || text.length > 16384 || !bundleID.length) return NULL;
     // The diagnostic directory command has no activation snapshot. Resolve one
     // running Finder instance once, then use the same PID/start checks below.
@@ -303,6 +347,8 @@ unsigned char *launcher_run_compiled_script(const char *source, int pid, const c
     LauncherOsaJob *job = calloc(1, sizeof(LauncherOsaJob));
     if (!job) return NULL;
     job->text = [text copy];
+    job->subroutine = handler ? [handler copy] : nil;
+    job->args = [args copy];
     job->pid = pid;
     job->bundleID = [bundleID copy];
     job->start = [start copy];
@@ -331,10 +377,34 @@ unsigned char *launcher_run_compiled_script(const char *source, int pid, const c
     *length = job->length;
     *status = job->status;
     job->text = nil;
+    job->subroutine = nil;
+    job->args = nil;
     job->bundleID = nil;
     job->start = nil;
     job->done = nil;
     free(job);
     return bytes;
   }
+}
+
+unsigned char *launcher_run_compiled_script(const char *source, int pid, const char *bundle,
+                                            const char *instance, unsigned int timeout_ms,
+                                            unsigned int capacity, unsigned int *length,
+                                            int *status) {
+  return run_compiled_osa_job(source, NULL, NULL, NULL, pid, bundle, instance, timeout_ms, capacity,
+                              length, status);
+}
+
+unsigned char *launcher_run_compiled_subroutine(const char *source, const char *subroutine,
+                                                const char *arg1, const char *arg2, int pid,
+                                                const char *bundle, const char *instance,
+                                                unsigned int timeout_ms, unsigned int capacity,
+                                                unsigned int *length, int *status) {
+  if (!subroutine) {
+    if (length) *length = 0;
+    if (status) *status = 0;
+    return NULL;
+  }
+  return run_compiled_osa_job(source, subroutine, arg1, arg2, pid, bundle, instance, timeout_ms,
+                              capacity, length, status);
 }

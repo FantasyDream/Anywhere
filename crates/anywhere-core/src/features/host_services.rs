@@ -23,6 +23,11 @@ fn approved(id: &str) -> &'static [Capability] {
             Capability::ClipboardWrite,
         ],
         "url" => &[Capability::OpenUrl, Capability::ClipboardWrite],
+        "browser" => &[
+            Capability::RenderUi,
+            Capability::OpenUrl,
+            Capability::ClipboardWrite,
+        ],
         _ => &[],
     }
 }

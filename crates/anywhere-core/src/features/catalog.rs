@@ -186,7 +186,8 @@ mod tests {
                 "spring_boot",
                 "saved_directories",
                 "clipboard",
-                "application_history"
+                "application_history",
+                "browser"
             ]
         );
         for (entry, module) in BUILTIN_FEATURES.iter().zip(modules) {

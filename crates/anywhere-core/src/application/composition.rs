@@ -55,7 +55,7 @@ pub(super) fn builtin_sources(
     ));
     let sources: Vec<Arc<dyn crate::core::search::candidate_source::AsyncCandidateSource>> =
         if supported {
-            vec![files.clone()]
+            vec![files.clone(), Arc::new(files.home_source())]
         } else {
             vec![]
         };

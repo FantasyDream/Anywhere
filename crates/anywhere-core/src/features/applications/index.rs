@@ -12,6 +12,7 @@ use std::sync::Arc;
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct IndexedApplication {
     pub bundle_id: String,
+    pub canonical_bundle_id: Option<String>,
     pub name: String,
     pub localized_names: BTreeMap<String, String>,
     /// Canonical bundle path: both the launch target and the icon source.
@@ -22,6 +23,10 @@ pub struct IndexedApplication {
 }
 
 impl IndexedApplication {
+    pub fn matches_bundle_id(&self, id: &str) -> bool {
+        self.bundle_id == id || self.canonical_bundle_id.as_deref() == Some(id)
+    }
+
     /// Icon source for this application.
     ///
     /// The bytes are fetched lazily for visible rows only; holding them all in the index
@@ -96,8 +101,15 @@ fn push_unique(aliases: &mut Vec<String>, value: String, canonical: &str) {
     aliases.push(value);
 }
 
-/// Turn platform entries into catalog rows. Display names are kept as given.
+/// Turn platform entries into deduplicated catalog rows. Display names are kept as given.
 pub fn index_from(entries: Vec<BundleApplication>) -> Vec<IndexedApplication> {
+    index_catalog(entries).0
+}
+
+/// Turn platform entries into `(deduplicated_search_rows, all_installations)`.
+pub(crate) fn index_catalog(
+    entries: Vec<BundleApplication>,
+) -> (Vec<IndexedApplication>, Vec<IndexedApplication>) {
     let mut applications = Vec::new();
     for entry in entries {
         let name = entry.name;
@@ -112,6 +124,7 @@ pub fn index_from(entries: Vec<BundleApplication>) -> Vec<IndexedApplication> {
         applications.push(
             IndexedApplication {
                 bundle_id: entry.bundle_id,
+                canonical_bundle_id: entry.canonical_bundle_id,
                 name,
                 localized_names: entry.localized_names,
                 path,
@@ -122,13 +135,36 @@ pub fn index_from(entries: Vec<BundleApplication>) -> Vec<IndexedApplication> {
             .prepared(),
         );
     }
-    deduplicate(applications)
+    let installations = deduplicate_installations(applications.clone());
+    (deduplicate(applications), installations)
+}
+
+fn deduplicate_installations(mut applications: Vec<IndexedApplication>) -> Vec<IndexedApplication> {
+    applications.sort_by(|a, b| {
+        a.name
+            .to_lowercase()
+            .cmp(&b.name.to_lowercase())
+            .then_with(|| a.path.len().cmp(&b.path.len()))
+            .then_with(|| a.path.cmp(&b.path))
+            .then_with(|| a.bundle_id.cmp(&b.bundle_id))
+    });
+    let mut seen = std::collections::BTreeSet::new();
+    applications.retain(|app| {
+        seen.insert((
+            app.bundle_id.clone(),
+            app.canonical_bundle_id.clone(),
+            app.path.clone(),
+        ))
+    });
+    applications
 }
 
 /// A finished catalog walk. `skipped == 0` and an empty list is an empty machine.
 /// `skipped > 0` is a partial index: the applications that could be read are still usable.
+#[derive(Default)]
 pub struct ScanReport {
     pub applications: Vec<IndexedApplication>,
+    pub installations: Vec<IndexedApplication>,
     pub skipped: usize,
 }
 
@@ -139,10 +175,11 @@ pub fn scan(platform: &dyn InstalledApplicationCatalog) -> ScanReport {
 fn scan_paths(platform: &dyn InstalledApplicationCatalog, paths: &[PathBuf]) -> ScanReport {
     let found = platform.installed_applications_with_paths(paths);
     let input = found.applications.len();
-    let applications = index_from(found.applications);
+    let (applications, installations) = index_catalog(found.applications);
     ScanReport {
-        skipped: found.skipped + input.saturating_sub(applications.len()),
+        skipped: found.skipped + input.saturating_sub(installations.len()),
         applications,
+        installations,
     }
 }
 
@@ -179,19 +216,36 @@ pub async fn scan_async(
 #[derive(Clone)]
 pub struct ApplicationCatalog {
     applications: Vec<IndexedApplication>,
+    installations: Vec<IndexedApplication>,
 }
 
 impl ApplicationCatalog {
     pub fn empty() -> Self {
         Self {
             applications: Vec::new(),
+            installations: Vec::new(),
         }
     }
     pub fn new(applications: Vec<IndexedApplication>) -> Self {
-        Self { applications }
+        Self {
+            installations: applications.clone(),
+            applications,
+        }
+    }
+    pub(crate) fn with_installations(
+        applications: Vec<IndexedApplication>,
+        installations: Vec<IndexedApplication>,
+    ) -> Self {
+        Self {
+            applications,
+            installations,
+        }
     }
     pub fn applications(&self) -> &[IndexedApplication] {
         &self.applications
+    }
+    pub fn installations(&self) -> &[IndexedApplication] {
+        &self.installations
     }
     pub fn is_empty(&self) -> bool {
         self.applications.is_empty()
@@ -208,6 +262,7 @@ impl ApplicationCatalog {
                 .filter(|application| !excluded.contains(&application.bundle_id))
                 .cloned()
                 .collect(),
+            installations: self.installations.clone(),
         }
     }
 }
@@ -251,6 +306,7 @@ mod tests {
             Ok(Some(anywhere_platform::BundleApplication {
                 localized_names: Default::default(),
                 bundle_id,
+                canonical_bundle_id: None,
                 name: self.display.clone().unwrap_or(stem),
                 aliases: self.aliases.clone(),
                 path: Some(bundle.to_string_lossy().into_owned()),
@@ -332,6 +388,7 @@ mod tests {
         let applications = index_from(vec![BundleApplication {
             localized_names: Default::default(),
             bundle_id: "com.lark.suite".into(),
+            canonical_bundle_id: None,
             name: "飞书".into(),
             aliases: vec!["Lark".into()],
             path: Some("/Applications/Lark.app".into()),
@@ -386,6 +443,7 @@ mod tests {
             let make = |name: &str| {
                 index_from(vec![BundleApplication {
                     bundle_id: format!("test.{full}"),
+                    canonical_bundle_id: None,
                     name: name.into(),
                     localized_names: BTreeMap::from([
                         ("en".into(), english.into()),
@@ -447,6 +505,7 @@ mod tests {
         let applications = index_from(vec![BundleApplication {
             localized_names: Default::default(),
             bundle_id: "com.google.Chrome".into(),
+            canonical_bundle_id: None,
             name: "Google Chrome".into(),
             aliases: vec!["Access the Internet".into(), "谷歌浏览器".into()],
             path: Some("/Applications/Google Chrome.app".into()),
@@ -533,6 +592,7 @@ mod tests {
         let applications = index_from(vec![BundleApplication {
             localized_names: Default::default(),
             bundle_id: "app.alpha.com".into(),
+            canonical_bundle_id: None,
             name: "Alpha".into(),
             aliases: Vec::new(),
             path: Some("/Applications/Alpha.app".into()),

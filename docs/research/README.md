@@ -15,6 +15,8 @@
 | [编辑器 / Agent Bridge](editor-agent-bridge.md) | 当时可观察的 IDEA / VS Code / Agent 来源与后续 Companion 协议 |
 | [原生模块 / Web 插件改造](plugin-architecture-native-web.md) | 2026-10-14 历史方案；第一方 runtime 与原排期已废弃，Web 新方案见下文 |
 | [内置功能模块架构](builtin-feature-modules.md) | 已实施方案：取消第一方热加载；历史设计与现行架构分开阅读 |
+| [浏览器工作台 B0 评估](browser-workbench-b0.md) | Chrome / Edge 跨平台 Tabs、Bookmarks、History 能力、安全与降级矩阵 |
+| [Web 插件 HTTP 与系统凭据评估](web-plugin-http-credentials.md) | 定域 HTTP (`http.request`) 与盲代换 OS Keychain / Credential Manager 设计评估（未实现） |
 
 当前生产文件搜索使用 Spotlight + 完整遍历，文件与剪贴板按需使用 macOS Quick Look；详见 [文件搜索](../file-search.md)。当前项目目录来源与未实现部分见 [开发动作](../developer-actions.md)。
 

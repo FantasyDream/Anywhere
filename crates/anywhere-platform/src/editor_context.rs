@@ -8,6 +8,17 @@ pub(crate) fn supports_window_project(bundle_id: &str) -> bool {
     )
 }
 
+pub(crate) fn supports_editor_bridge(bundle_id: &str) -> bool {
+    matches!(
+        bundle_id,
+        "com.microsoft.VSCode"
+            | "com.microsoft.VSCodeInsiders"
+            | "com.todesktop.230313mzl4w4u92"
+            | "com.exafunction.windsurf"
+            | "com.vscodium"
+    )
+}
+
 /// IDEA's project window title: `project [~/project/path] – opened file`.
 /// Never infer a project from a filename, project name, history, or source text.
 pub(crate) fn idea_project_directory(title: &str, home: Option<&Path>) -> Option<PathBuf> {

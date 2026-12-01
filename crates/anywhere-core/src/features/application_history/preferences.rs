@@ -40,6 +40,7 @@ pub(super) fn decode(
                     mode: SourceMode::Custom,
                     path: Some(s.path),
                     action_enabled: true,
+                    application_path: None,
                 })
                 .collect();
             // Schema 1 knew only these two sources. New bundled adapters must
@@ -54,6 +55,7 @@ pub(super) fn decode(
                         mode: SourceMode::Disabled,
                         path: None,
                         action_enabled: false,
+                        application_path: None,
                     });
                 }
             }
@@ -86,6 +88,14 @@ pub(super) fn validate(sources: &[SourceConfiguration]) -> Result<()> {
             },
             "invalid source path"
         );
+        if let Some(application_path) = &source.application_path {
+            ensure!(
+                application_path.is_absolute()
+                    && application_path.as_os_str().len() <= 16 * 1024
+                    && !application_path.to_string_lossy().contains('\0'),
+                "invalid application installation path"
+            );
+        }
     }
     Ok(())
 }

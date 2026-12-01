@@ -15,7 +15,8 @@ Windows 功能和已知缺陷维护于
 | 设置与外观 | 七类设置、草稿与保存、语言、跟随系统 / 浅色 / 深色、登录项与功能开关 | SET、HOT、UI、DSL |
 | 应用历史 | 18 个内置来源、自定义来源路径与适配、搜索、原应用打开或复制远端 URI | HIST、SRC |
 | 项目与任务 | Git、Rust / Maven / Gradle / Node / Spring Boot、收藏目录、独立 Running Tasks、查看输出和停止 | GIT、DEV、TASK |
-| Web 插件 | 本地包安装与授权、更新 / 回滚 / 撤销、WebView / SDK、按需后台 Context 与命令；Text Pad、JSON Workspace、JSON Summary | PKG、WEB、JSON、BG |
+| 浏览器与搜索扩展 | Chrome / Edge 浏览器工作台（Tabs / 多 Profile 书签 / WAL 只读历史）与默认关闭的首页受控文件命中（`home_search_files`） | 见桌验扩展与 [Browser Workbench B0](research/browser-workbench-b0.md) |
+| Web 插件 | 本地包安装与授权、更新 / 回滚 / 撤销、WebView / SDK、按需后台 Context 与命令、命令内原生列表（`WebList`）与 File Search `⌘K` 单文件句柄；Text Pad、JSON Workspace、Quick Snippets、Issue Link、Selected CSV | PKG、WEB、JSON、BG |
 | 交付与资源 | 本机架构 App、开发签名、ZIP / SHA-256、独立调试符号；性能、跨模块竞争和升级 | PERF、REL、RACE |
 
 职责与实现地图见 [架构](architecture.md)，用户入口见 [使用指南](usage.md)。
@@ -55,9 +56,9 @@ Windows 已有 2026-11-26 单机抽测。其后 Windows 修复工作区的构建
 ## 发行边界
 
 - Linux 当前验证共享 Rust crates。
-- Developer ID 签名、公证、干净机器升级与自动更新仍待完成。
-- Web 后台使用进程内 QuickJS。第三方进程隔离、插件市场、浏览器历史 /
-  书签 / Tab 管理和交互式 PTY 属于后续范围。
+- Developer ID 签名、公证与 Windows Authenticode / MSI 候选流程已接入工作树，实际候选包及干净机器升级待验收。自动更新仍属后续范围。[候选包流程](releasing.md#正式候选包)
+- Web 后台使用进程内 QuickJS。第三方进程隔离、插件市场、定域 HTTP 运行时、
+  Obsidian 最近笔记与交互式 PTY 属于后续范围。
 - 测量按[性能指南](performance.md)记录构建和资源归属。
 
 macOS 交付按[发布检查](releasing.md)核对；Windows 按[构建与打包](windows.md#构建与打包)

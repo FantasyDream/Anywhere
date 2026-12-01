@@ -151,6 +151,10 @@ impl LauncherView {
                 } else {
                     self.start_app_history_session(cx);
                 }
+            } else if self.screen == Screen::WebList {
+                self.request_web_list_query(cx);
+            } else if self.screen == Screen::BrowserWorkbench {
+                self.request_browser_query(cx);
             }
             self.focus_active_editor(window, cx);
             return true;
@@ -198,6 +202,8 @@ impl LauncherView {
         } else {
             self.release_app_history_session();
             self.close_web_surface(cx);
+            self.close_web_list(cx);
+            self.close_browser_workbench(cx);
             self.parent_workspace = None;
         }
         self.pending_shortcut_execution = None;
@@ -616,6 +622,8 @@ impl LauncherView {
     fn release_workspace(&mut self, cx: &mut Context<Self>) {
         self.presence.clear_retention();
         self.close_web_surface(cx);
+        self.close_web_list(cx);
+        self.close_browser_workbench(cx);
         self.release_app_history_session();
         if let (Some(live), Some(session_id)) = (&self.live, self.live_state.session_id.take()) {
             if let Err(error) = live.discard_session_now(session_id) {

@@ -10,6 +10,7 @@ import {copyJson} from '../src/background-actions.mjs';
 import {utf8Length} from '../src/text.mjs';
 import {prepareJsonAction, prepareJsonLaunch} from '../src/actions.mjs';
 import {workspaceInput} from '../src/workspace-input.mjs';
+import {QueryEngine} from '../src/query.mjs';
 
 const source = '{"n":900719925474099312345,"n":1e9999,"s":"中文🚀\\n"}';
 const input = text => ({kind: 'text', source: 'selected_text', text});
@@ -67,6 +68,48 @@ test('resolver recognizes containers and escaped containers without rounding sou
     resolveJsonContexts(input(' '.repeat(MAX_RECOGNITION_BYTES) + '{}')),
     [],
   );
+});
+
+test('selected JSON opens with the same formatted result the background command copies', async () => {
+  const selected = data(resolveJsonContexts(input(JSON.stringify(source)))[0]);
+  const engine = new QueryEngine();
+  let document;
+  const flow = workspaceInput({
+    canReplace: () => true,
+    load: text => (document = text),
+    notice: () => {},
+    report: assert.fail,
+  });
+  flow.launch({input: selected, entrypoint: 'workspace'});
+  assert.equal(document, source);
+
+  const clipboard = [];
+  await copyJson(
+    {
+      context: {get: async () => selected},
+      storage: {get: async () => 4},
+      clipboard: {writeText: async text => clipboard.push(text)},
+    },
+    'copy-format',
+  );
+  for (const [mode, root] of [
+    ['javascript', 'this'],
+    ['jsonpath', '$'],
+  ]) {
+    for (const expression of ['', '  ', root]) {
+      const result = engine.evaluate(document, expression, 4, mode);
+      assert.deepEqual(result, {output: clipboard[0], count: 1});
+      assert.equal(
+        prepareJsonAction(result.output, 'copy-minify').text,
+        source,
+      );
+    }
+  }
+  assert.throws(
+    () => engine.evaluate(document, '.n', 4, 'javascript'),
+    /precision/,
+  );
+  assert.equal(engine.evaluate(document, '.n', 4, 'jsonpath').output, '1e9999');
 });
 
 test('background copies use the selected Context, saved indentation and installed clipboard grants', async () => {

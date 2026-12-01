@@ -81,15 +81,25 @@ pub struct SourceConfiguration {
     pub path: Option<PathBuf>,
     #[serde(default = "enabled_by_default")]
     pub action_enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub application_path: Option<PathBuf>,
 }
 fn enabled_by_default() -> bool {
     true
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceInstallation {
+    pub bundle_id: String,
+    pub name: String,
+    pub path: PathBuf,
 }
 pub struct SourceStatus {
     pub descriptor: SourceDescriptor,
     pub mode: SourceMode,
     pub path: Option<PathBuf>,
     pub action_enabled: bool,
+    pub application_path: Option<PathBuf>,
+    pub installations: Vec<SourceInstallation>,
 }
 #[derive(Debug, Clone)]
 pub struct SourceDescriptor {

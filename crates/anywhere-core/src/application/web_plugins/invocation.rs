@@ -54,8 +54,18 @@ pub(crate) struct UsageRecord {
     pub source_app: String,
 }
 
+pub(super) struct ListTurn {
+    pub(super) binding: WebDocumentBinding,
+    pub(super) plugin_id: String,
+    pub(super) command_id: String,
+    pub(super) title: String,
+    pub(super) invocation_input: serde_json::Value,
+    pub(super) usage: UsageRecord,
+}
+
 pub(super) struct Invocation {
     pub(super) command: WebCommandRef,
+    pub(super) digest: String,
     pub(super) input: WebInvocation,
     pub(super) session_id: anywhere_protocol::SessionId,
     pub(super) launch_revision: Revision,
@@ -66,6 +76,8 @@ pub(super) struct Invocation {
     pub(super) document_epoch: u64,
     usage_recorded: bool,
     pub(super) lifecycle: RuntimeLifecycle,
+    pub(super) list_revision: Option<u64>,
+    pub(super) list_snapshot: Option<anywhere_protocol::web_plugin::WebListSnapshot>,
     pub(super) usage: UsageRecord,
     pub(super) rpc: super::rpc_state::RpcState,
     pub(super) closed: tokio::sync::watch::Sender<bool>,
@@ -74,6 +86,7 @@ pub(super) struct Invocation {
 pub(super) enum RuntimeLifecycle {
     Webview { ready: bool, bound_at: Instant },
     Background { state: BackgroundState },
+    List,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -121,7 +134,9 @@ impl RuntimeLifecycle {
     pub(super) fn role(&self) -> anywhere_protocol::web_bridge::WebRole {
         match self {
             Self::Webview { .. } => anywhere_protocol::web_bridge::WebRole::Webview,
-            Self::Background { .. } => anywhere_protocol::web_bridge::WebRole::Background,
+            Self::Background { .. } | Self::List => {
+                anywhere_protocol::web_bridge::WebRole::Background
+            }
         }
     }
 }
@@ -185,6 +200,7 @@ impl WebPluginService {
         }
         let copied = Invocation {
             command: parent.command.clone(),
+            digest: parent.digest.clone(),
             input,
             session_id,
             launch_revision: revision,
@@ -196,6 +212,8 @@ impl WebPluginService {
             usage_recorded: true,
             lifecycle: RuntimeLifecycle::webview(),
             usage: parent.usage.clone(),
+            list_revision: None,
+            list_snapshot: None,
             rpc: Default::default(),
             closed: tokio::sync::watch::channel(false).0,
         };
@@ -219,6 +237,28 @@ impl WebPluginService {
             self.invocations.remove(&binding.invocation_id);
             if let Some(job) = self.backgrounds.remove(binding.runtime_id()) {
                 job.cancel();
+            }
+        }
+    }
+
+    pub fn release_turn(&mut self, binding: &WebDocumentBinding) {
+        if let Some(invocation) = self.invocations.get_mut(&binding.invocation_id) {
+            if invocation.document_epoch == binding.document_epoch {
+                invocation.binding = None;
+                invocation.rpc = Default::default();
+            }
+        }
+        if let Some(job) = self.backgrounds.remove(binding.runtime_id()) {
+            job.cancel();
+        }
+    }
+
+    pub fn close_invocation(&mut self, invocation_id: &str) {
+        if let Some(invocation) = self.invocations.remove(invocation_id) {
+            if let Some(binding) = invocation.binding {
+                if let Some(job) = self.backgrounds.remove(binding.runtime_id()) {
+                    job.cancel();
+                }
             }
         }
     }
@@ -249,15 +289,86 @@ impl WebPluginService {
         }
         next.append_to(base)
     }
-    pub(super) fn replace_catalog(&mut self, catalog: WebPluginCatalog) {
-        self.invalidate();
-        for entry in self.catalog.entries.values() {
-            entry
-                .active
-                .store(false, std::sync::atomic::Ordering::Release);
+
+    pub(super) fn preserve_matching(&self, next: &mut WebPluginCatalog) {
+        for (id, entry) in &mut next.entries {
+            if let Some(old) = self.catalog.entries.get(id) {
+                if old.same_package_state(entry)
+                    && old.active.load(std::sync::atomic::Ordering::Acquire)
+                {
+                    entry.token.clone_from(&old.token);
+                    entry.active = old.active.clone();
+                }
+            }
         }
-        self.catalog = catalog;
     }
+
+    /// Preserve active invocations and background workers whose package digest,
+    /// source and manifest did not change across catalog publication.
+    pub(super) fn replace_catalog(
+        &mut self,
+        mut catalog: WebPluginCatalog,
+    ) -> BTreeMap<String, String> {
+        let mut preserved = BTreeMap::new();
+        for (id, entry) in &mut catalog.entries {
+            if let Some(old) = self.catalog.entries.get(id) {
+                if old.same_package_state(entry)
+                    && old.active.load(std::sync::atomic::Ordering::Acquire)
+                {
+                    entry.token.clone_from(&old.token);
+                    entry.active = old.active.clone();
+                    preserved.insert(id.clone(), entry.digest.clone());
+                }
+            }
+        }
+        for (id, old) in &self.catalog.entries {
+            if !preserved.contains_key(id) {
+                old.active
+                    .store(false, std::sync::atomic::Ordering::Release);
+            }
+        }
+        self.invocations.retain(|_, invocation| {
+            preserved.get(&invocation.command.plugin_id) == Some(&invocation.digest)
+                && invocation
+                    .binding
+                    .as_ref()
+                    .is_none_or(|binding| binding.content_digest() == invocation.digest)
+        });
+        let retained_runtimes: std::collections::BTreeSet<String> = self
+            .invocations
+            .values()
+            .filter_map(|invocation| {
+                invocation
+                    .binding
+                    .as_ref()
+                    .map(|binding| binding.runtime_id().to_owned())
+            })
+            .collect();
+        self.backgrounds.retain(|runtime_id, job| {
+            if retained_runtimes.contains(runtime_id) {
+                true
+            } else {
+                job.cancel();
+                false
+            }
+        });
+        self.catalog = catalog;
+        preserved
+    }
+
+    pub(crate) fn retain_tool_window_catalog(
+        &mut self,
+        catalog: WebPluginCatalog,
+        preserved: &BTreeMap<String, String>,
+    ) -> bool {
+        let kept = self.replace_catalog(catalog);
+        self.invocations.retain(|_, invocation| {
+            preserved.get(&invocation.command.plugin_id) == Some(&invocation.digest)
+                && kept.get(&invocation.command.plugin_id) == Some(&invocation.digest)
+        });
+        !self.invocations.is_empty()
+    }
+
     pub(crate) fn invalidate(&mut self) {
         self.invocations.clear();
         for job in self.backgrounds.values() {
@@ -326,6 +437,7 @@ impl WebPluginService {
         let id = super::token()?;
         let invocation = Invocation {
             command: command.clone(),
+            digest: entry.digest.clone(),
             session_id,
             // The accepted Context can be a revision-0 launcher entry. Only the
             // committed execution request identifies the input revision at launch.
@@ -373,7 +485,10 @@ impl WebPluginService {
                         state: BackgroundState::Running,
                     }
                 }
+                anywhere_protocol::web_plugin::PluginRuntime::List => RuntimeLifecycle::List,
             },
+            list_revision: None,
+            list_snapshot: None,
             rpc: Default::default(),
             closed: tokio::sync::watch::channel(false).0,
             usage: UsageRecord {
@@ -382,10 +497,15 @@ impl WebPluginService {
                 source_app: source_app.into(),
             },
         };
+        let is_list = definition.runtime == anywhere_protocol::web_plugin::PluginRuntime::List;
         // One active tool by default. Replacement cancels its finite background job too.
         self.invalidate();
         self.invocations.insert(id.clone(), invocation);
-        Ok(HostView::WebPlugin { invocation_id: id })
+        Ok(if is_list {
+            HostView::WebList { invocation_id: id }
+        } else {
+            HostView::WebPlugin { invocation_id: id }
+        })
     }
 
     /// Attach/reload/resume is a trusted Host operation, not an SDK method.
@@ -429,8 +549,13 @@ impl WebPluginService {
         if matches!(invocation.lifecycle, RuntimeLifecycle::Webview { .. }) {
             invocation.lifecycle = RuntimeLifecycle::webview();
         }
-        invocation.binding = Some(binding.clone());
+        let previous = invocation.binding.replace(binding.clone());
         invocation.hidden_at = None;
+        if let Some(old) = previous {
+            if let Some(job) = self.backgrounds.remove(old.runtime_id()) {
+                job.cancel();
+            }
+        }
         Ok(binding)
     }
 
@@ -485,6 +610,74 @@ impl WebPluginService {
         ))
     }
 
+    pub fn is_list(
+        &mut self,
+        binding: &WebDocumentBinding,
+        source: WebMessageSource<'_>,
+    ) -> Result<bool> {
+        Ok(matches!(
+            self.authorize(binding, source)?.lifecycle,
+            RuntimeLifecycle::List
+        ))
+    }
+
+    pub(super) fn ensure_document_bindable(&self, invocation_id: &str) -> Result<()> {
+        if let Some(invocation) = self.invocations.get(invocation_id) {
+            ensure!(
+                !matches!(invocation.lifecycle, RuntimeLifecycle::List),
+                "Web list invocation cannot mount a document"
+            );
+        }
+        Ok(())
+    }
+
+    pub(super) fn bind_list(&mut self, invocation_id: &str) -> Result<ListTurn> {
+        self.prune();
+        let (platform, plugin_id, command_id, title, invocation_input, usage) = {
+            let invocation = self
+                .invocations
+                .get(invocation_id)
+                .context("Web list invocation expired")?;
+            ensure!(
+                matches!(invocation.lifecycle, RuntimeLifecycle::List),
+                "Web invocation is not a native list command"
+            );
+            let entry = self
+                .catalog
+                .entries
+                .get(&invocation.command.plugin_id)
+                .context("Web package revoked")?;
+            ensure!(
+                entry.active.load(std::sync::atomic::Ordering::Acquire)
+                    && entry.token == invocation.command.registration,
+                "Web grant expired"
+            );
+            let command = entry
+                .manifest
+                .commands
+                .iter()
+                .find(|cmd| cmd.id == invocation.command.command_id)
+                .context("Web command no longer exists")?;
+            (
+                entry.platform,
+                invocation.command.plugin_id.clone(),
+                invocation.command.command_id.clone(),
+                command.title.clone(),
+                serde_json::json!(invocation.input),
+                invocation.usage.clone(),
+            )
+        };
+        let binding = self.bind(invocation_id, platform)?;
+        Ok(ListTurn {
+            binding,
+            plugin_id,
+            command_id,
+            title,
+            invocation_input,
+            usage,
+        })
+    }
+
     pub fn current_app(
         &mut self,
         binding: &WebDocumentBinding,
@@ -528,6 +721,7 @@ impl WebPluginService {
 
     pub(crate) fn suspend(&mut self) {
         for invocation in self.invocations.values_mut() {
+            invocation.list_snapshot = None;
             if invocation.handed_off() {
                 let keep = invocation.handoff_request_id().map(str::to_owned);
                 invocation.rpc.cancel_except(keep.as_deref());

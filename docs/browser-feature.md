@@ -1,8 +1,18 @@
-# 浏览器功能规划
+# 浏览器工作台（Browser Workbench）
 
-状态：**后续独立内置功能，版本待定，尚未实现**。2026-10-25 用户要求将浏览器历史、书签与 Tab 管理放在同一阶段考虑，不为赶应用历史适配而零散接入。原 V0.14 的 H2a / H2b 移至本计划，不再作为 V0.14 收尾条件。
+状态：**已接入 B0–B3 源码实现（macOS 与 Windows 平台边界及 Chrome/Edge 多 Profile 单元测试与 Core/GPUI 回归已就绪；真实 Chrome/Edge 桌面与 Windows 实机验收仍为 Pending）**。能力、权限与降级矩阵详见 [B0 可行性与降级矩阵](research/browser-workbench-b0.md)。
 
-现有 Safari / Chrome / Edge 当前页 URL Context 继续保持原职责。它不代表已经接入浏览历史、书签或标签页管理。本计划不授权读取真实私人历史、安装浏览器扩展或新增系统权限；验收先用合成 Profile、书签和标签页。
+现有 Safari / Chrome / Edge 当前页 URL Context 继续保持原职责。它不授权读取真实私人历史或安装浏览器扩展；所有自动化验收均使用合成 Profile、书签、SQLite History 与合成 Tab 状态。
+
+## 已实现范围（B0–B3）
+
+| 步骤 | 范围 | 当前实现 |
+|---|---|---|
+| B0 可行性矩阵 | Chrome / Edge 跨 macOS 与 Windows 边界对比 | [B0 可行性与降级矩阵](research/browser-workbench-b0.md) |
+| B1 实时 Tab 管理 | `Tabs` 模式、窗口与 Tab 身份绑定、切换与需确认关闭单标签页 | macOS 通过 PID 绑定 static AppleScript 子程序读取并校验 `(pid, instance_id, window_id, tab_id)`；Windows 因无扩展/远程调试安全接口按 `UnsupportedPlatform` 明示降级 |
+| B2 多 Profile 书签 | Chrome / Edge `Local State` + `Bookmarks` JSON 递归解析、文件夹面包屑、精确 Profile 打开 | 两端共用 `crates/anywhere-platform/src/browser.rs` 解析多 Profile 书签，保留同 URL 跨 Profile / 文件夹独立条目；仅允许 `http`/`https` 并通过 `--profile-directory` 打开 |
+| B3 多 Profile 历史 | WAL 安全只读 SQLite 查询、WebKit 时间戳转换、拼音与长尾筛选、取消令牌 | `crates/anywhere-core/src/persistence/browser_history.rs` 按需使用 SQLite 的只读事务读取同一个一致视图；锁库或读取失败时提示来源不可用，可重新查询。新查询或退出取消旧任务 |
+| B4 扩展整理 | 固定 / 取消固定、移动到窗口、静音与显式批量动作 | 留待后续扩展 |
 
 ## 目标与入口
 
@@ -49,7 +59,7 @@ flowchart TD
 - 仅在用户使用对应 Action 时按已选择范围读取记录。实时标签页默认随页面按需获取 / 刷新；隐藏或断开后撤销旧执行资格，不默认常驻轮询全部浏览器状态。
 - 来源访问、实时控制及可能需要的连接分别说明和配置；未授权只降级该能力，不在输入查询时突然申请一批权限，不扩大第三方 Web 插件现有授权。
 - 大历史采用有界批次与取消，UI 连续展示、不手动分页、不反复重排已显示结果。不建立永久全量浏览索引，不常驻全部记录或加载网页 / 远程 favicon；缓存、连接和临时数据分别限额。
-- 不读取 Cookie、密码或网页正文；完整 URL、标题与 Profile 不写入命令 Usage 或日志。关闭、撤销和来源删除清理临时快照，不能通过镜像保留已被用户删除的历史。
+- 不读取 Cookie、密码或网页正文；完整 URL、标题与 Profile 不写入命令 Usage 或日志。查询完成或取消后释放 SQLite 只读连接。
 
 ## 小步交付
 

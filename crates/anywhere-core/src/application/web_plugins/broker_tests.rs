@@ -19,9 +19,9 @@ use std::{
 };
 
 #[derive(Default)]
-struct ClipboardPort {
+pub(super) struct ClipboardPort {
     reads: AtomicUsize,
-    writes: Mutex<Vec<String>>,
+    pub(super) writes: Mutex<Vec<String>>,
     urls: Mutex<Vec<String>>,
     before_open_url: Option<Box<dyn Fn() + Send + Sync>>,
     text: Mutex<String>,
@@ -79,6 +79,7 @@ impl anywhere_platform::ResourceOpener for ClipboardPort {
 }
 impl anywhere_platform::MenuHost for ClipboardPort {}
 impl anywhere_platform::GitHost for ClipboardPort {}
+impl anywhere_platform::BrowserWorkbenchHost for ClipboardPort {}
 fn setup(
     permissions: Value,
     port: Arc<ClipboardPort>,

@@ -229,6 +229,7 @@ impl LauncherView {
                     || draft.file_search_roots != saved.file_search_roots
                     || draft.file_search_excluded_names != saved.file_search_excluded_names
                     || draft.file_search_enabled != saved.file_search_enabled
+                    || draft.home_search_files != saved.home_search_files
             }
             SettingsCategory::Shortcuts => {
                 draft.current_app_shortcut != saved.current_app_shortcut
@@ -835,6 +836,7 @@ impl LauncherView {
             draft.capture_browser_current_page = preferences.capture_browser_current_page;
             draft.capture_clipboard = preferences.capture_clipboard;
             draft.file_search_enabled = preferences.file_search_enabled;
+            draft.home_search_files = preferences.home_search_files;
             draft.file_search_engine = preferences.file_search_engine;
             draft.file_search_include_hidden = preferences.file_search_include_hidden;
         }

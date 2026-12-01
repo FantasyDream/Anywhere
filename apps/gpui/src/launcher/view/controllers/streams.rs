@@ -281,7 +281,9 @@ impl LauncherView {
                 ..
             } => {
                 self.app_history.apply_sources(session_id, sources);
-                if self.screen == Screen::ApplicationHistory {
+                if self.screen == Screen::Settings {
+                    self.clear_notice();
+                } else if self.screen == Screen::ApplicationHistory {
                     self.request_app_history_search(cx);
                 }
             }
@@ -453,6 +455,13 @@ impl LauncherView {
             | LiveEvent::ExecutionDetail(_)
             | LiveEvent::Ignored
             | LiveEvent::ClipboardInspector(_)
+            | LiveEvent::WebListSnapshot(_)
+            | LiveEvent::WebListError { .. }
+            | LiveEvent::WebListActionResult { .. }
+            | LiveEvent::BrowserSnapshot(_)
+            | LiveEvent::BrowserError { .. }
+            | LiveEvent::BrowserTabClosed { .. }
+            | LiveEvent::BrowserActionDone { .. }
             | LiveEvent::Error(_) => {}
         }
         cx.notify();

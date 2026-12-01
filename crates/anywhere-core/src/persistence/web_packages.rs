@@ -28,7 +28,7 @@ pub(crate) struct WebPackageRepository {
     root: PathBuf,
     builtin_ids: BTreeSet<String>,
 }
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct WebResourceFile {
     root: PathBuf,
     path: PathBuf,

@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "apiVersion": "2",
+  "id": "dev.example.quick-snippets",
+  "name": "Quick Snippets",
+  "version": "1.0.0",
+  "platforms": ["macos", "windows"],
+  "background": {
+    "entry": "dist/background.js",
+    "resolvers": []
+  },
+  "permissions": [
+    {"name": "clipboard.writeText"},
+    {"name": "storage.local"}
+  ],
+  "commands": [{
+    "id": "snippets",
+    "title": "Quick Snippets",
+    "localizedTitles": {"zh": "常用代码片段"},
+    "subtitle": "Search and copy reusable command snippets",
+    "icon": "code",
+    "keywords": ["snippets", "git", "shell"],
+    "runtime": "list",
+    "entrypoint": "snippets"
+  }]
+}

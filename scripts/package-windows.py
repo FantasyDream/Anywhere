@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
-"""Package the Windows x64 development preview and write its SHA-256."""
+"""Build the portable Windows x64 ZIP and optionally a WiX MSI."""
 import argparse
 import hashlib
 from pathlib import Path
+import plistlib
+import re
 import struct
+import subprocess
 import tempfile
 import zipfile
 
@@ -21,14 +24,52 @@ def require_windows_x64(executable):
     raise ValueError('expected a Windows x64 Portable Executable')
 
 
-def package(executable):
+def build_installer(wix, executable, notices, staging):
+    with (ROOT / 'apps/gpui/macos/Info.plist').open('rb') as source:
+        version = plistlib.load(source)['CFBundleShortVersionString']
+    if not re.fullmatch(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)',
+                        version):
+        raise ValueError('MSI requires a three-part numeric release version')
+    major, minor, build = map(int, version.split('.'))
+    if major > 255 or minor > 255 or build > 65535:
+        raise ValueError('release version exceeds MSI ProductVersion limits')
+
+    notices_path = staging / 'ThirdPartyNotices.txt'
+    notices_path.write_text('\n\n'.join(
+        f'{path.name}\n\n{path.read_text(encoding="utf-8")}'
+        for path in notices),
+                            encoding='utf-8')
+
+    license_text = (ROOT / 'LICENSE').read_text(encoding='ascii')
+    for char in r'\{}':
+        license_text = license_text.replace(char, '\\' + char)
+    license_rtf = staging / 'License.rtf'
+    license_rtf.write_text(r'{\rtf1\ansi ' +
+                           license_text.replace('\n', '\\par\n') + '}',
+                           encoding='ascii')
+
+    installer = staging / 'Anywhere-windows-x64.msi'
+    subprocess.run([
+        wix, 'build', '-arch', 'x64', '-ext', 'WixToolset.UI.wixext', '-d',
+        f'ReleaseVersion={version}', '-d', f'Executable={executable}', '-d',
+        f'RepoRoot={ROOT}', '-d', f'Notices={notices_path}', '-d',
+        f'LicenseRtf={license_rtf}', '-o', installer,
+        ROOT / 'apps/gpui/windows/Anywhere.wxs'
+    ],
+                   cwd=ROOT,
+                   check=True)
+    return installer
+
+
+def package(executable, wix=None):
     require_windows_x64(executable)
-    output = ROOT / 'build' / 'windows'
+    output = ROOT / 'build' / ('windows-release' if wix else 'windows')
     if output.resolve() != output:
-        raise ValueError('Windows package output must stay under build/windows')
+        raise ValueError('Windows package output must stay under build/')
     output.mkdir(parents=True, exist_ok=True)
     archive_name = 'Anywhere-windows-x64.zip'
     checksum_name = archive_name + '.sha256'
+    notices = sorted((ROOT / 'resources' / 'licenses').glob('*.txt'))
 
     with tempfile.TemporaryDirectory(dir=output) as temp:
         staging = Path(temp)
@@ -37,8 +78,7 @@ def package(executable):
             bundle.write(executable, 'Anywhere/Anywhere.exe')
             bundle.write(ROOT / 'LICENSE', 'Anywhere/LICENSE')
             bundle.write(ROOT / 'docs' / 'windows.md', 'Anywhere/README.md')
-            for notice in sorted(
-                (ROOT / 'resources' / 'licenses').glob('*.txt')):
+            for notice in notices:
                 bundle.write(notice, f'Anywhere/Licenses/{notice.name}')
         with zipfile.ZipFile(archive) as bundle:
             if bundle.testzip() is not None:
@@ -52,6 +92,13 @@ def package(executable):
         checksum.write_text(f'{digest.hexdigest()}  {archive_name}\n',
                             encoding='ascii',
                             newline='\n')
+        if wix:
+            installer = build_installer(wix, executable.resolve(), notices,
+                                        staging)
+            (output / (installer.name + '.sha256')).unlink(missing_ok=True)
+            (output /
+             'package-provenance-windows-x64.json').unlink(missing_ok=True)
+            installer.replace(output / installer.name)
         archive.replace(output / archive_name)
         checksum.replace(output / checksum_name)
     return output / archive_name
@@ -60,10 +107,14 @@ def package(executable):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('executable', type=Path)
+    parser.add_argument('--wix',
+                        type=Path,
+                        help='WiX CLI with the UI extension')
     args = parser.parse_args()
     try:
-        print(package(args.executable))
-    except (OSError, ValueError) as error:
+        print(package(args.executable,
+                      args.wix.resolve() if args.wix else None))
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.exit(1, f'{error}\n')
 
 

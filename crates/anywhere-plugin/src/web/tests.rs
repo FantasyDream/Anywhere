@@ -614,3 +614,25 @@ fn api_two_rejects_legacy_manifests_and_duplicate_localized_titles() {
     let error = super::parse_manifest(&serde_json::to_vec(&legacy).unwrap()).unwrap_err();
     assert!(format!("{error:#}").contains("rebuild the package with the Anywhere API 2 SDK"));
 }
+
+#[test]
+fn list_manifests_require_background_entry_and_export_name() {
+    let mut value = manifest();
+    value.as_object_mut().unwrap().remove("entry");
+    value["commands"][0]["runtime"] = json!("list");
+    value["commands"][0]["entrypoint"] = json!("listItems");
+    assert!(parse_manifest(&serde_json::to_vec(&value).unwrap()).is_err());
+
+    value["background"] = json!({"entry": "dist/background.mjs", "resolvers": []});
+    let parsed = parse_manifest(&serde_json::to_vec(&value).unwrap()).unwrap();
+    assert!(!parsed.commands[0].needs_context());
+
+    value["commands"][0]["accepts"] = json!(["core.text"]);
+    value["permissions"] = json!([{"name":"context.read","types":["core.text"]}]);
+    let with_context = parse_manifest(&serde_json::to_vec(&value).unwrap()).unwrap();
+    assert!(with_context.commands[0].needs_context());
+
+    let mut bad = value.clone();
+    bad["commands"][0]["entrypoint"] = json!("bad-name");
+    assert!(parse_manifest(&serde_json::to_vec(&bad).unwrap()).is_err());
+}

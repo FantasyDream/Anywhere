@@ -30,6 +30,15 @@ impl Application {
         enabled: bool,
         options: anywhere_platform::FileSearchOptions,
     ) -> Result<()> {
+        self.configure_file_search_with_home(enabled, false, options)
+    }
+
+    pub fn configure_file_search_with_home(
+        &self,
+        enabled: bool,
+        home_files: bool,
+        options: anywhere_platform::FileSearchOptions,
+    ) -> Result<()> {
         let anywhere_platform::FileSearchOptions {
             roots,
             excluded_directory_names: names,
@@ -84,11 +93,15 @@ impl Application {
                 .file_search_policy
                 .write()
                 .map_err(|_| anyhow::anyhow!("Search settings unavailable"))?;
-            if policy.enabled == enabled && policy.options == options {
+            if policy.enabled == enabled
+                && policy.home_files == home_files
+                && policy.options == options
+            {
                 return Ok(());
             }
             self.file_search_source.clear();
             policy.enabled = enabled;
+            policy.home_files = home_files;
             policy.options = options;
             policy.generation = policy.generation.wrapping_add(1);
             drop(policy);

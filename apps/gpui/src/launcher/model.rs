@@ -4,7 +4,8 @@ pub use rows::LauncherRows;
 use crate::l10n::Locale;
 use anywhere_protocol::{
     AvailabilityState, CandidateKind, CandidatePresentation, ContextCapturePresentation,
-    ContextSource, FileObjectKind, FileSearchProgress, LauncherState, Scope,
+    ContextPresentation, ContextSource, FileObjectKind, FileSearchProgress, LauncherState, Scope,
+    DIRECTORY, FILE,
 };
 use gpui_kit::SharedString;
 use std::{collections::HashSet, sync::Arc};
@@ -24,6 +25,7 @@ pub struct LauncherRow {
     pub id: SharedString,
     pub title: SharedString,
     pub subtitle: Option<SharedString>,
+    pub subtitle_is_path: bool,
     pub shortcut: Option<SharedString>,
     pub icon: String,
     pub kind: CandidateKind,
@@ -65,10 +67,23 @@ impl LauncherRow {
                 .clone()
                 .or_else(|| Some(crate::l10n::not_available_right_now(locale)))
         };
+        let target = state
+            .filter(|_| candidate.kind == CandidateKind::Action && !candidate.is_menu)
+            .and_then(|state| candidate_context(candidate, state));
+        let subtitle_is_path = subtitle.is_some()
+            && subtitle == candidate.execution_target_label
+            && target.is_some_and(|target| {
+                candidate.execution_context_id.as_deref() == Some(target.id.as_str())
+                    && matches!(target.type_id.as_str(), FILE | DIRECTORY)
+                    && matches!(
+                        target.source,
+                        ContextSource::FinderSelection | ContextSource::ApplicationContext
+                    )
+            });
         let source_label = candidate
             .availability
             .is_executable()
-            .then(|| source_label(candidate, state, locale))
+            .then(|| source_label(candidate, state, target, locale))
             .flatten();
         let icon_identity = candidate
             .bundle_id
@@ -79,6 +94,7 @@ impl LauncherRow {
             id: SharedString::from(candidate.id.clone()),
             title: SharedString::from(localized.unwrap_or(&candidate.title).clone()),
             subtitle: subtitle.map(SharedString::from),
+            subtitle_is_path,
             shortcut: candidate.shortcut.clone().map(SharedString::from),
             icon: candidate.icon.key.clone(),
             kind: candidate.kind,
@@ -99,7 +115,7 @@ impl LauncherRow {
 pub struct LauncherWorkspace {
     query: String,
     selected_scope: Option<String>,
-    selection_id: Option<String>,
+    pub(super) selection_id: Option<String>,
     object_actions_active: bool,
     menu_path: Option<Vec<String>>,
     object_action_parent: Option<String>,
@@ -130,6 +146,7 @@ fn looks_like_bundle_id(value: &str) -> bool {
 fn source_label(
     candidate: &CandidatePresentation,
     state: Option<&LauncherState>,
+    target: Option<&ContextPresentation>,
     locale: Locale,
 ) -> Option<String> {
     if candidate.kind == CandidateKind::File {
@@ -138,29 +155,44 @@ fn source_label(
     if candidate.kind != CandidateKind::Action {
         return None;
     }
-    let state = state?;
     if candidate.is_menu {
-        return state
+        return state?
             .selected_scope
             .is_none()
             .then(|| candidate.section_label.clone())
             .flatten();
     }
-    let target = state.context_summary.iter().find(|context| {
-        candidate
-            .execution_context_id
-            .as_ref()
-            .is_some_and(|id| context.id == *id)
-            || candidate.context_keys.contains(&context.key)
-    });
-    match target.map(|context| context.source) {
-        Some(ContextSource::BrowserCurrentPage) => Some(crate::l10n::current_page(locale)),
-        Some(ContextSource::Clipboard) => Some(crate::l10n::clipboard(locale)),
-        Some(ContextSource::SelectedText) => Some(crate::l10n::selected_text(locale)),
-        Some(ContextSource::FinderSelection) => Some(crate::l10n::selected_files(locale)),
-        Some(ContextSource::UserInput) => Some(crate::l10n::input(locale)),
+    let target = target?;
+    match (target.source, target.type_id.as_str()) {
+        (ContextSource::FinderSelection, DIRECTORY) => {
+            Some(crate::l10n::selected_directory(locale))
+        }
+        (ContextSource::ApplicationContext, DIRECTORY) => {
+            Some(crate::l10n::current_directory(locale))
+        }
+        (ContextSource::BrowserCurrentPage, _) => Some(crate::l10n::current_page(locale)),
+        (ContextSource::Clipboard, _) => Some(crate::l10n::clipboard(locale)),
+        (ContextSource::SelectedText, _) => Some(crate::l10n::selected_text(locale)),
+        (ContextSource::FinderSelection, _) => Some(crate::l10n::selected_files(locale)),
+        (ContextSource::UserInput, _) => Some(crate::l10n::input(locale)),
         _ => None,
     }
+}
+
+fn candidate_context<'a>(
+    candidate: &CandidatePresentation,
+    state: &'a LauncherState,
+) -> Option<&'a ContextPresentation> {
+    let contexts = &state.context_summary;
+    candidate
+        .execution_context_id
+        .as_ref()
+        .and_then(|id| contexts.iter().find(|context| context.id == *id))
+        .or_else(|| {
+            contexts
+                .iter()
+                .find(|context| candidate.context_keys.contains(&context.key))
+        })
 }
 
 /// Frontend-only presentation state. Matching, ranking and eligibility remain
@@ -363,6 +395,18 @@ impl LauncherModel {
         if index < self.rows.len() {
             self.selected = index;
         }
+    }
+
+    pub(super) fn select_enabled_row_by_id(&mut self, id: &str) -> bool {
+        let Some(index) = self
+            .rows
+            .position(id)
+            .filter(|&index| self.rows.enabled(index))
+        else {
+            return false;
+        };
+        self.selected = index;
+        true
     }
 
     pub fn open_selected_menu(&mut self) -> bool {
@@ -756,6 +800,7 @@ fn preview_rows(locale: Locale) -> Vec<LauncherRow> {
                 id: SharedString::from(id),
                 title: SharedString::from(title),
                 subtitle: Some(SharedString::from(subtitle)),
+                subtitle_is_path: false,
                 shortcut: shortcut.map(SharedString::from),
                 icon: icon.to_owned(),
                 kind: CandidateKind::Action,
@@ -815,6 +860,7 @@ fn menu_rows(
             id: SharedString::from(format!("menu:{}", title.to_ascii_lowercase())),
             title: SharedString::from(title),
             subtitle: None,
+            subtitle_is_path: false,
             shortcut: None,
             icon: "menu".to_owned(),
             kind: CandidateKind::Action,
@@ -1205,6 +1251,60 @@ mod tests {
     }
 
     #[test]
+    fn copy_path_rows_use_the_bound_folder_instead_of_the_first_matching_root() {
+        let folder = |id: &str, path: &str, source| ContextPresentation {
+            id: id.into(),
+            type_id: DIRECTORY.into(),
+            label: "Directory".into(),
+            detail: path.into(),
+            source,
+            key: id.into(),
+            root_key: id.into(),
+            icon_key: "folder".into(),
+            capabilities: Vec::new(),
+            candidate_ids: Vec::new(),
+            primary_candidate_id: None,
+        };
+        let current = folder(
+            "current",
+            "/fixture/Reports",
+            ContextSource::ApplicationContext,
+        );
+        let selected = folder(
+            "selected",
+            "/fixture/Reports/Reports",
+            ContextSource::FinderSelection,
+        );
+        let offer = |target: &ContextPresentation| {
+            let mut offer = candidate(&target.id, "Copy Path", true);
+            offer.context_keys = vec![current.key.clone(), selected.key.clone()];
+            offer.execution_context_id = Some(target.id.clone());
+            offer.execution_target_label = Some(target.detail.clone());
+            offer.subtitle = Some(target.detail.clone());
+            offer
+        };
+        let state = LauncherState {
+            candidates: Arc::new(vec![offer(&selected), offer(&current)]),
+            context_summary: vec![current, selected],
+            ..Default::default()
+        };
+        let mut model = LauncherModel::empty(Locale::Zh);
+        model.apply(state);
+
+        let selected = model.rows.get(0).unwrap();
+        assert_eq!(selected.source_label.as_deref(), Some("所选目录"));
+        assert_eq!(
+            selected.subtitle.as_deref(),
+            Some("/fixture/Reports/Reports")
+        );
+        assert!(selected.subtitle_is_path);
+        let current = model.rows.get(1).unwrap();
+        assert_eq!(current.source_label.as_deref(), Some("当前目录"));
+        assert_eq!(current.subtitle.as_deref(), Some("/fixture/Reports"));
+        assert!(current.subtitle_is_path);
+    }
+
+    #[test]
     fn object_actions_require_the_original_primary_target_and_matching_actions() {
         let mut application = candidate("app", "Application", true);
         application.kind = CandidateKind::Application;
@@ -1237,5 +1337,46 @@ mod tests {
             ..Default::default()
         });
         assert!(model.can_show_object_actions(&model.rows.get(0).unwrap(), true));
+    }
+
+    #[test]
+    fn late_home_search_file_hits_never_steal_selected_row() {
+        let mut web_fallback = candidate("action:web:notes", "Search Web for \"notes\"", true);
+        web_fallback.score = 450.0;
+        let mut app_match = candidate("app:notes", "Notes", true);
+        app_match.kind = CandidateKind::Application;
+        app_match.command_id = None;
+        app_match.score = 4150.0;
+
+        let mut model = LauncherModel::empty(Locale::En);
+        model.set_query("notes".into());
+        model.apply(LauncherState {
+            session_id: 1,
+            revision: 1,
+            snapshot_seq: 1,
+            input: "notes".into(),
+            candidates: Arc::new(vec![app_match.clone(), web_fallback.clone()]),
+            ..Default::default()
+        });
+        model.select_next();
+        assert_eq!(model.selection_id(), Some("action:web:notes"));
+
+        // Late fast-index Home Search file hit outscores the web fallback (860 vs 450)
+        // while staying below the matched app (4150). Selection must remain pinned on the user's choice.
+        let mut late_file = candidate("file:notes.md", "notes.md", true);
+        late_file.kind = CandidateKind::File;
+        late_file.command_id = Some("core.file.open".into());
+        late_file.score = 860.0;
+        model.apply(LauncherState {
+            session_id: 1,
+            revision: 1,
+            snapshot_seq: 2,
+            input: "notes".into(),
+            candidates: Arc::new(vec![app_match, late_file, web_fallback]),
+            ..Default::default()
+        });
+        assert_eq!(model.rows.len(), 3);
+        assert_eq!(model.selection_id(), Some("action:web:notes"));
+        assert_eq!(model.selected, 2);
     }
 }

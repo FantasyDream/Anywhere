@@ -265,3 +265,18 @@ impl MenuHost for WindowsPlatform {
     }
 }
 impl GitHost for WindowsPlatform {}
+
+impl crate::BrowserWorkbenchHost for WindowsPlatform {
+    fn browser_user_data_roots(&self, browser: crate::BrowserKind) -> Vec<PathBuf> {
+        crate::browser::default_user_data_roots(browser)
+    }
+
+    fn open_url_in_browser_profile(
+        &self,
+        browser: crate::BrowserKind,
+        profile_id: Option<&str>,
+        url: &str,
+    ) -> Result<()> {
+        shell::open_url_in_browser_profile(browser, profile_id, url)
+    }
+}

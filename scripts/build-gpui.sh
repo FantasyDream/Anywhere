@@ -52,8 +52,11 @@ if [[ "$SIGN_IDENTITY" == "-" ]] ||
   exit 1
 fi
 
-codesign --force --sign "$SIGN_IDENTITY" \
-  --entitlements apps/gpui/macos/Release.entitlements "$APP"
+sign_options=(--force --sign "$SIGN_IDENTITY" --entitlements apps/gpui/macos/Release.entitlements)
+if [[ "${ANYWHERE_MACOS_DISTRIBUTION:-}" == developer-id ]]; then
+  sign_options+=(--options runtime --timestamp)
+fi
+codesign "${sign_options[@]}" "$APP"
 codesign --verify --deep --strict "$APP"
 plutil -lint "$APP/Contents/Info.plist"
 

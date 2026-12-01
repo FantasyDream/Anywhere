@@ -1,0 +1,30 @@
+{
+  "name": "anywhere-editor-companion",
+  "displayName": "Anywhere Editor Companion",
+  "description": "Reports active local workspace directories from VS Code and Cursor to Anywhere.",
+  "version": "0.1.0",
+  "publisher": "anywhere",
+  "license": "Apache-2.0",
+  "engines": {
+    "vscode": "^1.85.0",
+    "node": ">=18.0.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./src/extension.cjs",
+  "contributes": {
+    "commands": [
+      {
+        "command": "anywhereCompanion.refreshContext",
+        "title": "Anywhere: Refresh Active Workspace Context"
+      }
+    ]
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  }
+}

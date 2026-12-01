@@ -220,8 +220,17 @@ impl LauncherView {
         self.poll_app_history_session(receiver, request, cx);
     }
 
-    pub(super) fn open_selected_history_item(&mut self, cx: &mut Context<Self>) {
-        if let (Some(live), Some(item)) = (self.live.clone(), self.app_history.selected_item()) {
+    pub(super) fn select_rendered_history_item(&mut self, index: usize, id: &str) -> bool {
+        self.screen == Screen::ApplicationHistory
+            && self.app_history.select_rendered_item(index, id)
+    }
+
+    pub(super) fn use_selected_history_item(&mut self, cx: &mut Context<Self>) {
+        if let (Some(live), Some(item)) = (self.live.clone(), self.app_history.item_for_action()) {
+            if !item.can_open {
+                self.copy_selected_history_item(cx);
+                return;
+            }
             let receiver = live.use_app_history_item(item.id.clone(), false);
             self.poll(receiver, self.live_state.generation, cx);
             self.set_notice(l10n::open(self.locale), components::NoticeKind::Info);
@@ -230,7 +239,7 @@ impl LauncherView {
     }
 
     pub(super) fn copy_selected_history_item(&mut self, cx: &mut Context<Self>) {
-        if let (Some(live), Some(item)) = (self.live.clone(), self.app_history.selected_item()) {
+        if let (Some(live), Some(item)) = (self.live.clone(), self.app_history.item_for_action()) {
             let receiver = live.use_app_history_item(item.id.clone(), true);
             self.poll(receiver, self.live_state.generation, cx);
             self.notice = None;
@@ -248,7 +257,7 @@ impl LauncherView {
         let (Some(live), Some(session_id), Some(item)) = (
             self.live.clone(),
             self.live_state.session_id,
-            self.app_history.selected_item().cloned(),
+            self.app_history.item_for_action().cloned(),
         ) else {
             return;
         };
@@ -313,6 +322,26 @@ impl LauncherView {
         self.app_history.page_actions_open = false;
         self.request_app_history_refresh(cx);
         cx.notify();
+    }
+
+    pub(super) fn execute_rendered_history_action(
+        &mut self,
+        generation: u64,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) {
+        if self.screen != Screen::ApplicationHistory
+            || self.app_history.loading
+            || self.app_history.action_menu_generation() != generation
+        {
+            return;
+        }
+        if self.app_history.fallback_actions_open {
+            self.execute_fallback_app_history_action(index, cx);
+        } else if self.app_history.object_actions_active {
+            self.app_history.object_action_selected = index;
+            self.execute_selected_app_history_action(cx);
+        }
     }
 
     pub(super) fn execute_selected_app_history_action(&mut self, cx: &mut Context<Self>) {
@@ -435,17 +464,7 @@ impl LauncherView {
                 self.reveal_result_row(self.app_history.selected);
                 cx.notify();
             }
-            "enter" | "return" => {
-                if self
-                    .app_history
-                    .selected_item()
-                    .is_some_and(|item| item.can_open)
-                {
-                    self.open_selected_history_item(cx);
-                } else {
-                    self.copy_selected_history_item(cx);
-                }
-            }
+            "enter" | "return" => self.use_selected_history_item(cx),
             "escape" => {
                 if !self.app_history.query.is_empty() {
                     self.history_input

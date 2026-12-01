@@ -29,7 +29,7 @@ impl Drop for BackgroundJob {
         self.cancel();
     }
 }
-struct Running(Arc<BackgroundJob>);
+pub(super) struct Running(pub(super) Arc<BackgroundJob>);
 impl Drop for Running {
     fn drop(&mut self) {
         self.0.cancel();
@@ -46,7 +46,7 @@ impl Drop for HeadlessDocument {
         service.close_document(&self.binding);
     }
 }
-fn source(binding: &WebDocumentBinding) -> WebMessageSource<'_> {
+pub(super) fn source(binding: &WebDocumentBinding) -> WebMessageSource<'_> {
     WebMessageSource {
         runtime_id: binding.runtime_id(),
         document_epoch: binding.document_epoch(),
@@ -57,11 +57,11 @@ fn source(binding: &WebDocumentBinding) -> WebMessageSource<'_> {
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct BackgroundFeedback {
+pub(super) struct BackgroundFeedback {
     #[serde(default, deserialize_with = "present")]
-    message: Option<String>,
+    pub(super) message: Option<String>,
     #[serde(default, deserialize_with = "present")]
-    close_window: Option<bool>,
+    pub(super) close_window: Option<bool>,
 }
 
 fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
@@ -71,7 +71,7 @@ fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
 }
 
 impl BackgroundFeedback {
-    fn parse(value: Value) -> Result<Self, BackgroundFailure> {
+    pub(super) fn parse(value: Value) -> Result<Self, BackgroundFailure> {
         if value.is_null() {
             return Ok(Self::default());
         }
@@ -166,29 +166,50 @@ impl Application {
         &self,
         binding: &WebDocumentBinding,
     ) -> Result<Value> {
+        self.run_entrypoint(binding, PluginRuntime::Background, None, false)
+            .await
+    }
+
+    pub(super) async fn run_entrypoint(
+        &self,
+        binding: &WebDocumentBinding,
+        expected_runtime: PluginRuntime,
+        payload_override: Option<Value>,
+        read_only_query: bool,
+    ) -> Result<Value> {
         let (file, entrypoint, input, registered, job, package, diagnostics) = {
             let mut web = self
                 .web_plugins
                 .lock()
                 .map_err(|_| anyhow::anyhow!("plugin service unavailable"))?;
-            ensure!(
-                web.is_background(binding, source(binding))?,
-                "not a background command"
-            );
+            match expected_runtime {
+                PluginRuntime::Background => ensure!(
+                    web.is_background(binding, source(binding))?,
+                    "not a background command"
+                ),
+                PluginRuntime::List => ensure!(
+                    web.is_list(binding, source(binding))?,
+                    "not a native list command"
+                ),
+                PluginRuntime::Webview => anyhow::bail!("webview cannot run in background runtime"),
+            }
             ensure!(
                 !web.backgrounds.contains_key(binding.runtime_id()),
                 "background command already started"
             );
             let (reference, input) = {
                 let invocation = web.authorize(binding, source(binding))?;
-                (invocation.command.clone(), json!(invocation.input))
+                (
+                    invocation.command.clone(),
+                    payload_override.unwrap_or_else(|| json!(invocation.input)),
+                )
             };
             let registration = &web.catalog.entries[&reference.plugin_id];
             let command = registration
                 .manifest
                 .commands
                 .iter()
-                .find(|c| c.id == reference.command_id && c.runtime == PluginRuntime::Background)
+                .find(|c| c.id == reference.command_id && c.runtime == expected_runtime)
                 .context("background command missing")?;
             let file = registration
                 .background_file
@@ -242,6 +263,10 @@ impl Application {
                 result = &mut worker => break result.context("background worker failed")?,
                 call = calls.recv() => {
                     let Some((call, reply)) = call else { break worker.await.context("background worker failed")? };
+                    if read_only_query && !is_read_only_list_query_call(&call) {
+                        let _ = reply.send(Err(WebError::new(WebErrorCode::PermissionDenied)));
+                        continue;
+                    }
                     sequence += 1;
                     let raw = self.dispatch_web_call(binding, source(binding), format!("background_{sequence}"), call).await;
                     let result = self.background_reply_value(binding, &raw, &mut sequence).await;
@@ -304,4 +329,23 @@ impl Application {
         }
         Err(WebError::new(WebErrorCode::TooLarge))
     }
+}
+
+fn is_read_only_list_query_call(call: &WebCall) -> bool {
+    matches!(
+        call,
+        WebCall::InvocationGet {}
+            | WebCall::StateGet {}
+            | WebCall::StateSubscribe {}
+            | WebCall::ContextGet {}
+            | WebCall::InputGet {}
+            | WebCall::SourceApp {}
+            | WebCall::FrontmostApp {}
+            | WebCall::StorageGet { .. }
+            | WebCall::ResourceStat { .. }
+            | WebCall::ResourceReadText { .. }
+            | WebCall::TextRead { .. }
+            | WebCall::TextCancel { .. }
+            | WebCall::Cancel { .. }
+    )
 }

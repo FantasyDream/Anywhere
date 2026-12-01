@@ -4,9 +4,9 @@
 
 ## 目录来源
 
-Finder / Explorer 当前目录与选中项、已存在的输入路径、macOS 上支持的 IDEA 项目窗口都可以产生 Directory。IDEA 仅在窗口标题明确包含真实目录且存在 `.idea` 时接受；绑定冻结的应用实例和聚焦窗口，前后检查，读取超时 / 标题长度有界。
+Finder / Explorer 当前目录与选中项、已存在的输入路径、macOS 与 Windows 上支持的 IDEA 项目窗口、以及安装并激活了 [Anywhere Editor Companion](../packages/editor-companion/README.md) 的 VS Code / VS Code Insiders / Cursor / Windsurf / VSCodium 本地编辑器窗口都可以产生 Directory。IDEA 仅在窗口标题明确包含真实目录且存在 `.idea` 时接受；Companion 桥接仅在 `editor-context/sessions/` 私有目录的存活报告与本次冻结 PID / 应用身份匹配、焦点处于活跃或极短失焦过渡窗且非远端工作区时接受，多根目录工作区仅当当前打开文件唯一定位到其中一个已声明根目录时才产生该目录。
 
-缺少路径、虚拟位置、不可读目录、窗口变化或旧 `.ipr` 形式不猜测项目根目录。IDEA / Community / EAP 在明确白名单内；VS Code、Cursor Agent 与 ChatGPT / Codex 当前聊天目录尚未实现可靠采集。
+缺少路径、虚拟位置、远端 SSH/WSL 工作区、无当前文件命中的多根工作区、不可读目录、窗口变化或旧 `.ipr` 形式均不猜测项目根目录，也不会从单文件父目录反推仓库。未安装 Companion 扩展的编辑器、Cursor 独立 Agents 聊天窗及 ChatGPT / Codex 当前聊天目录仍不作自动猜测。
 
 未来 Companion Bridge 的 workspace / worktree / conversation 区分保存在 [历史调研](research/editor-agent-bridge.md)，不是当前能力。
 

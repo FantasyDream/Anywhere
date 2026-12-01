@@ -53,15 +53,18 @@ pub(crate) fn bind_keys(cx: &mut gpui_kit::App) {
         binding!("k", ToggleObjectActions, "Clipboard"),
         binding!("k", ToggleObjectActions, "ClipboardShelf"),
         binding!("k", ToggleObjectActions, "ApplicationHistory"),
+        binding!("k", ToggleObjectActions, "WebList"),
         binding!("k", ToggleObjectActions, "Tasks"),
         binding!("r", RefreshPage, "Tasks"),
         binding!("r", RefreshPage, "Clipboard"),
         binding!("r", RefreshPage, "ClipboardShelf"),
         binding!("r", RefreshPage, "ApplicationHistory"),
+        binding!("r", RefreshPage, "WebList"),
         binding!("f", FocusSearch, "Tasks"),
         binding!("f", FocusSearch, "Clipboard"),
         binding!("f", FocusSearch, "ClipboardShelf"),
         binding!("f", FocusSearch, "ApplicationHistory"),
+        binding!("f", FocusSearch, "WebList"),
         binding!("s", SaveSettings, "Settings"),
         binding!("enter", ToggleRootNavigation, "Launcher"),
         binding!("enter", CopyAndReturn, "ClipboardShelf"),
@@ -175,6 +178,8 @@ impl LauncherView {
                     self.toggle_app_history_page_actions(cx);
                 }
             }
+            Screen::WebList => self.toggle_web_list_actions(cx),
+            Screen::BrowserWorkbench => self.toggle_browser_actions(cx),
             Screen::Launcher | Screen::FileSearch => {
                 self.show_object_actions(cx);
                 if self.screen == Screen::Launcher
@@ -198,6 +203,8 @@ impl LauncherView {
             Screen::Tasks => self.start_tasks_refresh(cx),
             Screen::Clipboard | Screen::ClipboardShelf => self.request_clipboard_search(cx),
             Screen::ApplicationHistory => self.refresh_app_history_from_page_menu(cx),
+            Screen::WebList => self.request_web_list_query(cx),
+            Screen::BrowserWorkbench => self.request_browser_query(cx),
             _ => cx.propagate(),
         }
     }
@@ -222,6 +229,16 @@ impl LauncherView {
             });
         } else if self.screen == Screen::ApplicationHistory {
             self.history_input.update(cx, |input, cx| {
+                input.focus(window, cx);
+                input.select_all(window, cx);
+            });
+        } else if self.screen == Screen::WebList {
+            self.web_list_input.update(cx, |input, cx| {
+                input.focus(window, cx);
+                input.select_all(window, cx);
+            });
+        } else if self.screen == Screen::BrowserWorkbench {
+            self.browser_input.update(cx, |input, cx| {
                 input.focus(window, cx);
                 input.select_all(window, cx);
             });

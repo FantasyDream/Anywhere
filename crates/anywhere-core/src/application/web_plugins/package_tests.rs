@@ -399,7 +399,7 @@ fn corrupt_enabled_package_can_be_disabled_or_rolled_back() {
 }
 
 #[test]
-fn builtin_json_workspace_stages_automatically_preserves_disable_and_rejects_mutation() {
+fn builtin_json_workspace_reopens_same_bytes_and_rejects_changed_bytes() {
     let root = tempfile::tempdir().unwrap();
     let app = app();
     let location = root.path().join("store");
@@ -424,6 +424,12 @@ fn builtin_json_workspace_stages_automatically_preserves_disable_and_rejects_mut
         .base_registry()
         .get("web:dev.anywhere.json-workspace:open")
         .is_some());
+
+    let file = root.path().join("installed-json-workspace.awplugin");
+    fs::write(&file, builtin::JSON_WORKSPACE_PACKAGE).unwrap();
+    let review = store.inspect(&file).unwrap();
+    assert_eq!(review.same_version, Some(SameWebPackageVersion::Enabled));
+    store.approve(&app, &review.token).unwrap();
 
     store
         .set_enabled(&app, "dev.anywhere.json-workspace", false)
@@ -451,9 +457,26 @@ fn builtin_json_workspace_stages_automatically_preserves_disable_and_rejects_mut
     assert!(!reloaded.enabled);
     assert!(!reloaded.rollback);
 
-    let file = root.path().join("override.awplugin");
-    fs::write(&file, builtin::JSON_WORKSPACE_PACKAGE).unwrap();
-    assert!(store.inspect(&file).is_err());
+    let review = store.inspect(&file).unwrap();
+    assert_eq!(review.same_version, Some(SameWebPackageVersion::Disabled));
+    store.approve(&app, &review.token).unwrap();
+    assert!(store
+        .statuses()
+        .iter()
+        .find(|status| status.id == "dev.anywhere.json-workspace")
+        .is_some_and(|status| status.enabled));
+
+    let changed = package_named(
+        "dev.anywhere.json-workspace",
+        serde_json::json!([]),
+        serde_json::json!([]),
+        "changed",
+    );
+    archive(&changed, &file);
+    assert_eq!(
+        store.inspect(&file).err().unwrap().to_string(),
+        "built-in Web package cannot be overwritten"
+    );
     assert!(store
         .uninstall(&app, "dev.anywhere.json-workspace")
         .is_err());

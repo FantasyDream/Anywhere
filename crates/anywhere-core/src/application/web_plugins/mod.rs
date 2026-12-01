@@ -11,6 +11,7 @@ mod catalog;
 mod diagnostics;
 mod interaction;
 mod invocation;
+mod list;
 mod packages;
 mod projection;
 mod resources;

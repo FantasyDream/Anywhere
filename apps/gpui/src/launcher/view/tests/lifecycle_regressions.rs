@@ -336,6 +336,7 @@ fn settings_operations_finish_after_the_launcher_generation_changes(cx: &mut Tes
         .try_send(LiveEvent::Settings(crate::settings::SettingsSnapshot {
             clipboard_recording: true,
             features: vec![],
+            ..Default::default()
         }))
         .unwrap();
     cx.run_until_parked();
@@ -370,6 +371,7 @@ fn save_during_clipboard_write_commits_the_dirty_draft_when_the_write_finishes(
         .try_send(LiveEvent::Settings(crate::settings::SettingsSnapshot {
             clipboard_recording: true,
             features: vec![],
+            ..Default::default()
         }))
         .unwrap();
     cx.run_until_parked();

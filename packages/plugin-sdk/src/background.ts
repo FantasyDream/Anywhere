@@ -33,6 +33,42 @@ export type DerivedContext = {
   value: import('./contract.js').JsonValue;
 };
 export type BackgroundResult = {message?: string; closeWindow?: boolean};
+export type PluginListIcon =
+  'code' | 'copy' | 'file' | 'globe' | 'search' | 'clipboard';
+export type PluginListAction = {
+  id: string;
+  title: string;
+  icon?: PluginListIcon;
+  closeWindow?: boolean;
+};
+export type PluginListItem = {
+  id: string;
+  title: string;
+  subtitle?: string;
+  badge?: string;
+  icon?: PluginListIcon;
+  keywords?: string[];
+  actions?: PluginListAction[];
+};
+export type PluginListResponse = {
+  placeholder?: string;
+  emptyTitle?: string;
+  emptySubtitle?: string;
+  items: PluginListItem[];
+};
+export type PluginListEvent =
+  | {
+      mode: 'query';
+      query: string;
+      invocation: import('./contract.js').WebInvocation;
+    }
+  | {
+      mode: 'action';
+      query: string;
+      itemId: string;
+      actionId: string;
+      invocation: import('./contract.js').WebInvocation;
+    };
 
 /** Supply only read APIs to automatic Context resolvers. */
 export function defineResolver(
@@ -46,6 +82,35 @@ export function defineResolver(
       input: {get: anywhere.input.get},
       app: anywhere.app,
     });
+}
+
+/** Handle native searchable lists backed by finite QuickJS turns. */
+export function defineListCommand(handlers: {
+  query: (
+    query: string,
+    context: ResolverContext & {
+      readonly storage: Readonly<Pick<Anywhere['storage'], 'get'>>;
+    },
+  ) => PluginListResponse | Promise<PluginListResponse>;
+  action: (
+    request: {query: string; itemId: string; actionId: string},
+    host: Anywhere,
+  ) => BackgroundResult | void | Promise<BackgroundResult | void>;
+}) {
+  return (event: PluginListEvent) => {
+    if (event.mode === 'action') {
+      return handlers.action(
+        {query: event.query, itemId: event.itemId, actionId: event.actionId},
+        anywhere,
+      );
+    }
+    return handlers.query(event.query, {
+      context: {get: anywhere.context.get},
+      input: {get: anywhere.input.get},
+      app: anywhere.app,
+      storage: {get: anywhere.storage.get},
+    });
+  };
 }
 
 declare const __anywhereInvoke: (method: string, params: string) => string;

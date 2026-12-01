@@ -183,19 +183,21 @@ async fn exclusion_changes_reject_prepared_rows_before_the_replacement_snapshot_
 }
 
 fn report(names: &[&str], skipped: usize) -> ScanStatus {
+    let applications: Vec<_> = names
+        .iter()
+        .map(|name| {
+            IndexedApplication {
+                bundle_id: format!("dev.test.{}", name.to_lowercase()),
+                name: (*name).into(),
+                path: format!("/synthetic/{name}.app"),
+                ..Default::default()
+            }
+            .prepared()
+        })
+        .collect();
     ScanStatus::Complete(ScanReport {
-        applications: names
-            .iter()
-            .map(|name| {
-                IndexedApplication {
-                    bundle_id: format!("dev.test.{}", name.to_lowercase()),
-                    name: (*name).into(),
-                    path: format!("/synthetic/{name}.app"),
-                    ..Default::default()
-                }
-                .prepared()
-            })
-            .collect(),
+        installations: applications.clone(),
+        applications,
         skipped,
     })
 }
@@ -338,4 +340,68 @@ fn reapplying_the_same_exclusions_keeps_the_current_catalog() {
         .unwrap());
     assert!(index.is_current(&snapshot).unwrap());
     assert_eq!(names(&snapshot), ["Terminal"]);
+}
+
+#[test]
+fn installations_keep_duplicate_bundle_ids_while_launcher_applications_deduplicate() {
+    use crate::features::applications::index::{index_catalog, ScanStatus};
+    use anywhere_platform::BundleApplication;
+    let index = ApplicationIndex::default();
+    let (applications, installations) = index_catalog(vec![
+        BundleApplication {
+            bundle_id: "com.microsoft.VSCode".into(),
+            canonical_bundle_id: None,
+            name: "Visual Studio Code".into(),
+            path: Some("/Applications/Visual Studio Code.app".into()),
+            ..Default::default()
+        },
+        BundleApplication {
+            bundle_id: "com.microsoft.VSCode".into(),
+            canonical_bundle_id: None,
+            name: "Visual Studio Code".into(),
+            path: Some("/Users/work/Visual Studio Code.app".into()),
+            ..Default::default()
+        },
+        BundleApplication {
+            bundle_id: "windows.shortcut:vscode-work".into(),
+            canonical_bundle_id: Some("com.microsoft.VSCode".into()),
+            name: "VS Code Work".into(),
+            path: Some("C:\\Work\\Code.exe".into()),
+            ..Default::default()
+        },
+        BundleApplication {
+            bundle_id: "com.apple.TextEdit".into(),
+            canonical_bundle_id: None,
+            name: "TextEdit".into(),
+            path: Some("/System/Applications/TextEdit.app".into()),
+            ..Default::default()
+        },
+    ]);
+    assert_eq!(applications.len(), 3);
+    assert_eq!(installations.len(), 4);
+
+    index.publish(
+        index.issue_scan(),
+        ScanStatus::Complete(ScanReport {
+            applications,
+            installations,
+            ..Default::default()
+        }),
+    );
+    index
+        .set_excluded(vec!["com.apple.TextEdit".into()])
+        .unwrap();
+    let snapshot = index.snapshot().unwrap();
+    assert_eq!(snapshot.catalog.applications().len(), 2);
+    assert_eq!(snapshot.catalog.installations().len(), 4);
+    assert_eq!(index.full_catalog().unwrap().installations().len(), 4);
+    assert_eq!(
+        snapshot
+            .catalog
+            .installations()
+            .iter()
+            .filter(|app| app.matches_bundle_id("com.microsoft.VSCode"))
+            .count(),
+        3
+    );
 }

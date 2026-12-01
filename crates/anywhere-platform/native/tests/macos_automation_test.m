@@ -54,6 +54,18 @@ static void test_worker(void) {
                                          10, &length, &status));
     assert(status == 5);
 
+    unsigned char *subBytes = launcher_run_compiled_subroutine(
+        "on echo_pair(a, b)\nreturn a & \":\" & b\nend echo_pair", "echo_pair", "win123", "tab456",
+        pid, "com.apple.finder", start.UTF8String, 5000, 100, &length, &status);
+    NSData *subExpected = [@"win123:tab456" dataUsingEncoding:NSUTF8StringEncoding];
+    assert(status == 1 && subBytes && length == subExpected.length);
+    assert(memcmp(subBytes, subExpected.bytes, length) == 0);
+    free(subBytes);
+    assert(!launcher_run_compiled_subroutine(
+        "on echo_pair(a, b)\nreturn a & \":\" & b\nend echo_pair", NULL, "w", "t", pid,
+        "com.apple.finder", start.UTF8String, 5000, 100, &length, &status));
+    assert(status == 0);
+
     LauncherScriptCall call = {
         pid, @"com.apple.finder", start, NSProcessInfo.processInfo.systemUptime + 0.5, NULL, 0};
     AppleEvent event = {typeNull, NULL}, reply = {typeNull, NULL};

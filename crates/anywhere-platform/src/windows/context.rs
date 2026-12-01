@@ -65,7 +65,10 @@ pub(super) fn is_explorer(application: &ApplicationInfo) -> bool {
 }
 
 pub(super) fn browser_supported(application: &ApplicationInfo) -> bool {
-    exe_file_name(application).is_some_and(|name| {
+    matches!(
+        application.bundle_id.as_str(),
+        "com.google.Chrome" | "com.microsoft.edgemac"
+    ) || exe_file_name(application).is_some_and(|name| {
         SUPPORTED_BROWSERS
             .iter()
             .any(|candidate| name.eq_ignore_ascii_case(candidate))
@@ -176,6 +179,39 @@ fn explorer_folder_view(target: HWND) -> Option<IFolderView> {
 }
 
 pub(super) fn application_directory(application: &ApplicationInfo) -> Result<Option<PathBuf>> {
+    if crate::editor_context::supports_window_project(&application.bundle_id) {
+        let hwnd = foreground_window(application)?;
+        let Some(title) = super::shell::window_title(hwnd.0) else {
+            return Ok(None);
+        };
+        if foreground_window(application)? != hwnd {
+            return Err(ContextReadError::ApplicationChanged.into());
+        }
+        let home = crate::paths::home_directory();
+        return Ok(crate::editor_context::idea_project_directory(
+            &title,
+            home.as_deref(),
+        ));
+    }
+    if crate::editor_context::supports_editor_bridge(&application.bundle_id) {
+        let hwnd = foreground_window(application)?;
+        let title = super::shell::window_title(hwnd.0);
+        let resolved = crate::editor_bridge::read_directory_for_application(
+            application,
+            title.as_deref(),
+            |report, app| {
+                super::shell::process_matches_editor_app(
+                    report.extension_pid,
+                    report.parent_pid,
+                    app,
+                )
+            },
+        );
+        if foreground_window(application)? != hwnd {
+            return Err(ContextReadError::ApplicationChanged.into());
+        }
+        return Ok(resolved);
+    }
     if !is_explorer(application) {
         return Ok(None);
     }

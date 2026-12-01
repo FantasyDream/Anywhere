@@ -1,6 +1,7 @@
 mod acceptance_regressions;
 mod activation_prefill_regressions;
 mod async_regressions;
+mod file_search_navigation;
 mod full_review;
 mod lifecycle_regressions;
 mod optimization_regressions;
@@ -118,6 +119,7 @@ fn file_row(id: &str, title: &str) -> LauncherRow {
         id: SharedString::from(id.to_owned()),
         title: SharedString::from(title.to_owned()),
         subtitle: Some(SharedString::from(format!("/fixtures/{title}"))),
+        subtitle_is_path: false,
         shortcut: None,
         icon: "file".to_owned(),
         kind: CandidateKind::File,
@@ -445,6 +447,7 @@ fn tool_pages_consume_unmodified_tab_navigation() {
         Screen::Clipboard,
         Screen::ClipboardShelf,
         Screen::ApplicationHistory,
+        Screen::BrowserWorkbench,
         Screen::UnsupportedTool,
     ] {
         assert!(is_tool_page_tab_shortcut(
@@ -1551,6 +1554,7 @@ fn result_heading_tracks_actions_and_menu_breadcrumbs(cx: &mut TestAppContext) {
                 id: SharedString::from("menu-item"),
                 title: SharedString::from("Menu item"),
                 subtitle: None,
+                subtitle_is_path: false,
                 shortcut: None,
                 icon: "menu".to_owned(),
                 kind: CandidateKind::Action,
@@ -1584,6 +1588,7 @@ fn command_k_browses_a_menu_when_no_object_actions_exist(cx: &mut TestAppContext
                 id: SharedString::from("menu-item"),
                 title: SharedString::from("Menu item"),
                 subtitle: None,
+                subtitle_is_path: false,
                 shortcut: None,
                 icon: "menu".to_owned(),
                 kind: CandidateKind::Action,
@@ -2360,6 +2365,7 @@ fn menu_navigation_replaces_the_mode_control_with_back(cx: &mut TestAppContext) 
                 id: SharedString::from("menu-item"),
                 title: SharedString::from("Menu item"),
                 subtitle: None,
+                subtitle_is_path: false,
                 shortcut: None,
                 icon: "menu".to_owned(),
                 kind: CandidateKind::Action,
@@ -2964,6 +2970,10 @@ fn non_openable_application_history_exposes_copy_and_refresh(cx: &mut TestAppCon
         assert!(window.try_find("app-history-fallback-action-1").is_some());
         assert!(window.try_find("app-history-page-refresh").is_none());
         view.update(cx, |view, cx| {
+            let old_generation = view.app_history.action_menu_generation();
+            view.open_fallback_app_history_actions(cx);
+            view.execute_rendered_history_action(old_generation, 0, cx);
+            assert!(view.app_history.fallback_actions_open);
             view.handle_key("down", KeyModifiers::default(), window, cx);
             assert_eq!(view.app_history.fallback_action_selected, 1);
             view.handle_key("escape", KeyModifiers::default(), window, cx);
@@ -4096,6 +4106,8 @@ fn settings_use_localized_engine_names_and_full_width_path_fields(cx: &mut TestA
                 action_enabled: true,
                 path: None,
                 mode: anywhere_core::features::application_history::model::SourceMode::Custom,
+                application_path: None,
+                installations: Vec::new(),
             }];
             view.settings_editor.history_path_editing = Some("source".into());
             cx.notify();
@@ -4138,6 +4150,8 @@ fn settings_history_filter_matches_identity_and_enabled_state(cx: &mut TestAppCo
                     path: None,
                     mode:
                         anywhere_core::features::application_history::model::SourceMode::Automatic,
+                    application_path: None,
+                    installations: Vec::new(),
                 },
                 crate::host::AppHistorySource {
                     id: "browser".to_owned(),
@@ -4147,6 +4161,8 @@ fn settings_history_filter_matches_identity_and_enabled_state(cx: &mut TestAppCo
                     path: None,
                     mode:
                         anywhere_core::features::application_history::model::SourceMode::Automatic,
+                    application_path: None,
+                    installations: Vec::new(),
                 },
             ];
             cx.notify();
@@ -4192,6 +4208,8 @@ fn settings_sources_load_without_starting_an_application_history_query(cx: &mut 
                         action_enabled: true,
                         path: None,
                         mode: anywhere_core::features::application_history::model::SourceMode::Automatic,
+                        application_path: None,
+                        installations: Vec::new(),
                     }],
                 },
                 cx,
@@ -4204,6 +4222,99 @@ fn settings_sources_load_without_starting_an_application_history_query(cx: &mut 
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("history-action-code").is_some());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn settings_history_installation_selector_appears_when_multiple_or_configured(
+    cx: &mut TestAppContext,
+) {
+    let (window, view) = open_view(cx);
+    let one = crate::host::AppHistoryInstallation {
+        bundle_id: "com.microsoft.VSCode".into(),
+        name: "Visual Studio Code".into(),
+        path: "/Applications/Visual Studio Code.app".into(),
+    };
+    let two = crate::host::AppHistoryInstallation {
+        bundle_id: "com.microsoft.VSCode".into(),
+        name: "VS Code Portable".into(),
+        path: "/Users/work/Visual Studio Code.app".into(),
+    };
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.settings_editor.model.selected = SettingsCategory::ApplicationHistory;
+            view.screen = Screen::Settings;
+            view.app_history.sources = vec![crate::host::AppHistorySource {
+                id: "code".into(),
+                title: "Code".into(),
+                file_hint: "~/Library/Application Support/Code/state.vscdb".into(),
+                action_enabled: true,
+                path: None,
+                mode: anywhere_core::features::application_history::model::SourceMode::Automatic,
+                application_path: None,
+                installations: vec![one.clone()],
+            }];
+            cx.notify();
+        });
+    });
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("history-install-code").is_none());
+
+        view.update(cx, |view, cx| {
+            view.app_history.sources[0].installations = vec![one.clone(), two.clone()];
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert!(window.try_find("history-install-multiple-code").is_some());
+        assert_eq!(
+            window.find("history-install-code").label(),
+            Some(l10n::app_history_install_auto(Locale::En).as_str())
+        );
+
+        view.update(cx, |view, cx| {
+            view.app_history.sources[0].application_path = Some(two.path.clone());
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert!(window.try_find("history-install-selected-code").is_some());
+        assert_eq!(
+            window.find("history-install-code").label(),
+            Some("VS Code Portable")
+        );
+
+        view.update(cx, |view, cx| {
+            view.app_history.sources[0].installations = vec![one.clone()];
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert!(window
+            .try_find("history-install-unavailable-code")
+            .is_some());
+
+        // Same display name falls back to the truncated path on the dropdown label.
+        let same_name = crate::host::AppHistoryInstallation {
+            bundle_id: "com.microsoft.VSCode".into(),
+            name: one.name.clone(),
+            path: "/Users/work/Visual Studio Code.app".into(),
+        };
+        view.update(cx, |view, cx| {
+            view.app_history.sources[0].installations = vec![one.clone(), same_name.clone()];
+            view.app_history.sources[0].application_path = Some(same_name.path.clone());
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert!(window.try_find("history-install-selected-code").is_some());
+        assert_eq!(
+            window.find("history-install-code").label(),
+            Some(
+                crate::launcher::presentation::format_path_middle_truncated(
+                    "/Users/work/Visual Studio Code.app",
+                )
+                .as_str()
+            )
+        );
     })
     .unwrap();
 }
@@ -4502,6 +4613,7 @@ fn launcher_escape_restores_the_flutter_root_navigation_chain(cx: &mut TestAppCo
                 id: SharedString::from("menu-item"),
                 title: SharedString::from("Menu item"),
                 subtitle: None,
+                subtitle_is_path: false,
                 shortcut: None,
                 icon: "menu".to_owned(),
                 kind: CandidateKind::Action,

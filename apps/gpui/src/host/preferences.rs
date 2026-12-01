@@ -110,6 +110,11 @@ pub struct HostPreferences {
     pub capture_browser_current_page: bool,
     pub capture_clipboard: bool,
     pub file_search_enabled: bool,
+    pub home_search_files: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub browser_chrome_enabled: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub browser_edge_enabled: Option<bool>,
     pub file_search_engine: anywhere_platform::FileSearchEngine,
     pub file_search_include_hidden: bool,
     pub file_search_roots: Vec<String>,
@@ -133,6 +138,9 @@ impl Default for HostPreferences {
             capture_browser_current_page: crate::platform::capabilities::DESKTOP_CONTEXT_CAPTURE,
             capture_clipboard: true,
             file_search_enabled: false,
+            home_search_files: false,
+            browser_chrome_enabled: None,
+            browser_edge_enabled: None,
             file_search_engine: crate::platform::capabilities::default_file_search_engine(),
             file_search_include_hidden: false,
             file_search_roots: Vec::new(),
@@ -731,6 +739,22 @@ mod tests {
         assert_eq!(
             preferences.validate().unwrap_err().to_string(),
             l10n::choose_authorized_directories(l10n::Locale::En)
+        );
+    }
+
+    #[test]
+    fn home_search_files_defaults_to_false_and_round_trips() {
+        let legacy: HostPreferences = serde_json::from_str("{}").unwrap();
+        assert!(!legacy.home_search_files);
+        let opted_in = HostPreferences {
+            home_search_files: true,
+            ..Default::default()
+        };
+        let encoded = serde_json::to_value(&opted_in).unwrap();
+        assert_eq!(encoded["homeSearchFiles"], true);
+        assert_eq!(
+            serde_json::from_value::<HostPreferences>(encoded).unwrap(),
+            opted_in
         );
     }
 }

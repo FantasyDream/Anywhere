@@ -141,6 +141,7 @@ pub(super) fn file_entry(path: &Path) -> Option<BundleApplication> {
 fn entry(bundle_id: String, name: String, path: String, aliases: Vec<String>) -> BundleApplication {
     BundleApplication {
         bundle_id,
+        canonical_bundle_id: None,
         name,
         localized_names: Default::default(),
         aliases,
@@ -234,7 +235,7 @@ pub(super) fn resolve_launch_executable(path: &Path) -> anyhow::Result<PathBuf> 
     anyhow::bail!("application target is not a launchable executable")
 }
 
-fn canonical_bundle_id(executable: &Path) -> Option<&'static str> {
+pub(super) fn canonical_bundle_id(executable: &Path) -> Option<&'static str> {
     let stem = executable.file_stem()?.to_str()?.to_ascii_lowercase();
     match stem.as_str() {
         "code" => Some("com.microsoft.VSCode"),
@@ -242,6 +243,8 @@ fn canonical_bundle_id(executable: &Path) -> Option<&'static str> {
         "vscodium" => Some("com.vscodium"),
         "cursor" => Some("com.todesktop.230313mzl4w4u92"),
         "windsurf" => Some("com.exafunction.windsurf"),
+        "chrome" => Some("com.google.Chrome"),
+        "msedge" => Some("com.microsoft.edgemac"),
         "obsidian" => Some("md.obsidian"),
         "sublime_text" => Some("com.sublimetext.4"),
         "idea64" | "idea" => Some("com.jetbrains.intellij"),
@@ -301,6 +304,7 @@ pub(super) fn discover(start_menu: &[PathBuf], custom: &[PathBuf]) -> InstalledA
         };
         if let Some((identity, target_name)) = identity {
             if let Some(canonical) = canonical_bundle_id(Path::new(&identity.target)) {
+                application.canonical_bundle_id = Some(canonical.to_owned());
                 if claimed_bundle_ids.insert(canonical) {
                     application.bundle_id = canonical.to_owned();
                 }

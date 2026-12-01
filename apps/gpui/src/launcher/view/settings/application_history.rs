@@ -1,4 +1,5 @@
 use super::*;
+use crate::launcher::presentation;
 
 impl LauncherView {
     pub(in crate::launcher::view) fn application_history_settings(
@@ -174,6 +175,7 @@ impl LauncherView {
         let automatic_id = id.clone();
         let custom_id = id.clone();
         let disabled_id = id;
+        let install_row = self.render_app_history_install_row(&source, cx);
         let action_accessibility = format!(
             "{} {}",
             source.title,
@@ -327,6 +329,7 @@ impl LauncherView {
                         })),
                     ),
             )
+            .when_some(install_row, |card, row| card.child(row))
             .when(editing, |card| {
                 card.child(self.settings_input_row(
                     l10n::app_history_source_path(self.locale),
@@ -363,5 +366,195 @@ impl LauncherView {
                         })),
                 )
             })
+    }
+
+    fn render_app_history_install_row(
+        &self,
+        source: &crate::host::AppHistorySource,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        if source.installations.len() <= 1 && source.application_path.is_none() {
+            return None;
+        }
+        let (hint_prefix, subtitle, subtitle_color, button_label) =
+            self.app_history_install_summary(source);
+        let view = cx.weak_entity();
+        let locale = self.locale;
+        let source_id = source.id.clone();
+        let selected_path = source.application_path.clone();
+        let installations = source.installations.clone();
+        Some(
+            div()
+                .pt(px(metrics::SPACE_XS))
+                .border_t(px(metrics::DIVIDER_WIDTH))
+                .border_color(theme::divider())
+                .flex()
+                .items_center()
+                .gap(px(metrics::SPACE_MD))
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .flex()
+                        .flex_col()
+                        .gap(px(metrics::SPACE_XS))
+                        .child(
+                            div()
+                                .truncate()
+                                .caption_text()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(theme::primary())
+                                .child(l10n::app_history_installation(locale)),
+                        )
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("{hint_prefix}-{}", source.id)))
+                                .test_support()
+                                .caption_text()
+                                .text_color(subtitle_color)
+                                .child(subtitle),
+                        ),
+                )
+                .child(
+                    div().flex_shrink_0().child(
+                        Button::new(SharedString::from(format!("history-install-{}", source.id)))
+                            .secondary()
+                            .label(button_label)
+                            .dropdown_caret(true)
+                            .dropdown_menu(move |menu, _, _| {
+                                populate_app_history_install_menu(
+                                    menu,
+                                    locale,
+                                    &view,
+                                    &source_id,
+                                    selected_path.as_deref(),
+                                    &installations,
+                                )
+                            }),
+                    ),
+                ),
+        )
+    }
+
+    fn app_history_install_summary(
+        &self,
+        source: &crate::host::AppHistorySource,
+    ) -> (&'static str, String, gpui_kit::Hsla, String) {
+        let selected_install = source.application_path.as_deref().and_then(|configured| {
+            source
+                .installations
+                .iter()
+                .find(|item| same_install_path(&item.path, configured))
+        });
+        match (selected_install, source.application_path.as_deref()) {
+            (None, Some(configured)) => {
+                let truncated =
+                    presentation::format_path_middle_truncated(&configured.display().to_string());
+                (
+                    "history-install-unavailable",
+                    format!(
+                        "{} · {truncated}",
+                        l10n::app_history_install_unavailable(self.locale)
+                    ),
+                    theme::danger(),
+                    truncated,
+                )
+            }
+            (Some(install), _) => {
+                let truncated =
+                    presentation::format_path_middle_truncated(&install.path.display().to_string());
+                let duplicate_name = source
+                    .installations
+                    .iter()
+                    .filter(|other| other.name.eq_ignore_ascii_case(&install.name))
+                    .count()
+                    > 1;
+                let button_label = if duplicate_name {
+                    truncated.clone()
+                } else {
+                    install.name.clone()
+                };
+                (
+                    "history-install-selected",
+                    format!(
+                        "{} · {truncated}",
+                        l10n::app_history_install_selected_help(self.locale)
+                    ),
+                    theme::secondary(),
+                    button_label,
+                )
+            }
+            (None, None) => (
+                "history-install-multiple",
+                l10n::app_history_install_multiple_hint(self.locale),
+                theme::warning(),
+                l10n::app_history_install_auto(self.locale),
+            ),
+        }
+    }
+}
+
+fn populate_app_history_install_menu(
+    mut menu: gpui_kit::component::menu::PopupMenu,
+    locale: Locale,
+    view: &gpui_kit::WeakEntity<LauncherView>,
+    source_id: &str,
+    selected_path: Option<&std::path::Path>,
+    installations: &[crate::host::AppHistoryInstallation],
+) -> gpui_kit::component::menu::PopupMenu {
+    let auto_view = view.clone();
+    let auto_source = source_id.to_owned();
+    menu = menu.item(
+        PopupMenuItem::new(l10n::app_history_install_auto(locale))
+            .checked(selected_path.is_none())
+            .on_click(move |_, _, cx| {
+                let _ = auto_view.update(cx, |this, cx| {
+                    if let Some(live) = this.live.as_ref() {
+                        let receiver =
+                            live.configure_app_history_application(auto_source.clone(), None);
+                        this.poll(receiver, this.live_state.generation, cx);
+                    }
+                });
+            }),
+    );
+    for item in installations {
+        let checked = selected_path.is_some_and(|path| same_install_path(&item.path, path));
+        let item_view = view.clone();
+        let item_source = source_id.to_owned();
+        let item_path = item.path.to_string_lossy().into_owned();
+        let label = format!(
+            "{} — {}",
+            item.name,
+            presentation::format_path_middle_truncated(&item_path)
+        );
+        menu = menu.item(
+            PopupMenuItem::new(label)
+                .checked(checked)
+                .on_click(move |_, _, cx| {
+                    let _ = item_view.update(cx, |this, cx| {
+                        if let Some(live) = this.live.as_ref() {
+                            let receiver = live.configure_app_history_application(
+                                item_source.clone(),
+                                Some(item_path.clone()),
+                            );
+                            this.poll(receiver, this.live_state.generation, cx);
+                        }
+                    });
+                }),
+        );
+    }
+    menu
+}
+
+fn same_install_path(left: &std::path::Path, right: &std::path::Path) -> bool {
+    if cfg!(windows) {
+        let trim = |path: &std::path::Path| {
+            path.to_string_lossy()
+                .trim_end_matches(['/', '\\'])
+                .to_owned()
+        };
+        trim(left).eq_ignore_ascii_case(&trim(right))
+    } else {
+        left == right
     }
 }
