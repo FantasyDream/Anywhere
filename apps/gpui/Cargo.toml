@@ -87,7 +87,7 @@ windows = { version = "0.62.2", features = [
   "Win32_System_WinRT_Graphics_Direct2D",
 ] }
 windows-core = "0.62.2"
-windows-numerics = "0.3.1"
+windows-numerics = "0.100.0"
 windows-registry = "0.6.1"
 windows-sys = { version = "0.61.2", features = [
   "Win32_Graphics_Dwm",
