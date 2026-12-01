@@ -1,0 +1,19 @@
+crates/anywhere-platform/src/browser.rs
+  s_e75856afac8ac2::t_a988fea22e82e5 509
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "5d3ac21490a024472e41a2859755934ec6b0a57c",
+  "prompts": {},
+  "sessions": {
+    "s_e75856afac8ac2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22f3d-43a6-75f1-958f-4eaab1b86455",
+        "model": "opencode-go/deepseek-v4.1-flash"
+      },
+      "human_author": "diwen.zhang <diwen.zhang@lkcoffee.com>"
+    }
+  }
+}
