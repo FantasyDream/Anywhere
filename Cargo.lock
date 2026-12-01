@@ -244,7 +244,7 @@ dependencies = [
  "chrono",
  "dispatch2",
  "global-hotkey",
- "gpui-kit",
+ "gpui-kit 0.9.1",
  "gpui-webview",
  "image",
  "lb-wry",
@@ -2792,6 +2792,48 @@ dependencies = [
 ]
 
 [[package]]
+name = "gpui-base"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4f4e5aff50636223b268a687ad5788ec54fa77c8e57ca9e53d158f19e0425d95"
+dependencies = [
+ "aho-corasick",
+ "anyhow",
+ "ashpd",
+ "async-channel",
+ "chrono",
+ "data-url",
+ "futures",
+ "gpui-pre",
+ "gpui-pre-macros",
+ "gpui-pre-sum-tree",
+ "html5ever 0.27.0",
+ "instant",
+ "itertools 0.13.0",
+ "lsp-types",
+ "markdown",
+ "markup5ever_rcdom",
+ "num-traits",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "raw-window-handle",
+ "regex",
+ "ropey",
+ "schemars",
+ "serde",
+ "serde_json",
+ "smallvec",
+ "smol",
+ "sys-locale",
+ "tracing",
+ "unicode-linebreak",
+ "unicode-segmentation",
+ "web-time",
+ "windows 0.58.0",
+]
+
+[[package]]
 name = "gpui-component"
 version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2801,7 +2843,7 @@ dependencies = [
  "chrono",
  "core-text",
  "enum-iterator",
- "gpui-base",
+ "gpui-base 0.9.1",
  "gpui-component-macros",
  "gpui-fast",
  "gpui-kit-assets",
@@ -3167,12 +3209,25 @@ version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "aca1dedfea73645b60b5893c9c16de0b1396f2cf4251d19e5f03a295c1b61879"
 dependencies = [
- "gpui-base",
+ "gpui-base 0.9.1",
  "gpui-component",
  "gpui-fast",
  "gpui-fast-platform",
  "gpui-fast-web",
  "gpui-kit-assets",
+ "gpui-pre",
+ "gpui-pre-macros",
+ "gpui-pre-platform",
+ "gpui-pre-web",
+]
+
+[[package]]
+name = "gpui-kit"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "228cc61c0a71c4908af2e903807a81d2deabc03ec0be7f22189d43cf552af098"
+dependencies = [
+ "gpui-base 0.10.0",
  "gpui-pre",
  "gpui-pre-macros",
  "gpui-pre-platform",
@@ -3713,13 +3768,13 @@ checksum = "85701631a9bbecf47e6d19f145e85e57767e7c50f7192d5b1bf65b5ef43cb373"
 
 [[package]]
 name = "gpui-webview"
-version = "0.9.1"
+version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6b355bcda56e128a7c2e27257653a6441ab792dcfbdae49c63ce329c846f4b5d"
+checksum = "f0c54dee72b31d792eb048197c646b031f859a683e78617f6ab9faf9af73128c"
 dependencies = [
  "anyhow",
  "gdkx11",
- "gpui-kit",
+ "gpui-kit 0.10.0",
  "gtk",
  "lb-wry",
  "log",

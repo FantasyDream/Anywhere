@@ -18,7 +18,7 @@ tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 gpui-kit = { version = "=0.9.1", features = ["gpui-fast"] }
-gpui-webview = { version = "=0.9.1", features = ["gpui-fast"] }
+gpui-webview = { version = "=0.10.0", features = ["gpui-fast"] }
 image = { version = "0.25", default-features = false }
 smallvec = "1"
 global-hotkey = "0.10.0"
