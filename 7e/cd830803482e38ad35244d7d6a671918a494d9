@@ -1,0 +1,23 @@
+crates/anywhere-core/src/application/settings_service.rs
+  s_e75856afac8ac2::t_6b4e1b2806500b 524-527,534,541,570
+  s_e75856afac8ac2::t_20d923086b95ab 590
+crates/anywhere-core/src/application/application_history/open_tests.rs
+  s_e75856afac8ac2::t_20d923086b95ab 356-357,398,429,474
+  s_e75856afac8ac2::t_6b4e1b2806500b 305-309,316,323,330,369,371,374,378,386,403,412,428,430-431,442,449,467
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "7ecd830803482e38ad35244d7d6a671918a494d9",
+  "prompts": {},
+  "sessions": {
+    "s_e75856afac8ac2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22f3d-43a6-75f1-958f-4eaab1b86455",
+        "model": "opencode-go/deepseek-v4.1-flash"
+      },
+      "human_author": "diwen.zhang <diwen.zhang@lkcoffee.com>"
+    }
+  }
+}
