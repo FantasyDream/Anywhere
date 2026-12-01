@@ -1,0 +1,19 @@
+.github/dependabot.yml
+  s_e75856afac8ac2::t_ff4ac2c5cbdec9 8-14
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "110aee33c85f8df41867dac5e4a0f579e75c86ce",
+  "prompts": {},
+  "sessions": {
+    "s_e75856afac8ac2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22f3d-43a6-75f1-958f-4eaab1b86455",
+        "model": "opencode-go/deepseek-v4.1-flash"
+      },
+      "human_author": "diwen.zhang <diwen.zhang@lkcoffee.com>"
+    }
+  }
+}
