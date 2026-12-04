@@ -42,8 +42,8 @@ impl LauncherView {
         if let Some(web_view) = self.web_surface.view.as_ref() {
             let visible = self.presence.presented
                 && self.screen == Screen::WebTool
-                && !self.web_surface.actions_open
-                && self.web_surface.interaction.is_none();
+                && self.web_surface.interaction.is_none()
+                && !(self.web_surface.actions_open && self.web_surface.actions_replace_body);
             let _ = web_view.read(cx).set_visible(visible);
         }
     }
@@ -286,7 +286,7 @@ impl LauncherView {
                     {
                         return;
                     }
-                    if action.kind == WebHostActionKind::Back || this.standalone_tool {
+                    if action.kind == WebHostActionKind::Back || this.kind == ViewKind::ToolWindow {
                         this.go_back(window, cx);
                     } else {
                         this.close_preview(cx);

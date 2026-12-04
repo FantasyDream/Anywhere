@@ -65,6 +65,39 @@ impl UiTheme {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UiTextScale {
+    #[default]
+    System,
+    Larger,
+    Largest,
+}
+
+impl UiTextScale {
+    pub const ALL: [Self; 3] = [Self::System, Self::Larger, Self::Largest];
+
+    pub fn factor(self) -> f32 {
+        let minimum: f32 = match self {
+            Self::System => 1.,
+            Self::Larger => 1.25,
+            Self::Largest => 1.5,
+        };
+        #[cfg(windows)]
+        return minimum.max(crate::platform::system_text_scale());
+        #[cfg(not(windows))]
+        minimum
+    }
+
+    pub fn label(self, locale: l10n::Locale) -> String {
+        match self {
+            Self::System => l10n::language_system(locale),
+            Self::Larger => l10n::reading_size_larger(locale),
+            Self::Largest => l10n::reading_size_largest(locale),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ActionShortcutRoute {
@@ -103,6 +136,7 @@ pub struct HostPreferences {
     pub launch_at_login: bool,
     pub ui_language: UiLanguage,
     pub ui_theme: UiTheme,
+    pub ui_text_scale: UiTextScale,
     pub excluded_apps: Vec<String>,
     pub application_search_paths: Vec<String>,
     pub capture_finder_selection: bool,
@@ -131,6 +165,7 @@ impl Default for HostPreferences {
             launch_at_login: false,
             ui_language: UiLanguage::System,
             ui_theme: UiTheme::System,
+            ui_text_scale: UiTextScale::System,
             excluded_apps: Vec::new(),
             application_search_paths: Vec::new(),
             capture_finder_selection: crate::platform::capabilities::DESKTOP_CONTEXT_CAPTURE,

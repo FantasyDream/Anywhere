@@ -17,6 +17,7 @@
       "import": "./dist/index.js"
     },
     "./styles/controls.css": "./styles/controls.css",
+    "./styles/fonts.css": "./styles/fonts.css",
     "./styles/tokens.css": "./styles/tokens.css",
     "./mock": {
       "types": "./dist/mock.d.ts",

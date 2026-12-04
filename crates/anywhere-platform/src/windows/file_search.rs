@@ -17,7 +17,6 @@ pub(crate) const SUPPORTED_ENGINES: &[FileSearchEngine] = &[
 
 pub(crate) const DEFAULT_ENGINE: FileSearchEngine = FileSearchEngine::Combined;
 
-const DEFAULT_LIMIT: usize = 64;
 const INDEX_TIMEOUT: Duration = Duration::from_millis(1500);
 const COMBINED_RIPGREP_TIMEOUT: Duration = Duration::from_millis(1200);
 
@@ -27,15 +26,10 @@ pub(super) fn search_provisional(
     options: &FileSearchOptions,
     cancelled: &(dyn Fn() -> bool + Sync),
 ) -> Result<FileIndexResults> {
-    if cancelled() || roots.is_empty() || options.engine == FileSearchEngine::DirectScan {
+    let Some(request) =
+        file_search::provisional_query(query, roots, options, INDEX_TIMEOUT, 1, cancelled)
+    else {
         return Ok(FileIndexResults::default());
-    }
-    let request = FileSearchQuery {
-        text: query,
-        roots,
-        limit: DEFAULT_LIMIT,
-        options,
-        timeout: INDEX_TIMEOUT,
     };
     match options.engine {
         FileSearchEngine::DirectScan => Ok(FileIndexResults::default()),
@@ -66,29 +60,15 @@ fn search_combined(
     if !has_rg {
         return WindowsSearchBackend.search(request, cancelled);
     }
-    let (index_result, rg_result) = std::thread::scope(|scope| {
-        let index = scope.spawn(|| WindowsSearchBackend.search(request, cancelled));
-        let rg_request = FileSearchQuery {
-            timeout: COMBINED_RIPGREP_TIMEOUT,
-            ..*request
-        };
-        let rg = scope.spawn(move || RipgrepBackend.search(&rg_request, cancelled));
+    file_search::search_pair(
+        (&WindowsSearchBackend, request),
         (
-            index
-                .join()
-                .unwrap_or_else(|_| Err(anyhow::anyhow!("Windows Search worker failed")))
-                .map(|r| r.hits),
-            rg.join()
-                .unwrap_or_else(|_| Err(anyhow::anyhow!("Ripgrep worker failed")))
-                .map(|r| r.hits),
-        )
-    });
-    if cancelled() {
-        return Ok(FileIndexResults::default());
-    }
-    let hits = file_search::merge(index_result, rg_result, request.limit)?;
-    Ok(FileIndexResults {
-        truncated: hits.len() >= request.limit,
-        hits,
-    })
+            &RipgrepBackend,
+            &FileSearchQuery {
+                timeout: COMBINED_RIPGREP_TIMEOUT,
+                ..*request
+            },
+        ),
+        cancelled,
+    )
 }

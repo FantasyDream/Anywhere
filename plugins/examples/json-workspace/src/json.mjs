@@ -17,6 +17,13 @@ export class JsonToolError extends Error {
     this.column = column;
   }
 }
+export class JsonSyntaxError extends JsonToolError {
+  constructor(code, offset, text) {
+    const syntax = printParseErrorCode(code);
+    super(syntax, offset, text);
+    this.syntax = syntax;
+  }
+}
 export function validate(text, {maxNodes = Infinity} = {}) {
   if (!text.trim()) throw new JsonToolError('Enter JSON to begin');
   if (utf8Length(text) > MAX_BYTES)
@@ -61,7 +68,7 @@ export function validate(text, {maxNodes = Infinity} = {}) {
       onArrayBegin: count,
       onLiteralValue: (_, offset) => count(offset),
       onError(code, offset) {
-        first ??= new JsonToolError(printParseErrorCode(code), offset, text);
+        first ??= new JsonSyntaxError(code, offset, text);
       },
     },
     {

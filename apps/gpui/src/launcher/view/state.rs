@@ -4,26 +4,14 @@ use super::*;
 pub(super) struct ToolListScrolls {
     pub(super) launcher: gpui_kit::UniformListScrollHandle,
     pub(super) file_search: gpui_kit::UniformListScrollHandle,
-    pub(super) clipboard: gpui_kit::UniformListScrollHandle,
-    pub(super) clipboard_shelf: gpui_kit::UniformListScrollHandle,
-    pub(super) history: gpui_kit::UniformListScrollHandle,
-    pub(super) browser: gpui_kit::UniformListScrollHandle,
-    pub(super) web_list: gpui_kit::UniformListScrollHandle,
-    pub(super) tasks: gpui_kit::UniformListScrollHandle,
-    pub(super) tasks_output: gpui_kit::UniformListScrollHandle,
 }
 
 #[derive(Default)]
 pub(super) struct ScrollHandles {
     pub(super) scope: ScrollHandle,
     pub(super) notice: ScrollHandle,
-    pub(super) file_filter: ScrollHandle,
     pub(super) web_packages: ScrollHandle,
-    pub(super) web_list_actions: ScrollHandle,
     pub(super) unsupported_tool: ScrollHandle,
-    pub(super) history_actions: ScrollHandle,
-    pub(super) browser_actions: ScrollHandle,
-    pub(super) clipboard_inspector: ScrollHandle,
     pub(super) tool_lists: ToolListScrolls,
 }
 
@@ -38,34 +26,6 @@ impl ScrollHandles {
 
     pub(super) fn file_search_base(&self) -> ScrollHandle {
         Self::base(&self.tool_lists.file_search)
-    }
-
-    pub(super) fn clipboard_base(&self) -> ScrollHandle {
-        Self::base(&self.tool_lists.clipboard)
-    }
-
-    pub(super) fn clipboard_shelf_base(&self) -> ScrollHandle {
-        Self::base(&self.tool_lists.clipboard_shelf)
-    }
-
-    pub(super) fn history_base(&self) -> ScrollHandle {
-        Self::base(&self.tool_lists.history)
-    }
-
-    pub(super) fn browser_base(&self) -> ScrollHandle {
-        Self::base(&self.tool_lists.browser)
-    }
-
-    pub(super) fn web_list_base(&self) -> ScrollHandle {
-        Self::base(&self.tool_lists.web_list)
-    }
-
-    pub(super) fn tasks_base(&self) -> ScrollHandle {
-        Self::base(&self.tool_lists.tasks)
-    }
-
-    pub(super) fn tasks_output_base(&self) -> ScrollHandle {
-        Self::base(&self.tool_lists.tasks_output)
     }
 }
 
@@ -151,11 +111,17 @@ impl ActivationPrefill {
     }
 }
 
-pub(super) struct ShortcutEditor {
+pub(super) struct ShortcutControls {
     pub(super) action_input: Entity<InputState>,
     pub(super) context_name_input: Entity<InputState>,
     pub(super) current_input: Entity<InputState>,
     pub(super) universal_input: Entity<InputState>,
+    _input_subscriptions: [Subscription; 2],
+}
+
+#[derive(Default)]
+pub(super) struct ShortcutState {
+    pub(super) controls: Option<Box<ShortcutControls>>,
     pub(super) recording: Option<ShortcutSlot>,
     pub(super) pending_action: Option<ShortcutCatalogAction>,
     pub(super) pending_value: Option<String>,
@@ -166,116 +132,139 @@ pub(super) struct ShortcutEditor {
     pub(super) resolving: Option<String>,
 }
 
-impl ShortcutEditor {
+impl ShortcutState {
     pub(super) fn new(
-        auxiliary: bool,
-        fallback_input: &Entity<InputState>,
+        enabled: bool,
         preferences: &HostPreferences,
         locale: Locale,
         window: &mut Window,
         cx: &mut Context<LauncherView>,
-    ) -> (Self, Vec<Subscription>) {
-        let action_input = if auxiliary {
-            fallback_input.clone()
-        } else {
-            cx.new(|cx| InputState::new(window, cx).placeholder(l10n::find_an_action(locale)))
-        };
-        let context_name_input = if auxiliary {
-            fallback_input.clone()
-        } else {
-            cx.new(|cx| InputState::new(window, cx).placeholder(l10n::e_gopen_terminal(locale)))
-        };
-        let current_input = if auxiliary {
-            fallback_input.clone()
-        } else {
-            cx.new(|cx| {
+    ) -> Self {
+        let controls = enabled.then(|| {
+            let action_input =
+                cx.new(|cx| InputState::new(window, cx).placeholder(l10n::find_an_action(locale)));
+            let context_name_input = cx
+                .new(|cx| InputState::new(window, cx).placeholder(l10n::e_gopen_terminal(locale)));
+            let current_input = cx.new(|cx| {
                 InputState::new(window, cx).default_value(preferences.current_app_shortcut.clone())
-            })
-        };
-        let universal_input = if auxiliary {
-            fallback_input.clone()
-        } else {
-            cx.new(|cx| {
+            });
+            let universal_input = cx.new(|cx| {
                 InputState::new(window, cx).default_value(preferences.universal_shortcut.clone())
+            });
+            let subscribe = |cx: &mut Context<LauncherView>, input: &Entity<InputState>| {
+                cx.subscribe(input, |_, _, event: &InputEvent, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        cx.notify();
+                    }
+                })
+            };
+            let subscriptions = [
+                subscribe(cx, &action_input),
+                subscribe(cx, &context_name_input),
+            ];
+            Box::new(ShortcutControls {
+                action_input,
+                context_name_input,
+                current_input,
+                universal_input,
+                _input_subscriptions: subscriptions,
             })
-        };
-        let subscriptions = vec![
-            cx.subscribe(
-                &action_input,
-                move |_: &mut LauncherView, _, event: &InputEvent, cx| {
-                    if !auxiliary && matches!(event, InputEvent::Change) {
-                        cx.notify();
-                    }
-                },
-            ),
-            cx.subscribe(
-                &context_name_input,
-                move |_: &mut LauncherView, _, event: &InputEvent, cx| {
-                    if !auxiliary && matches!(event, InputEvent::Change) {
-                        cx.notify();
-                    }
-                },
-            ),
-        ];
-        let editor = Self {
-            action_input,
-            context_name_input,
-            current_input,
-            universal_input,
-            recording: None,
-            pending_action: None,
-            pending_value: None,
-            pending_global: false,
-            context_draft: None,
-            catalog: Vec::new(),
-            catalog_loading: false,
-            resolving: None,
-        };
-        (editor, subscriptions)
+        });
+        Self {
+            controls,
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn controls(&self) -> &ShortcutControls {
+        self.controls
+            .as_deref()
+            .expect("shortcuts editor requires the main window")
     }
 }
 
-pub(super) struct SettingsEditor {
-    pub(super) model: SettingsModel,
-    pub(super) draft: HostPreferences,
+pub(super) struct SettingsControls {
     pub(super) excluded_apps_input: Entity<TextareaState>,
     pub(super) file_roots_input: Entity<TextareaState>,
     pub(super) file_exclusions_input: Entity<TextareaState>,
     pub(super) history_path_input: Entity<InputState>,
     pub(super) history_filter_input: Entity<InputState>,
-    pub(super) history_enabled_only: bool,
-    pub(super) history_path_editing: Option<String>,
     pub(super) quick_add_inputs: [Entity<InputState>; 3],
-    pub(super) bulk_editor: Option<&'static str>,
     pub(super) sidebar_focus: FocusHandle,
-    pub(super) action_picker_open: bool,
     pub(super) action_picker_focus: FocusHandle,
+    pub(super) keep_editing_focus: FocusHandle,
+    pub(super) discard_focus: FocusHandle,
+    pub(super) save_focus: FocusHandle,
+    pub(super) package_more_focus: FocusHandle,
+    pub(super) confirm_cancel_focus: FocusHandle,
+    pub(super) confirm_accept_focus: FocusHandle,
+    pub(super) scrolls: [ScrollHandle; 7],
+    pub(super) focus_handle: FocusHandle,
+    _history_filter_subscription: Subscription,
+}
+
+pub(super) struct SettingsPage {
+    pub(super) controls: Option<Box<SettingsControls>>,
+    pub(super) model: SettingsModel,
+    pub(super) draft: HostPreferences,
+    pub(super) history_enabled_only: bool,
+    pub(super) history_adapters_open: bool,
+    pub(super) history_path_editing: Option<String>,
+    pub(super) bulk_editor: Option<&'static str>,
+    pub(super) action_picker_open: bool,
     pub(super) close_pending: bool,
     pub(super) exit_intent: Option<SettingsExitIntent>,
     pub(super) dismiss_on_done: bool,
     pub(super) modal_return_focus: Option<FocusHandle>,
-    pub(super) keep_editing_focus: FocusHandle,
-    pub(super) discard_focus: FocusHandle,
-    pub(super) save_focus: FocusHandle,
-    pub(super) confirm_cancel_focus: FocusHandle,
-    pub(super) confirm_accept_focus: FocusHandle,
     pub(super) save_generation: u64,
     pub(super) draft_save_queued: bool,
     pub(super) saving_instant_preferences: bool,
-    pub(super) scrolls: [ScrollHandle; 7],
-    pub(super) focus_handle: FocusHandle,
 }
 
-impl SettingsEditor {
+impl SettingsPage {
     pub(super) fn new(
-        auxiliary: bool,
-        fallback_input: &Entity<InputState>,
+        enabled: bool,
         model: SettingsModel,
         preferences: &HostPreferences,
         locale: Locale,
         window: &mut Window,
         cx: &mut Context<LauncherView>,
-    ) -> (Self, Subscription) {
+    ) -> Self {
+        let controls =
+            enabled.then(|| Box::new(SettingsControls::new(preferences, locale, window, cx)));
+        Self {
+            controls,
+            model,
+            draft: preferences.clone(),
+            history_enabled_only: false,
+            history_adapters_open: false,
+            history_path_editing: None,
+            bulk_editor: None,
+            action_picker_open: false,
+            close_pending: false,
+            exit_intent: None,
+            dismiss_on_done: false,
+            modal_return_focus: None,
+            save_generation: 0,
+            draft_save_queued: false,
+            saving_instant_preferences: false,
+        }
+    }
+
+    pub(super) fn controls(&self) -> &SettingsControls {
+        self.controls
+            .as_deref()
+            .expect("settings editor requires the main window")
+    }
+}
+
+impl SettingsControls {
+    fn new(
+        preferences: &HostPreferences,
+        locale: Locale,
+        window: &mut Window,
+        cx: &mut Context<LauncherView>,
+    ) -> Self {
         let excluded_apps_input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .default_value(preferences.excluded_apps.join("\n"))
@@ -291,63 +280,37 @@ impl SettingsEditor {
                 .default_value(preferences.file_search_excluded_names.join("\n"))
                 .auto_grow(2, 4)
         });
-        let history_path_input = if auxiliary {
-            fallback_input.clone()
-        } else {
-            cx.new(|cx| InputState::new(window, cx))
-        };
-        let history_filter_input = if auxiliary {
-            fallback_input.clone()
-        } else {
-            cx.new(|cx| {
-                InputState::new(window, cx).placeholder(l10n::app_history_filter_sources(locale))
-            })
-        };
-        let history_filter_subscription = cx.subscribe(
-            &history_filter_input,
-            move |_: &mut LauncherView, _, event: &InputEvent, cx| {
-                if !auxiliary && matches!(event, InputEvent::Change) {
+        let history_path_input = cx.new(|cx| InputState::new(window, cx));
+        let history_filter_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(l10n::app_history_filter_sources(locale))
+        });
+        let history_filter_subscription =
+            cx.subscribe(&history_filter_input, |_, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
                     cx.notify();
                 }
-            },
-        );
-        let editor = Self {
-            model,
-            draft: preferences.clone(),
+            });
+        Self {
             excluded_apps_input,
             file_roots_input,
             file_exclusions_input,
             history_path_input,
             history_filter_input,
-            history_enabled_only: false,
-            history_path_editing: None,
             quick_add_inputs: std::array::from_fn(|_| {
-                if auxiliary {
-                    fallback_input.clone()
-                } else {
-                    cx.new(|cx| InputState::new(window, cx).placeholder(l10n::quick_add(locale)))
-                }
+                cx.new(|cx| InputState::new(window, cx).placeholder(l10n::quick_add(locale)))
             }),
-            bulk_editor: None,
             sidebar_focus: cx.focus_handle(),
-            action_picker_open: false,
             action_picker_focus: cx.focus_handle(),
-            close_pending: false,
-            exit_intent: None,
-            dismiss_on_done: false,
-            modal_return_focus: None,
             keep_editing_focus: cx.focus_handle(),
             discard_focus: cx.focus_handle(),
             save_focus: cx.focus_handle(),
+            package_more_focus: cx.focus_handle(),
             confirm_cancel_focus: cx.focus_handle(),
             confirm_accept_focus: cx.focus_handle(),
-            save_generation: 0,
-            draft_save_queued: false,
-            saving_instant_preferences: false,
             scrolls: std::array::from_fn(|_| ScrollHandle::new()),
             focus_handle: cx.focus_handle(),
-        };
-        (editor, history_filter_subscription)
+            _history_filter_subscription: history_filter_subscription,
+        }
     }
 }
 

@@ -5,10 +5,10 @@ use anywhere_protocol::{web_bridge::*, web_plugin::*};
 use serde_json::{json, Value};
 
 impl Application {
-    pub fn web_snapshot(
+    pub fn web_snapshot<'src>(
         &self,
         binding: &WebDocumentBinding,
-        source: WebMessageSource<'_>,
+        source: impl Into<Option<WebMessageSource<'src>>>,
     ) -> WebResult<PluginSnapshot> {
         // Same lock order as activation, suspension and catalog publication.
         let session = self
@@ -18,7 +18,7 @@ impl Application {
             .web_plugins
             .lock()
             .map_err(|_| error(WebErrorCode::HostFailure))?;
-        let invocation = web.authorize(binding, source).map_err(|authorize_error| {
+        let (invocation, entry) = web.authorized(binding, source).map_err(|authorize_error| {
             tracing::debug!(
                 %authorize_error,
                 session_id = session.state.session_id,
@@ -39,8 +39,7 @@ impl Application {
         }
         let launch_revision = invocation.launch_revision;
         let mut context = invocation.input.input.clone();
-        let plugin = invocation.command.plugin_id.clone();
-        let permissions = &web.catalog.entries[&plugin].manifest.permissions;
+        let permissions = &entry.manifest.permissions;
         if session.state.revision > launch_revision {
             context = session
                 .resolution
@@ -78,22 +77,16 @@ impl Application {
         after: u64,
     ) -> WebResult<Option<String>> {
         let mut changes = self.resolver.latest_tx.subscribe();
-        let source = || WebMessageSource {
-            runtime_id: binding.runtime_id(),
-            document_epoch: binding.document_epoch(),
-            origin: binding.origin(),
-            main_frame: true,
-        };
         let mut closed = self
             .web_plugins
             .lock()
             .map_err(|_| error(WebErrorCode::HostFailure))?
-            .authorize(binding, source())
+            .authorize(binding, None)
             .map_err(|_| error(WebErrorCode::Inactive))?
             .closed
             .subscribe();
         loop {
-            let state = self.web_snapshot(binding, source())?;
+            let state = self.web_snapshot(binding, None)?;
             if state.version > after {
                 let mut event =
                     json!({"event":"state.changed", "version":state.version, "state":state});
@@ -112,7 +105,7 @@ impl Application {
                 result = tokio::time::timeout(std::time::Duration::from_secs(15), changes.changed()) => result,
             };
             if changed.is_err() {
-                self.validate_web_document(binding, source())
+                self.validate_web_document(binding, None)
                     .map_err(|_| error(WebErrorCode::Inactive))?;
                 return Ok(None);
             }
@@ -122,7 +115,7 @@ impl Application {
     pub(super) async fn set_web_input(
         &self,
         binding: &WebDocumentBinding,
-        source: WebMessageSource<'_>,
+        source: Option<WebMessageSource<'_>>,
         text: String,
         control: &std::sync::Arc<super::rpc_state::RequestControl>,
     ) -> WebResult<Value> {
@@ -154,16 +147,7 @@ impl Application {
             control.check().is_ok()
                 && web.lock().is_ok_and(|mut service| {
                     service
-                        .require(
-                            &binding,
-                            WebMessageSource {
-                                runtime_id: binding.runtime_id(),
-                                document_epoch: binding.document_epoch(),
-                                origin: binding.origin(),
-                                main_frame: true,
-                            },
-                            WebPermission::InputWrite {},
-                        )
+                        .require(&binding, None, WebPermission::InputWrite {})
                         .is_ok()
                 })
         });

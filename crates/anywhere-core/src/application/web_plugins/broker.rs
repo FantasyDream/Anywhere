@@ -1,39 +1,183 @@
 //! Closed Rust capability broker. Installed grants authorize clipboard operations.
 use super::{
+    catalog::Registration,
+    invocation::Invocation,
     rpc_state::{RequestTicket, RpcState},
-    transfer::{bounded_json, failure},
+    transfer::bounded_json,
     WebDocumentBinding, WebMessageSource, WebPluginService,
 };
-use crate::core::storage::ExtensionStorage;
+use crate::{core::storage::ExtensionStorage, persistence::module_storage::ModuleStorageHost};
 use anywhere_protocol::{web_bridge::*, web_plugin::WebPermission};
 use serde_json::{json, Value};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+#[derive(Clone, Default)]
+pub(crate) struct WebPluginBroker(Arc<Mutex<WebPluginService>>);
+
+impl WebPluginBroker {
+    pub(super) fn lock(&self) -> anyhow::Result<MutexGuard<'_, WebPluginService>> {
+        crate::core::sync::lock_or_deny(&self.0, "web_plugins")
+    }
+
+    pub(super) fn lock_for_revoke(&self) -> MutexGuard<'_, WebPluginService> {
+        crate::core::sync::lock_for_revoke(&self.0, "web_plugins")
+    }
+
+    pub(super) fn downgrade(&self) -> std::sync::Weak<Mutex<WebPluginService>> {
+        Arc::downgrade(&self.0)
+    }
+
+    pub(in crate::application) fn reset(&self) -> anyhow::Result<()> {
+        self.lock()?.invalidate();
+        Ok(())
+    }
+
+    pub(in crate::application) fn revoke(&self) {
+        self.lock_for_revoke().invalidate();
+    }
+
+    pub(in crate::application) fn suspend(&self) -> anyhow::Result<()> {
+        self.lock()?.suspend();
+        Ok(())
+    }
+
+    pub(in crate::application) fn tool_window(
+        &self,
+        binding: &WebDocumentBinding,
+        session: anywhere_protocol::SessionId,
+        revision: anywhere_protocol::Revision,
+    ) -> anyhow::Result<(Self, String)> {
+        let (web, invocation) = self.lock()?.tool_window(binding, session, revision)?;
+        Ok((Self(Arc::new(Mutex::new(web))), invocation))
+    }
+
+    pub(in crate::application) fn retain_tool_window_catalog(
+        &self,
+        catalog: &super::WebPluginCatalog,
+        preserved: &std::collections::BTreeMap<String, String>,
+    ) -> bool {
+        self.lock()
+            .is_ok_and(|mut web| web.retain_tool_window_catalog(catalog.clone(), preserved))
+    }
+
+    pub(in crate::application) fn start(
+        &self,
+        command: &crate::core::action::web_command::WebCommandRef,
+        context: &crate::core::context::ResolvedContext,
+        session: anywhere_protocol::SessionId,
+        revision: anywhere_protocol::Revision,
+        captured_app: Option<&anywhere_platform::ApplicationInfo>,
+        source_app: &str,
+    ) -> anyhow::Result<anywhere_protocol::HostView> {
+        self.lock()?.start(
+            command,
+            context,
+            session,
+            revision,
+            captured_app,
+            source_app,
+        )
+    }
+
+    #[cfg(test)]
+    pub(super) fn mutex(&self) -> &Mutex<WebPluginService> {
+        &self.0
+    }
+
+    #[cfg(test)]
+    pub(super) fn has_pending_rpc(&self, invocation_id: &str, request_id: &str) -> bool {
+        self.lock().is_ok_and(|web| {
+            web.invocations
+                .get(invocation_id)
+                .is_some_and(|inv| inv.rpc.pending.contains_key(request_id))
+        })
+    }
+
+    #[cfg(test)]
+    pub(super) fn has_no_pending_rpcs(&self, invocation_id: &str) -> bool {
+        self.lock().is_ok_and(|web| {
+            web.invocations
+                .get(invocation_id)
+                .is_some_and(|inv| inv.rpc.pending.is_empty())
+        })
+    }
+
+    #[cfg(test)]
+    pub(super) fn has_background(&self, runtime_id: &str) -> bool {
+        self.lock()
+            .is_ok_and(|web| web.backgrounds.contains_key(runtime_id))
+    }
+
+    #[cfg(test)]
+    pub(super) fn is_idle(&self) -> bool {
+        self.lock()
+            .is_ok_and(|web| web.invocations.is_empty() && web.backgrounds.is_empty())
+    }
+
+    #[cfg(test)]
+    pub(super) fn has_no_backgrounds(&self) -> bool {
+        self.lock().is_ok_and(|web| web.backgrounds.is_empty())
+    }
+
+    #[cfg(test)]
+    pub(super) fn begin_test_text(&self, invocation_id: &str, bytes: usize) {
+        self.lock()
+            .unwrap()
+            .invocations
+            .get_mut(invocation_id)
+            .unwrap()
+            .rpc
+            .begin_text(bytes)
+            .unwrap();
+    }
+
+    #[cfg(test)]
+    pub(super) fn has_transfer_or_pending(&self, invocation_id: &str) -> bool {
+        self.lock().is_ok_and(|web| {
+            web.invocations
+                .get(invocation_id)
+                .is_some_and(|inv| inv.rpc.transfer.is_some() || !inv.rpc.pending.is_empty())
+        })
+    }
+}
 
 #[derive(Clone)]
-pub(super) struct Source {
-    runtime: String,
-    epoch: u64,
-    origin: String,
-    main: bool,
+pub(super) enum Source {
+    Host,
+    Webview {
+        runtime: String,
+        epoch: u64,
+        origin: String,
+        main: bool,
+    },
 }
 impl Source {
     pub(super) fn new(source: WebMessageSource<'_>) -> Self {
-        Self {
+        Self::Webview {
             runtime: source.runtime_id.into(),
             epoch: source.document_epoch,
             origin: source.origin.into(),
             main: source.main_frame,
         }
     }
-    pub(super) fn get(&self) -> WebMessageSource<'_> {
-        WebMessageSource {
-            runtime_id: &self.runtime,
-            document_epoch: self.epoch,
-            origin: &self.origin,
-            main_frame: self.main,
+    pub(super) fn get(&self) -> Option<WebMessageSource<'_>> {
+        match self {
+            Self::Host => None,
+            Self::Webview {
+                runtime,
+                epoch,
+                origin,
+                main,
+            } => Some(WebMessageSource {
+                runtime_id: runtime,
+                document_epoch: *epoch,
+                origin,
+                main_frame: *main,
+            }),
         }
     }
 }
+
 pub(super) enum Plan {
     Value(Value),
     Ready,
@@ -58,63 +202,53 @@ pub(super) fn error(code: WebErrorCode) -> WebError {
 
 impl WebPluginService {
     pub(super) fn sweep_document(&mut self, binding: &WebDocumentBinding) -> bool {
-        let source = WebMessageSource {
-            runtime_id: binding.runtime_id(),
-            document_epoch: binding.document_epoch(),
-            origin: binding.origin(),
-            main_frame: true,
-        };
-        self.rpc(binding, source).is_ok()
+        self.rpc(binding, None).is_ok()
     }
     pub(super) fn rpc(
         &mut self,
         binding: &WebDocumentBinding,
-        source: WebMessageSource<'_>,
+        source: Option<WebMessageSource<'_>>,
     ) -> WebResult<&mut RpcState> {
-        self.authorize(binding, source)
-            .map_err(|_| error(WebErrorCode::UntrustedDocument))?;
         let rpc = &mut self
-            .invocations
-            .get_mut(&binding.invocation_id)
-            .ok_or_else(|| error(WebErrorCode::Inactive))?
+            .authorize(binding, source)
+            .map_err(|_| error(WebErrorCode::UntrustedDocument))?
             .rpc;
         rpc.prune();
         Ok(rpc)
     }
+    pub(super) fn admit_request(
+        &mut self,
+        binding: &WebDocumentBinding,
+        source: &Source,
+        call: WebResult<(String, WebCall)>,
+    ) -> WebResult<(RequestTicket, WebCall)> {
+        let invocation = self
+            .authorize(binding, source.get())
+            .map_err(|_| error(WebErrorCode::UntrustedDocument))?;
+        if invocation.is_draining() {
+            return Err(error(WebErrorCode::Inactive));
+        }
+        let (id, call) = call?;
+        let request = invocation.rpc.admit_call(&id, &call)?;
+        Ok((request, call))
+    }
     pub(super) fn require(
         &mut self,
         binding: &WebDocumentBinding,
-        source: WebMessageSource<'_>,
+        source: Option<WebMessageSource<'_>>,
         permission: WebPermission,
     ) -> WebResult<()> {
-        let plugin = self
-            .authorize(binding, source)
-            .map_err(|_| error(WebErrorCode::UntrustedDocument))?
-            .command
-            .plugin_id
-            .clone();
-        if !self.catalog.entries[&plugin]
-            .manifest
-            .permissions
-            .contains(&permission)
-        {
+        let (_, entry) = self
+            .authorized(binding, source)
+            .map_err(|_| error(WebErrorCode::UntrustedDocument))?;
+        if !entry.manifest.permissions.contains(&permission) {
             return Err(error(WebErrorCode::PermissionDenied));
         }
         Ok(())
     }
-    pub(super) fn authorize_url(
-        &mut self,
-        binding: &WebDocumentBinding,
-        source: WebMessageSource<'_>,
-        value: &str,
-    ) -> WebResult<url::Url> {
-        let plugin = self
-            .authorize(binding, source)
-            .map_err(|_| error(WebErrorCode::UntrustedDocument))?
-            .command
-            .plugin_id
-            .clone();
-        let origins = self.catalog.entries[&plugin]
+
+    pub(super) fn check_url(entry: &Registration, value: &str) -> WebResult<url::Url> {
+        let origins = entry
             .manifest
             .permissions
             .iter()
@@ -134,16 +268,13 @@ impl WebPluginService {
         Ok(url)
     }
     fn selected_resource(
-        &mut self,
-        binding: &WebDocumentBinding,
-        source: &Source,
+        invocation: &Invocation,
         handle: &str,
     ) -> WebResult<super::resources::SelectedResource> {
         if !anywhere_plugin::web::wire::valid_id(handle) {
             return Err(error(WebErrorCode::InvalidRequest));
         }
-        self.authorize(binding, source.get())
-            .map_err(|_| error(WebErrorCode::UntrustedDocument))?
+        invocation
             .resource
             .as_ref()
             .filter(|resource| resource.handle == handle)
@@ -152,12 +283,10 @@ impl WebPluginService {
     }
 
     fn storage_for(
-        &mut self,
-        binding: &WebDocumentBinding,
-        source: &Source,
+        storage: Option<&ModuleStorageHost>,
+        entry: &Registration,
         key: &str,
     ) -> WebResult<Arc<dyn ExtensionStorage>> {
-        self.require(binding, source.get(), WebPermission::LocalStorage {})?;
         if key.is_empty()
             || key.len() > crate::core::storage::MAX_KEY_BYTES
             || !key
@@ -166,16 +295,8 @@ impl WebPluginService {
         {
             return Err(error(WebErrorCode::InvalidRequest));
         }
-        let plugin = self
-            .authorize(binding, source.get())
-            .map_err(|_| error(WebErrorCode::UntrustedDocument))?
-            .command
-            .plugin_id
-            .clone();
-        let entry = &self.catalog.entries[&plugin];
-        let namespace = super::storage_namespace(&plugin, &entry.source_id);
-        self.storage
-            .as_ref()
+        let namespace = super::storage_namespace(&entry.manifest.id, &entry.source_id);
+        storage
             .ok_or_else(|| error(WebErrorCode::StorageUnavailable))?
             .bind_with_quota(&namespace, 1024 * 1024, 256)
             .map_err(|_| error(WebErrorCode::StorageUnavailable))
@@ -188,16 +309,16 @@ impl WebPluginService {
         call: WebCall,
     ) -> WebResult<Plan> {
         request.control.check()?;
-        let invocation = self
-            .authorize(binding, source.get())
+        let storage = self.storage.clone();
+        let (invocation, entry) = self
+            .authorized(binding, source.get())
             .map_err(|_| error(WebErrorCode::UntrustedDocument))?;
         let spec = call.spec();
         if !spec.roles.contains(&invocation.lifecycle.role()) {
             return Err(error(WebErrorCode::PermissionDenied));
         }
         if let Some(name) = spec.permission {
-            let plugin = invocation.command.plugin_id.clone();
-            if !self.catalog.entries[&plugin]
+            if !entry
                 .manifest
                 .permissions
                 .iter()
@@ -209,159 +330,159 @@ impl WebPluginService {
         let value = match call {
             WebCall::WindowBack {} | WebCall::WindowClose {} => Value::Null,
             WebCall::ResourceStat { handle } => {
-                return self
-                    .selected_resource(binding, source, &handle)
-                    .map(Plan::Stat)
+                return Self::selected_resource(invocation, &handle).map(Plan::Stat)
             }
             WebCall::ResourceReadText { handle, max_bytes } => {
                 let limit = max_bytes.unwrap_or(MAX_TEXT_BYTES);
                 if !(1..=MAX_TEXT_BYTES).contains(&limit) {
                     return Err(error(WebErrorCode::InvalidRequest));
                 }
-                return self
-                    .selected_resource(binding, source, &handle)
+                return Self::selected_resource(invocation, &handle)
                     .map(|file| Plan::ReadText(file, limit));
             }
             WebCall::PreviewOpen { handle } => {
-                return self
-                    .selected_resource(binding, source, &handle)
-                    .map(Plan::Preview)
+                return Self::selected_resource(invocation, &handle).map(Plan::Preview)
             }
-            WebCall::UrlOpen { url } => {
-                return self
-                    .authorize_url(binding, source.get(), &url)
-                    .map(Plan::OpenUrl)
-            }
-            WebCall::InvocationGet {} => serde_json::to_value(
-                self.invocation(binding, source.get())
-                    .map_err(|_| error(WebErrorCode::Inactive))?,
-            )
-            .map_err(|_| error(WebErrorCode::HostFailure))?,
-            WebCall::SourceApp {} => {
-                self.require(binding, source.get(), WebPermission::CurrentApp {})?;
-                serde_json::to_value(
-                    self.current_app(binding, source.get())
-                        .map_err(|_| error(WebErrorCode::Inactive))?,
-                )
-                .map_err(|_| error(WebErrorCode::HostFailure))?
-            }
+            WebCall::UrlOpen { url } => return Self::check_url(entry, &url).map(Plan::OpenUrl),
+            WebCall::InvocationGet {} => serde_json::to_value(&invocation.input)
+                .map_err(|_| error(WebErrorCode::HostFailure))?,
+            WebCall::SourceApp {} => serde_json::to_value(&invocation.app)
+                .map_err(|_| error(WebErrorCode::HostFailure))?,
             WebCall::StateGet {} | WebCall::StateSubscribe {} => return Ok(Plan::Snapshot),
             WebCall::ContextGet {} => return Ok(Plan::Context),
             WebCall::InputGet {} => {
-                self.require(binding, source.get(), WebPermission::InputRead {})?;
                 return Ok(Plan::Input);
             }
             WebCall::InputSet { text } => {
-                self.require(binding, source.get(), WebPermission::InputWrite {})?;
                 if text.len() > MAX_TEXT_BYTES {
                     return Err(error(WebErrorCode::TooLarge));
                 }
                 return Ok(Plan::SetInput(text));
             }
             WebCall::FrontmostApp {} => {
-                self.require(binding, source.get(), WebPermission::FrontmostApp {})?;
                 return Ok(Plan::FrontmostApp);
             }
             WebCall::Ready {} => return Ok(Plan::Ready),
             WebCall::ClipboardRead {} => {
-                self.require(binding, source.get(), WebPermission::ClipboardReadText {})?;
                 return Ok(Plan::ReadClipboard);
             }
             WebCall::ClipboardWrite { text } => {
-                self.require(binding, source.get(), WebPermission::ClipboardWriteText {})?;
                 if text.len() > MAX_TEXT_BYTES {
                     return Err(error(WebErrorCode::TooLarge));
                 }
                 return Ok(Plan::WriteClipboard(text));
             }
             WebCall::StorageGet { key } => {
-                return Ok(Plan::Get(self.storage_for(binding, source, &key)?, key))
+                return Ok(Plan::Get(
+                    Self::storage_for(storage.as_ref(), entry, &key)?,
+                    key,
+                ))
             }
             WebCall::StorageSet { key, value } => {
-                let store = self.storage_for(binding, source, &key)?;
+                let store = Self::storage_for(storage.as_ref(), entry, &key)?;
                 let bytes =
                     bounded_json(&value, crate::core::storage::MAX_VALUE_BYTES)?.into_bytes();
                 return Ok(Plan::Set(store, key, bytes));
             }
             WebCall::StorageRemove { key } => {
-                return Ok(Plan::Remove(self.storage_for(binding, source, &key)?, key))
+                return Ok(Plan::Remove(
+                    Self::storage_for(storage.as_ref(), entry, &key)?,
+                    key,
+                ))
             }
-            WebCall::TextBegin { bytes } => {
-                self.require(binding, source.get(), WebPermission::ClipboardWriteText {})?;
-                self.rpc(binding, source.get())?.begin_text(bytes)?
-            }
+            WebCall::TextBegin { bytes } => invocation.rpc.begin_text(bytes)?,
             WebCall::TextChunk {
                 ticket,
                 sequence,
                 text,
-            } => {
-                self.require(binding, source.get(), WebPermission::ClipboardWriteText {})?;
-                self.rpc(binding, source.get())?
-                    .push_text(&ticket, sequence, &text)?
-            }
+            } => invocation.rpc.push_text(&ticket, sequence, &text)?,
             WebCall::TextCommit { ticket } => {
-                self.require(binding, source.get(), WebPermission::ClipboardWriteText {})?;
-                let text = self.rpc(binding, source.get())?.commit_text(&ticket)?;
+                let text = invocation.rpc.commit_text(&ticket)?;
                 return Ok(Plan::WriteClipboard(text));
             }
-            WebCall::TextRead { ticket, sequence } => self
-                .rpc(binding, source.get())?
-                .read_text(&ticket, sequence)?,
+            WebCall::TextRead { ticket, sequence } => {
+                invocation.rpc.read_text(&ticket, sequence)?
+            }
             WebCall::TextCancel { ticket } => {
-                self.rpc(binding, source.get())?.cancel_text(&ticket)?
+                invocation.rpc.prune();
+                invocation.rpc.cancel_text(&ticket)?
             }
             WebCall::Cancel { request_id } => {
                 if !anywhere_plugin::web::wire::valid_id(&request_id) || request_id == request.id {
                     return Err(error(WebErrorCode::InvalidRequest));
                 }
-                json!({"cancelled": self.rpc(binding, source.get())?.cancel(&request_id)})
+                json!({"cancelled": invocation.rpc.cancel(&request_id)})
             }
         };
         Ok(Plan::Value(value))
     }
-    pub(super) fn finish_call(
-        &mut self,
-        binding: &WebDocumentBinding,
-        source: &Source,
-        request: &RequestTicket,
-        value: WebResult<Value>,
-    ) -> (String, bool) {
-        self.finish_call_inner(binding, source, request, value, false)
-    }
-
-    pub(super) fn finish_call_after_commit(
-        &mut self,
-        binding: &WebDocumentBinding,
-        source: &Source,
-        request: &RequestTicket,
-        value: WebResult<Value>,
-    ) -> (String, bool) {
-        self.finish_call_inner(binding, source, request, value, true)
-    }
-
-    fn finish_call_inner(
+    pub(super) fn finish_call<Reply>(
         &mut self,
         binding: &WebDocumentBinding,
         source: &Source,
         request: &RequestTicket,
         value: WebResult<Value>,
         allow_past_deadline: bool,
-    ) -> (String, bool) {
+        reply: impl FnOnce(&mut RpcState, &str, Value) -> WebResult<Reply>,
+    ) -> WebResult<Reply> {
         let gate = if allow_past_deadline {
             Ok(())
         } else {
             request.control.check()
         };
+        let mut finished = false;
         let result = gate.and_then(|_| {
-            let rpc = self.rpc(binding, source.get())?;
-            value.and_then(|value| rpc.pack(&request.id, &value))
+            let invocation = self
+                .authorize(binding, source.get())
+                .map_err(|_| error(WebErrorCode::UntrustedDocument))?;
+            invocation.rpc.prune();
+            invocation.rpc.finish(request);
+            finished = true;
+            value.and_then(|value| reply(&mut invocation.rpc, &request.id, value))
         });
+        if !finished {
+            if let Some(invocation) = self.invocations.get_mut(&binding.invocation_id) {
+                invocation.rpc.finish(request);
+            }
+        }
+        result
+    }
+
+    pub(super) fn dispatch_immediate_call<Reply>(
+        &mut self,
+        binding: &WebDocumentBinding,
+        source: &Source,
+        request: &RequestTicket,
+        call: WebCall,
+        reply: impl FnOnce(&mut RpcState, &str, Value) -> WebResult<Reply>,
+    ) -> WebResult<Reply> {
+        let value = match request.control.check() {
+            Ok(()) => {
+                let invocation = self
+                    .authorize(binding, source.get())
+                    .map_err(|_| error(WebErrorCode::UntrustedDocument))?;
+                invocation.rpc.prune();
+                let result = match call {
+                    WebCall::WindowBack {} | WebCall::WindowClose {} => Ok(Value::Null),
+                    WebCall::Cancel { request_id } => {
+                        if !anywhere_plugin::web::wire::valid_id(&request_id)
+                            || request_id == request.id
+                        {
+                            Err(error(WebErrorCode::InvalidRequest))
+                        } else {
+                            Ok(json!({"cancelled": invocation.rpc.cancel(&request_id)}))
+                        }
+                    }
+                    _ => Err(error(WebErrorCode::HostFailure)),
+                };
+                invocation.rpc.finish(request);
+                return result.and_then(|value| reply(&mut invocation.rpc, &request.id, value));
+            }
+            Err(err) => Err(err),
+        };
         if let Some(invocation) = self.invocations.get_mut(&binding.invocation_id) {
             invocation.rpc.finish(request);
         }
-        match result {
-            Ok(frame) => (frame, true),
-            Err(error) => (failure(Some(&request.id), error), false),
-        }
+        value
     }
 }

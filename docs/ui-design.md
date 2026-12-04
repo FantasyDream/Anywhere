@@ -1,7 +1,7 @@
 # GPUI UI 设计与原生材质
 
 当前 GPUI 产品视觉契约。页面行为见 [Launcher 交互](launcher-interaction.md)，
-源码入口是 `apps/gpui/src/`。最后整理：2026-11-23。
+源码入口是 `apps/gpui/src/`。最后整理于 2026-12-02。
 
 原版 Liquid Glass、文字度量、插件透明画布及逐页布局的目标与实施状态见
 [界面对齐方案](archive/gpui-ui-alignment-plan.md#2-界面目标与基线)。当前代码已经接入
@@ -20,16 +20,31 @@
 | Clipboard Shelf | 搜索、快速复制、行反馈 | 预览、删除、刷新 |
 | 应用历史 | 来源查询、选择和打开 | 对象动作、刷新；来源配置在 Settings |
 | Settings | 分类、开关、目录、保存和错误 | 来源路径、隐藏应用、能力说明 |
-| Running Tasks | 状态、输出、停止和复制 | 对象动作与滚动帮助 |
-| Web 工具 | 工具内容、权限状态和返回 | 更新、撤销和诊断 |
+| 浏览器 | 查询、标签页 / 书签 / 历史记录、打开 | 浏览器名称菜单切换浏览器或个人资料、刷新，对象操作可复制链接 |
+| 插件原生列表 | 查询、结果、插件提供的主动作 | 多个动作时展开页头操作 |
+| Running Tasks | 状态、输出、停止和复制 | 对象操作、键盘帮助，向上滚动后可跳回最新输出 |
+| Web 工具 | 工具内容、权限状态和返回 | 重载、打开独立副本，第三方包在管理页的更多操作中回滚或移除 |
 
 单一 Current App 使用搜索框上方的应用标签说明范围，不显示只有一个选项的
 Scope 标签栏。首页保留 Rust 顺序并限制可见条数；菜单浏览入口必须在首屏可达。
-文件搜索、剪贴板历史、应用历史与 Web 工具共用页头的返回、内容区、Esc 和随主题变化的操作浮层样式。
-应用历史和剪贴板历史的页头操作在有无结果时均可刷新，行内操作只作用于选中项。
+文件搜索、剪贴板历史、应用历史与 Web 工具共用页头返回按钮、内容区和随主题变化的操作浮层样式。
+应用历史在页头直接刷新。剪贴板历史无选中项时在页头直接刷新，有选中项时由操作菜单提供刷新和对象操作。
 JSON 工作区用带文字的“JSON 操作”按钮区分文档操作与宿主页头的工具选项。
+查询工具栏使用透明的模式下拉、带底线的公式输入和实色主按钮。语法错误在工具栏下方显示为
+一条带行列位置的提示。模式选择、公式和错误提示沿用共享控件样式，窗口背景由平台提供材质。
 Web 工具页头显示工具名称。应用历史的对象菜单保留对象标题，长列表只在操作行区域
 滚动，方向键会把选中行滚入视野。菜单项左对齐，菜单占用的高度随可用窗口调整。
+
+### 二级菜单桌面验收
+
+macOS 和 Windows 均待实机验证。使用隔离数据，在默认宽度和窄窗各做一遍。先用鼠标从可见入口找到操作，再用键盘选择、执行并按 Esc 返回，核对选中对象和焦点。
+
+- 在剪贴板历史依次筛选图片、文件、全部。选中一条后用页头「…」预览，取消删除，再清空查询。用空列表检查刷新入口。到设置的「管理存储」取消一次清空，核对原条目仍在。
+- 在应用历史切换来源、打开对象、刷新。到设置展开来源模式，从自定义路径切回自动，并展开「自定义适配」定位适配目录。更换来源后，操作应作用于新来源。
+- 在浏览器的书签与历史记录页打开浏览器名称菜单。在有多个个人资料的夹具上选择末项，再选全部并切换浏览器。结果范围与菜单勾选应一致，查询截断时应有提示。
+- 在任务详情向上滚动输出，再点「最新」。从「工具选项」打开键盘帮助，运行中的测试任务可以从详情停止。
+- 在快捷键设置中修改一个默认快捷键，确认该行出现重置入口，重置后入口收起。停用上下文来源后，该行只保留说明和开关。
+- 在设置中切换三个主题。打开有多个动作的插件列表，从选中行运行主动作，从页头运行其他动作。用 Web 工具菜单打开独立副本并关闭，在插件管理中切换选中行，核对启停操作跟随选中包，在第三方插件上取消卸载。核对内置包无卸载入口、无历史版本的包无回滚入口。
 
 ## Tokens 与组件
 
@@ -40,13 +55,13 @@ Web 工具页头显示工具名称。应用历史的对象菜单保留对象标�
 
 - 页面使用 GPUI 普通组件和 `ui/theme.rs`，不另建平行 UI framework。
 - Launcher 输入区、Scope 行和结果行共享相同焦点边框、行高和文字层级。
-- 结果行选中态以中性透明高光覆盖为主（Dark Glass 使用半透明白色提亮，Light Glass 保持高对比度柔和灰蓝），只搭配分隔线强度的细边界，并在左侧以绝对定位 3×20 px 强调色指示条标示焦点，保持标题与搜索框文字左对齐；Increase Contrast 时恢复焦点轮廓色。未选中行 hover 使用更弱的 `hover`，不能与选中态相同；符号/工具图标统一包裹在 `30×30 px`（圆角 7 px）的半透明 Squircle 图标底板中，真实应用图标居中置于 32 px 槽位并使用 6 px 圆角。
+- 共享结果行使用中性半透明选中底与随主题配对的字色。左侧 2 × 16 px 标记表示选择，实际焦点控件另有轮廓。普通行悬停使用中性底，常规密度标题使用 `Medium` 字重与 `Bold` 查询匹配关键词形成清晰字重区分。Launcher 结果图标以轮廓表达类型，真实应用图标置于 32 px 槽内。
 - Launcher、文件搜索、剪贴板历史、Shelf 与应用历史的列表标题支持查询关键词高亮（`StyledText::with_highlights`，按 UTF-8 边界安全切分）；文件路径副标题按中段省略（保留首段与末两级路径），悬停 tooltip 保留完整绝对路径。
-- 剪贴板历史与应用历史底部显示 32 px 上下文操作页脚栏（`footer_bar`），集中呈现主动作、次要动作及快捷键键帽（如 `↵`、`␣`、`⌘K`、`⌘R`）；主 Launcher 搜索页保持紧凑高度，不显示额外页脚栏。
-- 剪贴板历史提供类型筛选栏（全部 / 文本 / 图片 / 文件）、选中项右侧实时预览检查器（含十六进制 / RGB 颜色色块预览、字节数、相对时间与快捷操作）以及非阻塞底部居中 HUD Toast（1.6 秒自动消失，不引发窗口尺寸重排）。
-- 文件搜索扫描中与 Running Tasks 活跃任务状态（Running / Stopping）使用动态 `Spinner` 替代静态图标；Running Tasks 选中行保留语义状态色并在侧栏与详情头展示已运行/总耗时，Output / Diagnostics 标签具备 hover 与 active 按压态。文件搜索在滚动接近底部时自动续页，不再常驻冗余的静态“加载更多”按钮，仅在翻页在途时展示内联加载指示。
-- Settings 所有模态对话框（剪贴板确认、未保存关闭提示、Action 快捷键选择器）使用随明暗主题自适应的 100% 不透明 `actionMenuSurface` 与主题前景色，避免浅色模式下黑字叠黑底；侧栏七个分类使用差异化语义图标色；外观设置提供 System / Light / Dark 三张微缩界面预览卡片。主题、语言、开机自启、采集和文件搜索选项即时保存。搜索目录、排除目录名和隐藏应用展示可逐项移除的标签，批量文本编辑按需展开。路径与快捷键草稿在设置栏保存或放弃，侧栏标记未保存分类。
-- Launcher 候选标题与搜索输入文字左对齐，图标框与搜索图标左对齐；结果区上下留白对称。
+- 剪贴板历史在选中行显示复制，页头「…」提供所选项的操作。应用历史的对象操作在行尾，页头的刷新图标直接执行刷新。剪贴板、应用历史、浏览器与插件列表把原页脚空间用于结果；浏览器结果截断时单独提示。Launcher 以紧凑搜索头和结果列表组织窗口。
+- 剪贴板历史在页头提供单个类型菜单（全部 / 文本 / 图片 / 文件）、选中项右侧实时预览检查器（含十六进制 / RGB 颜色色块预览、字节数、相对时间与快捷操作）以及非阻塞底部居中 HUD Toast（1.6 秒自动消失，不引发窗口尺寸重排）。
+- 文件搜索扫描中与 Running Tasks 活跃任务状态（Running / Stopping）使用动态 `Spinner` 替代静态图标；Running Tasks 未选中行保留语义状态色，选中行使用适配实色选中底的前景对比色（`resultInk` / `resultDetailInk`）保证对比度，并在侧栏与详情头展示已运行/总耗时，Output / Diagnostics 标签具备 hover 与 active 按压态。文件搜索在滚动接近底部时自动续页，不再常驻冗余的静态“加载更多”按钮，仅在翻页在途时展示内联加载指示。初次搜索的加载提示在收到扫描进度后由结果区上方的状态行接替。有匹配项后显示已找到的数量，结束后显示最终数量。
+- Settings 所有模态对话框（剪贴板确认、未保存关闭提示、Action 快捷键选择器）使用随明暗主题自适应的 100% 不透明 `actionMenuSurface` 与主题前景色，避免浅色模式下黑字叠黑底；侧栏七个分类使用统一的 `theme::secondary()` 单色线性图标与左侧选中指示条；外观下拉菜单显示当前主题，可选跟随系统、浅色或深色。主题、语言、开机自启、采集和文件搜索选项即时保存。搜索目录、排除目录名和隐藏应用展示可逐项移除的标签，批量文本编辑按需展开。路径与快捷键草稿在设置栏保存或放弃，侧栏标记未保存分类。
+- Launcher 搜索头左侧使用 32 px 图标槽 + 12 px 间距，使候选标题与搜索输入文字左对齐、图标框与搜索图标左对齐。结果区上下留白对称。空间不足时先将行内「搜索文件」按钮折叠为紧凑图标，低于 `520 px` 或文本余量不足时再折行。空白全局主页右侧显示搜索模式。按 `Esc` 或点击窗外使窗口失焦即可收起。输入查询后使用搜索框的清空按钮，浏览菜单时使用返回按钮。
   副标题为空、与标题重复或与来源标签重复时不显示，Core 也不为空 Context 详情拼接
   悬空的 `·`。
 - 普通搜索不显示结果条数。有对象动作时行内显示 `… ⌘K`；无对象动作时保留
@@ -58,7 +73,7 @@ Web 工具页头显示工具名称。应用历史的对象菜单保留对象标�
 - Clipboard capture 属于 Clipboard 页，并以 “When opening Launcher” 分区说明
   15 秒自动填入；隐藏应用属于 Search 页。Context 只列 Finder selection、Selected
   text 和 Browser current page，Features 使用顶部能力说明与 “Built In” 分组。
-- Settings 的未保存关闭确认框使用 100% 不透明的 `menuSurface`，外层使用
+- Settings 的未保存关闭确认框使用 100% 不透明且随明暗外观切换的 `actionMenuSurface`，外层使用
   `modalScrim` 遮挡底页；底层设置文字不得透过对话框。工具栏 dirty 状态按自然
   宽度显示，不能用固定 120 px 硬截断。确认框打开后，遮罩负责阻断底层指针命中；
   Tab / Shift+Tab 只在确认按钮间循环，普通字符和组合键不能到达底页，Esc 只取消
@@ -78,19 +93,18 @@ Web 工具页头显示工具名称。应用历史的对象菜单保留对象标�
   提交前重绘可见内容，避免缩放旧的 Metal 图像造成撕裂；顶部锚点保持不变。
 - 窗口外框、高光边和阴影由系统材质提供。GPUI 使用统一的内容圆角，页面高度不能因
   原生边框被挤压或裁切。
-- 固定高度工具行中的标题和副标题为单行并显式截断；按钮和快捷键作为不可收缩
-  控件留在右侧，说明文字占剩余宽度，不能侵入操作区。
-- 工具页右侧菜单使用不透明表面、264 px 宽和 260 px 最大高度。原生列表页通过透明区域拦截菜单外点击，关闭时恢复编辑器焦点。主 Launcher 与文件搜索保留候选列表内的对象动作下钻。
+- 「设置 → 通用 → 阅读字号」提供系统、至少 125% 和至少 150%。Windows 读取独立系统文字倍率。共享列表用文字倍率重算行高，标题与副标题显式截断。结果选中区保留主动作宽度。
+- 工具页右侧菜单使用不透明表面、228 px 首选宽度和滚动上限。原生列表页通过透明区域拦截菜单外点击，关闭时恢复编辑器焦点。Launcher 与文件搜索在目标行附近有足够空间时锚定操作面板，窄窗或高度不足时下钻。面板有独立查询和滚动。
 - Settings、Tasks、Clipboard Shelf 和独立工具窗口的窗口按钮通过统一平台抽象按系统习惯呈现：macOS 保留左上角原生交通灯，Windows 在右上角绘制最小化 / 最大化（还原）/ 关闭按钮。
   工具页头位于 28 px 窗口控制区下方。多操作区和脏草稿操作区在窄宽度下换行，
   不覆盖标题或相邻操作。
 - Running Tasks 输出区跟随当前可见流；用户向上滚动后暂停自动跟随，直到选择
-  Latest。
-- Clipboard History 使用 Launcher 宽度与单列结果；Clipboard Shelf 使用独立
-  480×520 浮动窗口，最小 360×360，定位在鼠标所在屏幕右下角，不内嵌完整正文。
-  Shelf 页头从 28 px 窗口控制区后开始，状态图标、搜索框与可见 Esc 不得相交。
-  可见 Esc 和键盘 Esc 依次处理预览、局部操作 /
-  删除确认、查询，最后才是关闭窗口。
+  Latest。空任务只在内容区提示。有可复制的输出时显示复制。
+- Clipboard History 使用 Launcher 宽度（648 px）并在宽度 ≥ 600 px 时展示 40% 检查器，低于 600 px 隐藏内联检查器并通过行动作菜单中的 `Details` 弹出缩放详情框；Clipboard Shelf 使用独立
+  480×520 浮动窗口，最小 360×360，定位在鼠标所在屏幕右下角，不内嵌完整正文。Shelf 每行仅保留 `More` 与 `Copy` 两个尾部动作按钮（不堆叠行号快捷键胶囊或在按钮内重复显示 `⌘K`），删除确认框使用焦点陷阱（`Tab` / 左右方向 / `Space` / `Enter` / `Esc`）并在关闭后恢复触发前焦点。
+  Shelf 页头从 28 px 窗口控制区后开始，搜索框上方显示窗口名称和异常录制状态。
+  操作列表通过页头左箭头回到条目列表，窗口通过标题栏关闭。键盘 Esc 依次处理预览、局部操作、
+  删除确认和查询，最后关闭窗口。
 - 未知 NativeTool 明确显示错误，
   不尝试解释任意 UI DSL；输入正文在固定页头下使用有界滚动区域，长路径和无空格
   标识必须换行且最后一行可到达。
@@ -125,7 +139,7 @@ Web 工具页头显示工具名称。应用历史的对象菜单保留对象标�
 
 ## 焦点与输入
 
-- Launcher 初始焦点在查询编辑器。方向键移动选择；Enter 执行；根页 Esc 按 Content → Current App → Global → 隐藏返回，局部菜单、对象操作和预览先退出所属层。
+- Launcher 初始焦点在查询编辑器。方向键移动选择；Enter 执行；`F6` / `Shift+F6` 在当前页编辑器（或 Settings 侧栏）与交互控件区之间循环焦点，焦点位于非编辑控件时按 Esc 先返回编辑器；根页 Esc 按 Content → Current App → Global → 隐藏返回，局部菜单、对象操作和预览先退出所属层。
 - Launcher 是菜单栏后台应用：启动时不显示窗口、不抢焦点，也不进入 Dock。
   点击菜单栏搜索图标或全局热键后，无边框浮动窗口才获得焦点。
 - 呼出期间保持 Accessory policy，通过程序化激活让浮动窗口成为 key；失去 key
@@ -148,98 +162,63 @@ Web 工具页头显示工具名称。应用历史的对象菜单保留对象标�
 
 ## 材质与可读性
 
-Launcher 使用 AppKit 无边框 nonactivating `NSPanel`。macOS 26+ 将原 GPUI
-内容容器设为 `NSGlassEffectView.contentView`，再将该 glass view 设为窗口的
-`contentView`。不得把 glass 当作 GPUI 的 sibling 背景：AppKit 只保证
-`contentView` 的合成顺序。[Apple 的内容容器契约](https://developer.apple.com/documentation/appkit/nsglasseffectview/contentview)
+macOS 的搜索、文件、设置、任务、剪贴板与 Web 工具窗口共用单层
+`NSVisualEffectView`，由 AppKit 对后方窗口执行模糊合成。macOS 26 起浅色使用
+`Popover`，深色使用 `Menu`。较早版本使用 `Menu`。开启 Reduce Transparency
+或 Increase Contrast 后，统一使用系统 `windowBackgroundColor`。
+GPUI Kit Root、页面根层和页头露出同一窗口材质。
 
-macOS 15–25 使用 `NSVisualEffectView(HUDWindow, behindWindow, active)` 承载
-原 GPUI 内容。上层 `platform/material.rs` 只产生跨平台材质计划：系统明暗、
-Reduce Transparency、Increase Contrast 与 18 px 圆角；下层 AppKit adapter 再映射
-到 Glass 或 HUD。macOS 26+ 的 Launcher、Settings、Tasks 和 Clipboard Shelf
-统一使用 `WindowGlassStyle::Regular`，映射为未着色的
-`NSGlassEffectViewStyle::Regular`。以 macOS 系统通知为视觉对照，玻璃浓度、
-折射、高光和轮廓由 AppKit 合成。
-Windows 在透明效果可用时使用 DWM 与 Windows Composition，按窗口类型设置
-原生背景。macOS 和 Windows 共用 GPUI 内容布局、
-控件配色和字体。两端在绘制前注册随应用分发的 Noto Sans SC 与 Fira Mono；字体覆盖范围
-以外的字符由系统补齐。Noto Sans SC 使用从 2.004 的可变 TTF 固定得到的四个字重（400、
-500、600、700），供 Core Text 和 DirectWrite 选择相同的字形。字体按 SIL OFL 随包发布。
-Launcher 默认是无任务栏图标的工具浮窗。打开设置时使用可出现在任务栏的窗口。
-Launcher 的背景通过 `HostBackdropBrush` 和圆角几何裁切，关闭系统透明效果或无法
-创建背景时使用不透明主题色。高对比度和动画状态由 Windows 适配层读取。
-[Noto Sans SC 2.004](https://github.com/notofonts/noto-cjk/releases/tag/Sans2.004) · [Fira Mono](https://github.com/google/fonts/tree/4c89430f86c811a3522161890da7b63894e1117c/ofl/firamono)
-[Windows 指南](windows.md) · [Microsoft DWM 圆角说明](https://learn.microsoft.com/en-us/windows/apps/desktop/modernize/ui/apply-rounded-corners)
+搜索输入与占位文字使用中等字重。GPUI 的 Metal 画布
+在 AppKit 材质上呈现。次级文字和必要控件边界还按深色材质在亮背景上的合成参考值、
+浅色材质在暗背景上的合成参考值调整。对比计算也计入会压低普通文字对比度的交互底色。
+危险按钮保留语义字色，悬停与按下共用中性交互底色。参考值只用于计算前景和边界。
+当前应用模式在右侧切换按钮显示，左侧显示已解析的应用名。
+切换半透明材质时原位更新 AppKit 视图。切换实底时复用原 GPUI 内容视图，保留当前 AppKit responder。
+[Spotlight 界面](https://support.apple.com/en-tm/guide/mac-help/mchlp1008/mac) ·
+[AppKit 材质](https://developer.apple.com/documentation/appkit/nsvisualeffectview) ·
+[AppKit 窗口颜色](https://developer.apple.com/documentation/appkit/nscolor/windowbackgroundcolor)
 
-Reduce Transparency 时拆除材质并使用不透明 fallback，变化由
-`NSWorkspace.notificationCenter()` 的
-`NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification` 立即刷新。
-Increase Contrast 调整文字与控件边界的语义对比，不增加根背景、页头或结果行的
-补色蒙版，也不将浅色材质误切为深色字色方案。窗口高光和边缘仍交给系统，
-不额外覆盖描边或阴影。Settings、Tasks 与
-Clipboard Shelf 共享这条安装路径。模式切换先取回原内容，再解除旧 glass 的
-contentView 引用，避免嵌套和旧材质持有内容。
+在 macOS 27.2.1 上用独立 AppKit 无边框和标准标题栏窗口比较了 73、232、530 pt 三种高度，
+以及纯白、纯黑、明暗交界、密集文字和高饱和色背景。浅色 `Popover` 的黑白底中位亮度差约 88 个 sRGB 级，
+`Menu` 约为 56–57 级。在该矩阵中，浅色 `Popover` 的纯黑字与最暗采样点约为
+6.27∶1，深色 `Menu` 换位复测后，纯白字与最亮采样点最低约为 5.39∶1。深色 `Popover` 降至
+3.99∶1，深色 Regular 和 Clear 约为 2.04∶1 和 1.56∶1。
+亮度差用于比较背景变化的保留程度。夹具数字描述材质底图和指定字色，产品文字、工具窗口和
+WebView 的实际桌面对照按 UI-005 验收。
 
-GPUI Kit 的组件 Root 与页面是两层：必须在 `configure_component_theme()` 中
-同时清空 `theme.colors.background` 与 `theme.tokens.background`。启动时先准备
-原生材质和实际 Light / Dark 外观，再加载对应 GPUI Kit 主题并应用颜色。Root
-使用后者的 Background 绘制；只清空 LauncherView 或设置 CAMetalLayer 为非
-opaque，仍会被 Root 的纯色 quad 遮挡。实测 A/B 与复现命令见
-[根背景排查记录](archive/gpui-glass-investigation-2026-11-13.md)。
+Windows 11 由 DWM 为 Launcher 和工具窗口提供同一种 Desktop Acrylic，同时负责窗口外框。
+关闭透明效果、使用对比度主题、显式切换到与系统不同的明暗模式或 DWM 拒绝材质时，
+使用对应的系统或兼容窗口色。对比度主题采用 `GetSysColor` 的窗口、正文和选中配对色。
+[Windows 系统背景材质](https://learn.microsoft.com/en-us/windows/apps/develop/ui/system-backdrops) ·
+[Windows 系统颜色](https://learn.microsoft.com/en-us/uwp/api/windows.ui.viewmanagement.uisettings.getcolorvalue)
 
-GPU 主题根背景与所有产品页背景保持透明；不再按页面绘制 `contentScrim` /
-`pageScrim`。这两个共享 token 保留为透明值，兼容已有 Web 样式变量。搜索头和
-未选中结果行也透明，选中 / hover 只使用普通低 alpha 交互高亮，不再绘制固定
-深色的结果卡片。输入框、按钮、确认框等局部控件表面保留各自语义；仅确认框
-出现时的模态交互遮挡用于阻止点击穿透，不属于玻璃背景补色。
+产品内的菜单、提示和确认框使用系统控件背景。编辑器、代码与输出区域共用低不透明度的文档表面，
+深浅主题均为约 9% 不透明度，露出窗口材质。软件实底降级使用系统文档颜色。
+普通页面、结果行、页头、说明和设置分组使用留白与分隔线组织内容。搜索结果、工具列表、
+操作菜单和设置分类使用共享的行样式。选中项使用半透明中性色和 2 × 16 pt 的短标记，
+文字保持与窗口外观匹配。焦点有可见边界，阻塞式确认用透明命中层拦截底层操作。
+WebView 与 GPUI 共用这组语义角色。权限确认正文滚动时，取消和批准保持在窗口底部。
 
-`Regular` Liquid Glass 可以随宿主面积、背后内容和系统设置改变浓度，这是本次
-保留的系统行为，不再切换为 Clear 或通过蒙版抵消。`tintColor` 为 `nil`，原生
-appearance 由已保存的外观设置决定；GPUI 不额外叠加整窗描边、渐变、阴影或第二层模糊。
-原生 18 px 圆角与几何 mask 仅负责裁切，窗口 near-clear 背景仅用于保留系统阴影。
+系统正文与次级文字解析成适合 GPUI 和 WebView 的不透明颜色。窗口、文档、弹层的已知实底上，
+正文和次级文字以 4.5∶1 为下限，识别控件所需的边界以 3∶1 为下限。GPUI 的文字由 Metal 或
+DirectWrite 路径呈现，实时玻璃后的桌面内容和渲染结果需要分别取样，验收覆盖纯白、纯黑与
+明暗交界、系统深浅和辅助显示选项。
+[文字对比](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html) ·
+[非文字对比](https://www.w3.org/WAI/WCAG22/Understanding/non-text-contrast.html)
 
-局部玻璃表面通过克制的双主题窗口托底（`palettes.glassDark.window` / `palettes.glassLight.window`，开启 Increase Contrast 时切换到 `contrast.*` 生成调色板）将极端纯白或纯黑底层的玻璃合成亮度约束在中灰对比度死区之外，同时保留原生玻璃折射与边缘高光。`ui/theme.rs` 直接选择生成的 `Palette` / `FixedColors`。Web 文档同步调色板和 `contrast.fixed` 中的 `--aw-*` 变量，操作菜单随当前明暗外观，采用不透明的菜单表面和独立选中背景。浅色在窗口玻璃之上
-使用更高覆盖率的浅灰托底，JSON 编辑区单独使用高覆盖率的表面，以减轻桌面内容透出。
-原生材质当前的 Light / Dark 外观：普通浅色 Glass / HUD 使用深炭墨色系
-Primary / Secondary / Muted 与对应状态色，深色 Glass / HUD 使用柔和亮色角色及微暗向选中态（避免白雾高亮在白底上降低对比度）。
-Reduce Transparency 使用和当前 Light / Dark 外观对应的实色背景及字色；
-Increase Contrast 沿用该外观的高对比度角色。`menuSurface`、确认框和主按钮等固定深色局部表面使用独立的
-`onDark*` 字色与前景观；Field、Card、Hover、Selection、Keycap 等半透明局部
-表面随玻璃明暗选择对应表面并搭配同向文字。Accent、Warning、Danger、Success
-及图标也有表面变体，不能只切换三个灰阶角色。搜索头、候选标题和模式选项沿用
-产品统一字体 Noto Sans SC，主要标题使用 Semibold，说明文字保持 Normal，与 macOS
-通知卡的层级一致。
+设置 → 通用 → 外观可选择跟随系统、浅色和深色。主题和辅助显示变化同时刷新产品窗口、工具窗口
+和当前 Web 文档，通过当前 Rust 文档句柄更新样式，保留正文、选区和滚动位置。
+GPUI 与 Web 工具使用同一套 Noto Sans SC 和 Fira Mono 字体，缺字由系统补齐。宿主从当前插件文档的本地协议提供内置字体，SDK Mock 使用接入包内的同源资源。
+[Noto Sans SC 2.004](https://github.com/notofonts/noto-cjk/releases/tag/Sans2.004) ·
+[Fira Mono](https://github.com/google/fonts/tree/4c89430f86c811a3522161890da7b63894e1117c/ofl/firamono)
 
-设置 → 通用 → 外观提供跟随系统、浅色和深色。已有设置默认跟随系统。保存后为
-AppKit 设置应用级外观并刷新主窗口、Settings、Tasks、Shelf 和当前 Web 文档，
-设置草稿按现有保存与放弃流程处理。启动时在读取已保存偏好后应用该选择。跟随
-系统时通过窗口外观通知同步，辅助功能通知继续刷新原生材质与语义配色。WebView
-通过当前 Rust 文档句柄更新 `--aw-*` 语义变量和原生控件配色，保留文档输入、
-选择与滚动位置。系统明暗不等于字下
-背景的实际亮度；当前方案改善可读性，但单一外观信号不能保证所有透明混合背景
-达标，仍失败的局部区域应调整对应语义角色或局部表面，不恢复整窗 scrim。
+Web 工具的默认控件和第三方框架适配由同一份 SDK 样式提供，随宿主外观和阅读字号刷新。
+组件库的布局层使用透明表面，弹层使用宿主菜单色，选中项使用共享的中性底色、前景色和左侧标记。
+支持范围和插件接入方式见 [SDK 统一样式](../packages/plugin-sdk/README.md#统一样式)。
 
-自动回归覆盖透明 token、表面 / 材质不一致时的字色选择、Web 变量切换和旧文档
-句柄隔离。macOS 26+ Glass、15–25 HUD、浅 / 深系统外观、辅助功能
-及实际桌面明暗交叉矩阵仍须物理验收；代表色计算和单元测试不能充当实机通过
-结论。完整实施与验收边界见
-[Regular 玻璃调整与验收](archive/reviews/gpui-regular-glass-2026-11-17.md)。
-
-系统通知和 Spotlight 参考截图是视觉基准，不是公开源码契约。使用公开
-[NSGlassEffectView](https://developer.apple.com/documentation/appkit/nsglasseffectview)
-容器，不能因此声称复制了系统通知或 Spotlight 的私有实现。GPUI 文字仍由 Metal 绘制，
-不会仅因放进材质就自动变成 AppKit 的语义文本 / vibrancy；因此字色由产品主题
-按上述表面规则提供，而不修改原生 tint 或增加第二套模糊表面。
-
-此前强制 HUD 和 sibling 结构的尝试不能作为 Liquid Glass 成功证据。
-新路径已确认安装 Glass、非 opaque 内容层和 key focus。Root 修复后，同窗
-彩色底图上的真实 GPUI 玻璃已通过 A/B。当前 token 与语义配色已有自动
-回归，但实际材质对比度、Reduce Transparency、浅色系统主题和 VoiceOver 仍按
-验收矩阵保持 Pending，不能仅凭安装日志推断全部辅助功能完成。
-
-浅色材质上的正文与选中文字不得低于 4.5:1，语义图标不得低于 3:1。边界、焦点
-和错误状态同时使用形状或文字，不只降低透明度。实际桌面材质与文字栅格化必须
-实机检查；代表色对比测试不能证明所有系统外观。当前物理验收范围和状态见 [GPUI 验收](mvp-gpui.md#物理桌验矩阵)。
+自动回归覆盖透明画布、可读前景和边界计算、Windows 材质选择、权限确认布局和 Web 主题。
+实机素材、焦点和 IME 复验见 [macOS 桌面验收](test-acceptance-macos.md#623-ui布局材质本地化与可访问性)
+与 [Windows 桌面验收](test-acceptance-windows.md)。
 
 ## Web 默认样式
 
@@ -248,19 +227,17 @@ AppKit 设置应用级外观并刷新主窗口、Settings、Tasks、Shelf 和当
 代码块和分隔线因此继承主题；插件不导入另一份基础 CSS。
 
 公共规则使用低优先级选择器，允许插件局部覆盖布局。WebView 挂载后由宿主把
-`--aw-web-canvas` 切到 transparent，使 html、body 和常见应用根节点露出同一个
-原生材质；Reduce Transparency 时露出的是宿主不透明 fallback。宿主同时把
-Primary / Secondary / Muted、状态色、Field、Card、交互表面与焦点边界等
-`--aw-*` 变量从首帧起使用当前玻璃表面配色，并随主题更新。dialog / tooltip 保留
-固定深色的 `--aw-on-dark-*` 字色。更新只作用于当前 Rust 文档句柄，不重载页面。CSS 控件层
+`--aw-web-canvas` 与承载窗口的表面同步。macOS 和采用 DWM 背景的窗口通过透明画布
+露出宿主材质，Windows 兼容降级时用同一窗口色填充其子文档。下拉框使用 WebKit /
+WebView2 控件的原生样式。宿主同时把
+Primary / Secondary / Muted、状态色、Field、Card、交互表面、Tooltip 与圆角（`--aw-modal-radius`、`--aw-filter-radius`）等
+`--aw-*` 变量及 `--aw-reading-scale` 从首帧起使用当前玻璃表面配色，并随主题与缩放更新。更新只作用于当前 Rust 文档句柄，不重载页面。CSS 控件层
 不创建第二个模糊层。Web 与 GPUI 共享 fonts、colors、spacing 和 control metrics，
 允许系统 WebKit 与 GPUI 文字栅格存在细微差异。
 
 macOS `lb-wry 0.53.3` 依赖已显式启用 `transparent` feature，因此
 `.with_transparent(true)` 会关闭 WKWebView 自身背景绘制，再由
-`--aw-web-canvas` 与原生材质交接。普通 Web 控件的 `color-scheme` 继承根节点；
-带按钮和选择器的操作菜单可使用 `.aw-action-popover`，继承宿主的浅色或深色
-菜单底色。固定深色的 dialog / tooltip 局部使用 `dark` 和 `--aw-on-dark-*`。自动依赖与 CSS 检查不能替代
+`--aw-web-canvas` 与原生材质交接。普通 Web 控件与 `.aw-action-popover`、dialog、tooltip 的 `color-scheme` 均继承当前浅色或深色主题；主强调提交动作保留 `--aw-commit-surface` / `--aw-on-dark-*`。自动依赖与 CSS 检查不能替代
 桌面、主题和 Reduce Transparency 的真实 WebView 验收；诊断与回归范围见
 [Web 插件排查](archive/reviews/gpui-web-plugin-background-review-2026-11-16.md)。
 
@@ -272,8 +249,10 @@ macOS `lb-wry 0.53.3` 依赖已显式启用 `transparent` feature，因此
 | Settings | 复用主原生窗口，648×508、普通窗口层级和默认 Space 行为、透明标题栏、保留关闭 / 最小化按钮；未保存草稿先显示保存 / 放弃提示，失焦不隐藏但可被其他应用覆盖；再次打开时从最小化恢复 |
 | Clipboard Shelf | 480×520、最小 360×360、可缩放；首次定位到鼠标所在屏幕右下角，可拖动并在本次进程内保留位置；置顶并加入所有 Space，保留关闭 / 最小化 / 缩放按钮；失焦不隐藏，只有明确关闭或清空查询后的 Esc 才结束窗口；再次打开时从最小化恢复 |
 | Quick Look | 系统 QLPreviewPanel，同一进程最多一个所有者 |
+| 浏览器 | 查询、标签页 / 书签 / 历史记录、打开 | 浏览器名称菜单切换浏览器或个人资料、刷新，对象操作可复制链接 |
+| 插件原生列表 | 查询、结果、插件提供的主动作 | 多个动作时展开页头操作 |
 | Running Tasks | 按需 920×600 普通窗口，最小 760×420，默认 Space 行为；保留任务会话和滚动位置，可被其他应用覆盖；再次打开时从最小化恢复 |
-| Web / Plugin | 当前 Launcher 内的工具 surface，页头省略号提供 Reload / Back，返回保留父查询与选择 |
+| Web / Plugin | Launcher 内用页头左箭头返回并保留父查询与选择。工具选项提供重载和打开副本。独立窗口直接重载并使用标题栏关闭 |
 
 主窗口启动时隐藏且不激活。产品以 `LSUIElement` / Accessory 身份运行，菜单栏
 搜索图标提供 Current App、Universal Search、Settings、Running Tasks 和 Quit；两项搜索入口

@@ -70,7 +70,7 @@ impl LauncherRows {
         }
     }
 
-    pub(super) fn id(&self, index: usize) -> Option<&str> {
+    pub(in crate::launcher) fn id(&self, index: usize) -> Option<&str> {
         match &self.0 {
             Storage::Projected(rows) => rows.get(index).map(|row| row.id.as_str()),
             Storage::Files {

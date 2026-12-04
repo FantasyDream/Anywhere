@@ -1,6 +1,6 @@
 use gpui_kit::{
-    div, prelude::*, px, AnyElement, Div, FontWeight, Hsla, IntoElement, SharedString, Stateful,
-    TestSupportExt as _,
+    assets::IconName, component::Icon, div, prelude::*, px, AnyElement, Div, FontWeight, Hsla,
+    IntoElement, SharedString, Stateful, TestSupportExt as _,
 };
 
 use super::text_tooltip;
@@ -14,7 +14,19 @@ pub enum RowDensity {
 }
 
 impl RowDensity {
-    pub fn height(self) -> f32 {
+    pub fn height_at(self, scale: f32) -> f32 {
+        let vertical_padding = if self == Self::Compact {
+            metrics::ROW_PADDING_Y_COMPACT
+        } else {
+            metrics::ROW_PADDING_Y
+        };
+        let content = (self.title_line_height() + self.subtitle_line_height()) * scale
+            + self.default_text_gap()
+            + vertical_padding;
+        self.min_height().max(content.ceil())
+    }
+
+    fn min_height(self) -> f32 {
         match self {
             Self::Regular => metrics::ROW_HEIGHT,
             Self::Comfortable => metrics::ROW_HEIGHT_COMFORTABLE,
@@ -31,16 +43,13 @@ impl RowDensity {
     }
 
     fn default_leading_gap(self) -> f32 {
-        match self {
-            Self::Regular | Self::Comfortable => metrics::ROW_ICON_GAP,
-            Self::Compact => metrics::SPACE_MD,
-        }
+        metrics::ROW_ICON_GAP
     }
 
     fn default_text_gap(self) -> f32 {
         match self {
-            Self::Comfortable => 3.0,
-            Self::Regular | Self::Compact => 2.0,
+            Self::Regular | Self::Comfortable => metrics::ROW_TEXT_GAP,
+            Self::Compact => metrics::ROW_TEXT_GAP_COMPACT,
         }
     }
 
@@ -52,14 +61,15 @@ impl RowDensity {
     }
 
     fn title_line_height(self) -> f32 {
-        self.title_size() * metrics::BODY_LINE_HEIGHT
+        if self == Self::Compact {
+            metrics::ROW_TITLE_COMPACT_LINE_HEIGHT
+        } else {
+            metrics::ROW_TITLE_LINE_HEIGHT
+        }
     }
 
-    fn title_weight(self) -> FontWeight {
-        match self {
-            Self::Regular => FontWeight::SEMIBOLD,
-            Self::Comfortable | Self::Compact => FontWeight::MEDIUM,
-        }
+    pub(crate) fn title_weight(self) -> FontWeight {
+        FontWeight::MEDIUM
     }
 
     fn subtitle_size(self) -> f32 {
@@ -70,13 +80,14 @@ impl RowDensity {
     }
 
     fn subtitle_line_height(self) -> f32 {
-        self.subtitle_size() * metrics::CAPTION_LINE_HEIGHT
+        metrics::ROW_SUBTITLE_LINE_HEIGHT
     }
 }
 
 pub struct ListRow {
     id: SharedString,
     density: RowDensity,
+    text_scale: f32,
     selected: bool,
     enabled: bool,
     aria_label: Option<SharedString>,
@@ -99,6 +110,7 @@ impl ListRow {
         Self {
             id: id.into(),
             density: RowDensity::Regular,
+            text_scale: 1.,
             selected: false,
             enabled: true,
             aria_label: None,
@@ -119,6 +131,11 @@ impl ListRow {
 
     pub fn density(mut self, density: RowDensity) -> Self {
         self.density = density;
+        self
+    }
+
+    pub fn text_scale(mut self, scale: f32) -> Self {
+        self.text_scale = scale;
         self
     }
 
@@ -212,30 +229,38 @@ impl ListRow {
             (Some(source), None) => Some(source.clone()),
             (None, subtitle) => subtitle.clone(),
         };
+        let selected = self.selected && self.enabled;
         let title_color = if self.enabled {
-            theme::primary()
+            theme::result_ink(selected)
         } else {
             theme::muted()
         };
-        let subtitle_color = self.subtitle_color.unwrap_or_else(|| {
-            if self.enabled {
-                theme::secondary()
-            } else {
-                theme::warning()
-            }
-        });
+        let subtitle_color = if selected {
+            theme::result_detail_ink(true)
+        } else {
+            self.subtitle_color.unwrap_or_else(|| {
+                if self.enabled {
+                    theme::secondary()
+                } else {
+                    theme::warning()
+                }
+            })
+        };
+        let source_color = if selected {
+            subtitle_color
+        } else {
+            theme::muted()
+        };
         let highlight_query = self.title_highlight_query.as_deref();
         let title_element = self.title.map(|title| {
             let content = match highlight_query {
-                Some(query) if self.enabled => {
-                    super::highlighted_text(title, query, theme::accent())
-                }
+                Some(query) if self.enabled => super::highlighted_text(title, query, title_color),
                 _ => title.into_any_element(),
             };
             let node = div()
                 .truncate()
-                .text_size(px(self.density.title_size()))
-                .line_height(px(self.density.title_line_height()))
+                .text_size(px(self.density.title_size() * self.text_scale))
+                .line_height(px(self.density.title_line_height() * self.text_scale))
                 .font_weight(
                     self.title_weight
                         .unwrap_or_else(|| self.density.title_weight()),
@@ -260,8 +285,8 @@ impl ListRow {
                 .flex()
                 .items_center()
                 .gap(px(metrics::SPACE_XS))
-                .text_size(px(self.density.subtitle_size()))
-                .line_height(px(self.density.subtitle_line_height()))
+                .text_size(px(self.density.subtitle_size() * self.text_scale))
+                .line_height(px(self.density.subtitle_line_height() * self.text_scale))
                 .text_color(subtitle_color)
                 .when_some(self.source_label, |row, label| {
                     row.child(
@@ -269,12 +294,12 @@ impl ListRow {
                             .max_w_1_3()
                             .min_w_0()
                             .truncate()
-                            .text_color(theme::muted())
+                            .text_color(source_color)
                             .child(label),
                     )
                 })
                 .when(has_source && has_subtitle, |row| {
-                    row.child(div().flex_none().text_color(theme::muted()).child("·"))
+                    row.child(div().flex_none().text_color(source_color).child("·"))
                 })
                 .when_some(self.subtitle, |row, subtitle| {
                     row.child(div().min_w_0().truncate().child(subtitle))
@@ -305,18 +330,7 @@ impl ListRow {
             .px(px(metrics::ROW_PADDING_X - metrics::DIVIDER_WIDTH))
             .flex()
             .items_center()
-            .result_surface(self.selected);
-        if self.selected && self.enabled {
-            surface = surface.child(
-                div()
-                    .absolute()
-                    .left(px(metrics::ROW_INSET_Y_REGULAR))
-                    .w(px(metrics::ROW_ACCENT_INDICATOR_WIDTH))
-                    .h(px(metrics::ROW_ACCENT_INDICATOR_HEIGHT))
-                    .rounded(px(metrics::ROW_ACCENT_INDICATOR_WIDTH))
-                    .bg(theme::accent()),
-            );
-        }
+            .result_row(selected, self.enabled);
         if let Some(leading) = self.leading {
             surface = surface
                 .child(
@@ -344,7 +358,7 @@ impl ListRow {
             .when_some(description, |row, description| {
                 row.aria_description(description)
             })
-            .h(px(self.density.height()))
+            .h(px(self.density.height_at(self.text_scale)))
             .flex_shrink_0()
             .py(px(self.density.inset_y()))
             .when(self.enabled, |row| row.cursor_pointer())
@@ -353,38 +367,63 @@ impl ListRow {
     }
 }
 
-pub fn row_action_button(
+pub fn row_leading_icon(icon: IconName, selected: bool) -> Div {
+    div()
+        .size(px(metrics::ROW_ICON_SLOT))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            Icon::new(icon)
+                .size(px(metrics::SEARCH_LEADING_ICON_SIZE))
+                .text_color(theme::result_detail_ink(selected)),
+        )
+}
+
+pub fn row_action_button_scaled(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
+    scale: f32,
 ) -> Stateful<Div> {
+    let font_size = metrics::CONTROL_FONT_SIZE * scale;
     div()
         .id(id.into())
         .role(gpui_kit::Role::Button)
         .aria_label(label.into())
-        .h(px(metrics::CONTROL_HEIGHT))
+        .tab_index(0)
+        .border(px(metrics::FOCUS_BORDER_WIDTH))
+        .border_color(theme::transparent())
+        .focus_visible(|style| style.border_color(theme::result_indicator()))
+        .min_h(px(metrics::ICON_BUTTON_SIZE * scale))
+        .min_w(px(metrics::ICON_BUTTON_SIZE * scale))
         .flex_none()
         .px(px(metrics::CONTROL_PADDING_X))
         .flex()
         .items_center()
         .gap(px(metrics::SPACE_XS))
         .rounded(px(metrics::TOOLTIP_RADIUS))
-        .text_size(px(metrics::CONTROL_FONT_SIZE))
-        .line_height(px(metrics::CONTROL_FONT_SIZE * metrics::BODY_LINE_HEIGHT))
-        .text_color(theme::secondary())
-        .hover(|style| style.bg(theme::hover()))
-        .active(|style| style.bg(theme::selected()))
+        .text_size(px(font_size))
+        .line_height(px(font_size * metrics::BODY_LINE_HEIGHT))
+        .text_color(theme::result_ink(true))
+        .hover(|style| style.bg(theme::result_pressed()))
+        .active(|style| style.bg(theme::result_pressed()))
         .cursor_pointer()
 }
 
-pub fn primary_row_action(
+pub fn primary_row_action_at(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
+    scale: f32,
 ) -> Stateful<Div> {
-    row_action_button(id, label)
+    let label = label.into();
+    row_action_button_scaled(id, label.clone(), scale)
         .gap(px(metrics::SPACE_XS))
         .font_weight(FontWeight::MEDIUM)
-        .text_color(theme::primary())
-        .bg(theme::field())
-        .border(px(metrics::DIVIDER_WIDTH))
-        .border_color(theme::control_border())
+        .child(label)
+        .child(
+            Icon::new(IconName::CornerDownLeft)
+                .size(px(metrics::ROW_KEYCAP_ICON_SIZE * scale))
+                .text_color(theme::result_detail_ink(true)),
+        )
 }

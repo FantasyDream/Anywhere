@@ -9,7 +9,7 @@ use crate::core::{
         query::{Query, SearchFields},
     },
 };
-use anyhow::Result;
+use anyhow::{Context, Result};
 use anywhere_platform::{paths::display_path, FileSearchHit, FileSearchHost};
 use anywhere_protocol::*;
 use std::path::Path;
@@ -33,7 +33,7 @@ pub struct FileSearchSource {
     page_worker: Arc<Semaphore>,
     preparation_worker: Arc<Semaphore>,
     active: Arc<std::sync::Mutex<Option<Arc<super::scan::ScanStore>>>>,
-    pub policy: Arc<std::sync::RwLock<FileSearchPolicy>>,
+    pub(crate) policy: FileSearchPolicies,
 }
 
 #[derive(Debug, Clone)]
@@ -43,6 +43,55 @@ pub struct FileSearchPolicy {
     pub generation: u64,
     pub options: anywhere_platform::FileSearchOptions,
 }
+#[derive(Clone, Default)]
+pub(crate) struct FileSearchPolicies(Arc<std::sync::RwLock<FileSearchPolicy>>);
+
+impl FileSearchPolicies {
+    pub(crate) fn snapshot(&self) -> Result<FileSearchPolicy> {
+        crate::core::sync::read_or_deny(&self.0, "file_search_policy").map(|policy| policy.clone())
+    }
+
+    pub(crate) fn with_current<Output>(
+        &self,
+        generation: u64,
+        apply: impl FnOnce(&FileSearchPolicy) -> Output,
+    ) -> Result<Option<Output>> {
+        let policy = crate::core::sync::read_or_deny(&self.0, "file_search_policy")?;
+        Ok((policy.enabled && policy.generation == generation).then(|| apply(&policy)))
+    }
+
+    pub(crate) fn is_current(&self, generation: u64) -> bool {
+        self.with_current(generation, |_| ())
+            .is_ok_and(|value| value.is_some())
+    }
+
+    pub(crate) fn configure<Output>(
+        &self,
+        enabled: bool,
+        home_files: bool,
+        options: anywhere_platform::FileSearchOptions,
+        invalidate: impl FnOnce() -> Result<Output>,
+    ) -> Result<Option<Output>> {
+        let mut policy = crate::core::sync::write_or_deny(&self.0, "file_search_policy")?;
+        if policy.enabled == enabled && policy.home_files == home_files && policy.options == options
+        {
+            return Ok(None);
+        }
+        let generation = policy
+            .generation
+            .checked_add(1)
+            .context("file search policy generation exhausted")?;
+        let invalidated = invalidate()?;
+        *policy = FileSearchPolicy {
+            enabled,
+            home_files,
+            options,
+            generation,
+        };
+        Ok(Some(invalidated))
+    }
+}
+
 impl Default for FileSearchPolicy {
     fn default() -> Self {
         Self {
@@ -144,7 +193,7 @@ impl FileSearchSource {
             page_worker: Arc::new(Semaphore::new(1)),
             preparation_worker: Arc::new(Semaphore::new(1)),
             active: Arc::new(std::sync::Mutex::new(None)),
-            policy: Arc::new(std::sync::RwLock::new(FileSearchPolicy::default())),
+            policy: FileSearchPolicies::default(),
         }
     }
     pub(crate) fn tool_window(&self) -> Self {
@@ -205,7 +254,7 @@ impl FileSearchSource {
 pub struct HomeFileSearchSource {
     platform: Arc<dyn FileSearchHost>,
     actions: Arc<ActionRegistry>,
-    policy: Arc<std::sync::RwLock<FileSearchPolicy>>,
+    policy: FileSearchPolicies,
 }
 
 pub const MAX_HOME_FILE_HITS: usize = 5;
@@ -225,7 +274,9 @@ impl AsyncCandidateSource for HomeFileSearchSource {
     }
     fn accepts(&self, query: &str) -> bool {
         eligible_query(query)
-            && crate::core::sync::read_or_deny(&self.policy, "file_search_policy")
+            && self
+                .policy
+                .snapshot()
                 .is_ok_and(|policy| policy.enabled && policy.home_files)
     }
     fn debounce(&self) -> std::time::Duration {
@@ -235,7 +286,7 @@ impl AsyncCandidateSource for HomeFileSearchSource {
         Some(std::time::Duration::from_millis(800))
     }
     async fn candidates(&self, query: &str, execution: ExecutionContext) -> Result<Vec<Candidate>> {
-        let policy = crate::core::sync::read_or_deny(&self.policy, "file_search_policy")?.clone();
+        let policy = self.policy.snapshot()?;
         if !policy.enabled || !policy.home_files || !eligible_query(query) {
             return Ok(Vec::new());
         }
@@ -255,7 +306,7 @@ impl AsyncCandidateSource for HomeFileSearchSource {
             )
         })
         .await??;
-        let current = crate::core::sync::read_or_deny(&self.policy, "file_search_policy")?;
+        let current = self.policy.snapshot()?;
         if !execution.is_current()
             || !current.enabled
             || !current.home_files
@@ -287,9 +338,7 @@ impl AsyncCandidateSource for FileSearchSource {
         "files"
     }
     fn accepts(&self, query: &str) -> bool {
-        eligible_query(query)
-            && crate::core::sync::read_or_deny(&self.policy, "file_search_policy")
-                .is_ok_and(|policy| policy.enabled)
+        eligible_query(query) && self.policy.snapshot().is_ok_and(|policy| policy.enabled)
     }
     fn debounce(&self) -> std::time::Duration {
         std::time::Duration::from_millis(40)
@@ -320,7 +369,7 @@ impl AsyncCandidateSource for FileSearchSource {
         execution: ExecutionContext,
         sender: tokio::sync::mpsc::Sender<AsyncCandidateBatch>,
     ) -> Result<()> {
-        let policy = crate::core::sync::read_or_deny(&self.policy, "file_search_policy")?.clone();
+        let policy = self.policy.snapshot()?;
         if !policy.enabled {
             return Ok(());
         }
@@ -342,15 +391,18 @@ impl AsyncCandidateSource for FileSearchSource {
             })
             .await??,
         );
-        {
-            let guard = crate::core::sync::read_or_deny(&self.policy, "file_search_policy")?;
-            let mut active = crate::core::sync::lock_state(&self.active, "file_search_active")?;
-            if !execution.is_current() || guard.generation != policy.generation || !guard.enabled {
-                return Ok(());
+        let activate = self.policy.with_current(policy.generation, |_| {
+            if !execution.is_current() {
+                return Ok::<_, anyhow::Error>(false);
             }
+            let mut active = crate::core::sync::lock_state(&self.active, "file_search_active")?;
             if let Some(old) = active.replace(store.clone()) {
                 old.cancel();
             }
+            Ok(true)
+        })?;
+        if !activate.transpose()?.unwrap_or(false) {
+            return Ok(());
         }
         let cancelled = Arc::new(AtomicBool::new(false));
         let _cancel_on_drop = CancelOnDrop(cancelled.clone());
@@ -363,8 +415,7 @@ impl AsyncCandidateSource for FileSearchSource {
                 cancelled.load(Ordering::Acquire)
                     || store.cancelled.load(Ordering::Acquire)
                     || !execution.is_current()
-                    || !crate::core::sync::read_or_deny(&policy_lock, "file_search_policy")
-                        .is_ok_and(|p| p.enabled && p.generation == policy.generation)
+                    || !policy_lock.is_current(policy.generation)
             })
         };
         let index = async {

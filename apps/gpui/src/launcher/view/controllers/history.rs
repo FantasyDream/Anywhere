@@ -1,56 +1,84 @@
 use super::*;
+use crate::host::{AppHistorySnapshot, AppHistorySource, HostRequest};
 
 impl LauncherView {
+    pub(super) fn poll_history_sources(
+        &mut self,
+        receiver: HostRequest<Vec<AppHistorySource>>,
+        cx: &mut Context<Self>,
+    ) {
+        self.poll_screen_host(
+            receiver,
+            |this| matches!(this.screen, Screen::Settings | Screen::ApplicationHistory),
+            |this, sources, cx| {
+                this.app_history.model.apply_sources(None, sources);
+                if this.screen == Screen::Settings {
+                    this.clear_notice();
+                } else if this.screen == Screen::ApplicationHistory {
+                    this.request_app_history_search(cx);
+                }
+            },
+            cx,
+        );
+    }
+
     pub(super) fn poll_app_history_session(
         &mut self,
-        mut receiver: Receiver<LiveEvent>,
+        receiver: HostRequest<(u64, Vec<AppHistorySource>)>,
         request: u64,
         cx: &mut Context<Self>,
     ) {
+        let live = self.live.clone();
         cx.spawn(async move |this, cx| {
-            let event = receiver.recv().await.unwrap_or_else(|| {
-                LiveEvent::Error("application history session channel closed".to_owned())
-            });
-            let _ = this.update(cx, |this, cx| {
-                tracing::debug!(
-                    request,
-                    current_request = this.app_history.session_generation,
-                    screen = ?this.screen,
-                    "application_history_session_event"
-                );
-                if request != this.app_history.session_generation
-                    || this.screen != Screen::ApplicationHistory
-                {
-                    return;
-                }
-                match event {
-                    LiveEvent::AppHistorySources {
-                        request: event_request,
-                        session_id,
-                        sources,
-                    } if event_request == request => {
-                        tracing::debug!(
-                            request,
-                            session_id = ?session_id,
-                            source_count = sources.len(),
-                            selected_source = ?this.app_history.selected_source,
-                            "application_history_sources_loaded"
-                        );
-                        this.app_history.apply_sources(session_id, sources);
-                        this.request_app_history_search(cx);
+            let result = receiver
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+            let session_id = result.as_ref().ok().map(|(id, _)| *id);
+            let accepted = this
+                .update(cx, |this, cx| {
+                    tracing::debug!(
+                        request,
+                        current_request = this.app_history.model.session_generation,
+                        screen = ?this.screen,
+                        "application_history_session_event"
+                    );
+                    if request != this.app_history.model.session_generation
+                        || this.screen != Screen::ApplicationHistory
+                    {
+                        return false;
                     }
-                    LiveEvent::Error(error) => {
-                        tracing::warn!(%error, "app_history_session_failed");
-                        this.app_history.fail();
-                        this.set_notice(
-                            l10n::app_history_operation_failed(this.locale),
-                            components::NoticeKind::Error,
-                        );
+                    match result {
+                        Ok((session_id, sources)) => {
+                            tracing::debug!(
+                                request,
+                                session_id = ?session_id,
+                                source_count = sources.len(),
+                                selected_source = ?this.app_history.model.selected_source,
+                                "application_history_sources_loaded"
+                            );
+                            this.app_history
+                                .model
+                                .apply_sources(Some(session_id), sources);
+                            this.request_app_history_search(cx);
+                        }
+                        Err(error) => {
+                            tracing::warn!(%error, "app_history_session_failed");
+                            this.app_history.model.fail();
+                            this.set_notice(
+                                l10n::app_history_operation_failed(this.locale),
+                                components::NoticeKind::Error,
+                            );
+                        }
                     }
-                    _ => {}
+                    cx.notify();
+                    true
+                })
+                .unwrap_or(false);
+            if !accepted {
+                if let (Some(live), Some(session_id)) = (live, session_id) {
+                    live.cancel_app_history_session(session_id);
                 }
-                cx.notify();
-            });
+            }
         })
         .detach();
     }
@@ -68,11 +96,12 @@ impl LauncherView {
         force_refresh: bool,
         cx: &mut Context<Self>,
     ) {
-        self.app_history.query_generation = self.app_history.query_generation.wrapping_add(1);
-        let request_id = self.app_history.query_generation;
-        if self.app_history.selected_source.is_none() {
-            self.app_history.fail();
-            self.app_history.notice = Some(if self.app_history.sources.is_empty() {
+        self.app_history.model.query_generation =
+            self.app_history.model.query_generation.wrapping_add(1);
+        let request_id = self.app_history.model.query_generation;
+        if self.app_history.model.selected_source.is_none() {
+            self.app_history.model.fail();
+            self.app_history.model.notice = Some(if self.app_history.model.sources.is_empty() {
                 anywhere_core::features::application_history::model::Notice::Unconfigured
             } else {
                 anywhere_core::features::application_history::model::Notice::Disabled
@@ -81,24 +110,24 @@ impl LauncherView {
         }
         let (Some(live), Some(session_id), Some(source_id)) = (
             self.live.clone(),
-            self.app_history.session_id,
-            self.app_history.selected_source.clone(),
+            self.app_history.model.session_id,
+            self.app_history.model.selected_source.clone(),
         ) else {
             tracing::debug!(
                 has_live = self.live.is_some(),
-                session_id = ?self.app_history.session_id,
-                selected_source = ?self.app_history.selected_source,
+                session_id = ?self.app_history.model.session_id,
+                selected_source = ?self.app_history.model.selected_source,
                 "application_history_search_skipped"
             );
             return;
         };
-        self.app_history.close_object_actions();
-        self.app_history.page_actions_open = false;
-        self.app_history.fallback_actions_open = false;
-        self.app_history.failed_sources = false;
-        self.app_history.notice = None;
-        self.app_history.loading = true;
-        let query = self.app_history.query.clone();
+        self.app_history.model.close_object_actions();
+        self.app_history.model.page_actions_open = false;
+        self.app_history.model.fallback_actions_open = false;
+        self.app_history.model.failed_sources = false;
+        self.app_history.model.notice = None;
+        self.app_history.model.loading = true;
+        let query = self.app_history.model.query.clone();
         tracing::debug!(
             request_id,
             session_id,
@@ -118,16 +147,17 @@ impl LauncherView {
     }
 
     pub(super) fn schedule_app_history_search(&mut self, cx: &mut Context<Self>) {
-        self.app_history.query_generation = self.app_history.query_generation.wrapping_add(1);
-        let generation = self.app_history.query_generation;
-        self.app_history.close_object_actions();
-        self.app_history.loading = true;
+        self.app_history.model.query_generation =
+            self.app_history.model.query_generation.wrapping_add(1);
+        let generation = self.app_history.model.query_generation;
+        self.app_history.model.close_object_actions();
+        self.app_history.model.loading = true;
         cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(120))
                 .await;
             let _ = this.update(cx, |this, cx| {
-                if generation != this.app_history.query_generation
+                if generation != this.app_history.model.query_generation
                     || this.screen != Screen::ApplicationHistory
                 {
                     return;
@@ -141,54 +171,50 @@ impl LauncherView {
 
     pub(super) fn poll_app_history_search(
         &mut self,
-        mut receiver: Receiver<LiveEvent>,
+        receiver: HostRequest<AppHistorySnapshot>,
         request_id: u64,
         source_id: String,
         query: String,
         cx: &mut Context<Self>,
     ) {
         cx.spawn(async move |this, cx| {
-            let event = receiver.recv().await.unwrap_or_else(|| {
-                LiveEvent::Error("application history search channel closed".to_owned())
-            });
+            let event = receiver
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
             let _ = this.update(cx, |this, cx| {
                 tracing::debug!(
                     request_id,
-                    current_request = this.app_history.query_generation,
+                    current_request = this.app_history.model.query_generation,
                     screen = ?this.screen,
-                    selected_source = ?this.app_history.selected_source,
-                    current_query = %this.app_history.query,
+                    selected_source = ?this.app_history.model.selected_source,
+                    current_query = %this.app_history.model.query,
                     "application_history_search_event"
                 );
-                if request_id != this.app_history.query_generation
+                if request_id != this.app_history.model.query_generation
                     || this.screen != Screen::ApplicationHistory
-                    || this.app_history.selected_source.as_deref() != Some(source_id.as_str())
-                    || this.app_history.query != query
+                    || this.app_history.model.selected_source.as_deref() != Some(source_id.as_str())
+                    || this.app_history.model.query != query
                 {
                     return;
                 }
                 match event {
-                    LiveEvent::AppHistory(snapshot) if snapshot.source_id == source_id => {
-                        this.app_history.apply(snapshot);
-                        this.reveal_result_row(this.app_history.selected);
-                        if let Some(message) = this.app_history.notice_text(this.locale) {
+                    Ok(snapshot) => {
+                        this.app_history.model.apply(snapshot);
+                        this.reveal_result_row(this.app_history.model.selected);
+                        if let Some(message) = this.app_history.model.notice_text(this.locale) {
                             this.set_notice(message, components::NoticeKind::Warning);
                         } else {
                             this.clear_notice();
                         }
                     }
-                    LiveEvent::Error(error) => {
+                    Err(error) => {
                         tracing::warn!(%error, "app_history_search_failed");
-                        this.app_history.fail();
+                        this.app_history.model.fail();
                         this.set_notice(
                             l10n::app_history_operation_failed(this.locale),
                             components::NoticeKind::Error,
                         );
                     }
-                    LiveEvent::Ignored => {
-                        this.app_history.loading = false;
-                    }
-                    _ => {}
                 }
                 cx.notify();
             });
@@ -197,15 +223,7 @@ impl LauncherView {
     }
 
     pub(super) fn release_app_history_session(&mut self) {
-        self.app_history.session_generation = self.app_history.session_generation.wrapping_add(1);
-        self.app_history.query_generation = self.app_history.query_generation.wrapping_add(1);
-        self.app_history.close_object_actions();
-        self.app_history.loading = false;
-        if let (Some(live), Some(session_id)) =
-            (self.live.clone(), self.app_history.session_id.take())
-        {
-            live.cancel_app_history_session(session_id);
-        }
+        self.app_history.close(self.live.as_deref());
     }
 
     pub(super) fn start_app_history_session(&mut self, cx: &mut Context<Self>) {
@@ -213,35 +231,68 @@ impl LauncherView {
             tracing::warn!("application_history_session_missing_live");
             return;
         };
-        self.app_history.session_generation = self.app_history.session_generation.wrapping_add(1);
-        let request = self.app_history.session_generation;
+        self.app_history.model.session_generation =
+            self.app_history.model.session_generation.wrapping_add(1);
+        let request = self.app_history.model.session_generation;
         tracing::debug!(request, "application_history_session_started");
-        let receiver = live.open_app_history_session(request);
+        let receiver = live.open_app_history_session();
         self.poll_app_history_session(receiver, request, cx);
     }
 
     pub(super) fn select_rendered_history_item(&mut self, index: usize, id: &str) -> bool {
         self.screen == Screen::ApplicationHistory
-            && self.app_history.select_rendered_item(index, id)
+            && self.app_history.model.select_rendered_item(index, id)
     }
 
     pub(super) fn use_selected_history_item(&mut self, cx: &mut Context<Self>) {
-        if let (Some(live), Some(item)) = (self.live.clone(), self.app_history.item_for_action()) {
+        if let (Some(live), Some(item)) =
+            (self.live.clone(), self.app_history.model.item_for_action())
+        {
             if !item.can_open {
                 self.copy_selected_history_item(cx);
                 return;
             }
+            let session_generation = self.app_history.model.session_generation;
             let receiver = live.use_app_history_item(item.id.clone(), false);
-            self.poll(receiver, self.live_state.generation, cx);
+            self.poll_screen_host(
+                receiver,
+                move |this| {
+                    this.screen == Screen::ApplicationHistory
+                        && this.app_history.model.session_generation == session_generation
+                },
+                |_, (), _| {},
+                cx,
+            );
             self.set_notice(l10n::open(self.locale), components::NoticeKind::Info);
             cx.notify();
         }
     }
 
     pub(super) fn copy_selected_history_item(&mut self, cx: &mut Context<Self>) {
-        if let (Some(live), Some(item)) = (self.live.clone(), self.app_history.item_for_action()) {
-            let receiver = live.use_app_history_item(item.id.clone(), true);
-            self.poll(receiver, self.live_state.generation, cx);
+        if let (Some(live), Some(item)) =
+            (self.live.clone(), self.app_history.model.item_for_action())
+        {
+            let session_generation = self.app_history.model.session_generation;
+            let item_id = item.id.clone();
+            let receiver = live.use_app_history_item(item_id.clone(), true);
+            self.poll_screen_host(
+                receiver,
+                move |this| {
+                    this.screen == Screen::ApplicationHistory
+                        && this.app_history.model.session_generation == session_generation
+                },
+                move |this, (), _| {
+                    if this
+                        .app_history
+                        .model
+                        .selected_item()
+                        .is_some_and(|item| item.id == item_id)
+                    {
+                        this.set_notice(l10n::copied(this.locale), components::NoticeKind::Success);
+                    }
+                },
+                cx,
+            );
             self.notice = None;
             self.show_hud_toast(
                 l10n::copied(self.locale),
@@ -257,7 +308,7 @@ impl LauncherView {
         let (Some(live), Some(session_id), Some(item)) = (
             self.live.clone(),
             self.live_state.session_id,
-            self.app_history.item_for_action().cloned(),
+            self.app_history.model.item_for_action().cloned(),
         ) else {
             return;
         };
@@ -268,38 +319,70 @@ impl LauncherView {
         let revision = self.model.revision;
         let request = self
             .app_history
+            .model
             .begin_object_actions_request(item.id.clone(), revision);
-        self.scrolls
-            .history_actions
+        self.app_history
+            .actions_scroll
             .set_offset(gpui_kit::Point::default());
-        let receiver = live.app_history_object_actions(request, session_id, revision, item.id);
-        self.poll(receiver, self.live_state.generation, cx);
+        let item_id = item.id;
+        let receiver = live.app_history_object_actions(session_id, revision, item_id.clone());
+        self.poll_host_result(
+            receiver,
+            move |this, result, _| {
+                if this.screen != Screen::ApplicationHistory {
+                    return;
+                }
+                match result {
+                    Ok(actions) => {
+                        if this
+                            .app_history
+                            .model
+                            .apply_object_actions(request, &item_id, revision, actions)
+                        {
+                            this.app_history
+                                .actions_scroll
+                                .scroll_to_item(this.app_history.model.object_action_selected);
+                        }
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, "app_history_object_actions_failed");
+                        if this.app_history.model.fail_object_actions(request) {
+                            this.set_notice(
+                                l10n::app_history_operation_failed(this.locale),
+                                components::NoticeKind::Error,
+                            );
+                        }
+                    }
+                }
+            },
+            cx,
+        );
         cx.notify();
     }
 
     pub(super) fn toggle_app_history_page_actions(&mut self, cx: &mut Context<Self>) {
-        self.app_history.close_object_actions();
-        self.app_history.fallback_actions_open = false;
-        self.app_history.page_actions_open = !self.app_history.page_actions_open;
+        self.app_history.model.close_object_actions();
+        self.app_history.model.fallback_actions_open = false;
+        self.app_history.model.page_actions_open = !self.app_history.model.page_actions_open;
         self.notice = None;
         cx.notify();
     }
 
     pub(super) fn open_fallback_app_history_actions(&mut self, cx: &mut Context<Self>) {
-        self.app_history.close_object_actions();
-        self.app_history.page_actions_open = false;
-        self.app_history.fallback_actions_open = true;
-        self.app_history.fallback_action_selected = 0;
+        self.app_history.model.close_object_actions();
+        self.app_history.model.page_actions_open = false;
+        self.app_history.model.fallback_actions_open = true;
+        self.app_history.model.fallback_action_selected = 0;
         self.notice = None;
         cx.notify();
     }
 
     pub(super) fn toggle_fallback_app_history_actions(&mut self, cx: &mut Context<Self>) {
-        let open = !self.app_history.fallback_actions_open;
-        self.app_history.close_object_actions();
-        self.app_history.page_actions_open = false;
-        self.app_history.fallback_actions_open = open;
-        self.app_history.fallback_action_selected = 0;
+        let open = !self.app_history.model.fallback_actions_open;
+        self.app_history.model.close_object_actions();
+        self.app_history.model.page_actions_open = false;
+        self.app_history.model.fallback_actions_open = open;
+        self.app_history.model.fallback_action_selected = 0;
         self.notice = None;
         cx.notify();
     }
@@ -309,8 +392,8 @@ impl LauncherView {
         action: usize,
         cx: &mut Context<Self>,
     ) {
-        self.app_history.fallback_actions_open = false;
-        self.app_history.fallback_action_selected = 0;
+        self.app_history.model.fallback_actions_open = false;
+        self.app_history.model.fallback_action_selected = 0;
         match action {
             0 => self.copy_selected_history_item(cx),
             1 => self.request_app_history_refresh(cx),
@@ -319,7 +402,7 @@ impl LauncherView {
     }
 
     pub(super) fn refresh_app_history_from_page_menu(&mut self, cx: &mut Context<Self>) {
-        self.app_history.page_actions_open = false;
+        self.app_history.model.page_actions_open = false;
         self.request_app_history_refresh(cx);
         cx.notify();
     }
@@ -331,23 +414,26 @@ impl LauncherView {
         cx: &mut Context<Self>,
     ) {
         if self.screen != Screen::ApplicationHistory
-            || self.app_history.loading
-            || self.app_history.action_menu_generation() != generation
+            || self.app_history.model.loading
+            || self.app_history.model.action_menu_generation() != generation
         {
             return;
         }
-        if self.app_history.fallback_actions_open {
+        if self.app_history.model.fallback_actions_open {
             self.execute_fallback_app_history_action(index, cx);
-        } else if self.app_history.object_actions_active {
-            self.app_history.object_action_selected = index;
+        } else if self.app_history.model.object_actions_active {
+            self.app_history.model.object_action_selected = index;
             self.execute_selected_app_history_action(cx);
         }
     }
 
     pub(super) fn execute_selected_app_history_action(&mut self, cx: &mut Context<Self>) {
-        if self.app_history.object_action_selected >= self.app_history.object_actions.len() {
-            if self.app_history.object_actions_fallback_copy()
-                && self.app_history.object_action_selected == self.app_history.object_actions.len()
+        if self.app_history.model.object_action_selected
+            >= self.app_history.model.object_actions.len()
+        {
+            if self.app_history.model.object_actions_fallback_copy()
+                && self.app_history.model.object_action_selected
+                    == self.app_history.model.object_actions.len()
             {
                 self.copy_selected_history_item(cx);
                 return;
@@ -355,7 +441,7 @@ impl LauncherView {
             self.request_app_history_refresh(cx);
             return;
         }
-        let Some(action) = self.app_history.selected_object_action().cloned() else {
+        let Some(action) = self.app_history.model.selected_object_action().cloned() else {
             return;
         };
         if !action.enabled {
@@ -365,9 +451,9 @@ impl LauncherView {
             return;
         };
         let revision = self.model.revision;
-        self.app_history.close_object_actions();
+        self.app_history.model.close_object_actions();
         let receiver = live.execute(revision, action.id);
-        self.poll(receiver, self.live_state.generation, cx);
+        self.poll_action_result(receiver, cx);
         cx.notify();
     }
 
@@ -380,48 +466,48 @@ impl LauncherView {
         if self.screen != Screen::ApplicationHistory || input.modifiers.modified {
             return KeyFlow::Continue;
         }
-        if self.app_history.fallback_actions_open {
+        if self.app_history.model.fallback_actions_open {
             match input.key {
                 "down" | "up" => {
-                    self.app_history.fallback_action_selected =
-                        1 - self.app_history.fallback_action_selected;
+                    self.app_history.model.fallback_action_selected =
+                        1 - self.app_history.model.fallback_action_selected;
                 }
                 "enter" | "return" => {
                     self.execute_fallback_app_history_action(
-                        self.app_history.fallback_action_selected,
+                        self.app_history.model.fallback_action_selected,
                         cx,
                     );
                 }
-                "escape" => self.app_history.fallback_actions_open = false,
+                "escape" => self.app_history.model.fallback_actions_open = false,
                 _ => return KeyFlow::Handled,
             }
             cx.notify();
             return KeyFlow::Handled;
         }
-        if self.app_history.page_actions_open {
+        if self.app_history.model.page_actions_open {
             match input.key {
                 "enter" | "return" => self.refresh_app_history_from_page_menu(cx),
-                "escape" => self.app_history.page_actions_open = false,
+                "escape" => self.app_history.model.page_actions_open = false,
                 "down" | "up" => {}
                 _ => return KeyFlow::Handled,
             }
             cx.notify();
             return KeyFlow::Handled;
         }
-        if self.app_history.object_actions_active {
+        if self.app_history.model.object_actions_active {
             match input.key {
                 "down" | "up" => {
                     if input.key == "down" {
-                        self.app_history.select_object_action_next();
+                        self.app_history.model.select_object_action_next();
                     } else {
-                        self.app_history.select_object_action_previous();
+                        self.app_history.model.select_object_action_previous();
                     }
-                    self.scrolls
-                        .history_actions
-                        .scroll_to_item(self.app_history.object_action_selected);
+                    self.app_history
+                        .actions_scroll
+                        .scroll_to_item(self.app_history.model.object_action_selected);
                 }
                 "enter" | "return" => self.execute_selected_app_history_action(cx),
-                "escape" => self.app_history.close_object_actions(),
+                "escape" => self.app_history.model.close_object_actions(),
                 _ => return KeyFlow::Handled,
             }
             cx.notify();
@@ -438,38 +524,38 @@ impl LauncherView {
     ) {
         match input.key {
             "pageup" | "pagedown" => {
-                let height = self.scrolls.history_base().bounds().size.height;
-                let count = self.app_history.items.len();
+                let height = self.app_history.scroll_base().bounds().size.height;
+                let count = self.app_history.model.items.len();
                 let step = (f32::from(height) / 64.).floor().clamp(1., 100.) as usize;
                 let target = if input.key == "pageup" {
-                    self.app_history.selected.saturating_sub(step)
+                    self.app_history.model.selected.saturating_sub(step)
                 } else {
                     self.app_history
+                        .model
                         .selected
                         .saturating_add(step)
                         .min(count.saturating_sub(1))
                 };
-                self.app_history.close_object_actions();
-                self.app_history.selected = target;
+                self.app_history.model.close_object_actions();
+                self.app_history.model.selected = target;
                 self.reveal_result_row(target);
                 cx.notify();
             }
             "down" => {
-                self.app_history.select_next();
-                self.reveal_result_row(self.app_history.selected);
+                self.app_history.model.select_next();
+                self.reveal_result_row(self.app_history.model.selected);
                 cx.notify();
             }
             "up" => {
-                self.app_history.select_previous();
-                self.reveal_result_row(self.app_history.selected);
+                self.app_history.model.select_previous();
+                self.reveal_result_row(self.app_history.model.selected);
                 cx.notify();
             }
             "enter" | "return" => self.use_selected_history_item(cx),
             "escape" => {
-                if !self.app_history.query.is_empty() {
-                    self.history_input
-                        .update(cx, |input, cx| input.set_value("", window, cx));
-                    self.app_history.set_query(String::new());
+                if !self.app_history.model.query.is_empty() {
+                    self.app_history.clear_input(window, cx);
+                    self.app_history.model.set_query(String::new());
                     self.schedule_app_history_search(cx);
                     cx.notify();
                 } else {

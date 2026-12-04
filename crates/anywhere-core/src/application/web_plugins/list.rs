@@ -2,8 +2,7 @@
 //! Filtering runs read-only against the broker; item actions reuse the explicit
 //! Background execution grant and usage tracking.
 use super::{
-    background_action::{source, BackgroundFeedback},
-    background_runtime::BackgroundFailure,
+    background_action::BackgroundFeedback, background_runtime::BackgroundFailure,
     WebDocumentBinding,
 };
 use crate::{
@@ -16,19 +15,16 @@ use anywhere_protocol::web_plugin::{
     WebListSnapshot, COMMAND_ICONS, MAX_LIST_ACTIONS, MAX_LIST_ITEMS,
 };
 use serde_json::{json, Value};
-use std::{
-    collections::BTreeSet,
-    sync::{Arc, Mutex},
-};
+use std::collections::BTreeSet;
 
 struct ListTurnGuard {
-    service: Arc<Mutex<super::WebPluginService>>,
+    service: super::WebPluginBroker,
     binding: WebDocumentBinding,
 }
 
 impl Drop for ListTurnGuard {
     fn drop(&mut self) {
-        let mut service = crate::core::sync::lock_for_revoke(&self.service, "web_plugins");
+        let mut service = self.service.lock_for_revoke();
         service.release_turn(&self.binding);
     }
 }
@@ -98,11 +94,7 @@ impl Application {
             .web_plugins
             .lock()
             .map_err(|_| anyhow::anyhow!("plugin service unavailable"))?;
-        web.authorize(&guard.binding, source(&guard.binding))?;
-        let invocation = web
-            .invocations
-            .get_mut(invocation_id)
-            .ok_or_else(|| anyhow::anyhow!("Web list invocation expired"))?;
+        let invocation = web.authorize(&guard.binding, None)?;
         ensure!(
             invocation.list_revision == Some(revision),
             "Web list query superseded"
@@ -157,23 +149,18 @@ impl Application {
         self.web_plugins
             .lock()
             .map_err(|_| anyhow::anyhow!("plugin service unavailable"))?
-            .authorize(&guard.binding, source(&guard.binding))?;
+            .authorize(&guard.binding, None)?;
         let feedback = BackgroundFeedback::parse(raw).inspect_err(|&error| {
             if let Ok(web) = self.web_plugins.lock() {
                 web.diagnostics
                     .record(&turn.plugin_id, &turn.command_id, error);
             }
         })?;
-        self.resolver
-            .history
-            .lock()
-            .map_err(|_| anyhow::anyhow!("history lock poisoned"))?
-            .record(
-                &turn.usage.action_id,
-                &turn.usage.context_type,
-                &turn.usage.source_app,
-                crate::application::session_runtime::now(),
-            )?;
+        self.resolver.record_usage(
+            &turn.usage.action_id,
+            &turn.usage.context_type,
+            &turn.usage.source_app,
+        )?;
         let message = feedback
             .message
             .filter(|message| !message.trim().is_empty());
@@ -297,6 +284,7 @@ fn order_list_items(items: Vec<PluginListItem>, query: &str) -> Vec<PluginListIt
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
 
     #[test]
     fn list_response_validation_enforces_bounds_and_unique_identifiers() {
@@ -366,7 +354,6 @@ mod tests {
 
     #[tokio::test]
     async fn list_command_launches_host_view_enforces_read_only_query_and_runs_actions() {
-        use crate::application::LauncherApplication;
         use crate::core::action::descriptor::ActionRegistry;
         use crate::core::ranking::usage::MemoryUsage;
         use anywhere_protocol::{web_plugin::WebPlatform, HostView, InputMode};

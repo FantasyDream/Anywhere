@@ -2,7 +2,7 @@ use crate::support::*;
 use anywhere_core::core::search::candidate::Candidate;
 use anywhere_core::core::search::candidate_source::AsyncCandidateSource;
 use anywhere_core::features::filesystem::search::file_candidates;
-use anywhere_platform::FileSearchHit;
+use anywhere_platform::{FileIndexResults, FileSearchHit, FileSearchOptions};
 use std::time::Instant;
 
 struct Files {
@@ -1233,22 +1233,14 @@ impl FileSearchHost for SlowIndex {
     fn file_search_supported(&self) -> bool {
         true
     }
-    fn search_files_with_options(
+    fn search_provisional(
         &self,
         query: &str,
-        limit: usize,
-        options: &anywhere_platform::FileSearchOptions,
+        _: &[PathBuf],
+        options: &FileSearchOptions,
         cancelled: &(dyn Fn() -> bool + Sync),
-    ) -> Result<Vec<FileSearchHit>> {
+    ) -> Result<FileIndexResults> {
         self.engines.lock().unwrap().push(options.engine);
-        self.search_files(query, limit, cancelled)
-    }
-    fn search_files(
-        &self,
-        query: &str,
-        _: usize,
-        cancelled: &(dyn Fn() -> bool + Sync),
-    ) -> Result<Vec<FileSearchHit>> {
         let active = self.active.fetch_add(1, Ordering::AcqRel) + 1;
         self.peak.fetch_max(active, Ordering::AcqRel);
         self.calls.fetch_add(1, Ordering::AcqRel);
@@ -1267,7 +1259,10 @@ impl FileSearchHost for SlowIndex {
             vec![self.hit.clone()]
         };
         self.active.fetch_sub(1, Ordering::AcqRel);
-        Ok(result)
+        Ok(FileIndexResults {
+            hits: result,
+            truncated: false,
+        })
     }
 }
 impl ResourceOpener for SlowIndex {
@@ -1307,6 +1302,57 @@ fn slow_index(path: PathBuf) -> Arc<SlowIndex> {
         },
     })
 }
+#[tokio::test]
+async fn changing_authorized_roots_retires_an_in_flight_home_index_batch() {
+    let old_root = tempfile::tempdir().unwrap();
+    let new_root = tempfile::tempdir().unwrap();
+    let path = old_root.path().canonicalize().unwrap().join("old.txt");
+    std::fs::write(&path, "old location").unwrap();
+    let index = slow_index(path);
+    let app = Application::new(
+        index.clone(),
+        registry(),
+        Box::<MemoryUsage>::default(),
+        vec![],
+    );
+    let options = |root: &std::path::Path| FileSearchOptions {
+        roots: vec![root.canonicalize().unwrap()],
+        restrict_to_roots: true,
+        ..Default::default()
+    };
+    app.configure_file_search_with_home(true, true, options(old_root.path()))
+        .unwrap();
+    let session = app.activate().await.unwrap().unwrap().session_id;
+    app.update_context_input(session, "old".into(), 1, None, InputMode::Search)
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(2), index.started.notified())
+        .await
+        .unwrap();
+    let streaming = app.latest_state(session).unwrap();
+    assert!(streaming
+        .search_sources
+        .iter()
+        .any(|s| s.id == "home-files"));
+
+    app.configure_file_search_with_home(true, true, options(new_root.path()))
+        .unwrap();
+    index.hold_old.store(false, Ordering::Release);
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while index.active.load(Ordering::Acquire) != 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let state = app.latest_state(session).unwrap();
+    assert!(state.search_sources.iter().all(|s| s.id != "home-files"));
+    assert!(state
+        .candidates
+        .iter()
+        .all(|c| c.kind != CandidateKind::File));
+}
+
 #[tokio::test]
 async fn rapid_revisions_keep_the_os_worker_serial_even_when_a_cancelled_call_is_slow() {
     let temp = tempfile::tempdir().unwrap();
@@ -1778,23 +1824,18 @@ async fn home_search_files_are_opt_in_bounded_ranked_below_apps_and_revalidated_
         fn file_search_supported(&self) -> bool {
             true
         }
-        fn search_files_with_options(
-            &self,
-            query: &str,
-            limit: usize,
-            _: &anywhere_platform::FileSearchOptions,
-            cancelled: &(dyn Fn() -> bool + Sync),
-        ) -> Result<Vec<FileSearchHit>> {
-            self.search_files(query, limit, cancelled)
-        }
-        fn search_files(
+        fn search_provisional(
             &self,
             _: &str,
-            _: usize,
+            _: &[PathBuf],
+            _: &FileSearchOptions,
             _: &(dyn Fn() -> bool + Sync),
-        ) -> Result<Vec<FileSearchHit>> {
+        ) -> Result<FileIndexResults> {
             self.index_calls.fetch_add(1, Ordering::AcqRel);
-            Ok(self.hits.clone())
+            Ok(FileIndexResults {
+                hits: self.hits.clone(),
+                truncated: false,
+            })
         }
     }
     impl ResourceOpener for HomePlatform {
@@ -1985,4 +2026,58 @@ async fn home_search_files_are_opt_in_bounded_ranked_below_apps_and_revalidated_
         .await
         .unwrap();
     assert_eq!(blocked.status, anywhere_protocol::ActionStatus::Failed);
+}
+
+#[tokio::test]
+async fn home_file_search_accepts_single_character_queries_when_platform_returns_hits() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let single = root.join("报.md");
+    std::fs::write(&single, "single cjk").unwrap();
+
+    let platform = slow_index(single);
+    platform.hold_old.store(false, Ordering::Release);
+    let app = Application::new(
+        platform.clone(),
+        registry(),
+        Box::<MemoryUsage>::default(),
+        vec![],
+    );
+    app.configure_file_search_with_home(
+        true,
+        true,
+        FileSearchOptions {
+            roots: vec![root],
+            restrict_to_roots: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let session = app.activate().await.unwrap().unwrap().session_id;
+    let state = app
+        .update_context_input(session, "报".into(), 1, None, InputMode::Search)
+        .await
+        .unwrap()
+        .unwrap();
+    let ready = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let state = app.latest_state(session).unwrap();
+            if state
+                .candidates
+                .iter()
+                .any(|c| c.kind == CandidateKind::File && c.title == "报.md")
+            {
+                break state;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(ready
+        .candidates
+        .iter()
+        .any(|c| c.kind == CandidateKind::File && c.title == "报.md"));
+    assert_eq!(state.session_id, session);
+    assert!(platform.calls.load(Ordering::Acquire) >= 1);
 }

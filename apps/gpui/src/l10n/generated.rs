@@ -183,6 +183,34 @@ pub fn theme_dark(locale: Locale) -> String {
     }
 }
 
+pub fn reading_size(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Reading size".to_string(),
+        Locale::Zh => "阅读字号".to_string(),
+    }
+}
+
+pub fn reading_size_description(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Increase text size without changing the display scale.".to_string(),
+        Locale::Zh => "放大界面文字，显示器缩放保持原设置。".to_string(),
+    }
+}
+
+pub fn reading_size_larger(locale: Locale) -> String {
+    match locale {
+        Locale::En => "At least 125%".to_string(),
+        Locale::Zh => "至少 125%".to_string(),
+    }
+}
+
+pub fn reading_size_largest(locale: Locale) -> String {
+    match locale {
+        Locale::En => "At least 150%".to_string(),
+        Locale::Zh => "至少 150%".to_string(),
+    }
+}
+
 pub fn language_system(locale: Locale) -> String {
     match locale {
         Locale::En => "System default".to_string(),
@@ -201,13 +229,6 @@ pub fn language_chinese(locale: Locale) -> String {
     match locale {
         Locale::En => "简体中文".to_string(),
         Locale::Zh => "简体中文".to_string(),
-    }
-}
-
-pub fn done(locale: Locale) -> String {
-    match locale {
-        Locale::En => "Done".to_string(),
-        Locale::Zh => "完成".to_string(),
     }
 }
 
@@ -250,6 +271,21 @@ pub fn universal_search(locale: Locale) -> String {
     match locale {
         Locale::En => "Universal Search".to_string(),
         Locale::Zh => "全局搜索".to_string(),
+    }
+}
+
+pub fn object_action_search(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Search actions…".to_string(),
+        Locale::Zh => "搜索操作…".to_string(),
+    }
+}
+
+pub fn object_action_title(locale: Locale, target: &str) -> String {
+    let values = &[("target", target.to_string())];
+    match locale {
+        Locale::En => fill("Actions for {target}", values),
+        Locale::Zh => fill("{target} 的操作", values),
     }
 }
 
@@ -739,14 +775,6 @@ pub fn search_app_actions(locale: Locale, app: &str) -> String {
     }
 }
 
-pub fn content_escape_hint(locale: Locale, source: &str) -> String {
-    let values = &[("source", source.to_string())];
-    match locale {
-        Locale::En => fill("{source} · Esc → Current App", values),
-        Locale::Zh => fill("{source} · Esc → 当前应用", values),
-    }
-}
-
 pub fn file_range(locale: Locale, range: &str) -> String {
     let values = &[("range", range.to_string())];
     match locale {
@@ -965,6 +993,13 @@ pub fn auto_fill_supported_content_copied_within_the(locale: Locale) -> String {
     match locale {
         Locale::En => "Auto-fill supported content copied within the last 15 seconds. Independent of history recording.".to_string(),
         Locale::Zh => "自动填入最近 15 秒内复制且可识别的内容，与历史记录开关相互独立。".to_string(),
+    }
+}
+
+pub fn manage_storage(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Manage storage".to_string(),
+        Locale::Zh => "管理存储".to_string(),
     }
 }
 
@@ -1267,13 +1302,6 @@ pub fn tasks_keep_running_when_hidden(locale: Locale) -> String {
     }
 }
 
-pub fn no_running_tasks(locale: Locale) -> String {
-    match locale {
-        Locale::En => "No running tasks".to_string(),
-        Locale::Zh => "没有正在运行的任务".to_string(),
-    }
-}
-
 pub fn all_tasks_finished(locale: Locale) -> String {
     match locale {
         Locale::En => "All tasks finished".to_string(),
@@ -1458,13 +1486,6 @@ pub fn manage_recording_in_settings_clipboard(locale: Locale) -> String {
     }
 }
 
-pub fn clipboard_always_on_top(locale: Locale) -> String {
-    match locale {
-        Locale::En => "Clipboard · Always on top".to_string(),
-        Locale::Zh => "剪贴板 · 置顶".to_string(),
-    }
-}
-
 pub fn search_clipboard(locale: Locale) -> String {
     match locale {
         Locale::En => "Search clipboard…".to_string(),
@@ -1504,13 +1525,6 @@ pub fn tool(locale: Locale) -> String {
     match locale {
         Locale::En => "Tool".to_string(),
         Locale::Zh => "工具".to_string(),
-    }
-}
-
-pub fn close_esc(locale: Locale) -> String {
-    match locale {
-        Locale::En => "Close · Esc".to_string(),
-        Locale::Zh => "关闭 · Esc".to_string(),
     }
 }
 
@@ -1888,8 +1902,8 @@ pub fn file_page_load_failed(locale: Locale) -> String {
 
 pub fn file_search_incomplete_help(locale: Locale) -> String {
     match locale {
-        Locale::En => "File search is incomplete. Check the issue details and retry.".to_string(),
-        Locale::Zh => "文件搜索未完成，请查看问题详情后重试。".to_string(),
+        Locale::En => "Check that you can access the search locations, then retry.".to_string(),
+        Locale::Zh => "请检查搜索位置能否访问，然后重试。".to_string(),
     }
 }
 
@@ -2401,13 +2415,6 @@ pub fn open_system_settings_failed(locale: Locale) -> String {
     }
 }
 
-pub fn shelf_select_hint(locale: Locale) -> String {
-    match locale {
-        Locale::En => "Single-click selects · Double-click copies".to_string(),
-        Locale::Zh => "单击选择 · 双击复制".to_string(),
-    }
-}
-
 pub fn shelf_copy_and_return(locale: Locale) -> String {
     match locale {
         Locale::En => "Copy and return to app".to_string(),
@@ -2837,6 +2844,13 @@ pub fn app_history_install_unavailable(locale: Locale) -> String {
     }
 }
 
+pub fn adapter_directory(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Adapter folder".to_string(),
+        Locale::Zh => "适配目录".to_string(),
+    }
+}
+
 pub fn app_history_custom_adapters(locale: Locale) -> String {
     match locale {
         Locale::En => "Custom adapters".to_string(),
@@ -3169,24 +3183,10 @@ pub fn rollback(locale: Locale) -> String {
     }
 }
 
-pub fn installed_packages_and_permissions(locale: Locale) -> String {
-    match locale {
-        Locale::En => "Installed packages and permissions".to_string(),
-        Locale::Zh => "已安装包与权限".to_string(),
-    }
-}
-
 pub fn web_tool_title(locale: Locale) -> String {
     match locale {
         Locale::En => "Web Tool".to_string(),
         Locale::Zh => "Web 工具".to_string(),
-    }
-}
-
-pub fn preparing_plugin_document(locale: Locale) -> String {
-    match locale {
-        Locale::En => "Preparing the plugin document…".to_string(),
-        Locale::Zh => "正在准备插件文档…".to_string(),
     }
 }
 
@@ -3208,13 +3208,6 @@ pub fn starting_web_tool(locale: Locale) -> String {
     match locale {
         Locale::En => "Starting Web tool…".to_string(),
         Locale::Zh => "正在启动 Web 工具…".to_string(),
-    }
-}
-
-pub fn waiting_for_host_document(locale: Locale) -> String {
-    match locale {
-        Locale::En => "Waiting for the Host document".to_string(),
-        Locale::Zh => "正在等待宿主文档".to_string(),
     }
 }
 
@@ -3489,20 +3482,6 @@ pub fn search_directory_unavailable(locale: Locale) -> String {
     }
 }
 
-pub fn clear_search_esc(locale: Locale) -> String {
-    match locale {
-        Locale::En => "Clear search · Esc".to_string(),
-        Locale::Zh => "清空搜索 · Esc".to_string(),
-    }
-}
-
-pub fn hide_window_esc(locale: Locale) -> String {
-    match locale {
-        Locale::En => "Hide window · Esc".to_string(),
-        Locale::Zh => "隐藏窗口 · Esc".to_string(),
-    }
-}
-
 pub fn search_files_for(locale: Locale, query: &str) -> String {
     let values = &[("query", query.to_string())];
     match locale {
@@ -3676,6 +3655,13 @@ pub fn home_search_files_description(locale: Locale) -> String {
         Locale::Zh => {
             "在默认范围下输入时，在匹配的应用和操作下方显示最多 5 个快速索引文件。".to_string()
         }
+    }
+}
+
+pub fn browser_workbench(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Browser".to_string(),
+        Locale::Zh => "浏览器".to_string(),
     }
 }
 
@@ -3915,4 +3901,4 @@ pub fn browser_results_truncated(locale: Locale) -> String {
 }
 
 /// Stable message count for generated-resource verification.
-pub const MESSAGE_COUNT: usize = 530;
+pub const MESSAGE_COUNT: usize = 528;

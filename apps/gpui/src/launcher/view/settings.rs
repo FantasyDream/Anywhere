@@ -13,8 +13,44 @@ mod search;
 mod shortcuts;
 
 impl LauncherView {
-    pub(super) fn render_settings(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let categories = self.settings_editor.model.selected.label(self.locale);
+    fn settings_category_picker(
+        &self,
+        category: SettingsCategory,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let owner = cx.weak_entity();
+        let locale = self.locale;
+        Button::new("settings-category-picker")
+            .label(category.label(locale))
+            .secondary()
+            .dropdown_caret(true)
+            .dropdown_menu(move |mut menu, _, _| {
+                for item in SettingsCategory::ALL {
+                    let owner = owner.clone();
+                    menu = menu.item(
+                        PopupMenuItem::new(item.label(locale))
+                            .checked(item == category)
+                            .on_click(move |_, window, cx| {
+                                let _ = owner.update(cx, |this, cx| {
+                                    this.select_settings_category(item, window, cx);
+                                });
+                            }),
+                    );
+                }
+                menu
+            })
+    }
+
+    pub(super) fn render_settings(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let category = self.settings_editor.model.selected;
+        let categories = category.label(self.locale);
+        let scale = self.reading_scale();
+        let show_sidebar = self.settings_show_sidebar(window);
+        let category_picker = (!show_sidebar).then(|| self.settings_category_picker(category, cx));
         let dirty = self.settings_dirty(cx);
         let detail = match self.settings_editor.model.selected {
             SettingsCategory::General => self.general_settings(cx),
@@ -27,27 +63,31 @@ impl LauncherView {
         };
         let action_picker = self.action_shortcut_picker(cx);
         let clipboard_confirmation = self
-            .clipboard_confirmation
+            .clipboard
+            .controls
+            .confirmation
             .map(|confirmation| self.render_settings_clipboard_confirmation(confirmation, cx));
-        let sidebar = self.render_settings_sidebar(cx);
+        let sidebar = show_sidebar.then(|| self.render_settings_sidebar(cx));
         div()
             .id("settings-surface")
             .key_context("Settings")
             .on_action(cx.listener(Self::on_action_save_settings))
             .role(gpui_kit::Role::Group)
             .tab_group()
-            .track_focus(&self.settings_editor.focus_handle)
+            .track_focus(&self.settings_editor.controls().focus_handle)
             .size_full()
             .relative()
             .flex()
             .test_support()
-            .child(sidebar)
-            .child(
-                div()
-                    .w(px(metrics::DIVIDER_WIDTH))
-                    .h_full()
-                    .bg(theme::divider()),
-            )
+            .children(sidebar)
+            .when(show_sidebar, |page| {
+                page.child(
+                    div()
+                        .w(px(metrics::DIVIDER_WIDTH))
+                        .h_full()
+                        .bg(theme::divider()),
+                )
+            })
             .child(
                 div()
                     .flex_1()
@@ -59,26 +99,29 @@ impl LauncherView {
                     .flex_col()
                     .child(
                         div()
-                            .h(px(36.))
+                            .h(px(metrics::SETTINGS_ACTION_HEIGHT * scale))
                             .flex_shrink_0()
                             .px(px(18.))
                             .flex()
                             .items_center()
                             .justify_between()
                             .gap(px(metrics::SPACE_MD))
-                            .child(
-                                div()
-                                    .debug_selector(|| "settings-toolbar-title".into())
-                                    .flex_1()
-                                    .min_w(px(0.))
-                                    .overflow_hidden()
-                                    .text_size(px(metrics::BODY_SIZE))
-                                    .line_height(px(metrics::BODY_SIZE))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(theme::primary())
-                                    .truncate()
-                                    .child(categories),
-                            )
+                            .children(category_picker)
+                            .when(show_sidebar, |header| {
+                                header.child(
+                                    div()
+                                        .debug_selector(|| "settings-toolbar-title".into())
+                                        .flex_1()
+                                        .min_w(px(0.))
+                                        .overflow_hidden()
+                                        .text_size(px(metrics::BODY_SIZE * scale))
+                                        .line_height(px(metrics::BODY_SIZE * scale))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(theme::primary())
+                                        .truncate()
+                                        .child(categories),
+                                )
+                            })
                             .child(
                                 div()
                                     .debug_selector(|| "settings-toolbar-actions".into())
@@ -114,10 +157,11 @@ impl LauncherView {
                                                 .when(dirty, |button| button.primary())
                                                 .when(!dirty, |button| button.secondary())
                                                 .when(dirty, |button| {
-                                                    button.child(components::keycap(
+                                                    button.child(components::keycap_scaled(
                                                         crate::platform::primary_shortcut_label(
                                                             "S",
                                                         ),
+                                                        scale,
                                                     ))
                                                 })
                                                 .label(if dirty {
@@ -135,16 +179,20 @@ impl LauncherView {
                                                 })),
                                         )
                                     })
-                                    .child(
-                                        Button::new("done-settings")
-                                            .secondary()
-                                            .border(px(metrics::DIVIDER_WIDTH))
-                                            .border_color(theme::border())
-                                            .label(l10n::done(self.locale))
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                this.request_close_settings(window, cx)
-                                            })),
-                                    ),
+                                    .when(!self.settings_editor.dismiss_on_done, |actions| {
+                                        actions.child(
+                                            Button::new("settings-back-to-search")
+                                                .ghost()
+                                                .icon(IconName::ArrowLeft)
+                                                .accessibility_label(l10n::back_to_search(
+                                                    self.locale,
+                                                ))
+                                                .tooltip(l10n::back_to_search(self.locale))
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    this.request_close_settings(window, cx)
+                                                })),
+                                        )
+                                    }),
                             ),
                     )
                     .child(div().h(px(0.5)).bg(theme::divider()))
@@ -162,7 +210,7 @@ impl LauncherView {
                             .min_w(px(0.))
                             .min_h(px(0.))
                             .track_scroll(
-                                &self.settings_editor.scrolls
+                                &self.settings_editor.controls().scrolls
                                     [self.settings_editor.model.selected as usize],
                             )
                             .overflow_y_scroll()
@@ -175,7 +223,7 @@ impl LauncherView {
                             .gap(px(12.))
                             .child(detail)
                             .vertical_scrollbar(
-                                &self.settings_editor.scrolls
+                                &self.settings_editor.controls().scrolls
                                     [self.settings_editor.model.selected as usize],
                             ),
                     ),
@@ -231,6 +279,7 @@ impl LauncherView {
         if hotkey_error.is_none() && save_banner.is_none() {
             return None;
         }
+        let scale = self.reading_scale();
         Some(
             div()
                 .flex_shrink_0()
@@ -240,19 +289,16 @@ impl LauncherView {
                 .flex_col()
                 .gap(px(metrics::SPACE_SM))
                 .when_some(hotkey_error, |container, error| {
-                    container.child(
-                        div()
-                            .id("settings-hotkey-error")
-                            .test_support()
-                            .child(components::notice(error, components::NoticeKind::Error)),
-                    )
+                    container.child(div().id("settings-hotkey-error").test_support().child(
+                        components::notice_at_scale(error, components::NoticeKind::Error, scale),
+                    ))
                 })
                 .when_some(save_banner, |container, (message, kind)| {
                     container.child(
                         div()
                             .id("settings-save-error")
                             .test_support()
-                            .child(components::notice(message, kind)),
+                            .child(components::notice_at_scale(message, kind, scale)),
                     )
                 }),
         )
@@ -287,8 +333,8 @@ impl LauncherView {
         let accept = Button::new("clipboard-confirm-accept")
             .when(is_clear, |button| button.danger())
             .when(!is_clear, |button| button.primary())
-            .track_focus(&self.settings_editor.confirm_accept_focus)
-            .disabled(self.clipboard.loading)
+            .track_focus(&self.settings_editor.controls().confirm_accept_focus)
+            .disabled(self.clipboard.model.loading)
             .label(if is_clear {
                 l10n::clear_history(self.locale)
             } else {
@@ -299,10 +345,9 @@ impl LauncherView {
             }));
         let cancel = Button::new("clipboard-confirm-cancel")
             .secondary()
-            .bg(theme::field())
             .border(px(metrics::DIVIDER_WIDTH))
             .border_color(theme::control_border())
-            .track_focus(&self.settings_editor.confirm_cancel_focus)
+            .track_focus(&self.settings_editor.controls().confirm_cancel_focus)
             .label(l10n::cancel(self.locale))
             .on_click(
                 cx.listener(|this, _, window, cx| this.cancel_clipboard_confirmation(window, cx)),
@@ -314,7 +359,7 @@ impl LauncherView {
             .gap(px(metrics::SPACE_SM))
             .child(cancel)
             .child(accept);
-        components::modal_shell(
+        components::modal_shell_scaled(
             "clipboard-confirm-prompt",
             icon,
             theme::danger(),
@@ -322,6 +367,7 @@ impl LauncherView {
             description,
             None,
             actions,
+            self.reading_scale(),
         )
     }
 
@@ -346,17 +392,16 @@ impl LauncherView {
         };
         let keep_editing = Button::new("keep-editing")
             .secondary()
-            .bg(theme::field())
             .border(px(metrics::DIVIDER_WIDTH))
             .border_color(theme::control_border())
-            .track_focus(&self.settings_editor.keep_editing_focus)
+            .track_focus(&self.settings_editor.controls().keep_editing_focus)
             .label(l10n::keep_editing(self.locale))
             .on_click(cx.listener(|this, _, window, cx| {
                 this.cancel_settings_close_prompt(window, cx);
             }));
         let discard = Button::new("discard-settings")
             .danger()
-            .track_focus(&self.settings_editor.discard_focus)
+            .track_focus(&self.settings_editor.controls().discard_focus)
             .label(l10n::close_without_saving(self.locale))
             .disabled(self.settings_editor.model.saving)
             .on_click(cx.listener(|this, _, window, cx| this.discard_settings(window, cx)));
@@ -373,13 +418,14 @@ impl LauncherView {
                 footer.child(
                     Button::new("save-settings-confirm")
                         .primary()
-                        .track_focus(&self.settings_editor.save_focus)
+                        .track_focus(&self.settings_editor.controls().save_focus)
                         .label(l10n::save_changes(self.locale))
                         .disabled(self.settings_editor.model.saving)
                         .on_click(cx.listener(|this, _, _, cx| this.save_settings_and_close(cx))),
                 )
             });
-        components::modal_shell(
+        let scale = self.reading_scale();
+        components::modal_shell_scaled(
             "settings-close-prompt",
             IconName::TriangleAlert,
             badge_tint,
@@ -390,25 +436,36 @@ impl LauncherView {
                     .id("settings-close-prompt-error")
                     .test_support()
                     .w_full()
-                    .child(components::notice(message, components::NoticeKind::Error))
+                    .child(components::notice_at_scale(
+                        message,
+                        components::NoticeKind::Error,
+                        scale,
+                    ))
                     .into_any_element()
             }),
             actions,
+            scale,
         )
     }
 
     fn render_settings_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let draft = self.preferences_from_editors(cx);
+        let scale = self.reading_scale();
+        let sidebar_scale = scale.min(1.25);
         div()
             .id("settings-sidebar")
-            .track_focus(&self.settings_editor.sidebar_focus)
+            .track_focus(&self.settings_editor.controls().sidebar_focus)
             .tab_stop(true)
             .border(px(metrics::DIVIDER_WIDTH))
             .border_color(theme::transparent())
             .focus_visible(|style| style.border_color(theme::selection_outline()))
             .on_key_down(
                 cx.listener(|this, event: &gpui_kit::KeyDownEvent, window, cx| {
-                    if !this.settings_editor.sidebar_focus.is_focused(window)
+                    if !this
+                        .settings_editor
+                        .controls()
+                        .sidebar_focus
+                        .is_focused(window)
                         || this.shortcuts.recording.is_some()
                     {
                         return;
@@ -424,14 +481,13 @@ impl LauncherView {
                     this.select_settings_category(categories[next], window, cx);
                 }),
             )
-            .w(px(metrics::SETTINGS_SIDEBAR_WIDTH))
+            .w(px(metrics::SETTINGS_SIDEBAR_WIDTH * sidebar_scale))
             .h_full()
             .px(px(metrics::LIST_PADDING_X))
             .pt(px(metrics::PAGE_HEADER_HEIGHT - metrics::SPACE_XL))
             .pb(px(metrics::SPACE_MD))
             .flex()
             .flex_col()
-            .bg(theme::sidebar())
             .child(
                 div()
                     .px(px(metrics::SPACE_SM))
@@ -440,7 +496,7 @@ impl LauncherView {
                     .items_center()
                     .child(
                         div()
-                            .text_size(px(metrics::CAPTION_SIZE))
+                            .caption_text_scaled(scale)
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(theme::muted())
                             .child(l10n::settings(self.locale)),
@@ -457,15 +513,7 @@ impl LauncherView {
                     SettingsCategory::ApplicationHistory => IconName::Clock,
                     SettingsCategory::Plugins => IconName::Puzzle,
                 };
-                let icon_color = match category {
-                    SettingsCategory::General => theme::icon_neutral(),
-                    SettingsCategory::Shortcuts => theme::icon_purple(),
-                    SettingsCategory::Context => theme::icon_blue(),
-                    SettingsCategory::Search => theme::icon_green(),
-                    SettingsCategory::Clipboard => theme::icon_amber(),
-                    SettingsCategory::ApplicationHistory => theme::icon_coral(),
-                    SettingsCategory::Plugins => theme::icon_pink(),
-                };
+                let icon_color = theme::result_detail_ink(selected);
                 Button::new(SharedString::from(format!(
                     "settings-category-{}",
                     category.id()
@@ -474,22 +522,13 @@ impl LauncherView {
                 .accessibility_label(category.label(self.locale))
                 .selected(selected)
                 .w_full()
-                .h(px(metrics::ROW_ICON_SLOT))
+                .h(px(metrics::ROW_ICON_SLOT * scale))
                 .mb(px(metrics::ROW_INSET_Y_COMPACT))
                 .px(px(metrics::SPACE_SM))
                 .justify_start()
-                .rounded(px(metrics::CONTROL_RADIUS))
-                .bg(if selected {
-                    theme::sidebar_selection()
-                } else {
-                    theme::transparent()
-                })
-                .text_size(px(metrics::BODY_SIZE))
-                .text_color(if selected {
-                    theme::primary()
-                } else {
-                    theme::secondary()
-                })
+                .result_style(selected)
+                .text_size(px(metrics::BODY_SIZE * scale))
+                .text_color(theme::result_ink(selected))
                 .child(
                     div()
                         .relative()
@@ -497,14 +536,7 @@ impl LauncherView {
                         .flex()
                         .items_center()
                         .gap(px(metrics::SPACE_SM))
-                        .child(
-                            div()
-                                .flex_none()
-                                .w(px(metrics::SELECTION_INDICATOR_WIDTH))
-                                .h(px(metrics::ICON_SIZE))
-                                .rounded(px(metrics::SELECTION_INDICATOR_WIDTH))
-                                .when(selected, |indicator| indicator.bg(theme::accent())),
-                        )
+                        .child(crate::ui::styles::result_selection_marker(selected))
                         .when(self.settings_category_dirty(category, &draft), |row| {
                             row.child(
                                 div()
@@ -517,7 +549,7 @@ impl LauncherView {
                         })
                         .child(
                             Icon::new(icon)
-                                .size(px(metrics::SPACE_LG))
+                                .size(px(metrics::ICON_SIZE * scale))
                                 .text_color(icon_color),
                         )
                         .child(
@@ -525,13 +557,18 @@ impl LauncherView {
                                 .flex_1()
                                 .min_w(px(0.))
                                 .truncate()
-                                .line_height(px(metrics::BODY_SIZE * metrics::BODY_LINE_HEIGHT))
+                                .line_height(px(metrics::BODY_SIZE
+                                    * metrics::BODY_LINE_HEIGHT
+                                    * scale))
                                 .child(category.label(self.locale)),
                         ),
                 )
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.select_settings_category(category, window, cx);
-                    this.settings_editor.sidebar_focus.focus(window, cx);
+                    this.settings_editor
+                        .controls()
+                        .sidebar_focus
+                        .focus(window, cx);
                 }))
             }))
     }
@@ -549,16 +586,17 @@ impl LauncherView {
             self.shortcuts.pending_value = None;
             self.settings_editor.model.selected = category;
             if category != SettingsCategory::Clipboard {
-                self.clipboard_confirmation = None;
+                self.clipboard.controls.confirmation = None;
             }
-            self.settings_editor.scrolls[category as usize]
+            self.settings_editor.controls().scrolls[category as usize]
                 .set_offset(gpui_kit::point(px(0.), px(0.)));
             if category == SettingsCategory::ApplicationHistory {
                 self.request_app_history_settings_sources(cx);
             } else if category == SettingsCategory::Clipboard {
                 self.request_clipboard_settings_status(cx);
             }
-            let settings_scroll = self.settings_editor.scrolls[category as usize].clone();
+            let settings_scroll =
+                self.settings_editor.controls().scrolls[category as usize].clone();
             cx.defer_in(window, move |this, _, cx| {
                 if this.settings_editor.model.selected == category {
                     settings_scroll.set_offset(gpui_kit::point(px(0.), px(0.)));

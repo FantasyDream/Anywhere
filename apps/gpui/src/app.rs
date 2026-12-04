@@ -42,7 +42,16 @@ enum RuntimeStartup {
 
 impl ProductShell {
     fn refresh_appearance(&self, cx: &mut Context<Self>) {
-        crate::platform::refresh_all_window_materials();
+        crate::host::defer_native_window_update(
+            cx.weak_entity(),
+            self.launcher.read(cx).window_handle(),
+            cx,
+            crate::platform::refresh_all_window_materials,
+            |this, _, cx, _| this.apply_appearance(cx),
+        );
+    }
+
+    fn apply_appearance(&self, cx: &mut Context<Self>) {
         cx.set_reduce_motion(crate::platform::uses_reduce_motion());
         install_component_theme(cx);
         self.launcher
@@ -188,37 +197,41 @@ fn configure_component_theme(theme: &mut gpui_kit::component::Theme) {
     theme.tokens.background = theme::transparent().into();
     theme.colors.foreground = theme::primary();
     theme.colors.secondary_foreground = theme::secondary();
-    theme.colors.muted_foreground = theme::muted();
+    theme.colors.muted_foreground = if crate::platform::uses_opaque_fallback() {
+        theme::secondary()
+    } else {
+        theme::primary()
+    };
     theme.colors.border = theme::border();
     theme.colors.popover = theme::action_menu_surface();
     theme.colors.popover_foreground = theme::primary();
     theme.colors.input = theme::control_border();
-    theme.colors.ring = theme::selection_outline();
+    theme.colors.ring = theme::selected_border();
     theme.colors.caret = theme::accent();
     theme.colors.selection = theme::text_selection();
     theme.tokens.input = theme::control_border().into();
     theme.tokens.selection = theme::text_selection().into();
-    theme.colors.primary = theme::accent_fill();
-    theme.colors.primary_foreground = theme::on_dark_primary();
-    theme.colors.primary_hover = theme::accent_fill().opacity(0.88);
-    theme.colors.primary_active = theme::accent_fill().opacity(0.76);
-    theme.tokens.primary = theme::accent_fill().into();
-    theme.tokens.primary_hover = theme::accent_fill().opacity(0.88).into();
-    theme.tokens.primary_active = theme::accent_fill().opacity(0.76).into();
-    theme.colors.button_primary = theme::accent_fill();
-    theme.colors.button_primary_foreground = theme::on_dark_primary();
-    theme.colors.button_primary_hover = theme::accent_fill().opacity(0.88);
-    theme.colors.button_primary_active = theme::accent_fill().opacity(0.76);
-    theme.tokens.button_primary = theme::accent_fill().into();
-    theme.tokens.button_primary_hover = theme::accent_fill().opacity(0.88).into();
-    theme.tokens.button_primary_active = theme::accent_fill().opacity(0.76).into();
-    theme.colors.button_danger = theme::danger().opacity(0.14);
+    theme.colors.primary = theme::commit_surface();
+    theme.colors.primary_foreground = theme::commit_ink();
+    theme.colors.primary_hover = theme::commit_surface();
+    theme.colors.primary_active = theme::commit_surface();
+    theme.tokens.primary = theme::commit_surface().into();
+    theme.tokens.primary_hover = theme::commit_surface().into();
+    theme.tokens.primary_active = theme::commit_surface().into();
+    theme.colors.button_primary = theme::commit_surface();
+    theme.colors.button_primary_foreground = theme::commit_ink();
+    theme.colors.button_primary_hover = theme::commit_surface();
+    theme.colors.button_primary_active = theme::commit_surface();
+    theme.tokens.button_primary = theme::commit_surface().into();
+    theme.tokens.button_primary_hover = theme::commit_surface().into();
+    theme.tokens.button_primary_active = theme::commit_surface().into();
+    theme.colors.button_danger = theme::transparent();
     theme.colors.button_danger_foreground = theme::danger();
-    theme.colors.button_danger_hover = theme::danger().opacity(0.22);
-    theme.colors.button_danger_active = theme::danger().opacity(0.30);
-    theme.tokens.button_danger = theme::danger().opacity(0.14).into();
-    theme.tokens.button_danger_hover = theme::danger().opacity(0.22).into();
-    theme.tokens.button_danger_active = theme::danger().opacity(0.30).into();
+    theme.colors.button_danger_hover = theme::hover();
+    theme.colors.button_danger_active = theme::button_selection();
+    theme.tokens.button_danger = theme::transparent().into();
+    theme.tokens.button_danger_hover = theme::hover().into();
+    theme.tokens.button_danger_active = theme::button_selection().into();
     theme.colors.button_secondary = theme::transparent();
     theme.colors.button_secondary_foreground = theme::primary();
     theme.colors.button_secondary_hover = theme::hover();
@@ -235,17 +248,17 @@ fn configure_component_theme(theme: &mut gpui_kit::component::Theme) {
     theme.tokens.button_active = theme::button_selection().into();
     theme.colors.list = theme::transparent();
     theme.colors.list_hover = theme::hover();
-    theme.colors.list_active = theme::selected();
+    theme.colors.list_active = theme::result_surface(true);
     theme.colors.list_active_border = theme::selection_outline();
     theme.tokens.list = theme::transparent().into();
     theme.tokens.list_hover = theme::hover().into();
-    theme.tokens.list_active = theme::selected().into();
-    theme.colors.switch = theme::control_surface();
-    theme.colors.switch_thumb = theme::on_dark_primary();
+    theme.tokens.list_active = theme::result_surface(true).into();
+    theme.colors.switch = theme::switch_track();
+    theme.colors.switch_thumb = theme::commit_ink();
     theme.colors.scrollbar_thumb = theme::control_border();
     theme.colors.scrollbar_thumb_hover = theme::secondary();
-    theme.tokens.switch = theme::control_surface().into();
-    theme.tokens.switch_thumb = theme::on_dark_primary().into();
+    theme.tokens.switch = theme::switch_track().into();
+    theme.tokens.switch_thumb = theme::commit_ink().into();
     theme.tokens.scrollbar_thumb = theme::control_border().into();
     theme.tokens.scrollbar_thumb_hover = theme::secondary().into();
 }
@@ -430,11 +443,21 @@ fn install_status_and_shell_events(
                             let _ = handle.update(cx, |view, window, cx| {
                                 if let Ok(shelf) = view.clone().downcast::<ClipboardShelfView>() {
                                     shelf.read(cx).launcher.clone().update(cx, |view, cx| {
-                                        view.update_tool_locale(locale, window, cx)
+                                        view.update_tool_presentation(
+                                            locale,
+                                            preferences.ui_text_scale,
+                                            window,
+                                            cx,
+                                        )
                                     });
                                 } else if let Ok(tasks) = view.downcast::<ToolWindowView>() {
                                     tasks.read(cx).launcher.clone().update(cx, |view, cx| {
-                                        view.update_tool_locale(locale, window, cx)
+                                        view.update_tool_presentation(
+                                            locale,
+                                            preferences.ui_text_scale,
+                                            window,
+                                            cx,
+                                        )
                                     });
                                 }
                                 window.refresh();
@@ -449,7 +472,12 @@ fn install_status_and_shell_events(
                             let locale = *locale;
                             let _ = handle.update(cx, |_, window, cx| {
                                 let _ = tool.update(cx, |tool, cx| {
-                                    tool.update_tool_locale(locale, window, cx);
+                                    tool.update_tool_presentation(
+                                        locale,
+                                        preferences.ui_text_scale,
+                                        window,
+                                        cx,
+                                    );
                                     tool.platform_appearance_changed(cx);
                                 });
                                 window.refresh();
@@ -996,7 +1024,7 @@ fn shelf_window_options(cx: &mut GpuiApp) -> WindowOptions {
         kind: WindowKind::Normal,
         is_resizable: true,
         is_minimizable: true,
-        window_min_size: Some(size(px(360.), px(360.))),
+        window_min_size: Some(constrained_window_size(size(px(360.), px(360.)), cx)),
         window_background: product_window_background(),
         app_id: Some(BUNDLE_ID.to_owned()),
         ..Default::default()
@@ -1008,9 +1036,12 @@ pub(crate) fn tool_window_options(title: String, cx: &mut GpuiApp) -> WindowOpti
     if let Some(titlebar) = options.titlebar.as_mut() {
         titlebar.title = Some(title.into());
     }
-    options.window_min_size = Some(size(
-        px(crate::ui::LAUNCHER_WIDTH),
-        px(crate::ui::TOOL_WINDOW_MIN_HEIGHT),
+    options.window_min_size = Some(constrained_window_size(
+        size(
+            px(metrics::LAUNCHER_REFLOW_WIDTH),
+            px(crate::ui::TOOL_WINDOW_MIN_HEIGHT),
+        ),
+        cx,
     ));
     options
 }
@@ -1035,7 +1066,10 @@ fn tasks_window_options(cx: &mut GpuiApp) -> WindowOptions {
         kind: WindowKind::Normal,
         is_resizable: true,
         is_minimizable: true,
-        window_min_size: Some(size(px(760.), px(420.))),
+        window_min_size: Some(constrained_window_size(
+            size(px(metrics::LAUNCHER_REFLOW_WIDTH), px(420.)),
+            cx,
+        )),
         window_background: product_window_background(),
         app_id: Some(BUNDLE_ID.to_owned()),
         ..Default::default()
@@ -1134,11 +1168,11 @@ mod tests {
         assert_eq!(theme.colors.background, theme::transparent());
         assert_eq!(theme.tokens.background, theme::transparent().into());
         assert_eq!(theme.tokens.input.color, theme::control_border());
-        assert_eq!(theme.tokens.button_primary.color, theme::accent_fill());
+        assert_eq!(theme.tokens.button_primary.color, theme::commit_surface());
         assert_eq!(theme.tokens.button_secondary.color, theme::transparent());
-        assert_eq!(theme.tokens.list_active.color, theme::selected());
-        assert_eq!(theme.tokens.primary.color, theme::accent_fill());
-        assert_eq!(theme.tokens.switch_thumb.color, theme::on_dark_primary());
+        assert_eq!(theme.tokens.list_active.color, theme::result_surface(true));
+        assert_eq!(theme.tokens.primary.color, theme::commit_surface());
+        assert_eq!(theme.tokens.switch_thumb.color, theme::commit_ink());
     }
 
     #[gpui_kit::test]
@@ -1153,11 +1187,11 @@ mod tests {
             assert_eq!(theme.colors.background, theme::transparent());
             assert_eq!(theme.tokens.background, theme::transparent().into());
             assert_eq!(theme.tokens.input.color, theme::control_border());
-            assert_eq!(theme.tokens.button_primary.color, theme::accent_fill());
+            assert_eq!(theme.tokens.button_primary.color, theme::commit_surface());
             assert_eq!(theme.tokens.button_secondary.color, theme::transparent());
-            assert_eq!(theme.tokens.list_active.color, theme::selected());
-            assert_eq!(theme.tokens.primary.color, theme::accent_fill());
-            assert_eq!(theme.tokens.switch_thumb.color, theme::on_dark_primary());
+            assert_eq!(theme.tokens.list_active.color, theme::result_surface(true));
+            assert_eq!(theme.tokens.primary.color, theme::commit_surface());
+            assert_eq!(theme.tokens.switch_thumb.color, theme::commit_ink());
         });
     }
 
@@ -1210,7 +1244,10 @@ mod tests {
         assert!(options.focus);
         assert!(options.is_resizable);
         assert!(matches!(options.kind, WindowKind::Normal));
-        assert_eq!(options.window_min_size, Some(size(px(760.), px(420.))));
+        assert_eq!(
+            options.window_min_size,
+            Some(size(px(metrics::LAUNCHER_REFLOW_WIDTH), px(420.)))
+        );
     }
 
     #[gpui_kit::test]
@@ -1232,7 +1269,7 @@ mod tests {
         assert_eq!(
             options.window_min_size,
             Some(size(
-                px(crate::ui::LAUNCHER_WIDTH),
+                px(metrics::LAUNCHER_REFLOW_WIDTH),
                 px(crate::ui::TOOL_WINDOW_MIN_HEIGHT),
             ))
         );

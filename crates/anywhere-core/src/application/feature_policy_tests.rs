@@ -1,5 +1,5 @@
 //! Request currency and optional contribution boundaries; no GUI or external tools.
-use super::{source_catalog_tests::QuietPlatform, Application, LauncherApplication};
+use super::{source_catalog_tests::QuietPlatform, Application};
 use crate::{
     core::{
         action::descriptor::ActionRegistry,

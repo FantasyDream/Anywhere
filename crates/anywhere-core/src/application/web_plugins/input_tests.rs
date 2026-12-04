@@ -322,7 +322,6 @@ fn legacy_persisted_disable_and_reenable_control_recognition_after_reopen() {
 
 #[tokio::test]
 async fn legacy_launcher_search_and_content_mode_execute_the_committed_json_candidate() {
-    use crate::application::LauncherApplication;
     let app = app();
     app.publish_web_catalog(catalog(&json_package())).unwrap();
     let session = app.begin_activation().unwrap();
@@ -385,7 +384,6 @@ async fn legacy_launcher_search_and_content_mode_execute_the_committed_json_cand
 
 #[tokio::test]
 async fn web_launch_baseline_uses_the_committed_revision_for_entry_search() {
-    use crate::application::LauncherApplication;
     let app = app();
     app.publish_web_catalog(catalog(&json_package())).unwrap();
     let session = app.begin_activation().unwrap();
@@ -469,7 +467,6 @@ async fn web_launch_baseline_uses_the_committed_revision_for_entry_search() {
 
 #[tokio::test]
 async fn legacy_escaped_json_actions_keep_the_exact_invocation_and_route_each_entrypoint() {
-    use crate::application::LauncherApplication;
     let app = app();
     app.publish_web_catalog(catalog(&json_package())).unwrap();
     let encoded = serde_json::to_string(r#"{"n":900719925474099312345,"s":"line\n"}"#).unwrap();

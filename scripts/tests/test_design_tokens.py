@@ -150,23 +150,60 @@ class DesignTokenTests(unittest.TestCase):
                          set(palettes['glassLight']))
         self.assertFalse(set(palettes['opaqueDark']) & set(spec_data['fixed']))
 
+        for palette in palettes.values():
+            for role in ['window', 'sidebar', 'card', 'resultSurface']:
+                self.assertEqual(_parse_argb(palette[role])[0], 0, role)
+        for palette in spec_data['contrast'].values():
+            self.assertNotIn('window', palette)
         light = palettes['glassLight']
-        win = _blend(_parse_argb(light['window']), _parse_argb('#ffffffff'))
-        selected = _blend(_parse_argb(light['resultSurfaceSelected']), win)
+        # Windows composition bounds the neutral material at this reference
+        # brightness. Desktop sampling on AppKit needs physical acceptance.
+        win = _parse_argb('#ffc0c0c0')
         for role in [
                 'primary', 'secondary', 'muted', 'accent', 'warning', 'danger',
                 'success'
         ]:
             fg = _parse_argb(light[role])
             self.assertGreaterEqual(_contrast_ratio(fg, win), 4.5, role)
-            self.assertGreaterEqual(_contrast_ratio(fg, selected), 4.5, role)
         for role in [
                 'iconBlue', 'iconGreen', 'iconCoral', 'iconPurple', 'iconAmber',
                 'iconPink', 'iconNeutral'
         ]:
             fg = _parse_argb(light[role])
             self.assertGreaterEqual(_contrast_ratio(fg, win), 3.0, role)
-            self.assertGreaterEqual(_contrast_ratio(fg, selected), 3.0, role)
+
+    def test_selected_ink_and_marker_contrast_across_palettes(self):
+        spec = json.loads((ROOT / 'resources/design-tokens.json').read_text())
+        palettes = module.expand_palettes(spec['palettes'])
+        for name, palette in palettes.items():
+            backdrops = (['#ffa0a0a0', '#fff6f6f6', '#ffffffff']
+                         if name == 'glassLight' else
+                         ['#ff1e1e1e', '#ff373737', '#ff6f6f6f'])
+            marker = _parse_argb(palette['resultSelectedIndicator'])
+            for role in ['resultSurfaceSelected', 'resultSelectedHover']:
+                tint = _parse_argb(palette[role])
+                self.assertGreater(tint[0], 0, (name, role))
+                self.assertLess(tint[0], 1, (name, role))
+                self.assertEqual(tint[1], tint[2], (name, role))
+                self.assertEqual(tint[2], tint[3], (name, role))
+                for raw_base in backdrops:
+                    base = _parse_argb(raw_base)
+                    surface = _blend(tint, base)
+                    for foreground in [
+                            'resultSelectedPrimary', 'resultSelectedSecondary'
+                    ]:
+                        self.assertGreaterEqual(
+                            _contrast_ratio(_parse_argb(palette[foreground]),
+                                            surface), 4.5,
+                            (name, role, foreground))
+                    self.assertGreaterEqual(_contrast_ratio(marker, surface),
+                                            3.0, (name, role))
+                    self.assertGreaterEqual(_contrast_ratio(marker, base), 3.0,
+                                            name)
+            self.assertGreaterEqual(
+                _contrast_ratio(_parse_argb(palette['commitInk']),
+                                _parse_argb(palette['commitSurface'])), 4.5,
+                name)
 
     def test_action_menu_and_editor_text_contrast(self):
         spec_data = json.loads(
@@ -176,19 +213,27 @@ class DesignTokenTests(unittest.TestCase):
             for role in ['actionMenuSurface', 'actionMenuSelection']:
                 surface = _parse_argb(palette[role])
                 self.assertEqual(surface[0], 1.0, (name, role))
+                ink = (palette['actionMenuSelectionInk']
+                       if role == 'actionMenuSelection' else palette['primary'])
                 self.assertGreaterEqual(
-                    _contrast_ratio(_parse_argb(palette['primary']), surface),
-                    4.5, (name, role))
+                    _contrast_ratio(_parse_argb(ink), surface), 4.5,
+                    (name, role))
 
-        light = palettes['glassLight']
-        backdrop = _parse_argb('#ff000000')
-        window = _blend(_parse_argb(light['window']), backdrop)
-        editor = _blend(_parse_argb(light['editorSurface']), window)
-        for role in [
-                'muted', 'iconBlue', 'iconGreen', 'iconAmber', 'iconPurple'
-        ]:
-            self.assertGreaterEqual(
-                _contrast_ratio(_parse_argb(light[role]), editor), 4.5, role)
+        for name, palette in palettes.items():
+            is_light = name == 'glassLight'
+            backdrops = (['#ff888888', '#fff6f6f6']
+                         if is_light else ['#ff1e1e1e', '#ff6f6f6f'])
+            tint = _parse_argb(palette['editorSurface'])
+            self.assertLess(tint[0], 1.0)
+            for raw_base in backdrops:
+                editor = _blend(tint, _parse_argb(raw_base))
+                for role in [
+                        'primary', 'iconBlue', 'iconGreen', 'iconAmber',
+                        'iconPurple'
+                ]:
+                    self.assertGreaterEqual(
+                        _contrast_ratio(_parse_argb(palette[role]), editor),
+                        4.5, (name, role, raw_base))
 
 
 if __name__ == '__main__':

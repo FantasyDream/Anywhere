@@ -174,8 +174,8 @@ impl LauncherView {
         let target = self.shortcuts.recording.expect("recording active");
         if matches!(target, ShortcutSlot::CurrentApp | ShortcutSlot::Universal) {
             let other = match target {
-                ShortcutSlot::CurrentApp => &self.shortcuts.universal_input,
-                _ => &self.shortcuts.current_input,
+                ShortcutSlot::CurrentApp => &self.shortcuts.controls().universal_input,
+                _ => &self.shortcuts.controls().current_input,
             };
             if other.read(cx).value().as_ref() == shortcut
                 || self
@@ -196,11 +196,21 @@ impl LauncherView {
         self.shortcuts.recording = None;
         match target {
             ShortcutSlot::CurrentApp => {
-                set_input_value(&self.shortcuts.current_input, shortcut, window, cx);
+                set_input_value(
+                    &self.shortcuts.controls().current_input,
+                    shortcut,
+                    window,
+                    cx,
+                );
                 self.notice = None;
             }
             ShortcutSlot::Universal => {
-                set_input_value(&self.shortcuts.universal_input, shortcut, window, cx);
+                set_input_value(
+                    &self.shortcuts.controls().universal_input,
+                    shortcut,
+                    window,
+                    cx,
+                );
                 self.notice = None;
             }
             ShortcutSlot::Action | ShortcutSlot::ContextShortcut => {
@@ -262,18 +272,22 @@ impl LauncherView {
     pub(super) fn page_actions_visible(&self) -> bool {
         match self.screen {
             Screen::ApplicationHistory => {
-                self.app_history.object_actions_active
-                    || self.app_history.page_actions_open
-                    || self.app_history.fallback_actions_open
+                self.app_history.model.object_actions_active
+                    || self.app_history.model.page_actions_open
+                    || self.app_history.model.fallback_actions_open
             }
-            Screen::Clipboard | Screen::ClipboardShelf => self.clipboard.actions_open,
-            Screen::Tasks => self.tasks.tool_options_open || self.tasks.task_actions_open,
+            Screen::Clipboard | Screen::ClipboardShelf => {
+                self.clipboard.model.actions_open || self.clipboard.model.delete_pending.is_some()
+            }
+            Screen::Tasks => {
+                self.tasks.model.tool_options_open || self.tasks.model.task_actions_open
+            }
             Screen::WebTool => self.web_surface.actions_open,
-            Screen::WebList => self.web_list.actions_open,
+            Screen::WebList => self.web_list.model.actions_open,
             Screen::BrowserWorkbench => {
-                self.browser.actions_open || self.browser.close_confirmation.is_some()
+                self.browser.model.actions_open || self.browser.model.close_confirmation.is_some()
             }
-            Screen::FileSearch => self.model.object_actions_active,
+            Screen::Launcher | Screen::FileSearch => self.model.object_actions_active,
             _ => false,
         }
     }
@@ -295,8 +309,8 @@ impl LauncherView {
         }
         if self.screen == Screen::WebPackages {
             if let Some(id) = self.web_surface.uninstall_target.clone() {
-                let cancel = &self.settings_editor.confirm_cancel_focus;
-                let accept = &self.settings_editor.confirm_accept_focus;
+                let cancel = &self.settings_editor.controls().confirm_cancel_focus;
+                let accept = &self.settings_editor.controls().confirm_accept_focus;
                 if is_scope_tab_shortcut(input.key, input.modifiers) {
                     let next = if accept.is_focused(window) {
                         cancel
@@ -319,7 +333,7 @@ impl LauncherView {
         }
         let had_candidates = self.page_actions_visible();
         if self.handle_app_history_overlay_keys(input, cx) == KeyFlow::Handled
-            || self.handle_clipboard_overlay_keys(input, cx) == KeyFlow::Handled
+            || self.handle_clipboard_overlay_keys(input, window, cx) == KeyFlow::Handled
             || self.handle_tasks_overlay_keys(input, cx) == KeyFlow::Handled
             || self.handle_web_list_overlay_keys(input, cx) == KeyFlow::Handled
             || self.handle_browser_overlay_keys(input, cx) == KeyFlow::Handled
@@ -327,7 +341,7 @@ impl LauncherView {
         {
             if had_candidates && !self.page_actions_visible() && input.key == "escape" {
                 if self.screen == Screen::Tasks {
-                    if let Some(focus) = self.tasks_actions_return_focus.take() {
+                    if let Some(focus) = self.tasks.controls.actions_return_focus.take() {
                         focus.focus(window, cx);
                     }
                 } else if self.screen != Screen::WebTool {
@@ -386,6 +400,16 @@ impl LauncherView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if input.key == "escape"
+            && !input.modifiers.modified
+            && window.focused(cx).is_some()
+            && self.has_page_editor()
+            && !self.any_editor_focused(window, cx)
+            && !self.surface_focus_handle.is_focused(window)
+        {
+            self.focus_page_editor(window, cx);
+            return;
+        }
         match self.screen {
             Screen::Settings if input.key == "escape" => self.handle_settings_escape(window, cx),
             Screen::Launcher => self.handle_launcher_key(input, window, cx),
@@ -414,16 +438,24 @@ impl LauncherView {
         let modified = input.modifiers.modified;
         match input.key {
             "down" if !modified => {
-                self.mark_scope_user_controlled();
-                self.model.select_next();
-                self.reveal_result_row(self.model.selected);
+                if self.model.object_actions_active && self.object_panel.is_some() {
+                    self.move_object_panel_selection(1);
+                } else {
+                    self.mark_scope_user_controlled();
+                    self.model.select_next();
+                    self.reveal_result_row(self.model.selected);
+                }
                 self.notice = None;
                 cx.notify();
             }
             "up" if !modified => {
-                self.mark_scope_user_controlled();
-                self.model.select_previous();
-                self.reveal_result_row(self.model.selected);
+                if self.model.object_actions_active && self.object_panel.is_some() {
+                    self.move_object_panel_selection(-1);
+                } else {
+                    self.mark_scope_user_controlled();
+                    self.model.select_previous();
+                    self.reveal_result_row(self.model.selected);
+                }
                 self.notice = None;
                 cx.notify();
             }
@@ -455,8 +487,18 @@ impl LauncherView {
             "enter" | "return" if self.launcher_empty_action().is_some() => {
                 self.use_launcher_empty_action(window, cx);
             }
-            "enter" | "return" => self.activate_selection(cx),
-            "escape" => self.escape_launcher_root(window, cx),
+            "enter" | "return" => {
+                if !self.activate_object_panel_selection(window, cx) {
+                    self.activate_selection(cx);
+                }
+            }
+            "escape" => {
+                if self.model.object_actions_active && self.object_panel.is_some() {
+                    self.close_object_panel(window, cx);
+                } else {
+                    self.escape_launcher_root(window, cx);
+                }
+            }
             "right"
                 if !modified
                     && self.model.query.is_empty()

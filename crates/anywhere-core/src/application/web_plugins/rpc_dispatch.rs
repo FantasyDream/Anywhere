@@ -3,8 +3,8 @@ use super::{
     broker::{error, Plan, Source},
     interaction::PendingPreview,
     resources::MAX_PREVIEW_BYTES,
-    rpc_state::{RequestControl, RequestTicket},
-    transfer::failure,
+    rpc_state::{RequestControl, RequestTicket, RpcState},
+    transfer::{check_reply_budget, failure},
     WebDispatchOutcome, WebDocumentBinding, WebHostAction, WebHostActionKind, WebMessageSource,
 };
 use crate::{application::Application, persistence::module_storage::ModuleStorageHost};
@@ -86,41 +86,50 @@ impl Application {
             .ok()
             .map(|request| request.id.clone())
             .or_else(|| anywhere_plugin::web::wire::request_id_hint(raw));
-        self.dispatch_web_request(binding, source, parsed, hint)
-            .await
+        let (reply, host_action) = self
+            .dispatch_web_request(
+                binding,
+                Source::new(source),
+                parsed.map(|request| (request.id, request.call)),
+                |rpc, id, value| rpc.pack(id, &value),
+            )
+            .await;
+        WebDispatchOutcome {
+            reply_frame: reply.unwrap_or_else(|error| failure(hint.as_deref(), error)),
+            host_action,
+        }
     }
 
-    pub(super) async fn dispatch_web_call(
+    pub(super) async fn dispatch_background_call(
         &self,
         binding: &WebDocumentBinding,
-        source: WebMessageSource<'_>,
         id: String,
         call: WebCall,
-    ) -> String {
-        self.dispatch_web_request(
-            binding,
-            source,
-            Ok(anywhere_plugin::web::wire::Request {
-                id: id.clone(),
-                call,
-            }),
-            Some(id),
-        )
-        .await
-        .reply_frame
+    ) -> WebResult<Value> {
+        let (reply, _) = self
+            .dispatch_web_request(binding, Source::Host, Ok((id, call)), |_, _, value| {
+                check_reply_budget(&value)?;
+                Ok(value)
+            })
+            .await;
+        reply
     }
 
-    async fn dispatch_web_request(
+    async fn dispatch_web_request<Reply>(
         &self,
         binding: &WebDocumentBinding,
-        source: WebMessageSource<'_>,
-        parsed: WebResult<anywhere_plugin::web::wire::Request>,
-        hint: Option<String>,
-    ) -> WebDispatchOutcome {
-        let source = Source::new(source);
-        let (request, call) = match self.admit_web_request(binding, &source, parsed) {
-            Ok(value) => value,
-            Err(error) => return failure(hint.as_deref(), error).into(),
+        source: Source,
+        call: WebResult<(String, WebCall)>,
+        reply: impl FnOnce(&mut RpcState, &str, Value) -> WebResult<Reply>,
+    ) -> (WebResult<Reply>, Option<WebHostAction>) {
+        let admitted = self
+            .web_plugins
+            .lock()
+            .map_err(|_| error(WebErrorCode::HostFailure))
+            .and_then(|mut web| web.admit_request(binding, &source, call));
+        let (request, call) = match admitted {
+            Ok(admitted) => admitted,
+            Err(error) => return (Err(error), None),
         };
         let window_action = match call {
             WebCall::WindowBack {} => Some(WebHostActionKind::Back),
@@ -128,12 +137,41 @@ impl Application {
             _ => None,
         };
         if window_action.is_some() || matches!(call, WebCall::Cancel { .. }) {
-            return self.dispatch_immediate(binding, &source, request, call, window_action);
+            let result = self.dispatch_immediate(binding, &source, &request, call, reply);
+            let action = window_action
+                .filter(|_| result.is_ok())
+                .map(|kind| WebHostAction {
+                    kind,
+                    request_id: request.id,
+                    handle: binding.runtime_id().into(),
+                    document_epoch: binding.document_epoch(),
+                });
+            return (result, action);
         }
+        let (result, committed) = self
+            .execute_queued_web_request(binding, &source, &request, call)
+            .await;
+        let result = self
+            .web_plugins
+            .lock()
+            .map_err(|_| error(WebErrorCode::HostFailure))
+            .and_then(|mut web| {
+                web.clear_handoff_request(binding, &request.id);
+                web.finish_call(binding, &source, &request, result, committed, reply)
+            });
+        (result, None)
+    }
+
+    async fn execute_queued_web_request(
+        &self,
+        binding: &WebDocumentBinding,
+        source: &Source,
+        request: &RequestTicket,
+        call: WebCall,
+    ) -> (WebResult<Value>, bool) {
         let permit = tokio::select! {
             _ = request.control.cancelled() => {
-                return self.finish_web_reply(binding, &source, &request,
-                    Err(error(WebErrorCode::Cancelled))).into();
+                return (Err(error(WebErrorCode::Cancelled)), false);
             }
             permit = tokio::time::timeout_at(
                 request.control.deadline,
@@ -142,23 +180,14 @@ impl Application {
         };
         let permit = match permit {
             Ok(Ok(p)) => p,
-            _ => {
-                return self
-                    .finish_web_reply(
-                        binding,
-                        &source,
-                        &request,
-                        Err(error(WebErrorCode::Timeout)),
-                    )
-                    .into()
-            }
+            _ => return (Err(error(WebErrorCode::Timeout)), false),
         };
         request
             .control
             .running
             .store(true, std::sync::atomic::Ordering::Release);
         let web = self.web_plugins.clone();
-        let history = self.resolver.history.clone();
+        let resolver = self.resolver.clone();
         let platform = self.platform.clone();
         let previews = self.previews.clone();
         let worker_binding = binding.clone();
@@ -231,15 +260,8 @@ impl Application {
                         .ready(&worker_binding, worker_source.get())
                         .map_err(|_| error(WebErrorCode::Expired))?;
                     if let Some(usage) = usage {
-                        history
-                            .lock()
-                            .map_err(|_| error(WebErrorCode::HostFailure))?
-                            .record(
-                                &usage.action_id,
-                                &usage.context_type,
-                                &usage.source_app,
-                                crate::application::session_runtime::now(),
-                            )
+                        resolver
+                            .record_usage(&usage.action_id, &usage.context_type, &usage.source_app)
                             .map_err(|_| error(WebErrorCode::HostFailure))?;
                     }
                     Value::Null
@@ -267,7 +289,7 @@ impl Application {
                 let mut committed_handoff = false;
                 let result = match plan {
                     Plan::OpenUrl(url) => {
-                        let outcome = self.confirm_web_url(binding, &source, &request, url).await;
+                        let outcome = self.confirm_web_url(binding, source, request, url).await;
                         committed_handoff = outcome.is_ok();
                         outcome
                     }
@@ -285,123 +307,35 @@ impl Application {
                         .map_err(|_| error(WebErrorCode::HostFailure))
                     }),
                 };
-                self.finish_web_reply_inner(binding, &source, &request, result, committed_handoff)
+                (result, committed_handoff)
             }
             Ok(Ok(Ok(Work::Preview(preview)))) => {
                 let result = self
-                    .show_web_preview(binding, &source, &request, preview)
+                    .show_web_preview(binding, source, request, preview)
                     .await;
                 let committed = result.is_ok();
-                self.finish_web_reply_inner(binding, &source, &request, result, committed)
+                (result, committed)
             }
-            Ok(Ok(Ok(Work::Value(value)))) => {
-                self.finish_web_reply(binding, &source, &request, Ok(value))
-            }
-            Ok(Ok(Err(e))) => self.finish_web_reply(binding, &source, &request, Err(e)),
-            Ok(Err(_)) => self.finish_web_reply(
-                binding,
-                &source,
-                &request,
-                Err(error(WebErrorCode::HostFailure)),
-            ),
-            Err(_) => self.finish_web_reply(
-                binding,
-                &source,
-                &request,
-                Err(error(WebErrorCode::Timeout)),
-            ),
+            Ok(Ok(Ok(Work::Value(value)))) => (Ok(value), false),
+            Ok(Ok(Err(error))) => (Err(error), false),
+            Ok(Err(_)) => (Err(error(WebErrorCode::HostFailure)), false),
+            Err(_) => (Err(error(WebErrorCode::Timeout)), false),
         }
-        .into()
-    }
-    fn admit_web_request(
-        &self,
-        binding: &WebDocumentBinding,
-        source: &Source,
-        parsed: WebResult<anywhere_plugin::web::wire::Request>,
-    ) -> WebResult<(RequestTicket, WebCall)> {
-        let mut web = self
-            .web_plugins
-            .lock()
-            .map_err(|_| error(WebErrorCode::HostFailure))?;
-        let invocation = web
-            .authorize(binding, source.get())
-            .map_err(|_| error(WebErrorCode::UntrustedDocument))?;
-        if invocation.is_draining() {
-            return Err(error(WebErrorCode::Inactive));
-        }
-        let parsed = parsed?;
-        let request = web
-            .rpc(binding, source.get())?
-            .admit_call(&parsed.id, &parsed.call)?;
-        Ok((request, parsed.call))
     }
 
     // Cancellation and native window intents require no data worker.
-    fn dispatch_immediate(
+    fn dispatch_immediate<Reply>(
         &self,
         binding: &WebDocumentBinding,
         source: &Source,
-        request: RequestTicket,
+        request: &RequestTicket,
         call: WebCall,
-        window_action: Option<WebHostActionKind>,
-    ) -> WebDispatchOutcome {
-        let mut web = match crate::core::sync::lock_or_deny(&self.web_plugins, "web_plugins") {
-            Ok(web) => web,
-            Err(_) => return failure(Some(&request.id), error(WebErrorCode::HostFailure)).into(),
-        };
-        let result = web
-            .prepare_call(binding, source, &request, call)
-            .and_then(|plan| {
-                if let Plan::Value(v) = plan {
-                    Ok(v)
-                } else {
-                    Err(error(WebErrorCode::HostFailure))
-                }
-            });
-        let (reply_frame, accepted) = web.finish_call(binding, source, &request, result);
-        WebDispatchOutcome {
-            reply_frame,
-            host_action: window_action
-                .filter(|_| accepted)
-                .map(|kind| WebHostAction {
-                    kind,
-                    request_id: request.id,
-                    handle: binding.runtime_id().into(),
-                    document_epoch: binding.document_epoch(),
-                }),
-        }
-    }
-
-    fn finish_web_reply(
-        &self,
-        binding: &WebDocumentBinding,
-        source: &Source,
-        request: &RequestTicket,
-        result: WebResult<Value>,
-    ) -> String {
-        self.finish_web_reply_inner(binding, source, request, result, false)
-    }
-
-    fn finish_web_reply_inner(
-        &self,
-        binding: &WebDocumentBinding,
-        source: &Source,
-        request: &RequestTicket,
-        result: WebResult<Value>,
-        committed: bool,
-    ) -> String {
-        match crate::core::sync::lock_or_deny(&self.web_plugins, "web_plugins") {
-            Ok(mut web) => {
-                web.clear_handoff_request(binding, &request.id);
-                if committed {
-                    web.finish_call_after_commit(binding, source, request, result)
-                        .0
-                } else {
-                    web.finish_call(binding, source, request, result).0
-                }
-            }
-            Err(_) => failure(Some(&request.id), error(WebErrorCode::HostFailure)),
-        }
+        reply: impl FnOnce(&mut RpcState, &str, Value) -> WebResult<Reply>,
+    ) -> WebResult<Reply> {
+        self.web_plugins
+            .lock()
+            .map_err(|_| error(WebErrorCode::HostFailure))?
+            .dispatch_immediate_call(binding, source, request, call, reply)
     }
 }
 enum Work {

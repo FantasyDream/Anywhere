@@ -6,7 +6,7 @@ pub(crate) use anywhere_core::{
     core::context::{ContextValue, ExecutionContext, ResolvedContext},
     core::ranking::usage::{MemoryUsage, UsageRepository},
     persistence::usage::SqliteUsageRepository,
-    Application, LauncherApplication,
+    Application,
 };
 pub(crate) use anywhere_platform::{
     ApplicationCatalog, ApplicationHost, ApplicationInfo, BundleApplication, ClipboardHost,

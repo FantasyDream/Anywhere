@@ -52,8 +52,12 @@ fn main() {
             .args(["-O", "coff", "-o"])
             .arg(&res_file);
     } else if compiler_name.contains("llvm-rc") {
-        command.arg("/no-preprocess");
-        command.arg("/fo").arg(&res_file).arg(&rc_file);
+        command
+            .current_dir(&out_dir)
+            .arg("/no-preprocess")
+            .arg("/fo")
+            .arg(res_file.file_name().expect("resource file name"))
+            .arg(rc_file.file_name().expect("resource script name"));
     } else {
         command.arg("/fo").arg(&res_file).arg(&rc_file);
     }

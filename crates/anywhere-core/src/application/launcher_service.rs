@@ -28,34 +28,12 @@ pub(crate) const MAX_INPUT_BYTES: usize = 1024 * 1024;
 /// Icon edge in pixels; small enough that one screen of rows stays cheap.
 const ICON_PIXELS: u32 = 64;
 
-#[async_trait::async_trait]
-pub trait LauncherApplication: Send + Sync {
-    async fn activate(&self) -> Result<Option<LauncherState>>;
-    async fn update_input(
-        &self,
-        session_id: SessionId,
-        input: String,
-        revision: Revision,
-    ) -> Result<Option<LauncherState>>;
-    async fn execute(
-        &self,
-        session_id: SessionId,
-        revision: Revision,
-        candidate_id: CandidateId,
-    ) -> Result<ActionResult>;
-    /// Small PNG for an application candidate, or `None` when there is no icon.
-    ///
-    /// Presentation only: it never runs while a snapshot is being built.
-    fn application_icon(&self, candidate_id: &str) -> Result<Option<Vec<u8>>>;
-    fn deactivate(&self, session_id: SessionId) -> Result<()>;
-}
-
 pub struct Application {
     pub(super) tool_windows: Mutex<Vec<std::sync::Weak<Application>>>,
     pub(super) object_selection_order: std::sync::atomic::AtomicU64,
     pub(super) previews: Arc<Mutex<crate::features::preview::PreviewStore>>,
     pub(super) web_rpc_workers: Arc<tokio::sync::Semaphore>,
-    pub(super) web_plugins: Arc<Mutex<super::web_plugins::WebPluginService>>,
+    pub(super) web_plugins: super::web_plugins::WebPluginBroker,
     pub(super) executions: Arc<crate::core::execution::ExecutionSessionManager>,
     pub(super) platform: Arc<dyn Platform>,
     /// The engine, shared with the background tasks that publish late results.
@@ -64,8 +42,7 @@ pub struct Application {
     pub(super) budget: Duration,
     pub(super) content_grace: Duration,
     pub(super) app_actions: crate::features::app_actions::AppActionCatalog,
-    pub(super) file_search_policy:
-        Arc<std::sync::RwLock<crate::features::filesystem::search::FileSearchPolicy>>,
+    pub(super) file_search_policy: crate::features::filesystem::search::FileSearchPolicies,
     pub(super) file_search_source: Arc<crate::features::filesystem::search::FileSearchSource>,
     pub(super) isolated_file_search: bool,
     pub(super) preview_worker: Arc<tokio::sync::Semaphore>,
@@ -159,6 +136,14 @@ impl Application {
         self.executions.shutdown()
     }
 
+    #[doc(hidden)]
+    pub fn start_execution_session_for_test(
+        &self,
+        request: anywhere_platform::process::ProcessRequest,
+    ) -> Result<ExecutionSessionId> {
+        self.executions.start(request)
+    }
+
     /// Override the first-content grace.
     ///
     /// The shipped hosts use `DEFAULT_FIRST_CONTENT_GRACE`; this exists so the budget
@@ -187,10 +172,7 @@ impl Application {
                 return Ok(());
             }
             session.suspended = true;
-            self.web_plugins
-                .lock()
-                .map_err(|_| anyhow::anyhow!("Web service unavailable"))?
-                .suspend();
+            self.web_plugins.suspend()?;
             self.resolver.session.advance_execution() + 1
         };
         let resolver = self.resolver.clone();
@@ -207,9 +189,7 @@ impl Application {
                 && resolver.session.execution_epoch() == epoch
             {
                 session.invalidate_execution();
-                let mut web = crate::core::sync::lock_for_revoke(&web_plugins, "web_plugins");
-                web.invalidate();
-                drop(web);
+                web_plugins.revoke();
                 resolver.abandon_session();
                 files.clear();
             }
@@ -259,45 +239,6 @@ impl Application {
             .then(|| (*state).clone())
     }
 
-    pub fn replace_registry(&self, registry: crate::core::action::descriptor::ActionRegistry) {
-        let session_id = {
-            let Ok(mut session) = self.session() else {
-                let mut web = crate::core::sync::lock_for_revoke(&self.web_plugins, "web_plugins");
-                web.invalidate();
-                tracing::error!("replace_registry_session_unavailable");
-                return;
-            };
-            let mut web = match crate::core::sync::lock_or_deny(&self.web_plugins, "web_plugins") {
-                Ok(web) => web,
-                Err(error) => {
-                    tracing::error!(%error, "replace_registry_web_unavailable");
-                    let mut web =
-                        crate::core::sync::lock_for_revoke(&self.web_plugins, "web_plugins");
-                    web.invalidate();
-                    return;
-                }
-            };
-            let registry = match web.restore_actions(&registry) {
-                Ok(registry) => registry,
-                Err(error) => {
-                    tracing::error!(%error, "replace_registry_restore_web_actions_failed");
-                    web.invalidate();
-                    return;
-                }
-            };
-            web.invalidate();
-            self.revoke_tool_windows();
-            // Catalog invalidation and session replacement are one publication boundary.
-            self.resolver.catalog.replace_registry(registry);
-            session.actions = self.resolver.base_registry();
-            session.execution = Default::default();
-            session.state.session_id
-        };
-        // Also rebuild when foreground capture failed and there is no menu discovery.
-        self.resolver.recompute_current(session_id);
-        self.refresh_app_actions(session_id, None);
-    }
-
     /// Commit policy persistence before atomically publishing the new catalog.
     /// Provider runs, retained contexts and execution offers belong to the old configuration.
     #[cfg(test)]
@@ -319,39 +260,6 @@ impl Application {
             },
             persist,
         )
-    }
-
-    pub(super) fn publish_selected_catalog(
-        &self,
-        mut selection: super::feature_catalog::CatalogSelection,
-        persist: impl FnOnce() -> Result<()>,
-    ) -> Result<()> {
-        let mut session = self.session()?;
-        let mut web = self
-            .web_plugins
-            .lock()
-            .map_err(|_| anyhow::anyhow!("Web service unavailable"))?;
-        selection.registry = web.restore_actions(&selection.registry)?;
-        selection.providers = web.restore_providers(
-            &selection.providers,
-            self.resolver.session.clone(),
-            self.platform.clone(),
-        )?;
-        let retired = self
-            .resolver
-            .catalog
-            .publish(selection, persist, |registry| {
-                web.invalidate();
-                self.resolver.session.advance_execution();
-                session.actions = registry;
-                session.invalidate_execution();
-                self.resolver.abandon_session();
-            })?;
-        self.revoke_tool_windows();
-        drop(session);
-        retired.reset();
-        self.file_search_source.clear();
-        Ok(())
     }
 
     pub fn excluded_apps(&self) -> Vec<String> {
@@ -385,9 +293,7 @@ impl Application {
                 let mut session = self.resolver.session.access_for_revoke();
                 self.resolver.session.advance_execution();
                 session.execution = Default::default();
-                let mut web = crate::core::sync::lock_for_revoke(&self.web_plugins, "web_plugins");
-                self.revoke_tool_windows();
-                web.invalidate();
+                self.revoke_web_and_tool_windows();
             });
     }
 
@@ -686,16 +592,15 @@ impl Application {
     }
 }
 
-#[async_trait::async_trait]
-impl LauncherApplication for Application {
+impl Application {
     /// See `activate.rs`.
-    async fn activate(&self) -> Result<Option<LauncherState>> {
+    pub async fn activate(&self) -> Result<Option<LauncherState>> {
         let session_id = self.begin_activation()?;
         self.activate_session(session_id).await
     }
 
     /// See `update_query.rs`.
-    async fn update_input(
+    pub async fn update_input(
         &self,
         session_id: SessionId,
         input: String,
@@ -706,7 +611,7 @@ impl LauncherApplication for Application {
     }
 
     /// See `execute.rs`.
-    async fn execute(
+    pub async fn execute(
         &self,
         session_id: SessionId,
         revision: Revision,
@@ -720,7 +625,7 @@ impl LauncherApplication for Application {
     ///
     /// Never called while building a snapshot: the icon is presentation only and must
     /// not affect ranking, ordering or the time to first snapshot.
-    fn application_icon(&self, candidate_id: &str) -> Result<Option<Vec<u8>>> {
+    pub fn application_icon(&self, candidate_id: &str) -> Result<Option<Vec<u8>>> {
         let path = {
             let session = self.session()?;
             session
@@ -739,14 +644,12 @@ impl LauncherApplication for Application {
         self.platform.application_icon(&path, ICON_PIXELS)
     }
 
-    fn deactivate(&self, session_id: SessionId) -> Result<()> {
+    pub fn deactivate(&self, session_id: SessionId) -> Result<()> {
         let mut session = self.resolver.session.access_for_revoke();
         if session.state.session_id != session_id || self.resolver.is_abandoned() {
             return Ok(());
         }
-        let mut web = crate::core::sync::lock_for_revoke(&self.web_plugins, "web_plugins");
-        web.invalidate();
-        drop(web);
+        self.web_plugins.revoke();
         self.resolver.session.advance_execution();
         session.invalidate_execution();
         self.resolver.abandon_session();

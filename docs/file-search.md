@@ -51,6 +51,8 @@ Windows 使用设置中的根目录白名单和当前用户文件系统权限。
                               → 按 cursor 读取下一批并追加
 ```
 
+平台快批入口为 `FileSearchHost::search_provisional`。它接收冻结的查询选项、规范化的根目录和取消检查，返回有界候选。Core 的 `ScanScope` 负责准备根目录并复核候选。目录授权变化后，首页结果、文件快批与分页均复核当前策略代次。
+
 macOS 上，Spotlight 返回多少、是否失败都不决定是否遍历（少于 2 个字符的短查询跳过 Spotlight 快批，直接由完整遍历覆盖）。
 Settings → Search 允许在默认 `SystemIndex`、`Ripgrep` 与并发合并的
 `Combined` 之间切换快批引擎。快批调用使用本次查询冻结的配置。Ripgrep 或 Combined 需要

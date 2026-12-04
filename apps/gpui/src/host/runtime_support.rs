@@ -2,15 +2,13 @@ use super::{
     directory_access::DirectoryAccess,
     dto::{
         AppHistoryObjectAction, AppHistorySource, ClipboardItem, ClipboardSnapshot,
-        ExecutionDetail, ExecutionRow, PreviewFile, WebDocument, WebPackage,
+        ExecutionDetail, ExecutionRow, WebDocument, WebPackage,
     },
     HostPreferences,
 };
 use crate::settings::{FeatureSetting, SettingsSnapshot};
 use anyhow::Result;
 use anywhere_core::application::frontend_runtime::{ApplicationRuntime, WebDocumentView};
-#[cfg(test)]
-use anywhere_protocol::LauncherState;
 use anywhere_protocol::{CandidatePresentation, ExecutionSessionDetail, ExecutionSessionSummary};
 use std::path::PathBuf;
 
@@ -72,20 +70,14 @@ pub(super) fn apply_preferences(
     Ok(())
 }
 
-#[cfg(test)]
-pub(super) fn snapshot_cursor(state: &LauncherState) -> u64 {
-    (u64::from(state.revision) << 32) | u64::from(state.snapshot_seq)
-}
-
 pub(super) fn settings_snapshot_from(application: &ApplicationRuntime) -> Result<SettingsSnapshot> {
-    let settings = application.settings().map_err(anyhow::Error::new)?;
-    let clipboard_recording = settings
+    let clipboard_recording = application
         .clipboard()
         .status()
         .map(|status| status.recording_enabled)
         .unwrap_or(false);
-    let features = settings
-        .statuses()
+    let features = application
+        .settings_statuses()?
         .into_iter()
         .filter(|status| status.first_party && status.configurable)
         .map(|status| FeatureSetting {
@@ -94,19 +86,15 @@ pub(super) fn settings_snapshot_from(application: &ApplicationRuntime) -> Result
             enabled: status.enabled,
         })
         .collect();
-    let (browser_chrome_installed, browser_edge_installed) = settings
-        .browser()
-        .map(|browser| {
-            (
-                browser
-                    .browser_status(anywhere_platform::BrowserKind::Chrome)
-                    .0,
-                browser
-                    .browser_status(anywhere_platform::BrowserKind::Edge)
-                    .0,
-            )
-        })
-        .unwrap_or((false, false));
+    let browser = application.browser_workbench();
+    let (browser_chrome_installed, browser_edge_installed) = (
+        browser
+            .browser_status(anywhere_platform::BrowserKind::Chrome)
+            .0,
+        browser
+            .browser_status(anywhere_platform::BrowserKind::Edge)
+            .0,
+    );
     Ok(SettingsSnapshot {
         clipboard_recording,
         browser_chrome_installed,
@@ -119,8 +107,7 @@ pub(super) fn clipboard_snapshot_from(
     application: &ApplicationRuntime,
     query: Option<&str>,
 ) -> Result<ClipboardSnapshot> {
-    let settings = application.settings().map_err(anyhow::Error::new)?;
-    let history = settings.clipboard();
+    let history = application.clipboard();
     let (status, items, storage_usage) = if let Some(query) = query {
         let snapshot = history
             .snapshot(query, None)?
@@ -155,8 +142,7 @@ pub(super) fn clipboard_snapshot_from(
 pub(super) fn app_history_sources_from(
     application: &ApplicationRuntime,
 ) -> Result<Vec<AppHistorySource>> {
-    let settings = application.settings().map_err(anyhow::Error::new)?;
-    let service = settings.application_history()?;
+    let service = application.history_reader();
     service.refresh()?;
     Ok(service
         .sources()
@@ -169,15 +155,7 @@ pub(super) fn app_history_sources_from(
             path: status.path,
             mode: status.mode,
             application_path: status.application_path,
-            installations: status
-                .installations
-                .into_iter()
-                .map(|item| crate::host::AppHistoryInstallation {
-                    bundle_id: item.bundle_id,
-                    name: item.name,
-                    path: item.path,
-                })
-                .collect(),
+            installations: status.installations,
         })
         .collect())
 }
@@ -243,14 +221,6 @@ pub(super) fn execution_detail(value: ExecutionSessionDetail) -> ExecutionDetail
         row: execution_row(value.summary),
         stdout: value.stdout.into(),
         stderr: value.stderr.into(),
-    }
-}
-
-pub(super) fn preview(value: anywhere_core::features::preview::PreviewResource) -> PreviewFile {
-    PreviewFile {
-        id: value.id,
-        paths: value.paths,
-        title: value.title,
     }
 }
 

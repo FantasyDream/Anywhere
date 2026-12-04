@@ -1,62 +1,79 @@
 use super::*;
 
+#[derive(Debug)]
+pub struct SettingsFailure {
+    pub message: String,
+    pub snapshot: Option<SettingsSnapshot>,
+}
+
+impl From<String> for SettingsFailure {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            snapshot: None,
+        }
+    }
+}
+
 impl LiveLauncher {
     pub fn settings_snapshot(&self) -> Result<SettingsSnapshot> {
         anywhere_core::core::sync::lock_state(&self.settings_cache, "settings_cache")
             .map(|snapshot| snapshot.clone())
     }
 
-    pub fn set_clipboard_recording(&self, enabled: bool) -> Receiver<LiveEvent> {
+    pub fn set_clipboard_recording(
+        &self,
+        enabled: bool,
+    ) -> HostRequest<SettingsSnapshot, SettingsFailure> {
         let application = self.application.clone();
         self.spawn_settings(move || {
-            let settings = application.settings().map_err(anyhow::Error::new)?;
-            settings
+            application
                 .clipboard()
                 .request_recording(enabled, application.application().platform())
         })
     }
 
-    pub fn change_feature(&self, key: String, enabled: bool) -> Receiver<LiveEvent> {
+    pub fn change_feature(
+        &self,
+        key: String,
+        enabled: bool,
+    ) -> HostRequest<SettingsSnapshot, SettingsFailure> {
         let application = self.application.clone();
         self.spawn_settings(move || {
-            let mut settings = application.settings().map_err(anyhow::Error::new)?;
-            settings
-                .change(
-                    application.application(),
-                    anywhere_core::application::settings_service::SettingsChange::Enable {
-                        key,
-                        enabled,
-                    },
-                )
-                .map(|_| ())
+            application.change_feature(
+                anywhere_core::application::settings_service::SettingsChange::Enable {
+                    key,
+                    enabled,
+                },
+            )
         })
     }
 
-    pub fn retry_login_item(&self) -> Receiver<LiveEvent> {
+    pub fn retry_login_item(&self) -> HostRequest<Option<String>> {
         let explicit_data_directory = self.explicit_data_directory;
         let preferences = self.preferences_cache.clone();
         let preferences_write = self.preferences_write.clone();
-        self.spawn(async move {
+        self.request(async move {
             if explicit_data_directory {
-                return LiveEvent::LoginItemReconciled(None);
+                return Ok(None);
             }
             let _guard = preferences_write.lock().await;
             let Ok(desired) =
                 anywhere_core::core::sync::lock_state(&preferences, "preferences_cache")
                     .map(|saved| saved.launch_at_login)
             else {
-                return LiveEvent::Error("preferences cache is unavailable".into());
+                anyhow::bail!("preferences cache is unavailable");
             };
-            match tokio::task::spawn_blocking(move || apply_login_item(desired)).await {
-                Ok(error) => LiveEvent::LoginItemReconciled(error),
-                Err(error) => {
-                    LiveEvent::Error(format!("login item worker could not finish: {error}"))
-                }
-            }
+            tokio::task::spawn_blocking(move || apply_login_item(desired))
+                .await
+                .context("login item worker could not finish")
         })
     }
 
-    pub fn set_preferences(&self, preferences: HostPreferences) -> Receiver<LiveEvent> {
+    pub fn set_preferences(
+        &self,
+        preferences: HostPreferences,
+    ) -> HostRequest<(HostPreferences, Option<String>)> {
         let locale = preferences.ui_language.locale();
         let application = self.application.clone();
         let path = self.preferences_path.clone();
@@ -66,8 +83,7 @@ impl LiveLauncher {
         let preferences_write = self.preferences_write.clone();
         let preferences_cache = self.preferences_cache.clone();
         let settings_cache = self.settings_cache.clone();
-        let (sender, receiver) = channel(1);
-        self.runtime().spawn(async move {
+        self.request(async move {
             let _guard = preferences_write.lock().await;
             let event = tokio::task::spawn_blocking(move || {
                 let previous = HostPreferences::load(&path)?;
@@ -116,31 +132,25 @@ impl LiveLauncher {
                     preferences.clone();
                 *anywhere_core::core::sync::lock_state(&settings_cache, "settings_cache")? =
                     snapshot;
-                Ok(LiveEvent::Preferences {
-                    preferences,
-                    host_error,
-                })
+                Ok((preferences, host_error))
             })
             .await;
-            let event = match event {
-                Ok(Ok(event)) => event,
-                Ok(Err(error)) => LiveEvent::Error(
-                    super::super::directory_access::localized_error(&error, locale),
-                ),
-                Err(error) => {
-                    LiveEvent::Error(format!("preferences worker could not finish: {error}"))
-                }
-            };
-            let _ = sender.send(event).await;
-        });
-        receiver
+            match event {
+                Ok(result) => result.map_err(|error| {
+                    anyhow::anyhow!(super::super::directory_access::localized_error(
+                        &error, locale
+                    ))
+                }),
+                Err(error) => anyhow::bail!("preferences worker could not finish: {error}"),
+            }
+        })
     }
 
     pub fn authorize_search_directories(
         &self,
         selected: Vec<String>,
         roots: Vec<String>,
-    ) -> Receiver<LiveEvent> {
+    ) -> HostRequest<Vec<String>> {
         let directory_access = self.directory_access.clone();
         let path = self.preferences_path.clone();
         let preferences_write = self.preferences_write.clone();
@@ -148,7 +158,7 @@ impl LiveLauncher {
             .preferences()
             .map(|p| p.ui_language.locale())
             .unwrap_or(crate::l10n::Locale::En);
-        self.spawn(async move {
+        self.request(async move {
             let _guard = preferences_write.lock().await;
             match tokio::task::spawn_blocking(move || {
                 let saved = HostPreferences::load(&path)?;
@@ -157,15 +167,44 @@ impl LiveLauncher {
             })
             .await
             {
-                Ok(Ok(roots)) => LiveEvent::DirectoriesAuthorized { roots },
-                Ok(Err(error)) => LiveEvent::Error(
-                    super::super::directory_access::localized_error(&error, locale),
-                ),
-                Err(error) => LiveEvent::Error(format!(
-                    "directory authorization worker could not finish: {error}"
-                )),
+                Ok(result) => result.map_err(|error| {
+                    anyhow::anyhow!(super::super::directory_access::localized_error(
+                        &error, locale
+                    ))
+                }),
+                Err(error) => {
+                    anyhow::bail!("directory authorization worker could not finish: {error}")
+                }
             }
         })
+    }
+
+    fn spawn_settings(
+        &self,
+        operation: impl FnOnce() -> Result<()> + Send + 'static,
+    ) -> HostRequest<SettingsSnapshot, SettingsFailure> {
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        let application = self.application.clone();
+        let settings_cache = self.settings_cache.clone();
+        self.runtime().spawn_blocking(move || {
+            let result = match operation() {
+                Ok(()) => settings_snapshot_from(&application)
+                    .inspect(|snapshot| {
+                        if let Ok(mut cached) =
+                            anywhere_core::core::sync::lock_state(&settings_cache, "settings_cache")
+                        {
+                            *cached = snapshot.clone();
+                        }
+                    })
+                    .map_err(|error| SettingsFailure::from(format!("{error:#}"))),
+                Err(error) => Err(SettingsFailure {
+                    message: format!("{error:#}"),
+                    snapshot: settings_snapshot_from(&application).ok(),
+                }),
+            };
+            let _ = sender.send(result);
+        });
+        receiver
     }
 }
 

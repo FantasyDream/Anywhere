@@ -21,6 +21,7 @@ function showError(error: unknown) {
     notice = document.createElement('aside');
     notice.id = 'anywhere-plugin-error';
     notice.className = 'aw-workspace-notice';
+    notice.dataset.kind = 'error';
     notice.setAttribute('role', 'alert');
     document.body.prepend(notice);
   }

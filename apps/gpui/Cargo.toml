@@ -35,11 +35,14 @@ objc2 = "0.6"
 objc2-app-kit = { version = "0.3.2", features = [
   "NSApplication",
   "NSAppearance",
+  "NSBezierPath",
+  "NSBitmapImageRep",
   "NSButton",
   "NSColor",
+  "NSColorSpace",
   "NSControl",
   "NSEvent",
-  "NSGlassEffectView",
+  "NSGraphicsContext",
   "NSMenu",
   "NSMenuItem",
   "NSImage",
@@ -74,20 +77,8 @@ quicklook = "0.2.2"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62.2", features = [
-  "Foundation",
-  "Foundation_Numerics",
-  "Graphics_Effects",
-  "System",
-  "UI_Composition",
-  "UI_Composition_Desktop",
-  "Win32_Foundation",
-  "Win32_Graphics_Direct2D",
-  "Win32_System_WinRT",
-  "Win32_System_WinRT_Composition",
-  "Win32_System_WinRT_Graphics_Direct2D",
+  "UI_ViewManagement",
 ] }
-windows-core = "0.62.2"
-windows-numerics = "0.3.1"
 windows-registry = "0.100.0"
 windows-sys = { version = "0.61.2", features = [
   "Win32_Graphics_Dwm",

@@ -3,112 +3,135 @@
  "colorFormat": "ARGB",
  "palettes": {
   "opaqueDark": {
-   "window": "#6616191e",
-   "primary": "#fff9fafc",
-   "secondary": "#ffc8d0dc",
-   "muted": "#ff9aa5b5",
+   "window": "#00000000",
+   "primary": "#fff3f3f0",
+   "secondary": "#ffcdd0d8",
+   "muted": "#ffa7acb7",
    "accent": "#ffa7caff",
-   "warning": "#ffffc66d",
-   "danger": "#ffff8078",
-   "success": "#ff73cc91",
-   "field": "#8020232a",
-   "card": "#782a2e36",
+   "warning": "#ffedbc76",
+   "danger": "#ffff9da5",
+   "success": "#ff8bd5af",
+   "field": "#10ffffff",
+   "card": "#00000000",
    "hover": "#14ffffff",
    "selectedSurface": "#22ffffff",
    "buttonSelection": "#18ffffff",
    "border": "#38ffffff",
    "divider": "#1fffffff",
    "selectionOutline": "#45ffffff",
-   "selectedBorder": "#ffb6c2d7",
-   "keycapSurface": "#2412161f",
+   "selectedBorder": "#ffabd2ff",
+   "keycapSurface": "#00000000",
    "keycapBorder": "#30ffffff",
    "textSelection": "#4da7caff",
-   "sidebar": "#10101218",
+   "sidebar": "#00000000",
    "sidebarSelection": "#24ffffff",
    "controlBorder": "#30ffffff",
    "actionSurface": "#0cffffff",
-   "actionMenuSurface": "#ff2b2e35",
+   "actionMenuSurface": "#ff292c33",
    "actionMenuSelection": "#ff404754",
-   "editorSurface": "#0cffffff",
+   "actionMenuSelectionInk": "#fff3f3f0",
+   "editorSurface": "#26000000",
    "elevated": "#584b505a",
-   "resultSurface": "#00282c33",
-   "resultSurfaceSelected": "#20ffffff",
-   "iconBlue": "#ffb4d8ff",
+   "resultSurface": "#00000000",
+   "resultSurfaceSelected": "#30000000",
+   "iconBlue": "#ffc4dfff",
    "iconGreen": "#ffb2eccb",
    "iconCoral": "#ffffc2b8",
-   "iconPurple": "#ffdccbff",
+   "iconPurple": "#ffe4d7ff",
    "iconAmber": "#ffffdf9e",
    "iconPink": "#ffffcae3",
-   "iconNeutral": "#ffeef2f7"
+   "iconNeutral": "#ffeef2f7",
+   "resultSelectedPrimary": "#fff8f8f7",
+   "resultSelectedSecondary": "#ffededec",
+   "resultSelectedIndicator": "#ffececeb",
+   "resultSelectedHover": "#42000000",
+   "commitSurface": "#ffabd2ff",
+   "commitInk": "#ff19293e"
   },
   "glassDark": {
    "extends": "opaqueDark",
-   "accent": "#ffd4e6ff",
-   "warning": "#ffffe2b8",
-   "danger": "#ffffd6d2",
-   "success": "#ffc4f5d4"
+   "accent": "#ffeef5ff",
+   "warning": "#fffff4df",
+   "danger": "#fffff8f5",
+   "success": "#ffeaf9ed",
+   "hover": "#08ffffff",
+   "selectedSurface": "#20000000",
+   "buttonSelection": "#18000000",
+   "sidebarSelection": "#20000000",
+   "editorSurface": "#18000000",
+   "resultSurfaceSelected": "#20000000",
+   "resultSelectedHover": "#30000000",
+   "iconBlue": "#ffd4e9ff",
+   "iconGreen": "#ffc0efd2",
+   "iconPurple": "#fff0e6ff",
+   "iconAmber": "#ffffe5b0",
+   "textSelection": "#15a7caff"
   },
   "glassLight": {
    "extends": "opaqueDark",
-   "window": "#a3f4f6f9",
-   "primary": "#ff14181f",
-   "secondary": "#ff262c36",
-   "muted": "#ff384150",
-   "accent": "#ff1f5d99",
-   "warning": "#ff6f4300",
-   "danger": "#ffa92921",
-   "success": "#ff176b45",
-   "field": "#d9e8ebf0",
-   "card": "#d6f0f2f5",
+   "window": "#00000000",
+   "primary": "#ff20232b",
+   "secondary": "#ff40434c",
+   "muted": "#ff414141",
+   "accent": "#ff0b1b2d",
+   "warning": "#ff281705",
+   "danger": "#ff160308",
+   "success": "#ff082417",
+   "field": "#08000000",
+   "card": "#00000000",
    "hover": "#0d000000",
    "selectedSurface": "#16000000",
-   "buttonSelection": "#1c000000",
+   "buttonSelection": "#16000000",
    "border": "#26000000",
    "divider": "#1c000000",
    "selectionOutline": "#47000000",
-   "selectedBorder": "#ff1f5d99",
-   "keycapSurface": "#80ffffff",
+   "selectedBorder": "#ff182c43",
+   "keycapSurface": "#00000000",
    "keycapBorder": "#24000000",
-   "textSelection": "#4d1f5d99",
-   "sidebar": "#10101212",
+   "textSelection": "#241f5d99",
+   "sidebar": "#00000000",
    "sidebarSelection": "#14000000",
    "controlBorder": "#30000000",
    "actionSurface": "#0c000000",
-   "actionMenuSurface": "#fff8f9fb",
+   "actionMenuSurface": "#ffffffff",
    "actionMenuSelection": "#ffe3ebf7",
-   "editorSurface": "#f2f9fafc",
+   "actionMenuSelectionInk": "#ff20232b",
+   "editorSurface": "#18ffffff",
    "elevated": "#d6f0f2f5",
-   "resultSurface": "#00f0f2f5",
-   "resultSurfaceSelected": "#16000000",
-   "iconBlue": "#ff1b4f8c",
-   "iconGreen": "#ff19633b",
-   "iconCoral": "#ff9e3528",
-   "iconPurple": "#ff583ca0",
-   "iconAmber": "#ff754d00",
-   "iconPink": "#ff8f2f60",
-   "iconNeutral": "#ff262c36"
+   "resultSurface": "#00000000",
+   "resultSurfaceSelected": "#12000000",
+   "iconBlue": "#ff0c2746",
+   "iconGreen": "#ff102e1f",
+   "iconCoral": "#ff5f1d12",
+   "iconPurple": "#ff322151",
+   "iconAmber": "#ff392400",
+   "iconPink": "#ff5d1037",
+   "iconNeutral": "#ff262c36",
+   "resultSelectedPrimary": "#ff080808",
+   "resultSelectedSecondary": "#ff111111",
+   "resultSelectedIndicator": "#ff303030",
+   "resultSelectedHover": "#16000000",
+   "commitSurface": "#ff405c86",
+   "commitInk": "#ffffffff"
   }
  },
  "contrast": {
   "opaqueDark": {
-   "window": "#8516191e",
-   "muted": "#ffc8d0dc",
+   "muted": "#ffcdd0d8",
    "border": "#66ffffff",
    "divider": "#42ffffff",
    "selectionOutline": "#68ffffff",
    "controlBorder": "#52ffffff"
   },
   "glassDark": {
-   "window": "#8516191e",
-   "muted": "#ffc8d0dc",
+   "muted": "#ffcdd0d8",
    "border": "#66ffffff",
    "divider": "#42ffffff",
    "selectionOutline": "#68ffffff",
    "controlBorder": "#52ffffff"
   },
   "glassLight": {
-   "window": "#e6f4f6f9",
-   "muted": "#ff262c36",
+   "muted": "#ff40434c",
    "border": "#66000000",
    "divider": "#42000000",
    "selectionOutline": "#8a000000",
@@ -127,8 +150,8 @@
   "contentScrim": "#00303438",
   "pageScrim": "#00303438",
   "modalScrim": "#a8000000",
-  "fallbackSurface": "#ff24262b",
-  "lightFallbackSurface": "#fff5f6f8",
+  "fallbackSurface": "#ff202020",
+  "lightFallbackSurface": "#fff6f6f6",
   "controlSurface": "#ff3d4046",
   "controlSelection": "#ff56595f",
   "primaryButtonSurface": "#242869bf",
@@ -177,7 +200,7 @@
    "unit": "px"
   },
   "taskCardHeight": {
-   "value": 76,
+   "value": 88,
    "unit": "px"
   },
   "selectionIndicatorWidth": {
@@ -193,7 +216,7 @@
    "unit": "px"
   },
   "resultRadius": {
-   "value": 12,
+   "value": 10,
    "unit": "px"
   },
   "controlRadius": {
@@ -205,7 +228,7 @@
    "unit": "px"
   },
   "menuWidth": {
-   "value": 264,
+   "value": 228,
    "unit": "px"
   },
   "menuHeaderHeight": {
@@ -221,23 +244,23 @@
    "unit": "px"
   },
   "bodySize": {
-   "value": 13,
+   "value": 14,
    "unit": "px"
   },
   "bodyLineHeight": {
-   "value": 1.25,
+   "value": 1.43,
    "unit": "number"
   },
   "captionSize": {
-   "value": 11,
+   "value": 12,
    "unit": "px"
   },
   "captionLineHeight": {
-   "value": 1.3,
+   "value": 1.5,
    "unit": "number"
   },
   "headingSize": {
-   "value": 15,
+   "value": 16,
    "unit": "px"
   },
   "headingWeight": {
@@ -245,11 +268,11 @@
    "unit": "fontWeight"
   },
   "controlFontSize": {
-   "value": 11,
+   "value": 13,
    "unit": "px"
   },
   "controlHeight": {
-   "value": 24,
+   "value": 28,
    "unit": "px"
   },
   "controlPaddingX": {
@@ -265,7 +288,7 @@
    "unit": "px"
   },
   "focusBorderWidth": {
-   "value": 1.2,
+   "value": 2,
    "unit": "px"
   },
   "fieldPaddingX": {
@@ -292,8 +315,24 @@
    "value": 16,
    "unit": "px"
   },
+  "switchWidth": {
+   "value": 36,
+   "unit": "px"
+  },
+  "switchHeight": {
+   "value": 20,
+   "unit": "px"
+  },
+  "switchThumbSize": {
+   "value": 16,
+   "unit": "px"
+  },
+  "switchInset": {
+   "value": 2,
+   "unit": "px"
+  },
   "iconButtonSize": {
-   "value": 26,
+   "value": 28,
    "unit": "px"
   },
   "disabledOpacity": {
@@ -349,11 +388,11 @@
    "unit": "px"
   },
   "keycapFontSize": {
-   "value": 10.5,
+   "value": 11,
    "unit": "px"
   },
   "keycapLineHeight": {
-   "value": 1.1,
+   "value": 1.45,
    "unit": "number"
   },
   "keycapWeight": {
@@ -409,11 +448,11 @@
    "unit": "fontWeight"
   },
   "previewCodeSize": {
-   "value": 11,
+   "value": 13,
    "unit": "px"
   },
   "previewCodeLineHeight": {
-   "value": 1.55,
+   "value": 1.54,
    "unit": "number"
   },
   "filterSize": {
@@ -477,7 +516,7 @@
    "unit": "px"
   },
   "rowIconGap": {
-   "value": 16,
+   "value": 12,
    "unit": "px"
   },
   "rowPaddingX": {
@@ -493,11 +532,11 @@
    "unit": "px"
   },
   "rowAccentIndicatorWidth": {
-   "value": 3,
+   "value": 2,
    "unit": "px"
   },
   "rowAccentIndicatorHeight": {
-   "value": 22,
+   "value": 16,
    "unit": "px"
   },
   "iconPlateSize": {
@@ -545,7 +584,103 @@
    "unit": "px"
   },
   "rowSubtitleCompact": {
-   "value": 11,
+   "value": 12,
+   "unit": "px"
+  },
+  "launcherReflowWidth": {
+   "value": 520,
+   "unit": "px"
+  },
+  "inspectorMinWidth": {
+   "value": 240,
+   "unit": "px"
+  },
+  "taskOutputMinWidth": {
+   "value": 360,
+   "unit": "px"
+  },
+  "settingsFormMinWidth": {
+   "value": 320,
+   "unit": "px"
+  },
+  "webBodyMinWidth": {
+   "value": 320,
+   "unit": "px"
+  },
+  "pageHeadingLineHeight": {
+   "value": 30,
+   "unit": "px"
+  },
+  "rowTitleLineHeight": {
+   "value": 20,
+   "unit": "px"
+  },
+  "rowTitleCompactLineHeight": {
+   "value": 18,
+   "unit": "px"
+  },
+  "rowSubtitleLineHeight": {
+   "value": 18,
+   "unit": "px"
+  },
+  "rowTextGap": {
+   "value": 4,
+   "unit": "px"
+  },
+  "rowTextGapCompact": {
+   "value": 2,
+   "unit": "px"
+  },
+  "rowPaddingY": {
+   "value": 12,
+   "unit": "px"
+  },
+  "rowPaddingYCompact": {
+   "value": 10,
+   "unit": "px"
+  },
+  "contentInputMaxHeight": {
+   "value": 48,
+   "unit": "px"
+  },
+  "searchLeadingSlot": {
+   "value": 32,
+   "unit": "px"
+  },
+  "searchLeadingIconSize": {
+   "value": 20,
+   "unit": "px"
+  },
+  "searchReflowTextReserve": {
+   "value": 252,
+   "unit": "px"
+  },
+  "searchCompactTextReserve": {
+   "value": 180,
+   "unit": "px"
+  },
+  "settingsCopyMinWidth": {
+   "value": 180,
+   "unit": "px"
+  },
+  "noticeTextReserve": {
+   "value": 47,
+   "unit": "px"
+  },
+  "noticeLineHeight": {
+   "value": 1.2,
+   "unit": "number"
+  },
+  "rowKeycapIconSize": {
+   "value": 12,
+   "unit": "px"
+  },
+  "settingsActionHeight": {
+   "value": 36,
+   "unit": "px"
+  },
+  "emptyStateMinHeight": {
+   "value": 180,
    "unit": "px"
   }
  },

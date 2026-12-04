@@ -45,7 +45,6 @@ use windows_sys::{
     },
 };
 
-const BACKDROP_PROPERTY: windows_sys::core::PCWSTR = w!("dev.anywhere.window.acrylic");
 const WINDOW_PROPERTY: windows_sys::core::PCWSTR = w!("dev.anywhere.launcher.window");
 
 pub struct InstanceGuard(HANDLE);
@@ -141,7 +140,7 @@ pub(super) fn bind_window(window: &Window, title: &str) {
     if is_launcher {
         apply_launcher_window_style(hwnd);
     }
-    let installed = install_backdrop(hwnd, window);
+    let installed = backdrop::install(hwnd);
     let visible = unsafe { IsWindowVisible(hwnd) } != 0;
     let native = NativeWindow {
         hwnd,
@@ -258,6 +257,24 @@ pub(super) fn refresh_window_appearance(title: &str) -> bool {
     true
 }
 
+pub(super) fn refresh_tool_window_materials() -> bool {
+    let tools: Vec<_> = UI.with_borrow(|ui| {
+        ui.windows
+            .iter()
+            .filter(|(key, _)| key.starts_with(super::TOOL_WINDOW_IDENTITY_PREFIX))
+            .map(|(_, window)| *window)
+            .collect()
+    });
+    let mut refreshed = false;
+    for window in tools {
+        if window.is_live() {
+            backdrop::update_appearance(window.hwnd);
+            refreshed = true;
+        }
+    }
+    refreshed
+}
+
 pub(super) fn configure_tool_window(window: &Window) {
     if let Some(hwnd) = window_hwnd(window) {
         let native = NativeWindow {
@@ -273,7 +290,7 @@ pub(super) fn configure_tool_window(window: &Window) {
         });
         icon::apply_window_icons(hwnd);
         install_key_repeat_tracking(hwnd);
-        let installed = install_backdrop(hwnd, window);
+        let installed = backdrop::install(hwnd);
         if let Some(installed) = installed {
             let hwnd_bits = hwnd as usize;
             defer(move |_| {
@@ -281,13 +298,6 @@ pub(super) fn configure_tool_window(window: &Window) {
             });
         }
     }
-}
-
-fn install_backdrop(hwnd: HWND, window: &Window) -> Option<backdrop::InstalledBackdrop> {
-    let installed = backdrop::install(hwnd, window)?;
-    // Window properties are scoped to the HWND and released on destruction.
-    unsafe { SetPropW(hwnd, BACKDROP_PROPERTY, hwnd) };
-    Some(installed)
 }
 
 fn install_key_repeat_tracking(hwnd: HWND) {
@@ -324,15 +334,7 @@ pub(super) fn set_key_event_is_repeat_for_test(repeated: bool) {
 }
 
 pub(super) fn has_window_backdrop(window: &Window) -> bool {
-    window_hwnd(window).is_some_and(backdrop_installed)
-}
-
-pub(super) fn launcher_has_backdrop() -> Option<bool> {
-    window(crate::PRODUCT_NAME).map(|window| backdrop_installed(window.hwnd))
-}
-
-fn backdrop_installed(hwnd: HWND) -> bool {
-    (unsafe { GetPropW(hwnd, BACKDROP_PROPERTY) }) == hwnd
+    window_hwnd(window).is_some_and(backdrop::has_material)
 }
 
 fn window_hwnd(window: &Window) -> Option<HWND> {

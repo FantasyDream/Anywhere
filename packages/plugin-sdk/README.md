@@ -167,9 +167,15 @@ macOS 页面在加载包之前注入默认 transport，业务可直接导入 `ho
 
 GPUI 与 Web 的设计参数来自同一份 [`resources/design-tokens.json`](https://github.com/FantasyDream/Anywhere/blob/main/resources/design-tokens.json)。Host 在插件 HTML 之前自动注入默认控件 CSS：普通 button / input / textarea / select / checkbox / radio / label / kbd 均使用共享字体、字号、字重、尺寸、圆角、边界和交互状态，无需插件导入 CSS。SDK 静态 CSS 的根节点保留深色默认值供独立预览；生产 Host 会按材质外观覆盖当前文档的 `color-scheme` 与语义变量，不提供由插件读取的公开主题状态 API。
 
-SDK 也提供相同 CSS 的导出，供独立浏览器预览使用，不要求前端框架。生产页不必重复导入：
+React、Vue 和 Svelte 渲染的标准 HTML 控件会自动获得宿主样式。使用默认类名前缀的 Ant Design 6（React）和 Element Plus 2（Vue）同样自动适配，覆盖按钮、输入框、多行输入、选择器、下拉菜单、复选框、单选框和开关。卡片、折叠面板、分段选择、表格、对话框、提示和通知也会继承对应的宿主颜色与表面。插件按组件库的常规方式打包组件和基础样式即可，默认主题无需 Theme Provider、自定义 CSS 或弹层挂载配置。样式对照使用 Ant Design 6.7.2 和 Element Plus 2.14.9。
+
+工具页面和布局容器露出宿主的原生材质。下拉、对话框和提示使用宿主控件对应的弹层表面。下拉选中项继承中性选中底、短标记和适配主题的文字颜色。
+
+宿主和 `npm run dev` 的 Mock 都自动加载与 GPUI 相同的 Noto Sans SC 和 Fira Mono。普通 HTML 和框架组件共用当前明暗主题、字号、圆角、颜色及选中状态。宿主切换外观或阅读字号时，已打开的插件会同步更新。独立站点预览可以直接导入 SDK 提供的资源：
 
 ```js
+import '@anywhere/sdk/styles/fonts.css';
+import '@anywhere/sdk/styles/tokens.css';
 import '@anywhere/sdk/styles/controls.css';
 ```
 
@@ -192,7 +198,9 @@ import '@anywhere/sdk/styles/controls.css';
 
 编辑 / 查询工具可直接使用 `aw-workspace` → `aw-workspace-toolbar` / `aw-workspace-panes`，以及 `aw-pane`、`aw-pane-header`、`aw-pane-body`、`aw-editor`。这些类提供与 File Search 一致的轻量工具栏、左宽右窄分栏、分隔线、代码字体 / 背景及留白；`aw-tabs` / `aw-tab` 的选中状态用 `aria-pressed` 表达。标题、返回、Esc 和宿主 Actions 仍由 Host 负责，工具选项在页头，不在插件里再绘制。工作区不设固定页脚；主要操作放在工具栏或对应编辑区标题，反馈就近显示。
 
-`styles/tokens.css` 仅供独立浏览器预览使用，生产插件不要复制固定颜色覆盖 Host。插件仍可以自定义局部组件 CSS；根画布由 Host 统一管理，局部控件仍不要求第三方页面像素级一致。
+在 `aw-workspace-toolbar` 中，用 `aw-workspace-select` 包住原生 `select` 和装饰图标 `aw-icon aw-icon--chevron-down`，可显示透明的模式下拉。工具栏的 `aw-input-group` 使用单条底线及共享焦点和错误色。提交动作使用 `aw-button--primary`，次要动作使用 `aw-button--ghost`。工作区内联反馈使用 `aw-workspace-notice`，设置 `data-kind="error"` 和 `role="alert"` 可显示并播报错误。
+
+使用组件库自定义前缀、Shadow DOM 或设计自己的绘制层时，使用标准 HTML 控件或直接消费 `--aw-*` 语义变量接入同一外观。图表和业务内容可使用自己的数据样式。
 
 固定前缀输入使用共享组合控件，无需另外编写边框、字体或焦点样式：
 
@@ -220,7 +228,7 @@ python3 scripts/generate-design-tokens.py
 python3 scripts/generate-design-tokens.py --check
 ```
 
-通用控件规则只修改 [`resources/web-controls.css`](https://github.com/FantasyDream/Anywhere/blob/main/resources/web-controls.css)，再运行生成脚本；生成的 SDK CSS 与 GPUI token 投影不手改。规则使用低优先级选择器，第三方可覆盖局部布局 / 组件；宿主不能保证任意第三方自定义组件与 GPUI 像素一致。`scripts/check.sh` 检查同步与透明度转换，并运行 GPUI / SDK / 示例回归测试。主题只属于呈现层，Rust 继续负责权限、生命周期和调用执行。
+通用控件规则来自 [`resources/web-controls.css`](https://github.com/FantasyDream/Anywhere/blob/main/resources/web-controls.css)，第三方库适配来自 [`resources/web-framework-controls.css`](https://github.com/FantasyDream/Anywhere/blob/main/resources/web-framework-controls.css)。生成脚本把两者合并到同一份 SDK 控件样式，生产 Host 和 Mock 使用同一份生成物。组件库保留组件结构和操作行为，SDK 负责上述控件的视觉样式。`scripts/check.sh` 检查同步与透明度转换，并运行 GPUI / SDK / 示例回归测试。主题只属于呈现层，Rust 继续负责权限、生命周期和调用执行。
 
 画布透明度由 GPUI WebView 适配层控制；macOS `lb-wry` 显式启用 `transparent` feature，材质可用时关闭 WKWebView 自身背景并露出透明画布，不可用时切换到公共不透明深色 fallback。Web 文档通过 Rust 校验的自定义协议和固定 bootstrap 注入静态默认主题，再由绑定当前文档句柄的运行时脚本同步外观语义变量与 `color-scheme`，不重载页面。WebKit API、焦点和关闭时释放必须在真实窗口验收。
 

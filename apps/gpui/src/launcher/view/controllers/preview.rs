@@ -1,4 +1,5 @@
 use super::*;
+use crate::host::{HostRequest, PreviewFile};
 use anywhere_core::application::web_plugins::HostInteraction;
 use anywhere_protocol::web_bridge::WebErrorCode;
 
@@ -70,9 +71,11 @@ impl LauncherView {
                     candidate_id: row.id.to_string(),
                     revision: self.model.revision,
                 }),
-            Screen::Clipboard | Screen::ClipboardShelf => {
-                self.clipboard.selected_id().map(PreviewTarget::Clipboard)
-            }
+            Screen::Clipboard | Screen::ClipboardShelf => self
+                .clipboard
+                .model
+                .selected_id()
+                .map(PreviewTarget::Clipboard),
             Screen::WebTool => self
                 .web_surface
                 .document
@@ -91,7 +94,7 @@ impl LauncherView {
 
     pub(super) fn poll_preview(
         &mut self,
-        mut receiver: Receiver<LiveEvent>,
+        receiver: HostRequest<PreviewFile>,
         cx: &mut Context<Self>,
     ) {
         let Some(target) = self.current_preview_target() else {
@@ -106,24 +109,25 @@ impl LauncherView {
         };
         let live = self.live.clone();
         cx.spawn(async move |this, cx| {
-            let Some(mut event) = receiver.recv().await else {
-                return;
-            };
+            let result = receiver
+                .await
+                .unwrap_or_else(|_| Err("preview request closed".to_owned()));
+            let mut result = Some(result);
             let _ = this.update(cx, |this, cx| {
                 if !this.preview_request_is_current(&request) {
                     return;
                 }
-                match std::mem::replace(&mut event, LiveEvent::Ignored) {
-                    LiveEvent::Preview(preview) => this.show_preview(preview, request, cx),
-                    LiveEvent::Error(error) => {
+                match result.take() {
+                    Some(Ok(preview)) => this.show_preview(preview, request, cx),
+                    Some(Err(error)) => {
                         this.set_notice(error, components::NoticeKind::Error);
                         cx.notify();
                     }
-                    _ => {}
+                    None => {}
                 }
             });
-            if let (Some(live), LiveEvent::Preview(preview)) = (live, event) {
-                let _ = live.release_preview(preview.id);
+            if let (Some(live), Some(Ok(preview))) = (live, result) {
+                live.release_preview(preview.id);
             }
         })
         .detach();
@@ -173,7 +177,7 @@ impl LauncherView {
         );
         let owner_title = if self.screen == Screen::ClipboardShelf {
             crate::CLIPBOARD_SHELF_TITLE.into()
-        } else if self.standalone_tool {
+        } else if self.kind == ViewKind::ToolWindow {
             crate::platform::tool_window_owner_key(self.window_handle)
         } else {
             crate::PRODUCT_NAME.into()
@@ -220,7 +224,7 @@ impl LauncherView {
                             interaction.respond(Err(WebErrorCode::Expired));
                         }
                         if let Some(live) = &live {
-                            let _ = live.release_preview(preview.id);
+                            live.release_preview(preview.id);
                         }
                         return;
                     }
@@ -234,7 +238,7 @@ impl LauncherView {
                             interaction.respond(Err(WebErrorCode::Inactive));
                         }
                         if let Some(live) = &live {
-                            let _ = live.release_preview(preview.id);
+                            live.release_preview(preview.id);
                         }
                         return;
                     }
@@ -243,7 +247,7 @@ impl LauncherView {
                             interaction.respond(Err(web_preview_error(&error)));
                         }
                         if let Some(live) = &live {
-                            let _ = live.release_preview(preview.id);
+                            live.release_preview(preview.id);
                         }
                         let _ = this.update(cx, |this, cx| {
                             this.preview.busy = false;
@@ -288,10 +292,10 @@ impl LauncherView {
                             };
                             if let Some(live) = this.live.clone() {
                                 if let Some(previous) = previous {
-                                    let _ = live.release_preview(previous.clone());
+                                    live.release_preview(previous.clone());
                                 }
                                 if interaction.is_none() {
-                                    let _ = live.retain_preview(preview.id.clone());
+                                    live.retain_preview(preview.id.clone());
                                 }
                             }
                             this.set_notice(
@@ -343,14 +347,14 @@ impl LauncherView {
             }
             if result.is_err() {
                 if let Some(live) = &live {
-                    let _ = live.release_preview(preview.id);
+                    live.release_preview(preview.id);
                 }
             }
             if !applied {
                 let resource_id = reserved_host.as_mut().and_then(|host| host.close());
                 if let Some(live) = &live {
                     for id in resource_id.into_iter().chain(result.ok().flatten()) {
-                        let _ = live.release_preview(id);
+                        live.release_preview(id);
                     }
                 }
                 let _ = this.update(cx, |this, cx| {
@@ -462,7 +466,7 @@ impl LauncherView {
                 self.preview.request_generation = self.preview.request_generation.wrapping_add(1);
                 debug_assert_eq!(resource_id.as_ref(), Some(active_resource_id));
                 if let (Some(live), Some(resource_id)) = (self.live.clone(), resource_id.as_ref()) {
-                    let _ = live.release_preview(resource_id.clone());
+                    live.release_preview(resource_id.clone());
                 }
                 let web_owner = self.preview.web_owner.take();
                 if *application_active {
@@ -548,7 +552,7 @@ impl LauncherView {
         self.preview.host = host;
         self.preview.busy = false;
         if let (Some(live), Some(resource_id)) = (self.live.clone(), resource_id) {
-            let _ = live.release_preview(resource_id);
+            live.release_preview(resource_id);
         }
         cx.notify();
         self.refresh_current_window(cx);
@@ -622,7 +626,7 @@ impl LauncherView {
                 self.file_search.browsing = false;
             }
             if matches!(self.screen, Screen::Clipboard | Screen::ClipboardShelf) {
-                self.clipboard.browsing = false;
+                self.clipboard.model.browsing = false;
             }
             self.close_preview(cx);
         }

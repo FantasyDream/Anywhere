@@ -51,22 +51,14 @@ impl FileSearchHost for MacOsPlatform {
         file_search::DEFAULT_ENGINE
     }
 
-    fn search_files(
+    fn search_provisional(
         &self,
         query: &str,
-        limit: usize,
-        cancelled: &(dyn Fn() -> bool + Sync),
-    ) -> Result<Vec<crate::FileSearchHit>> {
-        file_search::search(query, limit, cancelled)
-    }
-    fn search_files_with_options(
-        &self,
-        query: &str,
-        limit: usize,
+        roots: &[PathBuf],
         options: &crate::FileSearchOptions,
         cancelled: &(dyn Fn() -> bool + Sync),
-    ) -> Result<Vec<crate::FileSearchHit>> {
-        file_search::search_with_options(query, limit, options, cancelled)
+    ) -> Result<crate::FileIndexResults> {
+        file_search::search_provisional(query, roots, options, cancelled)
     }
 }
 

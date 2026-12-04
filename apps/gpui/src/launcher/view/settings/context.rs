@@ -96,19 +96,16 @@ impl LauncherView {
         control: Switch,
         cx: &mut Context<Self>,
     ) -> Div {
+        if !enabled {
+            return self.settings_row_bare(title, subtitle, control);
+        }
         let capture = self
             .model
             .context_captures()
             .iter()
             .rev()
             .find(|capture| capture.source == source);
-        let (status, detail, attention) = if !enabled {
-            (
-                l10n::capture_off(self.locale),
-                l10n::last_context_capture(self.locale),
-                false,
-            )
-        } else if let Some(capture) = capture {
+        let (status, detail, attention) = if let Some(capture) = capture {
             (
                 context_capture_status_label(capture.status, source, self.locale),
                 context_capture_status_detail(capture.status, source, self.locale),

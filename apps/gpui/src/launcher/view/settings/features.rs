@@ -15,7 +15,7 @@ impl LauncherView {
                 let accessibility = feature.name.clone();
                 self.settings_row_bare(
                     feature.name,
-                    l10n::built_in_feature_description(self.locale),
+                    "",
                     Switch::new(switch_key)
                         .checked(feature.enabled)
                         .disabled(self.settings_editor.model.saving)

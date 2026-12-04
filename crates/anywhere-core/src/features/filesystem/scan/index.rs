@@ -1,5 +1,5 @@
 //! Verify a provisional filename result batch against the shared query and scope.
-use super::{RankedHit, ScanStore};
+use super::{scope::ScanScope, RankedHit, ScanStore};
 use anyhow::Result;
 use anywhere_platform::{FileSearchHost, FileSearchOptions};
 
@@ -11,37 +11,34 @@ impl ScanStore {
         options: &FileSearchOptions,
         cancelled: &(dyn Fn() -> bool + Sync),
     ) -> Result<Vec<RankedHit>> {
-        let roots: Vec<_> = self
+        let Some((roots, results)) = self
             .scope
-            .configured_roots()?
-            .into_iter()
-            .filter_map(|root| root.canonicalize().ok().filter(|path| path.is_dir()))
-            .collect();
-        if roots.is_empty() {
+            .provisional_batch(platform, text, options, cancelled)?
+        else {
             return Ok(Vec::new());
+        };
+        Ok(self.verify_index_hits_in_roots(results.hits, &roots, cancelled))
+    }
+}
+
+impl ScanScope {
+    fn provisional_batch(
+        &self,
+        platform: &dyn FileSearchHost,
+        text: &str,
+        options: &FileSearchOptions,
+        cancelled: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Option<(Vec<std::path::PathBuf>, anywhere_platform::FileIndexResults)>> {
+        let mut roots = self.canonical_configured_roots()?;
+        if roots.is_empty() || cancelled() {
+            return Ok(None);
         }
         let results = platform.search_provisional(text.trim(), &roots, options, cancelled)?;
-        Ok(self.verify_index_hits(results.hits, cancelled))
-    }
-
-    #[cfg(test)]
-    pub(in crate::features::filesystem) fn provisional_index_hits(
-        &self,
-        index: &dyn anywhere_platform::FileSearchIndex,
-        text: &str,
-        cancelled: &(dyn Fn() -> bool + Sync),
-    ) -> Result<Vec<RankedHit>> {
-        let roots: Vec<_> = self
-            .scope
-            .configured_roots()?
-            .into_iter()
-            .filter_map(|root| root.canonicalize().ok().filter(|path| path.is_dir()))
-            .collect();
-        if roots.is_empty() {
-            return Ok(Vec::new());
+        if self.options.restrict_to_roots {
+            let current = self.canonical_configured_roots()?;
+            roots.retain(|root| current.contains(root));
         }
-        let results = index.search_index(text.trim(), &roots, cancelled)?;
-        Ok(self.verify_index_hits(results.hits, cancelled))
+        Ok(Some((roots, results)))
     }
 }
 
@@ -57,15 +54,10 @@ pub(in crate::features::filesystem) fn home_provisional_hits(
     }
     let trimmed = text.trim();
     let scope = super::scope::ScanScope::new(options.clone(), false, None);
-    let roots: Vec<_> = scope
-        .configured_roots()?
-        .into_iter()
-        .filter_map(|root| root.canonicalize().ok().filter(|path| path.is_dir()))
-        .collect();
-    if roots.is_empty() || cancelled() {
+    let Some((roots, results)) = scope.provisional_batch(platform, trimmed, options, cancelled)?
+    else {
         return Ok(Vec::new());
-    }
-    let results = platform.search_provisional(trimmed, &roots, options, cancelled)?;
+    };
     let query = super::NameQuery::new(trimmed, anywhere_protocol::FileSearchFilter::All);
     let mut ranked = Vec::new();
     let mut seen = std::collections::HashSet::new();

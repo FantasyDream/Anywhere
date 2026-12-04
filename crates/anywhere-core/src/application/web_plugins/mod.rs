@@ -22,11 +22,13 @@ mod rpc_dispatch;
 mod rpc_state;
 mod transfer;
 
+pub(super) use broker::WebPluginBroker;
 pub use catalog::{WebPackageApproval, WebPluginCatalog};
 pub use interaction::{
     HostInteraction, HostInteractionKind, WebDispatchOutcome, WebHostAction, WebHostActionKind,
 };
-pub use invocation::{WebDocumentBinding, WebMessageSource, WebPluginService};
+use invocation::WebPluginService;
+pub use invocation::{WebDocumentBinding, WebMessageSource};
 
 use anyhow::Result;
 

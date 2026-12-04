@@ -111,20 +111,6 @@ impl WindowLayerPolicy {
     }
 }
 
-impl NativeSurface {
-    pub(in crate::platform) const fn glass_style(
-        self,
-    ) -> crate::platform::material::WindowGlassStyle {
-        match self {
-            Self::Launcher
-            | Self::ClipboardShelf
-            | Self::Settings
-            | Self::Tasks
-            | Self::ToolWindow => crate::platform::material::WindowGlassStyle::Regular,
-        }
-    }
-}
-
 pub(in crate::platform) const fn window_layer_policy(surface: NativeSurface) -> WindowLayerPolicy {
     match surface {
         NativeSurface::Launcher => WindowLayerPolicy::Spotlight,
@@ -203,11 +189,7 @@ pub(in crate::platform) fn configure_window(window: &NSWindow) {
         window.setReleasedWhenClosed(false);
     }
     window.setAcceptsMouseMovedEvents(true);
-    if !crate::platform::material::install_window_material(
-        window,
-        f64::from(crate::ui::LAUNCHER_CORNER_RADIUS),
-        NativeSurface::Launcher.glass_style(),
-    ) {
+    if !crate::platform::material::install_window_material(window) {
         tracing::warn!("native_window_material_failed");
     }
     if !restore_gpui_first_responder(window) {
@@ -234,16 +216,20 @@ pub(in crate::platform) fn configure_settings_window_style(window: &NSWindow) {
         window.setReleasedWhenClosed(false);
     }
     window.setAcceptsMouseMovedEvents(true);
-    if !crate::platform::material::install_window_material(
-        window,
-        f64::from(crate::ui::LAUNCHER_CORNER_RADIUS),
-        NativeSurface::Settings.glass_style(),
-    ) {
+    if !crate::platform::material::install_window_material(window) {
         tracing::warn!("native_settings_material_failed");
     }
     if !restore_gpui_first_responder(window) {
         tracing::warn!("native_settings_first_responder_missing");
     }
+}
+
+fn set_work_area_minimum(window: &NSWindow, width: f64, height: f64) {
+    let available = window.screen().map(|screen| screen.visibleFrame().size);
+    let size = available.map_or(objc2_foundation::NSSize::new(width, height), |available| {
+        objc2_foundation::NSSize::new(width.min(available.width), height.min(available.height))
+    });
+    window.setMinSize(size);
 }
 
 pub(in crate::platform) fn configure_tasks_window_style(window: &NSWindow) {
@@ -264,12 +250,10 @@ pub(in crate::platform) fn configure_tasks_window_style(window: &NSWindow) {
         window.setReleasedWhenClosed(false);
     }
     window.setAcceptsMouseMovedEvents(true);
-    window.setMinSize(objc2_foundation::NSSize::new(760.0, 420.0));
-    if !crate::platform::material::install_window_material(
-        window,
-        f64::from(crate::ui::LAUNCHER_CORNER_RADIUS),
-        NativeSurface::Tasks.glass_style(),
-    ) {
+    let width = f64::from(crate::ui::design_tokens::metrics::LAUNCHER_REFLOW_WIDTH);
+    set_work_area_minimum(window, width, 420.);
+
+    if !crate::platform::material::install_window_material(window) {
         tracing::warn!("native_tasks_material_failed");
     }
     if !restore_gpui_first_responder(window) {
@@ -302,11 +286,7 @@ pub(in crate::platform) fn configure_clipboard_shelf_window_style(window: &NSWin
         window.setReleasedWhenClosed(false);
     }
     window.setAcceptsMouseMovedEvents(true);
-    if !crate::platform::material::install_window_material(
-        window,
-        f64::from(crate::ui::LAUNCHER_CORNER_RADIUS),
-        NativeSurface::ClipboardShelf.glass_style(),
-    ) {
+    if !crate::platform::material::install_window_material(window) {
         tracing::warn!("native_clipboard_shelf_material_failed");
     }
     if !restore_gpui_first_responder(window) {
@@ -531,15 +511,12 @@ pub(in crate::platform) fn configure_tool_window_style(window: &NSWindow) {
     window.setMovableByWindowBackground(false);
     window.setHasShadow(true);
     window.setAcceptsMouseMovedEvents(true);
-    window.setMinSize(objc2_foundation::NSSize::new(
-        f64::from(crate::ui::LAUNCHER_WIDTH),
-        f64::from(crate::ui::TOOL_WINDOW_MIN_HEIGHT),
-    ));
-    if !crate::platform::material::install_window_material(
+    set_work_area_minimum(
         window,
-        f64::from(crate::ui::LAUNCHER_CORNER_RADIUS),
-        NativeSurface::ToolWindow.glass_style(),
-    ) {
+        f64::from(crate::ui::design_tokens::metrics::LAUNCHER_REFLOW_WIDTH),
+        f64::from(crate::ui::TOOL_WINDOW_MIN_HEIGHT),
+    );
+    if !crate::platform::material::install_window_material(window) {
         tracing::warn!("native_tool_window_material_failed");
     }
     if !restore_gpui_first_responder(window) {
@@ -575,11 +552,7 @@ pub(in crate::platform) fn refresh_tool_window_materials() -> bool {
                 .to_string()
                 .starts_with(crate::platform::TOOL_WINDOW_IDENTITY_PREFIX)
         }) {
-            refreshed |= crate::platform::material::install_window_material(
-                &window,
-                f64::from(crate::ui::LAUNCHER_CORNER_RADIUS),
-                NativeSurface::ToolWindow.glass_style(),
-            );
+            refreshed |= crate::platform::material::install_window_material(&window);
         }
     }
     refreshed
@@ -590,15 +563,7 @@ pub(in crate::platform) fn refresh_window_material(title: &str) -> bool {
     let Some(window) = find_window(title) else {
         return false;
     };
-    crate::platform::material::install_window_material(
-        &window,
-        f64::from(crate::ui::LAUNCHER_CORNER_RADIUS),
-        if title == crate::PRODUCT_NAME {
-            NativeSurface::Launcher.glass_style()
-        } else {
-            crate::platform::material::WindowGlassStyle::Regular
-        },
-    )
+    crate::platform::material::install_window_material(&window)
 }
 
 pub(in crate::platform) fn position_main_window() -> bool {

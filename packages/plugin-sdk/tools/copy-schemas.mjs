@@ -1,4 +1,4 @@
-import {copyFile, mkdir} from 'node:fs/promises';
+import {copyFile, cp, mkdir} from 'node:fs/promises';
 
 const target = new URL('../schemas/', import.meta.url);
 await mkdir(target, {recursive: true});
@@ -10,5 +10,16 @@ for (const name of [
   await copyFile(
     new URL(`../../../resources/${name}`, import.meta.url),
     new URL(name, target),
+  );
+}
+
+const fonts = new URL('../styles/fonts/', import.meta.url);
+await cp(new URL('../../../resources/fonts/', import.meta.url), fonts, {
+  recursive: true,
+});
+for (const name of ['fira-mono.txt', 'noto-sans-sc.txt']) {
+  await copyFile(
+    new URL(`../../../resources/licenses/${name}`, import.meta.url),
+    new URL(name, fonts),
   );
 }

@@ -71,7 +71,7 @@ struct PreviewClaim {
     store: Arc<std::sync::Mutex<PreviewStore>>,
     id: String,
     claimed: Arc<AtomicBool>,
-    web: Arc<std::sync::Mutex<super::WebPluginService>>,
+    web: super::WebPluginBroker,
     binding: WebDocumentBinding,
     source: Source,
 }
@@ -106,7 +106,7 @@ impl PendingPreview {
 
     fn claim_handle(
         &self,
-        web: Arc<std::sync::Mutex<super::WebPluginService>>,
+        web: super::WebPluginBroker,
         binding: WebDocumentBinding,
         source: Source,
     ) -> PreviewClaim {
@@ -151,7 +151,9 @@ impl HostInteraction {
         }
         if response.is_ok() {
             if let Some(claim) = self.preview_claim {
-                let allowed = crate::core::sync::lock_or_deny(&claim.web, "web_plugins")
+                let allowed = claim
+                    .web
+                    .lock()
                     .ok()
                     .and_then(|mut web| {
                         web.require(
@@ -194,7 +196,7 @@ pub(super) struct InteractionPort {
 impl Application {
     /// Connect one interaction queue to the frontend for this application window.
     pub fn web_host_interactions(&self) -> anyhow::Result<mpsc::Receiver<HostInteraction>> {
-        let mut web = crate::core::sync::lock_or_deny(&self.web_plugins, "web_plugins")?;
+        let mut web = self.web_plugins.lock()?;
         anyhow::ensure!(
             web.interactions
                 .sender
@@ -237,7 +239,9 @@ impl Application {
         url: Url,
     ) -> WebResult<Value> {
         let background = {
-            let mut web = crate::core::sync::lock_or_deny(&self.web_plugins, "web_plugins")
+            let mut web = self
+                .web_plugins
+                .lock()
                 .map_err(|_| error(WebErrorCode::HostFailure))?;
             web.is_background(binding, source.get())
                 .map_err(|_| error(WebErrorCode::UntrustedDocument))?
@@ -256,7 +260,7 @@ impl Application {
             )
             .await;
         if decision.is_err() && background {
-            if let Ok(mut web) = crate::core::sync::lock_or_deny(&self.web_plugins, "web_plugins") {
+            if let Ok(mut web) = self.web_plugins.lock() {
                 let _ =
                     web.change_background_state(binding, source.get(), BackgroundState::Running);
             }
@@ -271,24 +275,22 @@ impl Application {
         tokio::task::spawn_blocking(move || {
             control.check()?;
             {
-                let mut web = crate::core::sync::lock_or_deny(&web, "web_plugins")
-                    .map_err(|_| error(WebErrorCode::HostFailure))?;
+                let mut web = web.lock().map_err(|_| error(WebErrorCode::HostFailure))?;
                 // The binding also qualifies the installed package, its digest
                 // and grants. Revalidate at the commit point after consent.
-                web.authorize_url(&binding, source.get(), url.as_str())?;
-                if background {
-                    web.change_background_state(
-                        &binding,
-                        source.get(),
-                        BackgroundState::HandoffCompleted {
-                            request_id: Some(request_id),
-                        },
-                    )?;
+                let (invocation, entry) = web
+                    .authorized(&binding, source.get())
+                    .map_err(|_| error(WebErrorCode::UntrustedDocument))?;
+                super::WebPluginService::check_url(entry, url.as_str())?;
+                if let RuntimeLifecycle::Background { state } = &mut invocation.lifecycle {
+                    *state = BackgroundState::HandoffCompleted {
+                        request_id: Some(request_id),
+                    };
                 }
             }
             let result = platform.open_url(url.as_str());
             if result.is_err() && background {
-                if let Ok(mut web) = crate::core::sync::lock_or_deny(&web, "web_plugins") {
+                if let Ok(mut web) = web.lock() {
                     web.fail_background_handoff(&binding);
                 }
             }
@@ -310,11 +312,10 @@ impl Application {
     ) -> WebResult<()> {
         request.control.check()?;
         let (sender, _guard, background) = {
-            let mut web = crate::core::sync::lock_or_deny(&self.web_plugins, "web_plugins")
+            let mut web = self
+                .web_plugins
+                .lock()
                 .map_err(|_| error(WebErrorCode::HostFailure))?;
-            let background = web
-                .is_background(binding, source.get())
-                .map_err(|_| error(WebErrorCode::UntrustedDocument))?;
             let guard = web
                 .interactions
                 .gate
@@ -326,13 +327,16 @@ impl Application {
                 .sender
                 .clone()
                 .ok_or_else(|| error(WebErrorCode::UnsupportedMethod))?;
-            if background {
-                web.change_background_state(
-                    binding,
-                    source.get(),
-                    BackgroundState::AwaitingInteraction,
-                )?;
-            }
+            let invocation = web
+                .authorize(binding, source.get())
+                .map_err(|_| error(WebErrorCode::UntrustedDocument))?;
+            let background = match &mut invocation.lifecycle {
+                RuntimeLifecycle::Background { state } => {
+                    *state = BackgroundState::AwaitingInteraction;
+                    true
+                }
+                _ => false,
+            };
             (sender, guard, background)
         };
         let (response, decision) = oneshot::channel();
@@ -369,7 +373,7 @@ impl super::WebPluginService {
     pub(super) fn change_background_state(
         &mut self,
         binding: &WebDocumentBinding,
-        source: WebMessageSource<'_>,
+        source: Option<WebMessageSource<'_>>,
         next: BackgroundState,
     ) -> WebResult<()> {
         self.authorize(binding, source)

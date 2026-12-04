@@ -75,6 +75,7 @@ impl LauncherView {
         }
         let existing = lines(
             self.settings_editor
+                .controls()
                 .file_roots_input
                 .read(cx)
                 .value()
@@ -101,14 +102,10 @@ impl LauncherView {
                     let roots =
                         unique_trimmed(existing.iter().chain(&selected).map(String::as_str));
                     if let Some(live) = live {
-                        match live
-                            .authorize_search_directories(selected, roots)
-                            .recv()
-                            .await
-                        {
-                            Some(LiveEvent::DirectoriesAuthorized { roots }) => Ok(Some(roots)),
-                            Some(LiveEvent::Error(error)) => Err(error),
-                            _ => Err(l10n::search_directory_authorization_failed(locale)),
+                        match live.authorize_search_directories(selected, roots).await {
+                            Ok(Ok(roots)) => Ok(Some(roots)),
+                            Ok(Err(error)) => Err(error),
+                            Err(_) => Err(l10n::search_directory_authorization_failed(locale)),
                         }
                     } else {
                         Ok(Some(roots))
@@ -144,6 +141,7 @@ impl LauncherView {
             Ok(Some(roots))
                 if lines(
                     self.settings_editor
+                        .controls()
                         .file_roots_input
                         .read(cx)
                         .value()
@@ -156,7 +154,7 @@ impl LauncherView {
                     .collect::<Vec<_>>();
                 self.settings_editor.draft.file_search_roots = roots.clone();
                 set_textarea_value(
-                    &self.settings_editor.file_roots_input,
+                    &self.settings_editor.controls().file_roots_input,
                     roots.join("\n"),
                     window,
                     cx,
@@ -332,7 +330,7 @@ impl LauncherView {
             .child(self.settings_list_editor_card(
                 l10n::authorized_directories(self.locale),
                 l10n::authorized_directories_help(self.locale),
-                &self.settings_editor.file_roots_input,
+                &self.settings_editor.controls().file_roots_input,
                 "file-search-roots",
                 capabilities::FILE_SEARCH_PATH_EXAMPLES,
                 false,
@@ -341,7 +339,7 @@ impl LauncherView {
             .child(self.settings_list_editor_card(
                 l10n::excluded_directory_names(self.locale),
                 l10n::one_directory_name_per_line(self.locale),
-                &self.settings_editor.file_exclusions_input,
+                &self.settings_editor.controls().file_exclusions_input,
                 "file-search-exclusions",
                 "node_modules, target, .git",
                 false,
@@ -350,7 +348,7 @@ impl LauncherView {
             .child(self.settings_list_editor_card(
                 l10n::excluded_applications(self.locale),
                 l10n::excluded_applications_help(self.locale),
-                &self.settings_editor.excluded_apps_input,
+                &self.settings_editor.controls().excluded_apps_input,
                 "excluded-apps",
                 "com.example.Editor, com.example.Terminal",
                 true,
@@ -487,7 +485,7 @@ impl LauncherView {
             "file-search-exclusions" => 1,
             _ => 2,
         };
-        let quick_input = self.settings_editor.quick_add_inputs[input_index].clone();
+        let quick_input = self.settings_editor.controls().quick_add_inputs[input_index].clone();
         let list_input = input.clone();
         let expanded = self.settings_editor.bulk_editor == Some(id);
         let mut controls = div().flex().flex_col().gap(px(metrics::SPACE_SM));
@@ -579,9 +577,9 @@ impl LauncherView {
                         this.settings_editor.bulk_editor = (!expanded).then_some(id);
                         if this.settings_editor.bulk_editor.is_some() {
                             let input = match input_index {
-                                0 => &this.settings_editor.file_roots_input,
-                                1 => &this.settings_editor.file_exclusions_input,
-                                _ => &this.settings_editor.excluded_apps_input,
+                                0 => &this.settings_editor.controls().file_roots_input,
+                                1 => &this.settings_editor.controls().file_exclusions_input,
+                                _ => &this.settings_editor.controls().excluded_apps_input,
                             };
                             input.update(cx, |input, cx| input.focus(window, cx));
                         }

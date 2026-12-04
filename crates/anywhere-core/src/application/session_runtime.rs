@@ -119,6 +119,13 @@ impl Resolver {
         self.current.load(Ordering::Acquire) == 0
     }
 
+    pub(super) fn record_usage(&self, action: &str, context: &str, source_app: &str) -> Result<()> {
+        self.history
+            .lock()
+            .map_err(|_| anyhow!("history lock poisoned"))?
+            .record(action, context, source_app, now())
+    }
+
     pub fn register_provider(&mut self, provider: Arc<dyn ContextProvider>) -> Result<()> {
         self.catalog.register_provider(provider)
     }

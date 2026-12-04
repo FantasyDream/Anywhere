@@ -231,7 +231,6 @@ async fn completed_effect_keeps_usage_when_dismissed_before_handler_returns() {
     gate.entered().await;
     // Handler has completed its synthetic effect, but cannot return until after dismissal.
     assert_eq!(calls.load(Ordering::SeqCst), 1);
-    use super::LauncherApplication;
     let dismissed = app.deactivate(session);
     gate.release();
     dismissed.unwrap();

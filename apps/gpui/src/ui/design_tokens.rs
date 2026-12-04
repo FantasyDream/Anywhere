@@ -29,6 +29,7 @@ pub struct Palette {
     pub action_surface: u32,
     pub action_menu_surface: u32,
     pub action_menu_selection: u32,
+    pub action_menu_selection_ink: u32,
     pub editor_surface: u32,
     pub elevated: u32,
     pub result_surface: u32,
@@ -40,10 +41,16 @@ pub struct Palette {
     pub icon_amber: u32,
     pub icon_pink: u32,
     pub icon_neutral: u32,
+    pub result_selected_primary: u32,
+    pub result_selected_secondary: u32,
+    pub result_selected_indicator: u32,
+    pub result_selected_hover: u32,
+    pub commit_surface: u32,
+    pub commit_ink: u32,
 }
 
 impl Palette {
-    pub fn web_variables(&self) -> [(&'static str, u32); 37] {
+    pub fn web_variables(&self) -> [(&'static str, u32); 44] {
         [
             ("--aw-window", self.window),
             ("--aw-primary", self.primary),
@@ -71,6 +78,10 @@ impl Palette {
             ("--aw-action-surface", self.action_surface),
             ("--aw-action-menu-surface", self.action_menu_surface),
             ("--aw-action-menu-selection", self.action_menu_selection),
+            (
+                "--aw-action-menu-selection-ink",
+                self.action_menu_selection_ink,
+            ),
             ("--aw-editor-surface", self.editor_surface),
             ("--aw-elevated", self.elevated),
             ("--aw-result-surface", self.result_surface),
@@ -82,6 +93,18 @@ impl Palette {
             ("--aw-icon-amber", self.icon_amber),
             ("--aw-icon-pink", self.icon_pink),
             ("--aw-icon-neutral", self.icon_neutral),
+            ("--aw-result-selected-primary", self.result_selected_primary),
+            (
+                "--aw-result-selected-secondary",
+                self.result_selected_secondary,
+            ),
+            (
+                "--aw-result-selected-indicator",
+                self.result_selected_indicator,
+            ),
+            ("--aw-result-selected-hover", self.result_selected_hover),
+            ("--aw-commit-surface", self.commit_surface),
+            ("--aw-commit-ink", self.commit_ink),
         ]
     }
 }
@@ -132,238 +155,280 @@ pub mod colors {
     }
 
     pub const OPAQUE_DARK: Palette = Palette {
-        window: 0x6616191e,
-        primary: 0xfff9fafc,
-        secondary: 0xffc8d0dc,
-        muted: 0xff9aa5b5,
+        window: 0x00000000,
+        primary: 0xfff3f3f0,
+        secondary: 0xffcdd0d8,
+        muted: 0xffa7acb7,
         accent: 0xffa7caff,
-        warning: 0xffffc66d,
-        danger: 0xffff8078,
-        success: 0xff73cc91,
-        field: 0x8020232a,
-        card: 0x782a2e36,
+        warning: 0xffedbc76,
+        danger: 0xffff9da5,
+        success: 0xff8bd5af,
+        field: 0x10ffffff,
+        card: 0x00000000,
         hover: 0x14ffffff,
         selected_surface: 0x22ffffff,
         button_selection: 0x18ffffff,
         border: 0x38ffffff,
         divider: 0x1fffffff,
         selection_outline: 0x45ffffff,
-        selected_border: 0xffb6c2d7,
-        keycap_surface: 0x2412161f,
+        selected_border: 0xffabd2ff,
+        keycap_surface: 0x00000000,
         keycap_border: 0x30ffffff,
         text_selection: 0x4da7caff,
-        sidebar: 0x10101218,
+        sidebar: 0x00000000,
         sidebar_selection: 0x24ffffff,
         control_border: 0x30ffffff,
         action_surface: 0x0cffffff,
-        action_menu_surface: 0xff2b2e35,
+        action_menu_surface: 0xff292c33,
         action_menu_selection: 0xff404754,
-        editor_surface: 0x0cffffff,
+        action_menu_selection_ink: 0xfff3f3f0,
+        editor_surface: 0x26000000,
         elevated: 0x584b505a,
-        result_surface: 0x00282c33,
-        result_surface_selected: 0x20ffffff,
-        icon_blue: 0xffb4d8ff,
+        result_surface: 0x00000000,
+        result_surface_selected: 0x30000000,
+        icon_blue: 0xffc4dfff,
         icon_green: 0xffb2eccb,
         icon_coral: 0xffffc2b8,
-        icon_purple: 0xffdccbff,
+        icon_purple: 0xffe4d7ff,
         icon_amber: 0xffffdf9e,
         icon_pink: 0xffffcae3,
         icon_neutral: 0xffeef2f7,
+        result_selected_primary: 0xfff8f8f7,
+        result_selected_secondary: 0xffededec,
+        result_selected_indicator: 0xffececeb,
+        result_selected_hover: 0x42000000,
+        commit_surface: 0xffabd2ff,
+        commit_ink: 0xff19293e,
     };
     pub const OPAQUE_DARK_CONTRAST: Palette = Palette {
-        window: 0x8516191e,
-        primary: 0xfff9fafc,
-        secondary: 0xffc8d0dc,
-        muted: 0xffc8d0dc,
+        window: 0x00000000,
+        primary: 0xfff3f3f0,
+        secondary: 0xffcdd0d8,
+        muted: 0xffcdd0d8,
         accent: 0xffa7caff,
-        warning: 0xffffc66d,
-        danger: 0xffff8078,
-        success: 0xff73cc91,
-        field: 0x8020232a,
-        card: 0x782a2e36,
+        warning: 0xffedbc76,
+        danger: 0xffff9da5,
+        success: 0xff8bd5af,
+        field: 0x10ffffff,
+        card: 0x00000000,
         hover: 0x14ffffff,
         selected_surface: 0x22ffffff,
         button_selection: 0x18ffffff,
         border: 0x66ffffff,
         divider: 0x42ffffff,
         selection_outline: 0x68ffffff,
-        selected_border: 0xffb6c2d7,
-        keycap_surface: 0x2412161f,
+        selected_border: 0xffabd2ff,
+        keycap_surface: 0x00000000,
         keycap_border: 0x30ffffff,
         text_selection: 0x4da7caff,
-        sidebar: 0x10101218,
+        sidebar: 0x00000000,
         sidebar_selection: 0x24ffffff,
         control_border: 0x52ffffff,
         action_surface: 0x0cffffff,
-        action_menu_surface: 0xff2b2e35,
+        action_menu_surface: 0xff292c33,
         action_menu_selection: 0xff404754,
-        editor_surface: 0x0cffffff,
+        action_menu_selection_ink: 0xfff3f3f0,
+        editor_surface: 0x26000000,
         elevated: 0x584b505a,
-        result_surface: 0x00282c33,
-        result_surface_selected: 0x20ffffff,
-        icon_blue: 0xffb4d8ff,
+        result_surface: 0x00000000,
+        result_surface_selected: 0x30000000,
+        icon_blue: 0xffc4dfff,
         icon_green: 0xffb2eccb,
         icon_coral: 0xffffc2b8,
-        icon_purple: 0xffdccbff,
+        icon_purple: 0xffe4d7ff,
         icon_amber: 0xffffdf9e,
         icon_pink: 0xffffcae3,
         icon_neutral: 0xffeef2f7,
+        result_selected_primary: 0xfff8f8f7,
+        result_selected_secondary: 0xffededec,
+        result_selected_indicator: 0xffececeb,
+        result_selected_hover: 0x42000000,
+        commit_surface: 0xffabd2ff,
+        commit_ink: 0xff19293e,
     };
     pub const GLASS_DARK: Palette = Palette {
-        window: 0x6616191e,
-        primary: 0xfff9fafc,
-        secondary: 0xffc8d0dc,
-        muted: 0xff9aa5b5,
-        accent: 0xffd4e6ff,
-        warning: 0xffffe2b8,
-        danger: 0xffffd6d2,
-        success: 0xffc4f5d4,
-        field: 0x8020232a,
-        card: 0x782a2e36,
-        hover: 0x14ffffff,
-        selected_surface: 0x22ffffff,
-        button_selection: 0x18ffffff,
+        window: 0x00000000,
+        primary: 0xfff3f3f0,
+        secondary: 0xffcdd0d8,
+        muted: 0xffa7acb7,
+        accent: 0xffeef5ff,
+        warning: 0xfffff4df,
+        danger: 0xfffff8f5,
+        success: 0xffeaf9ed,
+        field: 0x10ffffff,
+        card: 0x00000000,
+        hover: 0x08ffffff,
+        selected_surface: 0x20000000,
+        button_selection: 0x18000000,
         border: 0x38ffffff,
         divider: 0x1fffffff,
         selection_outline: 0x45ffffff,
-        selected_border: 0xffb6c2d7,
-        keycap_surface: 0x2412161f,
+        selected_border: 0xffabd2ff,
+        keycap_surface: 0x00000000,
         keycap_border: 0x30ffffff,
-        text_selection: 0x4da7caff,
-        sidebar: 0x10101218,
-        sidebar_selection: 0x24ffffff,
+        text_selection: 0x15a7caff,
+        sidebar: 0x00000000,
+        sidebar_selection: 0x20000000,
         control_border: 0x30ffffff,
         action_surface: 0x0cffffff,
-        action_menu_surface: 0xff2b2e35,
+        action_menu_surface: 0xff292c33,
         action_menu_selection: 0xff404754,
-        editor_surface: 0x0cffffff,
+        action_menu_selection_ink: 0xfff3f3f0,
+        editor_surface: 0x18000000,
         elevated: 0x584b505a,
-        result_surface: 0x00282c33,
-        result_surface_selected: 0x20ffffff,
-        icon_blue: 0xffb4d8ff,
-        icon_green: 0xffb2eccb,
+        result_surface: 0x00000000,
+        result_surface_selected: 0x20000000,
+        icon_blue: 0xffd4e9ff,
+        icon_green: 0xffc0efd2,
         icon_coral: 0xffffc2b8,
-        icon_purple: 0xffdccbff,
-        icon_amber: 0xffffdf9e,
+        icon_purple: 0xfff0e6ff,
+        icon_amber: 0xffffe5b0,
         icon_pink: 0xffffcae3,
         icon_neutral: 0xffeef2f7,
+        result_selected_primary: 0xfff8f8f7,
+        result_selected_secondary: 0xffededec,
+        result_selected_indicator: 0xffececeb,
+        result_selected_hover: 0x30000000,
+        commit_surface: 0xffabd2ff,
+        commit_ink: 0xff19293e,
     };
     pub const GLASS_DARK_CONTRAST: Palette = Palette {
-        window: 0x8516191e,
-        primary: 0xfff9fafc,
-        secondary: 0xffc8d0dc,
-        muted: 0xffc8d0dc,
-        accent: 0xffd4e6ff,
-        warning: 0xffffe2b8,
-        danger: 0xffffd6d2,
-        success: 0xffc4f5d4,
-        field: 0x8020232a,
-        card: 0x782a2e36,
-        hover: 0x14ffffff,
-        selected_surface: 0x22ffffff,
-        button_selection: 0x18ffffff,
+        window: 0x00000000,
+        primary: 0xfff3f3f0,
+        secondary: 0xffcdd0d8,
+        muted: 0xffcdd0d8,
+        accent: 0xffeef5ff,
+        warning: 0xfffff4df,
+        danger: 0xfffff8f5,
+        success: 0xffeaf9ed,
+        field: 0x10ffffff,
+        card: 0x00000000,
+        hover: 0x08ffffff,
+        selected_surface: 0x20000000,
+        button_selection: 0x18000000,
         border: 0x66ffffff,
         divider: 0x42ffffff,
         selection_outline: 0x68ffffff,
-        selected_border: 0xffb6c2d7,
-        keycap_surface: 0x2412161f,
+        selected_border: 0xffabd2ff,
+        keycap_surface: 0x00000000,
         keycap_border: 0x30ffffff,
-        text_selection: 0x4da7caff,
-        sidebar: 0x10101218,
-        sidebar_selection: 0x24ffffff,
+        text_selection: 0x15a7caff,
+        sidebar: 0x00000000,
+        sidebar_selection: 0x20000000,
         control_border: 0x52ffffff,
         action_surface: 0x0cffffff,
-        action_menu_surface: 0xff2b2e35,
+        action_menu_surface: 0xff292c33,
         action_menu_selection: 0xff404754,
-        editor_surface: 0x0cffffff,
+        action_menu_selection_ink: 0xfff3f3f0,
+        editor_surface: 0x18000000,
         elevated: 0x584b505a,
-        result_surface: 0x00282c33,
-        result_surface_selected: 0x20ffffff,
-        icon_blue: 0xffb4d8ff,
-        icon_green: 0xffb2eccb,
+        result_surface: 0x00000000,
+        result_surface_selected: 0x20000000,
+        icon_blue: 0xffd4e9ff,
+        icon_green: 0xffc0efd2,
         icon_coral: 0xffffc2b8,
-        icon_purple: 0xffdccbff,
-        icon_amber: 0xffffdf9e,
+        icon_purple: 0xfff0e6ff,
+        icon_amber: 0xffffe5b0,
         icon_pink: 0xffffcae3,
         icon_neutral: 0xffeef2f7,
+        result_selected_primary: 0xfff8f8f7,
+        result_selected_secondary: 0xffededec,
+        result_selected_indicator: 0xffececeb,
+        result_selected_hover: 0x30000000,
+        commit_surface: 0xffabd2ff,
+        commit_ink: 0xff19293e,
     };
     pub const GLASS_LIGHT: Palette = Palette {
-        window: 0xa3f4f6f9,
-        primary: 0xff14181f,
-        secondary: 0xff262c36,
-        muted: 0xff384150,
-        accent: 0xff1f5d99,
-        warning: 0xff6f4300,
-        danger: 0xffa92921,
-        success: 0xff176b45,
-        field: 0xd9e8ebf0,
-        card: 0xd6f0f2f5,
+        window: 0x00000000,
+        primary: 0xff20232b,
+        secondary: 0xff40434c,
+        muted: 0xff414141,
+        accent: 0xff0b1b2d,
+        warning: 0xff281705,
+        danger: 0xff160308,
+        success: 0xff082417,
+        field: 0x08000000,
+        card: 0x00000000,
         hover: 0x0d000000,
         selected_surface: 0x16000000,
-        button_selection: 0x1c000000,
+        button_selection: 0x16000000,
         border: 0x26000000,
         divider: 0x1c000000,
         selection_outline: 0x47000000,
-        selected_border: 0xff1f5d99,
-        keycap_surface: 0x80ffffff,
+        selected_border: 0xff182c43,
+        keycap_surface: 0x00000000,
         keycap_border: 0x24000000,
-        text_selection: 0x4d1f5d99,
-        sidebar: 0x10101212,
+        text_selection: 0x241f5d99,
+        sidebar: 0x00000000,
         sidebar_selection: 0x14000000,
         control_border: 0x30000000,
         action_surface: 0x0c000000,
-        action_menu_surface: 0xfff8f9fb,
+        action_menu_surface: 0xffffffff,
         action_menu_selection: 0xffe3ebf7,
-        editor_surface: 0xf2f9fafc,
+        action_menu_selection_ink: 0xff20232b,
+        editor_surface: 0x18ffffff,
         elevated: 0xd6f0f2f5,
-        result_surface: 0x00f0f2f5,
-        result_surface_selected: 0x16000000,
-        icon_blue: 0xff1b4f8c,
-        icon_green: 0xff19633b,
-        icon_coral: 0xff9e3528,
-        icon_purple: 0xff583ca0,
-        icon_amber: 0xff754d00,
-        icon_pink: 0xff8f2f60,
+        result_surface: 0x00000000,
+        result_surface_selected: 0x12000000,
+        icon_blue: 0xff0c2746,
+        icon_green: 0xff102e1f,
+        icon_coral: 0xff5f1d12,
+        icon_purple: 0xff322151,
+        icon_amber: 0xff392400,
+        icon_pink: 0xff5d1037,
         icon_neutral: 0xff262c36,
+        result_selected_primary: 0xff080808,
+        result_selected_secondary: 0xff111111,
+        result_selected_indicator: 0xff303030,
+        result_selected_hover: 0x16000000,
+        commit_surface: 0xff405c86,
+        commit_ink: 0xffffffff,
     };
     pub const GLASS_LIGHT_CONTRAST: Palette = Palette {
-        window: 0xe6f4f6f9,
-        primary: 0xff14181f,
-        secondary: 0xff262c36,
-        muted: 0xff262c36,
-        accent: 0xff1f5d99,
-        warning: 0xff6f4300,
-        danger: 0xffa92921,
-        success: 0xff176b45,
-        field: 0xd9e8ebf0,
-        card: 0xd6f0f2f5,
+        window: 0x00000000,
+        primary: 0xff20232b,
+        secondary: 0xff40434c,
+        muted: 0xff40434c,
+        accent: 0xff0b1b2d,
+        warning: 0xff281705,
+        danger: 0xff160308,
+        success: 0xff082417,
+        field: 0x08000000,
+        card: 0x00000000,
         hover: 0x0d000000,
         selected_surface: 0x16000000,
-        button_selection: 0x1c000000,
+        button_selection: 0x16000000,
         border: 0x66000000,
         divider: 0x42000000,
         selection_outline: 0x8a000000,
-        selected_border: 0xff1f5d99,
-        keycap_surface: 0x80ffffff,
+        selected_border: 0xff182c43,
+        keycap_surface: 0x00000000,
         keycap_border: 0x24000000,
-        text_selection: 0x4d1f5d99,
-        sidebar: 0x10101212,
+        text_selection: 0x241f5d99,
+        sidebar: 0x00000000,
         sidebar_selection: 0x14000000,
         control_border: 0x5c000000,
         action_surface: 0x0c000000,
-        action_menu_surface: 0xfff8f9fb,
+        action_menu_surface: 0xffffffff,
         action_menu_selection: 0xffe3ebf7,
-        editor_surface: 0xf2f9fafc,
+        action_menu_selection_ink: 0xff20232b,
+        editor_surface: 0x18ffffff,
         elevated: 0xd6f0f2f5,
-        result_surface: 0x00f0f2f5,
-        result_surface_selected: 0x16000000,
-        icon_blue: 0xff1b4f8c,
-        icon_green: 0xff19633b,
-        icon_coral: 0xff9e3528,
-        icon_purple: 0xff583ca0,
-        icon_amber: 0xff754d00,
-        icon_pink: 0xff8f2f60,
+        result_surface: 0x00000000,
+        result_surface_selected: 0x12000000,
+        icon_blue: 0xff0c2746,
+        icon_green: 0xff102e1f,
+        icon_coral: 0xff5f1d12,
+        icon_purple: 0xff322151,
+        icon_amber: 0xff392400,
+        icon_pink: 0xff5d1037,
         icon_neutral: 0xff262c36,
+        result_selected_primary: 0xff080808,
+        result_selected_secondary: 0xff111111,
+        result_selected_indicator: 0xff303030,
+        result_selected_hover: 0x16000000,
+        commit_surface: 0xff405c86,
+        commit_ink: 0xffffffff,
     };
     pub const FIXED: FixedColors = FixedColors {
         surface: 0xa0303438,
@@ -372,8 +437,8 @@ pub mod colors {
         content_scrim: 0x00303438,
         page_scrim: 0x00303438,
         modal_scrim: 0xa8000000,
-        fallback_surface: 0xff24262b,
-        light_fallback_surface: 0xfff5f6f8,
+        fallback_surface: 0xff202020,
+        light_fallback_surface: 0xfff6f6f6,
         control_surface: 0xff3d4046,
         control_selection: 0xff56595f,
         primary_button_surface: 0x242869bf,
@@ -399,8 +464,8 @@ pub mod colors {
         content_scrim: 0x00303438,
         page_scrim: 0x00303438,
         modal_scrim: 0xa8000000,
-        fallback_surface: 0xff24262b,
-        light_fallback_surface: 0xfff5f6f8,
+        fallback_surface: 0xff202020,
+        light_fallback_surface: 0xfff6f6f6,
         control_surface: 0xff3d4046,
         control_selection: 0xff56595f,
         primary_button_surface: 0x242869bf,
@@ -429,36 +494,40 @@ pub mod metrics {
     pub const MODAL_WIDTH_COMPACT: f32 = 360.0;
     pub const MODAL_WIDTH_PICKER: f32 = 440.0;
     pub const LIST_PADDING_X: f32 = 10.0;
-    pub const TASK_CARD_HEIGHT: f32 = 76.0;
+    pub const TASK_CARD_HEIGHT: f32 = 88.0;
     pub const SELECTION_INDICATOR_WIDTH: f32 = 3.0;
     pub const DRAFT_INDICATOR_SIZE: f32 = 6.0;
     pub const RADIUS: f32 = 18.0;
-    pub const RESULT_RADIUS: f32 = 12.0;
+    pub const RESULT_RADIUS: f32 = 10.0;
     pub const CONTROL_RADIUS: f32 = 8.0;
     pub const CARD_RADIUS: f32 = 12.0;
-    pub const MENU_WIDTH: f32 = 264.0;
+    pub const MENU_WIDTH: f32 = 228.0;
     pub const MENU_HEADER_HEIGHT: f32 = 36.0;
     pub const MENU_ROW_HEIGHT: f32 = 30.0;
     pub const TOOLTIP_RADIUS: f32 = 6.0;
-    pub const BODY_SIZE: f32 = 13.0;
-    pub const BODY_LINE_HEIGHT: f32 = 1.25;
-    pub const CAPTION_SIZE: f32 = 11.0;
-    pub const CAPTION_LINE_HEIGHT: f32 = 1.3;
-    pub const HEADING_SIZE: f32 = 15.0;
+    pub const BODY_SIZE: f32 = 14.0;
+    pub const BODY_LINE_HEIGHT: f32 = 1.43;
+    pub const CAPTION_SIZE: f32 = 12.0;
+    pub const CAPTION_LINE_HEIGHT: f32 = 1.5;
+    pub const HEADING_SIZE: f32 = 16.0;
     pub const HEADING_WEIGHT: f32 = 600.0;
-    pub const CONTROL_FONT_SIZE: f32 = 11.0;
-    pub const CONTROL_HEIGHT: f32 = 24.0;
+    pub const CONTROL_FONT_SIZE: f32 = 13.0;
+    pub const CONTROL_HEIGHT: f32 = 28.0;
     pub const CONTROL_PADDING_X: f32 = 10.0;
     pub const CONTROL_PADDING_Y: f32 = 3.0;
     pub const CONTROL_BORDER_WIDTH: f32 = 0.6;
-    pub const FOCUS_BORDER_WIDTH: f32 = 1.2;
+    pub const FOCUS_BORDER_WIDTH: f32 = 2.0;
     pub const FIELD_PADDING_X: f32 = 9.0;
     pub const FIELD_PADDING_Y: f32 = 7.0;
     pub const FIELD_BORDER_WIDTH: f32 = 0.8;
     pub const FIELD_FOCUS_BORDER_WIDTH: f32 = 1.5;
     pub const DIVIDER_WIDTH: f32 = 0.5;
     pub const ICON_SIZE: f32 = 16.0;
-    pub const ICON_BUTTON_SIZE: f32 = 26.0;
+    pub const SWITCH_WIDTH: f32 = 36.0;
+    pub const SWITCH_HEIGHT: f32 = 20.0;
+    pub const SWITCH_THUMB_SIZE: f32 = 16.0;
+    pub const SWITCH_INSET: f32 = 2.0;
+    pub const ICON_BUTTON_SIZE: f32 = 28.0;
     pub const DISABLED_OPACITY: f32 = 0.4;
     pub const SPACE_XS: f32 = 4.0;
     pub const SPACE_SM: f32 = 8.0;
@@ -472,8 +541,8 @@ pub mod metrics {
     pub const LABEL_SIZE: f32 = 12.0;
     pub const BODY_WEIGHT: f32 = 400.0;
     pub const FIELD_FONT_SIZE: f32 = 13.0;
-    pub const KEYCAP_FONT_SIZE: f32 = 10.5;
-    pub const KEYCAP_LINE_HEIGHT: f32 = 1.1;
+    pub const KEYCAP_FONT_SIZE: f32 = 11.0;
+    pub const KEYCAP_LINE_HEIGHT: f32 = 1.45;
     pub const KEYCAP_WEIGHT: f32 = 500.0;
     pub const KEYCAP_RADIUS: f32 = 5.0;
     pub const KEYCAP_MIN_WIDTH: f32 = 20.0;
@@ -487,8 +556,8 @@ pub mod metrics {
     pub const PAGE_HEADING_SIZE: f32 = 21.0;
     pub const PAGE_MODE_SIZE: f32 = 10.0;
     pub const PAGE_MODE_WEIGHT: f32 = 500.0;
-    pub const PREVIEW_CODE_SIZE: f32 = 11.0;
-    pub const PREVIEW_CODE_LINE_HEIGHT: f32 = 1.55;
+    pub const PREVIEW_CODE_SIZE: f32 = 13.0;
+    pub const PREVIEW_CODE_LINE_HEIGHT: f32 = 1.54;
     pub const FILTER_SIZE: f32 = 12.0;
     pub const FILTER_RADIUS: f32 = 10.0;
     pub const FILTER_HEIGHT: f32 = 26.0;
@@ -504,12 +573,12 @@ pub mod metrics {
     pub const ROW_INSET_Y_COMPACT: f32 = 1.0;
     pub const ROW_ICON_SLOT: f32 = 32.0;
     pub const ROW_ICON_SIZE: f32 = 24.0;
-    pub const ROW_ICON_GAP: f32 = 16.0;
+    pub const ROW_ICON_GAP: f32 = 12.0;
     pub const ROW_PADDING_X: f32 = 10.0;
     pub const FOOTER_HEIGHT: f32 = 32.0;
     pub const SECTION_HEADER_HEIGHT: f32 = 24.0;
-    pub const ROW_ACCENT_INDICATOR_WIDTH: f32 = 3.0;
-    pub const ROW_ACCENT_INDICATOR_HEIGHT: f32 = 22.0;
+    pub const ROW_ACCENT_INDICATOR_WIDTH: f32 = 2.0;
+    pub const ROW_ACCENT_INDICATOR_HEIGHT: f32 = 16.0;
     pub const ICON_PLATE_SIZE: f32 = 30.0;
     pub const ICON_PLATE_RADIUS: f32 = 8.0;
     pub const MODAL_RADIUS: f32 = 14.0;
@@ -521,7 +590,31 @@ pub mod metrics {
     pub const ROW_TITLE_REGULAR: f32 = 14.0;
     pub const ROW_TITLE_COMPACT: f32 = 13.0;
     pub const ROW_SUBTITLE_REGULAR: f32 = 12.0;
-    pub const ROW_SUBTITLE_COMPACT: f32 = 11.0;
+    pub const ROW_SUBTITLE_COMPACT: f32 = 12.0;
+    pub const LAUNCHER_REFLOW_WIDTH: f32 = 520.0;
+    pub const INSPECTOR_MIN_WIDTH: f32 = 240.0;
+    pub const TASK_OUTPUT_MIN_WIDTH: f32 = 360.0;
+    pub const SETTINGS_FORM_MIN_WIDTH: f32 = 320.0;
+    pub const WEB_BODY_MIN_WIDTH: f32 = 320.0;
+    pub const PAGE_HEADING_LINE_HEIGHT: f32 = 30.0;
+    pub const ROW_TITLE_LINE_HEIGHT: f32 = 20.0;
+    pub const ROW_TITLE_COMPACT_LINE_HEIGHT: f32 = 18.0;
+    pub const ROW_SUBTITLE_LINE_HEIGHT: f32 = 18.0;
+    pub const ROW_TEXT_GAP: f32 = 4.0;
+    pub const ROW_TEXT_GAP_COMPACT: f32 = 2.0;
+    pub const ROW_PADDING_Y: f32 = 12.0;
+    pub const ROW_PADDING_Y_COMPACT: f32 = 10.0;
+    pub const CONTENT_INPUT_MAX_HEIGHT: f32 = 48.0;
+    pub const SEARCH_LEADING_SLOT: f32 = 32.0;
+    pub const SEARCH_LEADING_ICON_SIZE: f32 = 20.0;
+    pub const SEARCH_REFLOW_TEXT_RESERVE: f32 = 252.0;
+    pub const SEARCH_COMPACT_TEXT_RESERVE: f32 = 180.0;
+    pub const SETTINGS_COPY_MIN_WIDTH: f32 = 180.0;
+    pub const NOTICE_TEXT_RESERVE: f32 = 47.0;
+    pub const NOTICE_LINE_HEIGHT: f32 = 1.2;
+    pub const ROW_KEYCAP_ICON_SIZE: f32 = 12.0;
+    pub const SETTINGS_ACTION_HEIGHT: f32 = 36.0;
+    pub const EMPTY_STATE_MIN_HEIGHT: f32 = 180.0;
 }
 
 pub mod fonts {

@@ -1,11 +1,10 @@
-use super::{components, visibility_script, LauncherView, LiveEvent, Screen};
-use crate::host::{WebDocument, WebPackageReview};
+use super::{components, visibility_script, LauncherView, Screen};
+use crate::host::{HostRequest, WebDocument, WebPackageReview};
 use crate::l10n;
 use gpui_kit::Context;
-use gpui_kit::{Entity, FocusHandle};
+use gpui_kit::Entity;
 use gpui_webview::WebView;
 use std::sync::{Arc, Mutex};
-use tokio::sync::mpsc::Receiver;
 
 pub(super) struct WebIpcRequest {
     pub handle: String,
@@ -20,6 +19,7 @@ pub(super) struct ActiveWebBinding {
 
 #[derive(Default)]
 pub(super) struct WebSurfaceState {
+    pub opaque_canvas: bool,
     pub(super) interaction: Option<anywhere_core::application::web_plugins::HostInteraction>,
     pub(super) interaction_expanded: bool,
     pub(super) interaction_generation: u64,
@@ -32,13 +32,13 @@ pub(super) struct WebSurfaceState {
     pub review_approving: bool,
     pub review_cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
     pub uninstall_target: Option<String>,
-    pub uninstall_return_focus: Option<FocusHandle>,
     pub invocation_id: Option<String>,
     pub document: Option<WebDocument>,
     pub view: Option<Entity<WebView>>,
     pub ready: bool,
     pub error: Option<String>,
     pub actions_open: bool,
+    pub actions_replace_body: bool,
     pub action_selected: usize,
     pub state_handle: Option<String>,
     pub state_version: u64,
@@ -51,10 +51,53 @@ pub(super) struct WebSurfaceState {
     pub unsupported_tool: Option<(String, String)>,
 }
 
+impl WebSurfaceState {
+    pub(super) fn retire_document(&mut self) {
+        self.document = None;
+        self.view = None;
+        self.ready = false;
+        self.error = None;
+        self.invocation_id = None;
+        self.actions_open = false;
+        self.actions_replace_body = false;
+        self.action_selected = 0;
+        self.state_handle = None;
+        self.state_version = 0;
+        self.binding = None;
+        self.resume_generation = self.resume_generation.wrapping_add(1);
+        self.resume_busy = false;
+        self.needs_resume = false;
+        self.open_generation = self.open_generation.wrapping_add(1);
+        self.opening = false;
+    }
+}
+
 impl LauncherView {
+    fn install_web_document(&mut self, document: WebDocument, cx: &mut Context<Self>) {
+        if let (Some(previous), Some(live)) =
+            (self.web_surface.document.as_ref(), self.live.as_ref())
+        {
+            if previous.handle != document.handle {
+                live.close_web_document(previous.handle.clone());
+            }
+        }
+        if let Some(view) = self.web_surface.view.take() {
+            let _ = view
+                .read(cx)
+                .raw()
+                .evaluate_script(&visibility_script(false));
+        }
+        self.web_surface.ready = false;
+        self.web_surface.error = None;
+        self.web_surface.state_handle = None;
+        self.web_surface.state_version = 0;
+        self.web_surface.document = Some(document);
+        self.clear_notice();
+    }
+
     pub(super) fn poll_web_document(
         &mut self,
-        mut receiver: Receiver<LiveEvent>,
+        receiver: HostRequest<WebDocument>,
         cx: &mut Context<Self>,
     ) {
         self.web_surface.open_generation = self.web_surface.open_generation.wrapping_add(1);
@@ -64,7 +107,7 @@ impl LauncherView {
         let invocation_id = self.web_surface.invocation_id.clone();
         let live = self.live.clone();
         cx.spawn(async move |this, cx| {
-            let mut event = receiver.recv().await;
+            let mut event = receiver.await.ok();
             let _ = this.update(cx, |this, cx| {
                 if request_id != this.web_surface.open_generation
                     || this.screen != Screen::WebTool
@@ -75,11 +118,11 @@ impl LauncherView {
                 }
                 this.web_surface.opening = false;
                 match event.take() {
-                    Some(event @ LiveEvent::WebDocument(_)) => {
-                        this.apply_auxiliary_event(event, cx);
+                    Some(Ok(document)) => {
+                        this.install_web_document(document, cx);
                     }
-                    Some(LiveEvent::Error(error)) => this.web_surface.error = Some(error),
-                    _ => this.web_surface.error = Some(crate::l10n::action_failed(this.locale)),
+                    Some(Err(error)) => this.web_surface.error = Some(error),
+                    None => this.web_surface.error = Some(crate::l10n::action_failed(this.locale)),
                 }
                 // Core binds only while the session is interactive. A bind
                 // delivered after hide therefore carries a revoked epoch;
@@ -88,8 +131,8 @@ impl LauncherView {
                 cx.notify();
             });
             // Also release an undisplayed binding if the view itself was dropped.
-            if let (Some(LiveEvent::WebDocument(document)), Some(live)) = (event, live) {
-                let _ = live.close_web_document(document.handle);
+            if let (Some(Ok(document)), Some(live)) = (event, live) {
+                live.close_web_document(document.handle);
             }
         })
         .detach();
@@ -97,7 +140,7 @@ impl LauncherView {
 
     pub(super) fn poll_web_resume(
         &mut self,
-        mut receiver: Receiver<LiveEvent>,
+        receiver: HostRequest<WebDocument>,
         previous_handle: String,
         cx: &mut Context<Self>,
     ) {
@@ -107,7 +150,7 @@ impl LauncherView {
         self.web_surface.needs_resume = false;
         let live = self.live.clone();
         cx.spawn(async move |this, cx| {
-            let mut event = receiver.recv().await;
+            let mut event = receiver.await.ok();
             let _ = this.update(cx, |this, cx| {
                 if generation != this.web_surface.resume_generation
                     || this.screen != Screen::WebTool
@@ -122,7 +165,7 @@ impl LauncherView {
                 }
                 this.web_surface.resume_busy = false;
                 match event.take() {
-                    Some(LiveEvent::WebDocument(document)) => {
+                    Some(Ok(document)) => {
                         if let Some(binding) = &this.web_surface.binding {
                             if let Ok(mut binding) = binding.lock() {
                                 binding.handle = document.handle.clone();
@@ -139,17 +182,17 @@ impl LauncherView {
                             let _ = this.evaluate_web_script(&visibility_script(true), cx);
                         }
                     }
-                    Some(LiveEvent::Error(error)) => {
+                    Some(Err(error)) => {
                         this.web_surface.error = Some(error.clone());
                         this.set_notice(error, components::NoticeKind::Error);
                     }
-                    _ => this.web_surface.error = Some(l10n::action_failed(this.locale)),
+                    None => this.web_surface.error = Some(l10n::action_failed(this.locale)),
                 }
                 this.resume_web_surface_if_needed(cx);
                 cx.notify();
             });
-            if let (Some(LiveEvent::WebDocument(document)), Some(live)) = (event, live) {
-                let _ = live.close_web_document(document.handle);
+            if let (Some(Ok(document)), Some(live)) = (event, live) {
+                live.close_web_document(document.handle);
             }
         })
         .detach();

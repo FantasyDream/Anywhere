@@ -10,6 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(crate) const PROVISIONAL_LIMIT: usize = 64;
 const MAX_OUTPUT: usize = 8 * 1024 * 1024;
 const MAX_PATH: usize = 16 * 1024;
 const MAX_ENTRIES: usize = 50_000;
@@ -22,6 +23,32 @@ pub struct FileSearchQuery<'a> {
     pub limit: usize,
     pub options: &'a FileSearchOptions,
     pub timeout: Duration,
+}
+
+pub(crate) fn provisional_query<'query>(
+    text: &'query str,
+    roots: &'query [PathBuf],
+    options: &'query FileSearchOptions,
+    timeout: Duration,
+    min_chars: usize,
+    cancelled: &(dyn Fn() -> bool + Sync),
+) -> Option<FileSearchQuery<'query>> {
+    if roots.is_empty()
+        || cancelled()
+        || options.engine == FileSearchEngine::DirectScan
+        || text.len() > 256
+        || text.trim().chars().count() < min_chars.max(1)
+        || text.chars().any(char::is_control)
+    {
+        return None;
+    }
+    Some(FileSearchQuery {
+        text: text.trim(),
+        roots,
+        limit: PROVISIONAL_LIMIT,
+        options,
+        timeout,
+    })
 }
 
 /// Pluggable file search backend (Spotlight, Everything, Windows Search, Ripgrep, etc.).
@@ -64,20 +91,15 @@ impl FileSearchBackend for RipgrepBackend {
     }
 }
 
-pub(crate) fn roots(options: &FileSearchOptions) -> Result<Vec<PathBuf>> {
-    let roots = if options.roots.is_empty() {
-        vec![std::env::var_os("HOME")
-            .or_else(|| std::env::var_os("USERPROFILE"))
-            .map(PathBuf::from)
-            .context("home directory unavailable")?]
-    } else {
-        options.roots.clone()
-    };
+pub(crate) fn normalize_roots(roots: &[PathBuf]) -> Result<Vec<PathBuf>> {
+    if roots.is_empty() {
+        bail!("search directory unavailable");
+    }
     if roots.len() > 8 {
         bail!("too many search roots");
     }
     roots
-        .into_iter()
+        .iter()
         .map(|root| {
             if !root.is_absolute() {
                 bail!("search directory must be absolute");
@@ -91,6 +113,18 @@ pub(crate) fn roots(options: &FileSearchOptions) -> Result<Vec<PathBuf>> {
             Ok(root)
         })
         .collect()
+}
+
+pub(crate) fn roots(options: &FileSearchOptions) -> Result<Vec<PathBuf>> {
+    if options.roots.is_empty() {
+        let home = std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .map(PathBuf::from)
+            .context("home directory unavailable")?;
+        normalize_roots(&[home])
+    } else {
+        normalize_roots(&options.roots)
+    }
 }
 
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -345,6 +379,41 @@ mod windows_tests {
             }]
         );
     }
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+pub(crate) fn search_pair(
+    primary: (&dyn FileSearchBackend, &FileSearchQuery<'_>),
+    secondary: (&dyn FileSearchBackend, &FileSearchQuery<'_>),
+    cancelled: &(dyn Fn() -> bool + Sync),
+) -> Result<FileIndexResults> {
+    let (first, second) = std::thread::scope(|scope| {
+        let first = scope.spawn(|| primary.0.search(primary.1, cancelled));
+        let second = scope.spawn(|| secondary.0.search(secondary.1, cancelled));
+        (
+            first
+                .join()
+                .unwrap_or_else(|_| Err(anyhow::anyhow!("primary search worker failed"))),
+            second
+                .join()
+                .unwrap_or_else(|_| Err(anyhow::anyhow!("secondary search worker failed"))),
+        )
+    });
+    if cancelled() {
+        return Ok(FileIndexResults::default());
+    }
+    let limit = primary.1.limit;
+    let truncated = first.as_ref().is_ok_and(|result| result.truncated)
+        || second.as_ref().is_ok_and(|result| result.truncated);
+    let hits = merge(
+        first.map(|result| result.hits),
+        second.map(|result| result.hits),
+        limit,
+    )?;
+    Ok(FileIndexResults {
+        truncated: truncated || hits.len() >= limit,
+        hits,
+    })
 }
 
 pub(crate) fn merge(
@@ -626,5 +695,59 @@ mod tests {
         )
         .unwrap();
         assert_eq!(hits.len(), 1);
+    }
+
+    #[test]
+    fn provisional_query_respects_platform_minimum_character_thresholds() {
+        let root = vec![PathBuf::from("/tmp")];
+        let options = FileSearchOptions::default();
+
+        // Windows Everything / Windows Search allow 1-character queries (e.g. single CJK char).
+        let single_cjk =
+            provisional_query(" 报 ", &root, &options, Duration::from_secs(1), 1, &|| {
+                false
+            });
+        assert_eq!(single_cjk.expect("1-char query allowed").text, "报");
+        assert!(
+            provisional_query("   ", &root, &options, Duration::from_secs(1), 1, &|| false)
+                .is_none()
+        );
+
+        // macOS Spotlight skips queries shorter than 2 characters.
+        assert!(
+            provisional_query("报", &root, &options, Duration::from_secs(1), 2, &|| false)
+                .is_none()
+        );
+        let two_chars = provisional_query(
+            "报告",
+            &root,
+            &options,
+            Duration::from_secs(1),
+            2,
+            &|| false,
+        );
+        assert_eq!(two_chars.expect("2-char query allowed").text, "报告");
+    }
+
+    #[test]
+    fn normalize_roots_canonicalizes_symlinks_and_rejects_invalid_scopes() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real");
+        std::fs::create_dir(&real).unwrap();
+        let file = dir.path().join("plain.txt");
+        std::fs::write(&file, "x").unwrap();
+
+        #[cfg(unix)]
+        {
+            let link = dir.path().join("link");
+            std::os::unix::fs::symlink(&real, &link).unwrap();
+            let normalized = normalize_roots(&[link]).unwrap();
+            assert_eq!(normalized, vec![real.canonicalize().unwrap()]);
+        }
+
+        assert!(normalize_roots(&[]).is_err());
+        assert!(normalize_roots(&[PathBuf::from("relative")]).is_err());
+        assert!(normalize_roots(&[file]).is_err());
+        assert!(normalize_roots(&vec![real; 9]).is_err());
     }
 }

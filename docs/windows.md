@@ -72,7 +72,7 @@ Anywhere 使用本地 IPC，运行时无需 SDK DLL 或 `es.exe`。Windows Searc
 
 `JSON Workspace` 随应用提供，也可从 **设置 → 功能 → Web 工具** 导入支持
 `windows` 的可信本地插件包，核对摘要和权限后批准。Web 工具依赖 WebView2，
-可通过页头按钮在独立窗口打开。
+可通过页头「工具选项 → 在独立窗口打开副本」打开独立窗口。
 
 ## 构建与打包
 

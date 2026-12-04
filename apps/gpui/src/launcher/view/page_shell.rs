@@ -196,8 +196,8 @@ impl LauncherView {
                 .child(
                     div()
                         .truncate()
-                        .text_size(px(metrics::PAGE_HEADING_SIZE))
-                        .line_height(px(metrics::PAGE_HEADING_SIZE * metrics::BODY_LINE_HEIGHT))
+                        .text_size(px(metrics::PAGE_HEADING_SIZE * self.reading_scale()))
+                        .line_height(px(metrics::PAGE_HEADING_LINE_HEIGHT * self.reading_scale()))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme::primary())
                         .child(title),
@@ -219,11 +219,13 @@ impl LauncherView {
             .flex()
             .flex_col()
             .when(
-                self.standalone_tasks || self.standalone_tool || self.is_settings_surface(),
+                self.kind == ViewKind::Tasks
+                    || self.kind == ViewKind::ToolWindow
+                    || self.is_settings_surface(),
                 |element| element.child(self.render_window_titlebar(cx)),
             )
             .child(self.render_page_header(title_area, trailing, cx))
-            .child(if self.standalone_tool {
+            .child(if self.kind == ViewKind::ToolWindow {
                 Self::full_width_divider()
             } else {
                 Self::page_header_divider()
@@ -250,11 +252,24 @@ impl LauncherView {
     }
 
     pub(super) fn render_action_overlay(&self, panel: AnyElement, cx: &Context<Self>) -> Div {
-        let titlebar = if self.standalone_tasks || self.standalone_tool {
+        let titlebar = if self.kind == ViewKind::Tasks || self.kind == ViewKind::ToolWindow {
             metrics::TITLE_BAR_INSET
         } else {
             0.
         };
+        self.render_action_overlay_at(
+            panel,
+            px(titlebar + metrics::PAGE_HEADER_HEIGHT + metrics::SPACE_XS),
+            cx,
+        )
+    }
+
+    pub(super) fn render_action_overlay_at(
+        &self,
+        panel: AnyElement,
+        top: gpui_kit::Pixels,
+        cx: &Context<Self>,
+    ) -> Div {
         div()
             .absolute()
             .inset_0()
@@ -285,9 +300,7 @@ impl LauncherView {
             .child(
                 div()
                     .absolute()
-                    .top(px(titlebar
-                        + metrics::PAGE_HEADER_HEIGHT
-                        + metrics::SPACE_XS))
+                    .top(top)
                     .right(px(metrics::SPACE_XL))
                     .max_w_full()
                     .child(panel),
@@ -340,8 +353,8 @@ impl LauncherView {
                     .bordered(false)
                     .focus_bordered(false)
                     .cleanable(true)
-                    .text_size(px(metrics::PAGE_HEADING_SIZE))
-                    .line_height(px(metrics::PAGE_HEADING_SIZE * metrics::BODY_LINE_HEIGHT))
+                    .text_size(px(metrics::PAGE_HEADING_SIZE * self.reading_scale()))
+                    .line_height(px(metrics::PAGE_HEADING_LINE_HEIGHT * self.reading_scale()))
                     .p(px(0.))
                     .w_full(),
             )
@@ -353,18 +366,15 @@ impl LauncherView {
         trailing: Option<AnyElement>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let standalone = self.standalone_tasks || self.standalone_shelf || self.standalone_tool;
-        let frameless_tool = self.standalone_tool;
+        let standalone = self.kind != ViewKind::Main;
+        let frameless_tool = self.kind == ViewKind::ToolWindow;
         let file_search = self.screen == Screen::FileSearch;
         let back_label = if standalone {
             l10n::close(self.locale)
         } else {
             l10n::back(self.locale)
         };
-        let leading: AnyElement = if frameless_tool {
-            components::squircle_icon_plate(IconName::Puzzle, theme::accent(), metrics::ICON_SIZE)
-                .into_any_element()
-        } else {
+        let leading = (!frameless_tool).then(|| {
             Button::new(if file_search {
                 "file-search-back"
             } else {
@@ -386,8 +396,7 @@ impl LauncherView {
                     this.go_back(window, cx);
                 }
             }))
-            .into_any_element()
-        };
+        });
         let header_title: AnyElement = if frameless_tool {
             div()
                 .id("tool-window-drag-header")
@@ -406,45 +415,17 @@ impl LauncherView {
                 "page-header"
             })
             .test_support()
-            .h(px(metrics::PAGE_HEADER_HEIGHT))
+            .h(px(metrics::PAGE_HEADER_HEIGHT
+                + (self.reading_scale() - 1.)
+                    * metrics::PAGE_HEADING_LINE_HEIGHT))
             .flex_shrink_0()
             .px(px(metrics::SPACE_XL))
             .flex()
             .items_center()
             .gap(px(metrics::SPACE_MD))
-            .child(leading)
+            .children(leading)
             .child(header_title)
             .children(trailing)
-            .when(self.can_open_tool_window(), |header| {
-                let label = l10n::open_tool_window_copy(self.locale);
-                header.child(
-                    Button::new("page-open-window")
-                        .ghost()
-                        .icon(IconName::ExternalLink)
-                        .accessibility_label(label.clone())
-                        .tooltip(label)
-                        .on_click(
-                            cx.listener(|this, _, window, cx| this.open_tool_window(window, cx)),
-                        ),
-                )
-            })
-            .child(
-                div()
-                    .id("page-escape")
-                    .test_support()
-                    .flex_none()
-                    .cursor_pointer()
-                    .rounded(px(metrics::KEYCAP_RADIUS))
-                    .tooltip(components::text_tooltip(if standalone {
-                        l10n::close_esc(self.locale)
-                    } else {
-                        l10n::back_esc(self.locale)
-                    }))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.handle_key("escape", KeyModifiers::default(), window, cx)
-                    }))
-                    .child(self.keycap("esc")),
-            )
     }
 
     fn full_width_divider() -> Div {
@@ -496,26 +477,5 @@ impl LauncherView {
                 this.resize_current_window(cx);
                 cx.notify();
             }))
-    }
-
-    pub(super) fn file_filter_button(
-        &self,
-        filter: FileSearchFilter,
-        label: String,
-        selected: bool,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        components::filter_chip(
-            SharedString::from(format!("file-filter-{}", file_filter_id(filter))),
-            label,
-            selected,
-        )
-        .mx(px(metrics::ROW_INSET_Y_COMPACT))
-        .tooltip(components::text_tooltip(l10n::search_this_file_type(
-            self.locale,
-        )))
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.select_file_filter(filter, cx);
-        }))
     }
 }

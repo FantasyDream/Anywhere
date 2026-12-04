@@ -9,8 +9,13 @@ fn clicking_settings_again_reactivates_an_existing_settings_surface(cx: &mut Tes
         assert!(view.update(cx, |view, cx| view.open_settings(window, cx)));
         window.render_frame(cx);
         view.update(cx, |view, cx| {
-            view.input.update(cx, |input, cx| input.focus(window, cx));
-            assert!(view.input.read(cx).focus_handle(cx).is_focused(window));
+            view.search_input()
+                .update(cx, |input, cx| input.focus(window, cx));
+            assert!(view
+                .search_input()
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window));
             assert!(view.open_settings(window, cx));
         });
         window.render_frame(cx);
@@ -81,7 +86,7 @@ fn recognized_text_switches_to_the_content_editor(cx: &mut TestAppContext) {
             view.apply_activation_prefill(selected, window, cx);
             assert_eq!(view.input_mode, InputMode::Content);
             assert_eq!(view.model.query, selected);
-            assert_eq!(view.content_input.read(cx).value().as_ref(), selected);
+            assert_eq!(view.content_input().read(cx).value().as_ref(), selected);
         });
     })
     .unwrap();
@@ -112,7 +117,7 @@ fn content_editor_arrows_still_navigate_result_rows(cx: &mut TestAppContext) {
             ]
             .into();
             view.model.selected = 0;
-            view.content_input
+            view.content_input()
                 .update(cx, |input, cx| input.focus(window, cx));
         });
     })
@@ -134,8 +139,8 @@ fn content_editor_enter_activates_selection_without_inserting_a_newline(cx: &mut
             view.model.set_query("captured".to_owned());
             view.model.rows = vec![file_row("first", "first.txt")].into();
             view.model.selected = 0;
-            set_textarea_value(&view.content_input, "captured", window, cx);
-            view.content_input
+            set_textarea_value(view.content_input(), "captured", window, cx);
+            view.content_input()
                 .update(cx, |input, cx| input.focus(window, cx));
         });
     })
@@ -145,7 +150,7 @@ fn content_editor_enter_activates_selection_without_inserting_a_newline(cx: &mut
 
     cx.update(|cx| {
         let view = view.read(cx);
-        assert_eq!(view.content_input.read(cx).value().as_ref(), "captured");
+        assert_eq!(view.content_input().read(cx).value().as_ref(), "captured");
         assert!(
             view.notice.is_some(),
             "Enter should activate the selected action"
@@ -159,8 +164,8 @@ fn content_editor_shift_enter_still_inserts_a_newline(cx: &mut TestAppContext) {
     cx.update_window(window, |_, window, cx| {
         view.update(cx, |view, cx| {
             view.input_mode = InputMode::Content;
-            set_textarea_value(&view.content_input, "captured", window, cx);
-            view.content_input
+            set_textarea_value(view.content_input(), "captured", window, cx);
+            view.content_input()
                 .update(cx, |input, cx| input.focus(window, cx));
         });
     })
@@ -170,7 +175,7 @@ fn content_editor_shift_enter_still_inserts_a_newline(cx: &mut TestAppContext) {
 
     cx.update(|cx| {
         let view = view.read(cx);
-        assert_eq!(view.content_input.read(cx).value().as_ref(), "\ncaptured");
+        assert_eq!(view.content_input().read(cx).value().as_ref(), "\ncaptured");
         assert!(view.notice.is_none());
     });
 }

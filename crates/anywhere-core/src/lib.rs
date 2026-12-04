@@ -23,4 +23,4 @@ pub mod core;
 pub mod features;
 pub mod persistence;
 
-pub use application::{Application, LauncherApplication};
+pub use application::Application;

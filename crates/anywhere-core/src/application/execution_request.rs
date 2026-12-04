@@ -12,12 +12,12 @@ use crate::{
         execution::ExecutionSessionManager,
         search::candidate::Candidate,
     },
-    features::{filesystem::search::FileSearchPolicy, policy::FeaturePolicySnapshot},
+    features::filesystem::search::FileSearchPolicies,
 };
 use anyhow::{bail, Context, Result};
 use anywhere_platform::{ApplicationInfo, Platform};
 use anywhere_protocol::*;
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::Arc;
 
 mod worker;
 
@@ -29,16 +29,13 @@ pub(super) struct ExecutionRequest {
     captured_app: Option<ApplicationInfo>,
     pub menu_generation: u64,
     pub source_bundle: Option<String>,
-    catalog_version: u64,
-    feature_policy: Arc<FeaturePolicySnapshot>,
-    execution_epoch: u64,
-    file_policy: Arc<RwLock<FileSearchPolicy>>,
+    validity: ExecutionValidity,
+    file_policy: FileSearchPolicies,
     file_generation: u64,
     platform: Arc<dyn Platform>,
     registry: Arc<ActionRegistry>,
     executions: Arc<ExecutionSessionManager>,
-    web_plugins: Arc<Mutex<super::web_plugins::WebPluginService>>,
-    execution_ticket: ExecutionContext,
+    web_plugins: super::web_plugins::WebPluginBroker,
     record_id: BusinessActionId,
     context_type: String,
     guarded_target: Option<u64>,
@@ -51,6 +48,29 @@ pub(super) struct ExecutionOutcome {
     pub execution_session_id: Option<ExecutionSessionId>,
 }
 
+#[derive(Clone)]
+pub(super) struct ExecutionValidity {
+    pub(super) ticket: ExecutionContext,
+    pub(super) catalog_version: u64,
+    epoch: u64,
+}
+
+impl ExecutionValidity {
+    pub(super) fn capture(resolver: &Resolver, session: SessionId, revision: Revision) -> Self {
+        Self {
+            epoch: resolver.session.execution_epoch(),
+            catalog_version: resolver.catalog.version(),
+            ticket: resolver.execution(session, revision),
+        }
+    }
+
+    pub(super) fn is_current(&self, resolver: &Resolver) -> bool {
+        self.ticket.is_current()
+            && resolver.session.execution_epoch() == self.epoch
+            && resolver.catalog.version() == self.catalog_version
+    }
+}
+
 impl ExecutionRequest {
     pub fn prepare(
         app: &Application,
@@ -58,29 +78,14 @@ impl ExecutionRequest {
         revision: Revision,
         candidate_id: CandidateId,
     ) -> Result<Self> {
-        let execution_epoch = app.resolver.session.execution_epoch();
+        let validity = ExecutionValidity::capture(&app.resolver, session_id, revision);
         let file_policy = app.file_search_policy.clone();
-        let file_generation = file_policy
-            .read()
-            .map_err(|_| anyhow::anyhow!("search settings unavailable"))?
-            .generation;
-        let (
-            candidate,
-            source_app,
-            captured_app,
-            menu_generation,
-            source_bundle,
-            catalog_version,
-            feature_policy,
-        ) = {
+        let file_generation = file_policy.snapshot()?.generation;
+        let (candidate, source_app, captured_app, menu_generation, source_bundle) = {
             let session = app.session()?;
             if session.suspended
                 || session.state.session_id != session_id
-                || app
-                    .resolver
-                    .current
-                    .load(std::sync::atomic::Ordering::Acquire)
-                    != crate::core::context::engine::stamp(session_id, session.state.revision)
+                || !validity.is_current(&app.resolver)
                 || session.state.revision != revision
             {
                 bail!("stale session");
@@ -90,9 +95,8 @@ impl ExecutionRequest {
             // map still holds the previous revision's candidates. They carry the previous
             // context and execution target, so serving them here would execute an action
             // that belongs to an input the user has already replaced.
-            let catalog_version = app.resolver.catalog.version();
             if session.execution.revision != Some(revision)
-                || session.execution.action_catalog_version != Some(catalog_version)
+                || session.execution.action_catalog_version != Some(validity.catalog_version)
             {
                 bail!("action expired; choose a current action");
             }
@@ -100,7 +104,6 @@ impl ExecutionRequest {
                 .execution_candidate(candidate_id.as_str())
                 .cloned()
                 .context("action expired; choose a current action")?;
-            let feature_policy = app.resolver.catalog.policy();
             if let crate::core::search::candidate::CandidateTarget::Action { action, .. } =
                 &candidate.target
             {
@@ -132,8 +135,6 @@ impl ExecutionRequest {
                     .frontmost
                     .as_ref()
                     .map(|app| app.bundle_id.clone()),
-                catalog_version,
-                feature_policy,
             )
         };
         let platform = app.platform.clone();
@@ -142,9 +143,6 @@ impl ExecutionRequest {
         let guarded_target = candidate.target.execution_token();
         let records_usage = candidate.target.records_usage();
         let web_plugins = app.web_plugins.clone();
-        // Handed to the worker so it can re-check currency when it actually starts running,
-        // rather than trusting a check made while the request was still being queued.
-        let execution_ticket = app.resolver.execution(session_id, revision);
         let record_id = crate::core::action::identity::BusinessActionId::new(
             candidate
                 .presentation
@@ -177,16 +175,13 @@ impl ExecutionRequest {
             captured_app,
             menu_generation,
             source_bundle,
-            catalog_version,
-            feature_policy,
-            execution_epoch,
+            validity,
             file_policy,
             file_generation,
             platform,
             registry,
             executions,
             web_plugins,
-            execution_ticket,
             record_id,
             context_type,
             guarded_target,
@@ -195,12 +190,6 @@ impl ExecutionRequest {
     }
 
     fn is_current(&self) -> bool {
-        self.execution_ticket.is_current()
-            && self
-                .resolver
-                .catalog
-                .is_policy_current(&self.feature_policy)
-            && self.resolver.session.execution_epoch() == self.execution_epoch
-            && self.resolver.catalog.version() == self.catalog_version
+        self.validity.is_current(&self.resolver)
     }
 }

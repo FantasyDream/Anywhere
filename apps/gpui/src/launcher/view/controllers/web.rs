@@ -1,8 +1,40 @@
 use super::*;
 use crate::host::WebPackageOperation;
+use crate::host::{HostRequest, WebPackage};
+use anywhere_core::application::web_plugins::WebDispatchOutcome;
 use std::sync::Mutex;
 
 impl LauncherView {
+    pub(super) fn poll_web_packages(
+        &mut self,
+        receiver: HostRequest<Vec<WebPackage>>,
+        cx: &mut Context<Self>,
+    ) {
+        let generation = self.live_state.generation;
+        cx.spawn(async move |this, cx| {
+            let result = receiver
+                .await
+                .unwrap_or_else(|_| Err("web packages request closed".to_owned()));
+            let _ = this.update(cx, |this, cx| {
+                if this.live_state.generation == generation && this.screen == Screen::WebPackages {
+                    this.apply_package_result(result);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn apply_package_result(&mut self, result: Result<Vec<WebPackage>, String>) {
+        match result {
+            Ok(packages) => {
+                self.web.apply(packages);
+                self.clear_notice();
+            }
+            Err(error) => self.set_notice(error, components::NoticeKind::Error),
+        }
+    }
+
     pub(super) fn close_web_surface(&mut self, cx: &mut Context<Self>) {
         self.drop_web_host_interaction(cx);
         if self.preview.web_owner.is_some() {
@@ -23,28 +55,15 @@ impl LauncherView {
         if let (Some(live), Some(document)) =
             (self.live.clone(), self.web_surface.document.as_ref())
         {
-            let _ = live.close_web_document(document.handle.clone());
+            live.close_web_document(document.handle.clone());
         }
-        self.web_surface.document = None;
-        self.web_surface.view = None;
-        self.web_surface.ready = false;
-        self.web_surface.error = None;
-        self.web_surface.invocation_id = None;
-        self.web_surface.actions_open = false;
-        self.web_surface.action_selected = 0;
-        self.web_surface.state_handle = None;
-        self.web_surface.state_version = 0;
-        self.web_surface.binding = None;
-        self.web_surface.resume_generation = self.web_surface.resume_generation.wrapping_add(1);
-        self.web_surface.resume_busy = false;
-        self.web_surface.needs_resume = false;
-        self.web_surface.open_generation = self.web_surface.open_generation.wrapping_add(1);
-        self.web_surface.opening = false;
+        self.web_surface.retire_document();
     }
 
     pub(super) fn toggle_web_actions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.web_surface.actions_open = !self.web_surface.actions_open;
         let open = self.web_surface.actions_open;
+        self.web_surface.actions_replace_body = open && Self::narrow_web_actions(window);
         self.surface_focus_handle.focus(window, cx);
         self.sync_web_view_visibility(cx);
         if let Some(view) = &self.web_surface.view {
@@ -91,7 +110,7 @@ impl LauncherView {
         self.toggle_web_actions(window, cx);
         match action {
             0 => self.reload_web_tool(cx),
-            1 => self.go_back(window, cx),
+            1 => self.open_tool_window(window, cx),
             _ => {}
         }
     }
@@ -116,7 +135,7 @@ impl LauncherView {
                 WebPackageOperation::Enable
             };
             let receiver = live.change_web_package(id, operation);
-            self.poll(receiver, self.live_state.generation, cx);
+            self.poll_web_packages(receiver, cx);
         }
     }
 
@@ -163,10 +182,10 @@ impl LauncherView {
         self.web_surface.review_cancel = Some(cancel.clone());
         self.web_surface.review_generation = self.web_surface.review_generation.wrapping_add(1);
         let generation = self.web_surface.review_generation;
-        let mut receiver = live.inspect_web_package(path, cancel);
+        let receiver = live.inspect_web_package(path, cancel);
         cx.notify();
         cx.spawn(async move |view, cx| {
-            let mut event = receiver.recv().await;
+            let mut event = receiver.await.ok();
             let _ = view.update(cx, |this, cx| {
                 if this.web_surface.review_generation != generation
                     || this.screen != Screen::WebPackages
@@ -177,18 +196,16 @@ impl LauncherView {
                 this.web_surface.review_loading = false;
                 this.web_surface.review_cancel = None;
                 match event.take() {
-                    Some(LiveEvent::WebReview(review)) => {
+                    Some(Ok(Some(review))) => {
                         this.web_surface.review = Some(review);
                         this.notice = None;
                     }
-                    Some(LiveEvent::Error(error)) => {
-                        this.set_notice(error, components::NoticeKind::Error)
-                    }
-                    _ => {}
+                    Some(Err(error)) => this.set_notice(error, components::NoticeKind::Error),
+                    Some(Ok(None)) | None => {}
                 }
                 cx.notify();
             });
-            if let Some(LiveEvent::WebReview(review)) = event {
+            if let Some(Ok(Some(review))) = event {
                 live.cancel_web_review(review.token);
             }
         })
@@ -230,7 +247,7 @@ impl LauncherView {
     ) {
         if let Some(live) = self.live.clone() {
             let receiver = live.change_web_package(id, operation);
-            self.poll(receiver, self.live_state.generation, cx);
+            self.poll_web_packages(receiver, cx);
         }
     }
 
@@ -257,6 +274,8 @@ impl LauncherView {
                 return;
             }
         };
+        self.web_surface.opaque_canvas = self.uses_opaque_canvas(window);
+        let policy = policy.with_appearance(self.web_surface.opaque_canvas, self.reading_scale());
         let runtime = live.web_runtime();
         let protocol_policy = policy.clone();
         let entry_url = policy.url();
@@ -287,6 +306,9 @@ impl LauncherView {
                 let Some(path) = protocol_policy.resource_path(&request.uri().to_string()) else {
                     return plain_response(404, "Not found");
                 };
+                if let Some(response) = protocol_policy.presentation_response(&path) {
+                    return response;
+                }
                 let handle = protocol_binding
                     .lock()
                     .map(|binding| binding.handle.clone())
@@ -447,151 +469,141 @@ impl LauncherView {
 
     pub(super) fn poll_web_reply(
         &mut self,
-        mut receiver: Receiver<LiveEvent>,
+        receiver: HostRequest<WebDispatchOutcome>,
         handle: String,
         request: String,
         generation: u64,
         cx: &mut Context<Self>,
     ) {
         cx.spawn(async move |this, cx| {
-            while let Some(event) = receiver.recv().await {
-                match event {
-                    LiveEvent::WebFrameReply {
-                        handle: event_handle,
-                        frame,
-                        host_action,
-                    } => {
-                        let request_value =
-                            serde_json::from_str::<serde_json::Value>(&request).ok();
-                        let reply_value = serde_json::from_str::<serde_json::Value>(&frame).ok();
-                        let acknowledgement = request_value
+            let Ok(event) = receiver.await else { return };
+            match event {
+                Ok(WebDispatchOutcome {
+                    reply_frame: frame,
+                    host_action,
+                }) => {
+                    let request_value = serde_json::from_str::<serde_json::Value>(&request).ok();
+                    let reply_value = serde_json::from_str::<serde_json::Value>(&frame).ok();
+                    let acknowledgement = request_value
+                        .as_ref()
+                        .zip(reply_value.as_ref())
+                        .and_then(|(request, response)| {
+                            accepted_web_acknowledgement_values(request, response)
+                        });
+                    if tracing::enabled!(tracing::Level::DEBUG) {
+                        let request_method = request_value.as_ref().and_then(|value| {
+                            value
+                                .get("method")
+                                .and_then(|method| method.as_str())
+                                .map(str::to_owned)
+                        });
+                        let reply = &reply_value;
+                        let reply_error = reply
                             .as_ref()
-                            .zip(reply_value.as_ref())
-                            .and_then(|(request, response)| {
-                                accepted_web_acknowledgement_values(request, response)
-                            });
-                        if tracing::enabled!(tracing::Level::DEBUG) {
-                            let request_method = request_value.as_ref().and_then(|value| {
-                                value
-                                    .get("method")
-                                    .and_then(|method| method.as_str())
-                                    .map(str::to_owned)
-                            });
-                            let reply = &reply_value;
-                            let reply_error = reply
-                                .as_ref()
-                                .and_then(|value| value.get("error"))
-                                .and_then(|error| error.get("code"))
-                                .and_then(|code| code.as_str());
-                            let reply_result_kind = reply
-                                .as_ref()
-                                .and_then(|value| value.get("result"))
-                                .map(|result| match result {
-                                    serde_json::Value::Null => "null",
-                                    serde_json::Value::Bool(_) => "bool",
-                                    serde_json::Value::Number(_) => "number",
-                                    serde_json::Value::String(_) => "string",
-                                    serde_json::Value::Array(_) => "array",
-                                    serde_json::Value::Object(_) => "object",
-                                })
-                                .unwrap_or("missing");
-                            tracing::debug!(
-                                document = %event_handle,
-                                method = request_method.as_deref().unwrap_or("unknown"),
-                                reply_bytes = frame.len(),
-                                reply_error = reply_error.unwrap_or("none"),
-                                reply_result = reply_result_kind,
-                                "web_ipc_reply_received"
-                            );
-                        }
-                        let _ = this.update(cx, |this, cx| {
-                            if generation != this.live_state.generation
-                                || event_handle != handle
-                                || this
-                                    .web_surface
-                                    .document
-                                    .as_ref()
-                                    .map(|document| document.handle.as_str())
-                                    != Some(handle.as_str())
-                            {
-                                return;
-                            }
-                            if let Err(error) = this.evaluate_web_script(&reply_script(&frame), cx)
-                            {
-                                tracing::warn!(
-                                    %error,
-                                    document = %event_handle,
-                                    "web_ipc_reply_delivery_failed"
-                                );
-                                this.web_surface.error =
-                                    Some(l10n::web_tool_closed_unexpectedly(this.locale));
-                            }
-                            tracing::debug!(
-                                document = %event_handle,
-                                method = acknowledgement.as_deref().unwrap_or("other"),
-                                acknowledgement = acknowledgement.as_deref().unwrap_or("none"),
-                                "web_ipc_reply_applied"
-                            );
-                            match acknowledgement.as_deref() {
-                                Some("lifecycle.ready") => {
-                                    this.web_surface.ready = true;
-                                    let _ = this.evaluate_web_script(
-                                        &crate::web_tool::web_theme_script(
-                                            theme::palette(),
-                                            theme::fixed(),
-                                            theme::surface_is_light(),
-                                        ),
-                                        cx,
-                                    );
-                                    if this
-                                        .evaluate_web_script(
-                                            &canvas_script(
-                                                !crate::platform::uses_opaque_fallback(),
-                                            ),
-                                            cx,
-                                        )
-                                        .is_err()
-                                    {
-                                        this.web_surface.error =
-                                            Some(l10n::web_tool_background_failed(this.locale));
-                                    }
-                                }
-                                Some("state.subscribe")
-                                    if this.web_surface.state_handle.as_deref()
-                                        != Some(handle.as_str()) =>
-                                {
-                                    this.web_surface.state_handle = Some(handle.clone());
-                                    this.web_surface.state_version = 0;
-                                    this.follow_web_state(handle.clone(), 0, generation, cx);
-                                }
-                                _ => {}
-                            }
-                            if let Some(action) = host_action {
-                                this.schedule_web_host_action(action, generation, cx);
-                            }
-                            cx.notify();
-                        });
-                        break;
-                    }
-                    LiveEvent::Error(error) => {
-                        tracing::warn!(
-                            %error,
+                            .and_then(|value| value.get("error"))
+                            .and_then(|error| error.get("code"))
+                            .and_then(|code| code.as_str());
+                        let reply_result_kind = reply
+                            .as_ref()
+                            .and_then(|value| value.get("result"))
+                            .map(|result| match result {
+                                serde_json::Value::Null => "null",
+                                serde_json::Value::Bool(_) => "bool",
+                                serde_json::Value::Number(_) => "number",
+                                serde_json::Value::String(_) => "string",
+                                serde_json::Value::Array(_) => "array",
+                                serde_json::Value::Object(_) => "object",
+                            })
+                            .unwrap_or("missing");
+                        tracing::debug!(
                             document = %handle,
-                            "web_ipc_dispatch_failed"
+                            method = request_method.as_deref().unwrap_or("unknown"),
+                            reply_bytes = frame.len(),
+                            reply_error = reply_error.unwrap_or("none"),
+                            reply_result = reply_result_kind,
+                            "web_ipc_reply_received"
                         );
-                        let _ = this.update(cx, |this, cx| {
-                            if generation == this.live_state.generation
-                                && event_handle_matches(this, &handle)
-                            {
-                                this.web_surface.error = Some(error);
-                                this.web_surface.state_handle = None;
-                                cx.notify();
-                            }
-                        });
-                        break;
                     }
-                    LiveEvent::Ignored => break,
-                    _ => {}
+                    let _ = this.update(cx, |this, cx| {
+                        if generation != this.live_state.generation
+                            || this
+                                .web_surface
+                                .document
+                                .as_ref()
+                                .map(|document| document.handle.as_str())
+                                != Some(handle.as_str())
+                        {
+                            return;
+                        }
+                        if let Err(error) = this.evaluate_web_script(&reply_script(&frame), cx) {
+                            tracing::warn!(
+                                %error,
+                                document = %handle,
+                                "web_ipc_reply_delivery_failed"
+                            );
+                            this.web_surface.error =
+                                Some(l10n::web_tool_closed_unexpectedly(this.locale));
+                        }
+                        tracing::debug!(
+                            document = %handle,
+                            method = acknowledgement.as_deref().unwrap_or("other"),
+                            acknowledgement = acknowledgement.as_deref().unwrap_or("none"),
+                            "web_ipc_reply_applied"
+                        );
+                        match acknowledgement.as_deref() {
+                            Some("lifecycle.ready") => {
+                                this.web_surface.ready = true;
+                                let _ = this.evaluate_web_script(
+                                    &crate::web_tool::web_theme_script(
+                                        &this.web_window_palette(),
+                                        theme::fixed(),
+                                        theme::surface_is_light(),
+                                        this.reading_scale(),
+                                    ),
+                                    cx,
+                                );
+                                if this
+                                    .evaluate_web_script(
+                                        &canvas_script(!this.web_surface.opaque_canvas),
+                                        cx,
+                                    )
+                                    .is_err()
+                                {
+                                    this.web_surface.error =
+                                        Some(l10n::web_tool_background_failed(this.locale));
+                                }
+                            }
+                            Some("state.subscribe")
+                                if this.web_surface.state_handle.as_deref()
+                                    != Some(handle.as_str()) =>
+                            {
+                                this.web_surface.state_handle = Some(handle.clone());
+                                this.web_surface.state_version = 0;
+                                this.follow_web_state(handle.clone(), 0, generation, cx);
+                            }
+                            _ => {}
+                        }
+                        if let Some(action) = host_action {
+                            this.schedule_web_host_action(action, generation, cx);
+                        }
+                        cx.notify();
+                    });
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        %error,
+                        document = %handle,
+                        "web_ipc_dispatch_failed"
+                    );
+                    let _ = this.update(cx, |this, cx| {
+                        if generation == this.live_state.generation
+                            && event_handle_matches(this, &handle)
+                        {
+                            this.web_surface.error = Some(error);
+                            this.web_surface.state_handle = None;
+                            cx.notify();
+                        }
+                    });
                 }
             }
         })
@@ -608,16 +620,26 @@ impl LauncherView {
         let Some(live) = self.live.clone() else {
             return;
         };
-        let mut receiver = live.wait_web_state(handle.clone(), after);
-        cx.spawn(async move |this, cx| loop {
-            match receiver.recv().await {
-                Some(LiveEvent::WebState {
-                    handle: event_handle,
-                    frame,
-                }) => {
+        let receiver = live.wait_web_state(handle.clone(), after);
+        self.poll_web_state(receiver, handle, after, generation, cx);
+    }
+
+    pub(super) fn poll_web_state(
+        &mut self,
+        receiver: HostRequest<Option<String>>,
+        handle: String,
+        after: u64,
+        generation: u64,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn(async move |this, cx| {
+            let result = receiver
+                .await
+                .unwrap_or_else(|_| Err("web state stream closed".to_owned()));
+            match result {
+                Ok(Some(frame)) => {
                     let next = this.update(cx, |this, cx| {
                         if generation != this.live_state.generation
-                            || event_handle != handle
                             || !event_handle_matches(this, &handle)
                         {
                             return None;
@@ -633,40 +655,26 @@ impl LauncherView {
                         cx.notify();
                         Some(version)
                     });
-                    match next {
-                        Ok(Some(version)) => {
-                            let continuation = this.update(cx, |this, cx| {
-                                if generation == this.live_state.generation
-                                    && event_handle_matches(this, &handle)
-                                {
-                                    this.follow_web_state(handle.clone(), version, generation, cx);
-                                }
-                            });
-                            if continuation.is_err() {
-                                break;
+                    if let Ok(Some(version)) = next {
+                        let _ = this.update(cx, |this, cx| {
+                            if generation == this.live_state.generation
+                                && event_handle_matches(this, &handle)
+                            {
+                                this.follow_web_state(handle.clone(), version, generation, cx);
                             }
-                        }
-                        _ => break,
+                        });
                     }
-                    break;
                 }
-                Some(LiveEvent::Ignored) => {
-                    let restart = this.update(cx, |this, cx| {
+                Ok(None) => {
+                    let _ = this.update(cx, |this, cx| {
                         if generation == this.live_state.generation
                             && event_handle_matches(this, &handle)
                         {
                             this.follow_web_state(handle.clone(), after, generation, cx);
-                            true
-                        } else {
-                            false
                         }
                     });
-                    if !matches!(restart, Ok(true)) {
-                        break;
-                    }
-                    break;
                 }
-                Some(LiveEvent::Error(error)) => {
+                Err(error) => {
                     let _ = this.update(cx, |this, cx| {
                         if generation == this.live_state.generation
                             && event_handle_matches(this, &handle)
@@ -676,10 +684,7 @@ impl LauncherView {
                             cx.notify();
                         }
                     });
-                    break;
                 }
-                Some(_) => continue,
-                None => break,
             }
         })
         .detach();
@@ -700,7 +705,10 @@ impl LauncherView {
         }
         match input.key {
             "down" | "up" => {
-                self.web_surface.action_selected = 1 - self.web_surface.action_selected;
+                let count = if self.can_open_tool_window() { 2 } else { 1 };
+                let step = if input.key == "down" { 1 } else { count - 1 };
+                self.web_surface.action_selected =
+                    (self.web_surface.action_selected + step) % count;
                 cx.notify();
             }
             "enter" | "return" => {
@@ -720,11 +728,19 @@ impl LauncherView {
         cx: &mut Context<Self>,
     ) {
         self.web_surface.uninstall_target = None;
-        self.web_surface
-            .uninstall_return_focus
-            .take()
-            .unwrap_or_else(|| self.surface_focus_handle.clone())
-            .focus(window, cx);
+        if self
+            .web
+            .packages
+            .get(self.web.selected)
+            .is_some_and(|pkg| !pkg.builtin)
+        {
+            self.settings_editor
+                .controls()
+                .package_more_focus
+                .focus(window, cx);
+        } else {
+            self.surface_focus_handle.focus(window, cx);
+        }
         cx.notify();
     }
 

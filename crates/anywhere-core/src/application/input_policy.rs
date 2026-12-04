@@ -1,7 +1,7 @@
 //! Product activation policy. Hosts apply the suggestion only before user editing.
 //! Recognition may touch the filesystem; call this on a background worker.
 use anywhere_protocol::{ContextCapturePresentation, ContextCaptureStatus, ContextSource};
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ActivationInput {
     pub source: ContextSource,
     pub text: String,

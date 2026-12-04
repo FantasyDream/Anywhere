@@ -1,7 +1,54 @@
 use super::*;
-use crate::host::LiveEvent;
 #[cfg(target_os = "macos")]
 use anywhere_protocol::{HostView, InputMode};
+
+#[gpui_kit::test]
+fn standalone_windows_construct_only_their_own_tool_editors(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    for kind in [
+        ViewKind::ClipboardShelf,
+        ViewKind::Tasks,
+        ViewKind::ToolWindow,
+    ] {
+        let (_, view) = cx
+            .update(|cx| {
+                gpui_kit::open_window(
+                    WindowOptions {
+                        show: false,
+                        focus: false,
+                        ..Default::default()
+                    },
+                    cx,
+                    |window, cx| {
+                        cx.new(|cx| {
+                            LauncherView::build(
+                                window,
+                                cx,
+                                LauncherModel::preview(Locale::En),
+                                Locale::En,
+                                None,
+                                None,
+                                kind,
+                            )
+                        })
+                    },
+                )
+            })
+            .unwrap();
+        cx.update(|cx| {
+            let view = view.read(cx);
+            assert!(view.input.is_none());
+            assert!(view.content_input.is_none());
+            assert!(view.settings_editor.controls.is_none());
+            assert!(view.shortcuts.controls.is_none());
+            assert_eq!(view.clipboard.has_input(), kind == ViewKind::ClipboardShelf);
+            assert_eq!(view.tasks.has_input(), kind == ViewKind::Tasks);
+            assert!(!view.browser.has_input());
+            assert!(!view.app_history.has_input());
+            assert!(!view.web_list.has_input());
+        });
+    }
+}
 
 #[cfg(target_os = "macos")]
 fn crc32(bytes: &[u8]) -> u32 {
@@ -107,14 +154,13 @@ fn open_live_web_tool(
     crate::host::WebDocument,
 ) {
     let id = live.reserve_activation().unwrap();
-    let LiveEvent::SharedState(initial) = live
+    let initial = live
         .activate_session(id, InputMode::Search)
         .blocking_recv()
         .unwrap()
-    else {
-        panic!("expected activation state");
-    };
-    let LiveEvent::SharedState(searched) = live
+        .unwrap()
+        .unwrap();
+    let searched = live
         .update_input(
             query.to_owned(),
             initial.revision + 1,
@@ -123,31 +169,26 @@ fn open_live_web_tool(
         )
         .blocking_recv()
         .unwrap()
-    else {
-        panic!("expected search state");
-    };
+        .unwrap()
+        .unwrap();
     let candidate = searched
         .candidates
         .iter()
         .find(|candidate| candidate.command_id.as_deref() == Some(command_id))
         .unwrap_or_else(|| panic!("missing command candidate {command_id}"));
-    let LiveEvent::ActionResult(result) = live
+    let result = live
         .execute(searched.revision, candidate.id.clone())
         .blocking_recv()
         .unwrap()
-    else {
-        panic!("expected action execution result");
-    };
+        .unwrap();
     let Some(HostView::WebPlugin { invocation_id }) = result.view else {
         panic!("expected HostView::WebPlugin");
     };
-    let LiveEvent::WebDocument(document) = live
+    let document = live
         .open_web_document(invocation_id.clone(), None)
         .blocking_recv()
         .unwrap()
-    else {
-        panic!("expected opened WebDocument");
-    };
+        .unwrap();
     (id, invocation_id, document)
 }
 
@@ -166,9 +207,7 @@ fn builtin_json_workspace_stages_automatically_and_hides_removal_actions(cx: &mu
         )
         .unwrap(),
     );
-    let LiveEvent::WebPackages(packages) = live.web_packages().blocking_recv().unwrap() else {
-        panic!("expected WebPackages");
-    };
+    let packages = live.web_packages().blocking_recv().unwrap().unwrap();
     let json_pkg = packages
         .iter()
         .find(|package| package.id == "dev.anywhere.json-workspace")
@@ -196,8 +235,7 @@ fn builtin_json_workspace_stages_automatically_and_hides_removal_actions(cx: &mu
         assert!(window
             .try_find("web-toggle-dev.anywhere.json-workspace")
             .is_some());
-        assert!(window.try_find("web-rollback").is_none());
-        assert!(window.try_find("web-uninstall").is_none());
+        assert!(window.try_find("web-package-more").is_none());
     })
     .unwrap();
 }
@@ -260,6 +298,11 @@ fn standalone_tool_window_is_unavailable_for_non_web_screens_and_available_for_b
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         assert!(view.read(cx).can_open_tool_window());
+        assert!(window.try_find("page-open-window").is_none());
+        window.click("web-tool-actions", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("web-tool-action-0").is_some());
+        assert!(window.try_find("web-tool-action-1").is_none());
         assert!(window.try_find("page-open-window").is_some());
         window.click("page-open-window", cx);
     })
@@ -274,7 +317,7 @@ fn standalone_tool_window_is_unavailable_for_non_web_screens_and_available_for_b
     cx.update_window(child_handle, |_, window, cx| {
         let child_view = child.read(cx);
         assert_eq!(child_view.screen, Screen::WebTool);
-        assert!(child_view.standalone_tool);
+        assert!(child_view.kind == ViewKind::ToolWindow);
         assert!(child_view
             .web_surface
             .document
@@ -290,7 +333,12 @@ fn standalone_tool_window_is_unavailable_for_non_web_screens_and_available_for_b
         window.render_frame(cx);
         assert!(window.try_find("tool-window-titlebar").is_some());
         assert!(window.try_find("page-back").is_none());
-        window.click("page-escape", cx);
+        assert!(window.try_find("page-escape").is_none());
+        assert!(window.try_find("web-tool-actions").is_none());
+        assert!(window.try_find("web-tool-reload").is_some());
+        child.update(cx, |view, cx| {
+            assert!(view.handle_web_view_escape_from_platform(window, cx));
+        });
     })
     .unwrap();
     cx.update(|cx| {
@@ -328,24 +376,20 @@ fn tool_window_and_reopened_launcher_keep_independent_query_and_lifetime(cx: &mu
         )
         .unwrap(),
     );
-    let LiveEvent::WebReview(review) = live
+    let review = live
         .inspect_web_package(
             package_path.clone(),
             Arc::new(std::sync::atomic::AtomicBool::new(false)),
         )
         .blocking_recv()
         .unwrap()
-    else {
-        panic!("expected WebReview");
-    };
+        .unwrap()
+        .unwrap();
     assert!(!review.updating);
-    let LiveEvent::WebPackages(_) = live
-        .approve_web_package(review.token)
+    live.approve_web_package(review.token)
         .blocking_recv()
         .unwrap()
-    else {
-        panic!("expected WebPackages after approval");
-    };
+        .unwrap();
 
     let (id, invocation_id, document) = open_live_web_tool(
         &live,
@@ -370,6 +414,11 @@ fn tool_window_and_reopened_launcher_keep_independent_query_and_lifetime(cx: &mu
     sync_test_viewport_to_desired(cx, main, &parent);
     cx.update_window(main, |_, window, cx| {
         window.render_frame(cx);
+        assert!(window.try_find("page-open-window").is_none());
+        window.click("web-tool-actions", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("web-tool-action-0").is_some());
+        assert!(window.try_find("web-tool-action-1").is_none());
         assert!(window.try_find("page-open-window").is_some());
         window.click("page-open-window", cx);
     })
@@ -385,14 +434,14 @@ fn tool_window_and_reopened_launcher_keep_independent_query_and_lifetime(cx: &mu
     cx.update_window(main, |_, window, cx| {
         parent.update(cx, |view, cx| {
             view.live_state.session_id = Some(new_session);
-            set_input_value(&view.input, "separate", window, cx);
+            set_input_value(view.search_input(), "separate", window, cx);
         });
     })
     .unwrap();
     cx.update_window(handle, |_, window, cx| {
         let view = child.read(cx);
         assert_eq!(view.screen, Screen::WebTool);
-        assert!(view.standalone_tool);
+        assert!(view.kind == ViewKind::ToolWindow);
         assert!(!view.dismiss_on_focus_loss());
         assert_ne!(
             view.web_surface
@@ -411,12 +460,17 @@ fn tool_window_and_reopened_launcher_keep_independent_query_and_lifetime(cx: &mu
         window.render_frame(cx);
         assert!(window.try_find("tool-window-titlebar").is_some());
         assert!(window.try_find("page-back").is_none());
-        window.click("page-escape", cx);
+        assert!(window.try_find("page-escape").is_none());
+        assert!(window.try_find("web-tool-actions").is_none());
+        assert!(window.try_find("web-tool-reload").is_some());
+        child.update(cx, |view, cx| {
+            assert!(view.handle_web_view_escape_from_platform(window, cx));
+        });
     })
     .unwrap();
     cx.update(|cx| {
         assert!(!cx.windows().contains(&handle));
-        assert_eq!(parent.read(cx).input.read(cx).value(), "separate");
+        assert_eq!(parent.read(cx).search_input().read(cx).value(), "separate");
         assert!(live
             .web_runtime()
             .application()
@@ -445,7 +499,7 @@ fn live_web_packages_report_unsupported_host() {
     .unwrap();
     assert!(matches!(
         live.web_packages().blocking_recv().unwrap(),
-        LiveEvent::Error(message) if message.contains("Web tools are not enabled on this platform")
+        Err(message) if message.contains("Web tools are not enabled on this platform")
     ));
 }
 
@@ -461,7 +515,7 @@ fn live_web_packages_load_builtin_json_workspace_on_windows() {
     )
     .unwrap();
     match live.web_packages().blocking_recv().unwrap() {
-        LiveEvent::WebPackages(packages) => {
+        Ok(packages) => {
             assert!(
                 packages
                     .iter()
@@ -469,7 +523,7 @@ fn live_web_packages_load_builtin_json_workspace_on_windows() {
                 "expected built-in JSON Workspace to be enabled on Windows: {packages:?}"
             );
         }
-        other => panic!("expected LiveEvent::WebPackages on Windows, got {other:?}"),
+        other => panic!("expected Web packages on Windows, got {other:?}"),
     }
 }
 
@@ -478,7 +532,7 @@ fn revoked_tool_window_exposes_reopen_state(cx: &mut TestAppContext) {
     let (window, view) = open_view(cx);
     cx.update_window(window, |_, _, cx| {
         view.update(cx, |view, cx| {
-            view.standalone_tool = true;
+            view.kind = ViewKind::ToolWindow;
             view.live_state.session_id = None;
             view.screen = Screen::UnsupportedTool;
             view.presence.presented = true;

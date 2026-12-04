@@ -12,7 +12,7 @@ mod native_features;
 pub mod settings_service;
 pub mod update_query;
 
-pub use launcher_service::{Application, LauncherApplication, SnapshotWait};
+pub use launcher_service::{Application, SnapshotWait};
 
 pub(crate) mod composition;
 mod context_capture;
@@ -38,6 +38,7 @@ mod object_actions;
 pub use object_actions::ObjectActionSelection;
 
 pub mod input_policy;
+pub use input_policy::ActivationInput;
 
 mod file_workspace;
 mod source_runtime;

@@ -1,6 +1,39 @@
 use super::*;
 
 impl LauncherView {
+    pub(super) fn retire_active_tool_screen(
+        &mut self,
+        next_screen: Screen,
+        cx: &mut Context<Self>,
+    ) {
+        if next_screen != Screen::Tasks {
+            self.cancel_tasks_refresh();
+            self.tasks.model.refresh_generation =
+                self.tasks.model.refresh_generation.wrapping_add(1);
+        }
+        match self.screen {
+            Screen::WebPackages if next_screen != Screen::WebPackages => {
+                self.retire_package_review();
+            }
+            Screen::ApplicationHistory if next_screen != Screen::ApplicationHistory => {
+                self.app_history.model.close_object_actions();
+                self.app_history.model.page_actions_open = false;
+                self.app_history.model.fallback_actions_open = false;
+                self.release_app_history_session();
+            }
+            Screen::WebList if next_screen != Screen::WebList => {
+                self.close_web_list(cx);
+            }
+            Screen::BrowserWorkbench if next_screen != Screen::BrowserWorkbench => {
+                self.close_browser_workbench(cx);
+            }
+            Screen::WebTool if next_screen != Screen::WebTool => {
+                self.close_web_surface(cx);
+            }
+            _ => {}
+        }
+    }
+
     pub(super) fn open_screen(
         &mut self,
         screen: Screen,
@@ -16,26 +49,13 @@ impl LauncherView {
         );
         if screen != Screen::Tasks {
             self.cancel_tasks_refresh();
-            self.tasks.refresh_generation = self.tasks.refresh_generation.wrapping_add(1);
+            self.tasks.model.refresh_generation =
+                self.tasks.model.refresh_generation.wrapping_add(1);
         }
         if self.screen == screen {
             return;
         }
-        if self.screen == Screen::WebPackages {
-            self.retire_package_review();
-        }
-        if self.screen == Screen::ApplicationHistory {
-            self.app_history.close_object_actions();
-            self.app_history.page_actions_open = false;
-            self.app_history.fallback_actions_open = false;
-            self.release_app_history_session();
-        }
-        if self.screen == Screen::WebList {
-            self.close_web_list(cx);
-        }
-        if self.screen == Screen::BrowserWorkbench {
-            self.close_browser_workbench(cx);
-        }
+        self.retire_active_tool_screen(screen, cx);
         self.capture_parent_workspace(cx);
         if self.screen == Screen::FileSearch {
             self.reset_file_search_browsing(cx);
@@ -44,11 +64,11 @@ impl LauncherView {
         self.notice = None;
         self.model.hide_object_actions();
         if screen == Screen::ApplicationHistory {
-            if self.app_history.session_id.is_some() {
+            if self.app_history.model.session_id.is_some() {
                 self.release_app_history_session();
             }
-            self.app_history.begin_open();
-            set_input_value(&self.history_input, "", window, cx);
+            self.app_history.model.begin_open();
+            self.app_history.clear_input(window, cx);
             self.start_app_history_session(cx);
         }
         if matches!(screen, Screen::Clipboard | Screen::ClipboardShelf) {
@@ -59,7 +79,7 @@ impl LauncherView {
             _ => None,
         };
         if let Some(receiver) = receiver {
-            self.poll(receiver, self.live_state.generation, cx);
+            self.poll_web_packages(receiver, cx);
         }
         if screen == Screen::Tasks {
             self.start_tasks_refresh(cx);
@@ -71,21 +91,17 @@ impl LauncherView {
                 self.model.loading = true;
                 self.model.clear_rows_until_snapshot();
             }
-            self.input.update(cx, |input, cx| input.focus(window, cx));
+            self.focus_launcher_input(window, cx);
             self.request_live_update(cx);
         } else if matches!(screen, Screen::Clipboard | Screen::ClipboardShelf) {
             self.reset_clipboard_browsing(cx);
-            self.clipboard_input
-                .update(cx, |input, cx| input.focus(window, cx));
+            self.clipboard.focus_input(window, cx);
         } else if screen == Screen::ApplicationHistory {
-            self.history_input
-                .update(cx, |input, cx| input.focus(window, cx));
+            self.app_history.focus_input(window, cx);
         } else if screen == Screen::WebList {
-            self.web_list_input
-                .update(cx, |input, cx| input.focus(window, cx));
+            self.web_list.focus_input(window, cx);
         } else if screen == Screen::BrowserWorkbench {
-            self.browser_input
-                .update(cx, |input, cx| input.focus(window, cx));
+            self.browser.focus_input(window, cx);
         } else if matches!(
             screen,
             Screen::Tasks | Screen::WebPackages | Screen::WebTool | Screen::UnsupportedTool
@@ -97,13 +113,13 @@ impl LauncherView {
     }
 
     pub(super) fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.standalone_tool {
+        if self.kind == ViewKind::ToolWindow {
             self.prepare_hide(cx);
             window.remove_window();
             return;
         }
         self.cancel_tasks_refresh();
-        self.tasks.refresh_generation = self.tasks.refresh_generation.wrapping_add(1);
+        self.tasks.model.refresh_generation = self.tasks.model.refresh_generation.wrapping_add(1);
         if self.screen == Screen::WebPackages {
             if self.cancel_web_package_review(window, cx) {
                 return;
@@ -112,31 +128,32 @@ impl LauncherView {
             self.notice = None;
             self.resize_window_for_screen(window, cx);
             crate::platform::configure_settings_window_after_update(PRODUCT_NAME);
-            self.settings_editor.focus_handle.focus(window, cx);
+            self.settings_editor
+                .controls()
+                .focus_handle
+                .focus(window, cx);
             cx.notify();
             return;
         }
-        if self.standalone_tasks && self.screen == Screen::Tasks {
+        if self.kind == ViewKind::Tasks && self.screen == Screen::Tasks {
             self.prepare_hide(cx);
             window.remove_window();
             return;
         }
-        if self.standalone_shelf && self.screen == Screen::ClipboardShelf {
+        if self.kind == ViewKind::ClipboardShelf && self.screen == Screen::ClipboardShelf {
             self.prepare_hide(cx);
             window.remove_window();
             return;
         }
         if self.screen == Screen::ApplicationHistory {
-            self.app_history.close_object_actions();
-            self.app_history.page_actions_open = false;
-            self.app_history.fallback_actions_open = false;
+            self.app_history.model.close_object_actions();
+            self.app_history.model.page_actions_open = false;
+            self.app_history.model.fallback_actions_open = false;
             self.release_app_history_session();
         }
         if self.screen == Screen::Launcher {
             if self.model.object_actions_active {
-                self.model.hide_object_actions();
-                self.reveal_result_row(self.model.selected);
-                cx.notify();
+                self.close_object_panel(window, cx);
             } else if self.model.menu_path().is_some() {
                 self.model.back_menu();
                 self.reveal_result_row(self.model.selected);
@@ -191,8 +208,8 @@ impl LauncherView {
         let view = cx.weak_entity();
         let window_handle = self.window_handle;
         let revision = match screen {
-            Screen::BrowserWorkbench => self.browser.revision,
-            Screen::WebList => self.web_list.revision,
+            Screen::BrowserWorkbench => self.browser.model.revision,
+            Screen::WebList => self.web_list.model.revision,
             _ => return,
         };
         cx.defer(move |cx| {
@@ -202,15 +219,15 @@ impl LauncherView {
                         return;
                     }
                     let current = match screen {
-                        Screen::BrowserWorkbench => this.browser.revision,
-                        Screen::WebList => this.web_list.revision,
+                        Screen::BrowserWorkbench => this.browser.model.revision,
+                        Screen::WebList => this.web_list.model.revision,
                         _ => return,
                     };
                     if current != revision {
                         return;
                     }
                     this.go_back(window, cx);
-                    if !this.standalone_tool {
+                    if this.kind != ViewKind::ToolWindow {
                         this.prepare_hide(cx);
                         crate::platform::hide_main_window();
                     }
@@ -225,8 +242,8 @@ impl LauncherView {
         }
         self.parent_workspace = Some(ParentWorkspace {
             input_mode: self.input_mode,
-            input_value: self.input.read(cx).value().to_string(),
-            content_value: self.content_input.read(cx).value().to_string(),
+            input_value: self.search_input().read(cx).value().to_string(),
+            content_value: self.content_input().read(cx).value().to_string(),
             launcher: self.model.workspace(),
         });
     }
@@ -239,8 +256,8 @@ impl LauncherView {
         self.input_mode = workspace.input_mode;
         self.root_navigation_mode = workspace.input_mode;
         self.model.restore_workspace(workspace.launcher);
-        set_input_value(&self.input, workspace.input_value, window, cx);
-        set_textarea_value(&self.content_input, workspace.content_value, window, cx);
+        set_input_value(self.search_input(), workspace.input_value, window, cx);
+        set_textarea_value(self.content_input(), workspace.content_value, window, cx);
         if previous_mode != self.input_mode {
             self.sync_search_placeholder(window, cx);
         }
@@ -298,8 +315,8 @@ impl LauncherView {
         self.root_navigation_mode = InputMode::Environment;
         self.root_navigation_open = false;
         self._editor_sync_guard.set(true);
-        set_input_value(&self.input, "", window, cx);
-        set_textarea_value(&self.content_input, "", window, cx);
+        set_input_value(self.search_input(), "", window, cx);
+        set_textarea_value(self.content_input(), "", window, cx);
         let editor_sync_guard = self._editor_sync_guard.clone();
         cx.defer(move |_| editor_sync_guard.set(false));
         self.model.set_query(String::new());
@@ -316,9 +333,9 @@ impl LauncherView {
     pub(super) fn clear_launcher_query(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self._editor_sync_guard.set(true);
         if self.input_mode == InputMode::Content {
-            set_textarea_value(&self.content_input, "", window, cx);
+            set_textarea_value(self.content_input(), "", window, cx);
         } else {
-            set_input_value(&self.input, "", window, cx);
+            set_input_value(self.search_input(), "", window, cx);
         }
         let editor_sync_guard = self._editor_sync_guard.clone();
         cx.defer(move |_| editor_sync_guard.set(false));
@@ -371,12 +388,17 @@ impl LauncherView {
         cx.notify();
     }
 
+    pub(super) fn root_navigation_height(&self) -> f32 {
+        2. * components::RowDensity::Compact.height_at(self.reading_scale())
+            + 3. * metrics::SPACE_XS
+    }
+
     pub(super) fn render_root_navigation(&self, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .id("launcher-mode-chooser")
             .role(gpui_kit::Role::ListBox)
             .test_support()
-            .h(px(108.))
+            .h(px(self.root_navigation_height()))
             .flex_shrink_0()
             .px(px(10.))
             .py(px(metrics::SPACE_XS))
@@ -412,6 +434,7 @@ impl LauncherView {
         };
         let mut row = components::ListRow::new(id)
             .density(components::RowDensity::Compact)
+            .text_scale(self.reading_scale())
             .selected(selected)
             .title(label)
             .title_weight(FontWeight::SEMIBOLD)
@@ -420,7 +443,7 @@ impl LauncherView {
             .leading(
                 Icon::new(icon)
                     .size(px(metrics::ICON_SIZE))
-                    .text_color(theme::secondary()),
+                    .text_color(theme::result_detail_ink(selected)),
             );
         let hotkey = if mode == InputMode::Search {
             &self.preferences.universal_shortcut
@@ -434,7 +457,7 @@ impl LauncherView {
             row = row.trailing(
                 Icon::new(IconName::Check)
                     .size(px(metrics::ICON_SIZE))
-                    .text_color(theme::secondary()),
+                    .text_color(theme::result_detail_ink(selected)),
             );
         }
         row.build()

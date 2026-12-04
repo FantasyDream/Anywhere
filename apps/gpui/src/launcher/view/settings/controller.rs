@@ -1,12 +1,10 @@
 use super::{
     excluded_app_ids, l10n, lines, locale_for_language, set_input_value, set_textarea_value,
     shortcut_action_title, ActionShortcutBinding, ActionShortcutRoute, ContextShortcutDraft,
-    HostPreferences, LauncherEvent, LauncherView, LiveEvent, SettingsExitIntent,
-    ShortcutCatalogAction,
+    HostPreferences, LauncherEvent, LauncherView, SettingsExitIntent, ShortcutCatalogAction,
 };
 use gpui_kit::{assets::IconName, Context, FocusHandle, Focusable as _, Window};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tokio::sync::mpsc::Receiver;
 
 use crate::host::HotKeyController;
 use crate::launcher::components;
@@ -16,6 +14,7 @@ impl LauncherView {
         let mut preferences = self.settings_editor.draft.clone();
         preferences.excluded_apps = excluded_app_ids(
             self.settings_editor
+                .controls()
                 .excluded_apps_input
                 .read(cx)
                 .value()
@@ -23,6 +22,7 @@ impl LauncherView {
         );
         preferences.file_search_roots = lines(
             self.settings_editor
+                .controls()
                 .file_roots_input
                 .read(cx)
                 .value()
@@ -30,6 +30,7 @@ impl LauncherView {
         );
         preferences.file_search_excluded_names = lines(
             self.settings_editor
+                .controls()
                 .file_exclusions_input
                 .read(cx)
                 .value()
@@ -37,6 +38,7 @@ impl LauncherView {
         );
         preferences.current_app_shortcut = self
             .shortcuts
+            .controls()
             .current_input
             .read(cx)
             .value()
@@ -44,6 +46,7 @@ impl LauncherView {
             .to_owned();
         preferences.universal_shortcut = self
             .shortcuts
+            .controls()
             .universal_input
             .read(cx)
             .value()
@@ -84,12 +87,13 @@ impl LauncherView {
             }
         };
         set_input_value(
-            &self.shortcuts.context_name_input,
+            &self.shortcuts.controls().context_name_input,
             draft.title.clone(),
             window,
             cx,
         );
         self.shortcuts
+            .controls()
             .context_name_input
             .update(cx, |input, cx| input.focus(window, cx));
         self.shortcuts.context_draft = Some(draft);
@@ -147,6 +151,7 @@ impl LauncherView {
         };
         let title = self
             .shortcuts
+            .controls()
             .context_name_input
             .read(cx)
             .value()
@@ -283,7 +288,7 @@ impl LauncherView {
         self.settings_editor.model.clipboard_recording = enabled;
         if let Some(live) = self.live.clone() {
             let operation_id = self.begin_settings_operation();
-            self.poll_settings_save(live.set_clipboard_recording(enabled), operation_id, cx);
+            self.poll_settings_snapshot(live.set_clipboard_recording(enabled), operation_id, cx);
         }
         cx.notify();
     }
@@ -300,7 +305,7 @@ impl LauncherView {
         self.settings_editor.model.set_feature_enabled(key, enabled);
         if let Some(live) = self.live.clone() {
             let operation_id = self.begin_settings_operation();
-            self.poll_settings_save(
+            self.poll_settings_snapshot(
                 live.change_feature(key.to_owned(), enabled),
                 operation_id,
                 cx,
@@ -312,7 +317,14 @@ impl LauncherView {
     fn save_preferences(&mut self, preferences: HostPreferences, cx: &mut Context<Self>) {
         if let Some(live) = self.live.clone() {
             let receiver = live.set_preferences(preferences);
-            self.poll_settings_save(receiver, self.settings_editor.save_generation, cx);
+            self.poll_settings_save(
+                receiver,
+                self.settings_editor.save_generation,
+                |this, (preferences, host_error), cx| {
+                    this.apply_preferences_result(preferences, host_error, cx);
+                },
+                cx,
+            );
         } else {
             if self.settings_editor.saving_instant_preferences {
                 self.apply_preferences_result(preferences, None, cx);
@@ -341,68 +353,87 @@ impl LauncherView {
         }
         if let Some(live) = self.live.clone() {
             let operation_id = self.begin_settings_operation();
-            self.poll_settings_save(live.retry_login_item(), operation_id, cx);
+            self.poll_login_item(live.retry_login_item(), operation_id, cx);
             cx.notify();
         }
     }
 
-    pub(super) fn poll_settings_save(
+    pub(super) fn poll_settings_snapshot(
         &mut self,
-        mut receiver: Receiver<LiveEvent>,
+        request: crate::host::HostRequest<
+            crate::settings::SettingsSnapshot,
+            crate::host::SettingsFailure,
+        >,
         operation_id: u64,
         cx: &mut Context<Self>,
     ) {
+        self.poll_settings_save(
+            request,
+            operation_id,
+            |this, snapshot, cx| {
+                this.settings_editor.model.apply_snapshot(snapshot);
+                this.notice = None;
+                if this.settings_editor.close_pending && !this.settings_dirty(cx) {
+                    this.finish_settings_exit_after_save(cx);
+                }
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn poll_login_item(
+        &mut self,
+        request: crate::host::HostRequest<Option<String>>,
+        operation_id: u64,
+        cx: &mut Context<Self>,
+    ) {
+        self.poll_settings_save(
+            request,
+            operation_id,
+            |this, error, cx| {
+                if let Some(error) = error.as_ref() {
+                    this.set_notice(error.clone(), components::NoticeKind::Error);
+                } else {
+                    this.clear_notice();
+                    if this.settings_editor.close_pending && !this.settings_dirty(cx) {
+                        this.finish_settings_exit_after_save(cx);
+                    }
+                }
+                this.settings_editor.model.login_item_error = error;
+            },
+            cx,
+        );
+    }
+
+    fn poll_settings_save<Reply: 'static, Failure: Into<crate::host::SettingsFailure> + 'static>(
+        &mut self,
+        request: crate::host::HostRequest<Reply, Failure>,
+        operation_id: u64,
+        apply: impl FnOnce(&mut Self, Reply, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         cx.spawn(async move |this, cx| {
-            let event = receiver.recv().await;
+            let result = request.await;
             let _ = this.update(cx, |this, cx| {
                 if operation_id != this.settings_editor.save_generation {
                     return;
                 }
                 this.settings_editor.model.saving = false;
-                match event {
-                    Some(LiveEvent::Preferences {
-                        preferences,
-                        host_error,
-                    }) => {
-                        this.apply_preferences_result(preferences, host_error, cx);
+                match result {
+                    Ok(Ok(reply)) => {
+                        apply(this, reply, cx);
                         tracing::debug!(operation_id, "settings_save_finished");
                     }
-                    Some(LiveEvent::Settings(snapshot)) => {
-                        this.settings_editor.model.apply_snapshot(snapshot);
-                        this.notice = None;
-                        if this.settings_editor.close_pending && !this.settings_dirty(cx) {
-                            this.finish_settings_exit_after_save(cx);
-                        }
-                    }
-                    Some(LiveEvent::LoginItemReconciled(error)) => {
-                        if let Some(error) = error.as_ref() {
-                            this.set_notice(error.clone(), components::NoticeKind::Error);
-                        } else {
-                            this.clear_notice();
-                            if this.settings_editor.close_pending && !this.settings_dirty(cx) {
-                                this.finish_settings_exit_after_save(cx);
-                            }
-                        }
-                        this.settings_editor.model.login_item_error = error;
-                    }
-                    Some(LiveEvent::SettingsError {
-                        message: error,
-                        snapshot,
-                    }) => {
-                        if let Some(snapshot) = snapshot {
+                    Ok(Err(error)) => {
+                        let failure = error.into();
+                        if let Some(snapshot) = failure.snapshot {
                             this.settings_editor.model.apply_snapshot(snapshot);
                         }
-                        this.settings_editor.model.error = Some(error.clone());
-                        this.set_notice(error, components::NoticeKind::Error);
+                        this.settings_editor.model.error = Some(failure.message.clone());
+                        this.set_notice(failure.message, components::NoticeKind::Error);
                         tracing::warn!(operation_id, "settings_save_failed");
                     }
-                    Some(LiveEvent::Error(error)) => {
-                        this.settings_editor.model.error = Some(error.clone());
-                        this.set_notice(error, components::NoticeKind::Error);
-                        tracing::warn!(operation_id, "settings_save_failed");
-                    }
-                    Some(event) => this.apply_auxiliary_event(event, cx),
-                    None => {
+                    Err(_) => {
                         let error = l10n::settings_save_failed(this.locale);
                         this.settings_editor.model.error = Some(error.clone());
                         this.set_notice(error, components::NoticeKind::Error);
@@ -472,15 +503,16 @@ impl LauncherView {
     }
 
     fn present_settings_close_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.clipboard_confirmation = None;
+        self.clipboard.controls.confirmation = None;
         self.shortcuts.recording = None;
         self.settings_editor.action_picker_open = false;
         if self.settings_editor.modal_return_focus.is_none() {
             self.settings_editor.modal_return_focus = window.focused(cx);
         }
-        let focus = self.settings_editor.keep_editing_focus.clone();
+        let focus = self.settings_editor.controls().keep_editing_focus.clone();
         cx.defer_in(window, move |this, window, cx| {
-            if this.settings_editor.close_pending && this.clipboard_confirmation.is_none() {
+            if this.settings_editor.close_pending && this.clipboard.controls.confirmation.is_none()
+            {
                 focus.focus(window, cx);
             }
         });
@@ -508,12 +540,13 @@ impl LauncherView {
             .settings_editor
             .modal_return_focus
             .take()
-            .unwrap_or_else(|| self.settings_editor.focus_handle.clone());
+            .unwrap_or_else(|| self.settings_editor.controls().focus_handle.clone());
         // The scrim is still present in the current frame. Restore only after
         // the modal has been removed from the render tree so the target is
         // focusable and cannot be masked by the tab trap.
         cx.defer_in(window, move |this, window, cx| {
-            if this.settings_editor.close_pending || this.clipboard_confirmation.is_some() {
+            if this.settings_editor.close_pending || this.clipboard.controls.confirmation.is_some()
+            {
                 return;
             }
             focus.focus(window, cx);
@@ -528,10 +561,13 @@ impl LauncherView {
     ) {
         if self.settings_editor.action_picker_open
             && !self.settings_editor.close_pending
-            && self.clipboard_confirmation.is_none()
+            && self.clipboard.controls.confirmation.is_none()
         {
             let original = window.focused(cx);
-            self.settings_editor.action_picker_focus.focus(window, cx);
+            self.settings_editor
+                .controls()
+                .action_picker_focus
+                .focus(window, cx);
             let mut handles = Vec::new();
             for _ in 0..128 {
                 window.focus_next(cx);
@@ -540,6 +576,7 @@ impl LauncherView {
                 };
                 if !self
                     .settings_editor
+                    .controls()
                     .action_picker_focus
                     .contains_focused(window, cx)
                     || handles.contains(&focused)
@@ -550,6 +587,7 @@ impl LauncherView {
             }
             if handles.is_empty() {
                 self.shortcuts
+                    .controls()
                     .action_input
                     .focus_handle(cx)
                     .focus(window, cx);
@@ -592,34 +630,39 @@ impl LauncherView {
             }
         } else if !self
             .settings_editor
+            .controls()
             .action_picker_focus
             .contains_focused(window, cx)
         {
             if self.shortcuts.pending_action.is_none() {
                 self.shortcuts
+                    .controls()
                     .action_input
                     .focus_handle(cx)
                     .focus(window, cx);
             } else {
-                self.settings_editor.action_picker_focus.focus(window, cx);
+                self.settings_editor
+                    .controls()
+                    .action_picker_focus
+                    .focus(window, cx);
             }
         }
     }
 
     fn settings_confirmation_focus_targets(&self, cx: &Context<Self>) -> Vec<FocusHandle> {
         if self.settings_editor.close_pending {
-            let mut handles = vec![self.settings_editor.keep_editing_focus.clone()];
+            let mut handles = vec![self.settings_editor.controls().keep_editing_focus.clone()];
             if !self.settings_editor.model.saving {
-                handles.push(self.settings_editor.discard_focus.clone());
+                handles.push(self.settings_editor.controls().discard_focus.clone());
                 if self.settings_dirty(cx) {
-                    handles.push(self.settings_editor.save_focus.clone());
+                    handles.push(self.settings_editor.controls().save_focus.clone());
                 }
             }
             handles
-        } else if self.clipboard_confirmation.is_some() {
-            let mut handles = vec![self.settings_editor.confirm_cancel_focus.clone()];
-            if !self.clipboard.loading {
-                handles.push(self.settings_editor.confirm_accept_focus.clone());
+        } else if self.clipboard.controls.confirmation.is_some() {
+            let mut handles = vec![self.settings_editor.controls().confirm_cancel_focus.clone()];
+            if !self.clipboard.model.loading {
+                handles.push(self.settings_editor.controls().confirm_accept_focus.clone());
             }
             handles
         } else {
@@ -677,7 +720,7 @@ impl LauncherView {
         self.shortcuts.pending_action = None;
         self.shortcuts.pending_value = None;
         self.shortcuts.context_draft = None;
-        self.clipboard_confirmation = None;
+        self.clipboard.controls.confirmation = None;
         self.settings_editor.modal_return_focus = None;
         match intent {
             SettingsExitIntent::Close => {
@@ -703,24 +746,24 @@ impl LauncherView {
         self.settings_editor.draft_save_queued = false;
         self.settings_editor.bulk_editor = None;
         self.settings_editor.history_path_editing = None;
-        for input in &self.settings_editor.quick_add_inputs {
+        for input in &self.settings_editor.controls().quick_add_inputs {
             set_input_value(input, "", window, cx);
         }
         self.settings_editor.draft = self.preferences.clone();
         set_textarea_value(
-            &self.settings_editor.excluded_apps_input,
+            &self.settings_editor.controls().excluded_apps_input,
             self.settings_editor.draft.excluded_apps.join("\n"),
             window,
             cx,
         );
         set_textarea_value(
-            &self.settings_editor.file_roots_input,
+            &self.settings_editor.controls().file_roots_input,
             self.settings_editor.draft.file_search_roots.join("\n"),
             window,
             cx,
         );
         set_textarea_value(
-            &self.settings_editor.file_exclusions_input,
+            &self.settings_editor.controls().file_exclusions_input,
             self.settings_editor
                 .draft
                 .file_search_excluded_names
@@ -729,20 +772,20 @@ impl LauncherView {
             cx,
         );
         set_input_value(
-            &self.shortcuts.current_input,
+            &self.shortcuts.controls().current_input,
             self.settings_editor.draft.current_app_shortcut.clone(),
             window,
             cx,
         );
         set_input_value(
-            &self.shortcuts.universal_input,
+            &self.shortcuts.controls().universal_input,
             self.settings_editor.draft.universal_shortcut.clone(),
             window,
             cx,
         );
         self.settings_editor.close_pending = false;
         self.settings_editor.modal_return_focus = None;
-        self.clipboard_confirmation = None;
+        self.clipboard.controls.confirmation = None;
         self.settings_editor.model.error = None;
         self.notice = None;
         self.shortcuts.recording = None;
@@ -760,7 +803,10 @@ impl LauncherView {
             });
         }
         self.sync_search_placeholder(window, cx);
-        self.settings_editor.focus_handle.focus(window, cx);
+        self.settings_editor
+            .controls()
+            .focus_handle
+            .focus(window, cx);
         cx.notify();
     }
 
@@ -829,6 +875,7 @@ impl LauncherView {
         if instant {
             let draft = &mut self.settings_editor.draft;
             draft.ui_theme = preferences.ui_theme;
+            draft.ui_text_scale = preferences.ui_text_scale;
             draft.ui_language = preferences.ui_language;
             draft.launch_at_login = preferences.launch_at_login;
             draft.capture_finder_selection = preferences.capture_finder_selection;

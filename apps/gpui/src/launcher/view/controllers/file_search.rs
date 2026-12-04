@@ -1,4 +1,5 @@
 use super::*;
+use anywhere_protocol::LauncherState;
 
 impl LauncherView {
     pub(super) fn request_more_files(&mut self, keyboard: bool, cx: &mut Context<Self>) {
@@ -26,7 +27,7 @@ impl LauncherView {
 
     pub(super) fn poll_file_page(
         &mut self,
-        mut receiver: Receiver<LiveEvent>,
+        receiver: crate::host::HostRequest<Option<Arc<LauncherState>>>,
         keyboard: bool,
         cx: &mut Context<Self>,
     ) {
@@ -42,7 +43,7 @@ impl LauncherView {
         let session_id = self.live_state.session_id;
 
         cx.spawn(async move |this, cx| {
-            let event = receiver.recv().await;
+            let result = receiver.await;
             let _ = this.update(cx, |this, cx| {
                 if generation != this.file_search.page_generation {
                     return;
@@ -57,8 +58,8 @@ impl LauncherView {
                     return;
                 }
 
-                match event {
-                    Some(LiveEvent::SharedState(state))
+                match result {
+                    Ok(Ok(Some(state)))
                         if Some(state.session_id) == session_id
                             && state.revision == revision
                             && state.input == this.model.query =>
@@ -88,12 +89,11 @@ impl LauncherView {
                             }
                         }
                     }
-                    Some(LiveEvent::Error(error)) => {
+                    Ok(Err(error)) => {
                         this.set_notice(error, components::NoticeKind::Error);
                     }
-                    Some(LiveEvent::SharedState(_) | LiveEvent::Ignored) => {}
-                    Some(event) => this.apply_auxiliary_event(event, cx),
-                    None => this.set_notice(
+                    Ok(Ok(_)) => {}
+                    Err(_) => this.set_notice(
                         l10n::file_page_load_failed(this.locale),
                         components::NoticeKind::Error,
                     ),
@@ -118,7 +118,6 @@ impl LauncherView {
 
     fn apply_file_filter_change(&mut self, cx: &mut Context<Self>) {
         self.model.hide_object_actions();
-        self.reveal_selected_file_filter();
         self.reset_file_search_browsing(cx);
         self.request_live_update(cx);
         self.notice = None;
@@ -136,6 +135,21 @@ impl LauncherView {
         cx: &mut Context<Self>,
     ) {
         let modified = input.modifiers.modified;
+        if self.model.object_actions_active && self.object_panel.is_some() {
+            match input.key {
+                "up" if !modified => self.move_object_panel_selection(-1),
+                "down" if !modified => self.move_object_panel_selection(1),
+                "escape" => self.close_object_panel(window, cx),
+                "enter" | "return" => {
+                    if !self.activate_object_panel_selection(window, cx) {
+                        self.activate_selection(cx);
+                    }
+                }
+                _ => return,
+            }
+            cx.notify();
+            return;
+        }
         match input.key {
             "down" if !modified => self.select_file_search(1, cx),
             "up" if !modified => self.select_file_search(-1, cx),
@@ -158,8 +172,7 @@ impl LauncherView {
                     cx.notify();
                 } else if !self.model.query.is_empty() {
                     self.reset_file_search_browsing(cx);
-                    self.input
-                        .update(cx, |input, cx| input.set_value("", window, cx));
+                    set_input_value(self.search_input(), "", window, cx);
                     self.model.set_query(String::new());
                     self.request_live_update(cx);
                     cx.notify();
@@ -171,9 +184,10 @@ impl LauncherView {
                 let count = self.model.rows.len();
                 if count > 0 {
                     let height = self.scrolls.file_search_base().bounds().size.height;
-                    let step = (f32::from(height) / metrics::ROW_HEIGHT)
-                        .floor()
-                        .clamp(1., 100.) as usize;
+                    let step = (f32::from(height)
+                        / components::RowDensity::Regular.height_at(self.reading_scale()))
+                    .floor()
+                    .clamp(1., 100.) as usize;
                     let selected = if self.file_search.browsing {
                         self.model.selected
                     } else {

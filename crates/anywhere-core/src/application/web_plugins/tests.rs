@@ -1,7 +1,7 @@
 use super::*;
 use crate::features::tools::ENTRY_CONTEXT;
 use crate::{
-    application::{Application, LauncherApplication},
+    application::Application,
     core::{
         action::descriptor::{ActionExecutor, ActionRegistry},
         context::{ContextSource, ContextValue, ResolvedContext},
@@ -117,6 +117,27 @@ pub(super) fn reference(
     };
     command.clone()
 }
+pub(super) fn start_broker(
+    broker: &WebPluginBroker,
+    command: &crate::core::action::web_command::WebCommandRef,
+    input: &ResolvedContext,
+) -> String {
+    let HostView::WebPlugin { invocation_id } = broker
+        .start(
+            command,
+            input,
+            input.session_id,
+            input.revision,
+            None,
+            "test.app",
+        )
+        .unwrap()
+    else {
+        panic!("wrong view");
+    };
+    invocation_id
+}
+
 pub(super) fn start(
     service: &mut WebPluginService,
     command: &crate::core::action::web_command::WebCommandRef,
@@ -706,7 +727,7 @@ async fn poisoned_locks_still_revoke_web_and_capture_while_denying_rpc() {
         .unwrap();
     assert!(app.web_invocation(&binding, source(&binding)).is_ok());
 
-    poison_mutex(&app.web_plugins);
+    poison_mutex(app.web_plugins.mutex());
     app.context_capture.poison_policy_for_test();
 
     // Authorization / RPC rejects on poisoned web_plugins lock without panicking.
@@ -747,7 +768,7 @@ async fn poisoned_locks_still_revoke_web_and_capture_while_denying_rpc() {
     let bound_before_deactivate = app2
         .bind_web_document(&invocation_id, WebPlatform::Macos)
         .unwrap();
-    poison_mutex(&app2.web_plugins);
+    poison_mutex(app2.web_plugins.mutex());
     app2.replace_registry(ActionRegistry::default());
     assert!(app2
         .web_invocation(&bound_before_deactivate, source(&bound_before_deactivate))

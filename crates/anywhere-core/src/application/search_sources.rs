@@ -39,6 +39,13 @@ impl Application {
             self.spawn_file_search_sources(session_id, revision, input, sources);
             return;
         }
+        let policy = self.file_search_policy.clone();
+        let home_policy = policy
+            .snapshot()
+            .ok()
+            .filter(|policy| policy.enabled && policy.home_files)
+            .map(|snapshot| (policy, snapshot.generation));
+        sources.retain(|source| source.id() != "home-files" || home_policy.is_some());
         mark_sources_loading(
             &self.resolver,
             session_id,
@@ -54,25 +61,8 @@ impl Application {
         for source in sources {
             let id = source.id();
             let resolver = self.resolver.clone();
-            let valid: Arc<dyn Fn() -> bool + Send + Sync> = if id == "home-files" {
-                let policy = self.file_search_policy.clone();
-                let guard = policy.read().ok();
-                let Some((generation, active)) =
-                    guard.map(|p| (p.generation, p.enabled && p.home_files))
-                else {
-                    continue;
-                };
-                if !active {
-                    continue;
-                }
-                Arc::new(move || {
-                    policy
-                        .read()
-                        .is_ok_and(|p| p.generation == generation && p.enabled && p.home_files)
-                })
-            } else {
-                Arc::new(|| true)
-            };
+            let home_policy = (id == "home-files").then(|| home_policy.clone()).flatten();
+            let valid_policy = home_policy.clone();
             super::source_runtime::spawn_source(
                 source,
                 AsyncSearchRequest {
@@ -81,9 +71,24 @@ impl Application {
                 },
                 self.resolver.execution(session_id, revision),
                 self.resolver.source_workers.clone(),
-                valid,
+                Arc::new(move || {
+                    valid_policy
+                        .as_ref()
+                        .is_none_or(|(policy, generation)| policy.is_current(*generation))
+                }),
                 Arc::new(move |batch| {
-                    commit_plain_batch(&resolver, session_id, revision, id, batch)
+                    let commit = || commit_plain_batch(&resolver, session_id, revision, id, batch);
+                    let committed = match &home_policy {
+                        Some((policy, generation)) => policy
+                            .with_current(*generation, |_| commit())
+                            .ok()
+                            .flatten()
+                            .unwrap_or(false),
+                        None => commit(),
+                    };
+                    if committed {
+                        resolver.recompute_current(session_id);
+                    }
                 }),
             );
         }
@@ -110,63 +115,58 @@ fn commit_plain_batch(
     revision: Revision,
     id: &str,
     batch: AsyncCandidateBatch,
-) {
-    let committed = {
-        let Ok(mut session) = resolver.session.access() else {
-            return;
-        };
-        if !resolver.is_current(session_id, revision)
-            || session.state.session_id != session_id
-            || session.state.revision != revision
-        {
-            return;
+) -> bool {
+    let Ok(mut session) = resolver.session.access() else {
+        return false;
+    };
+    if !resolver.is_current(session_id, revision)
+        || session.state.session_id != session_id
+        || session.state.revision != revision
+    {
+        return false;
+    }
+    let rows = session
+        .resolution
+        .source_candidates
+        .entry(id.into())
+        .or_default();
+    match batch.update {
+        BatchUpdate::Replace => {
+            *rows = batch
+                .candidates
+                .into_iter()
+                .take(policy::MAX_SEARCH_SOURCE_ROWS as usize)
+                .collect()
         }
-        let rows = session
-            .resolution
-            .source_candidates
-            .entry(id.into())
-            .or_default();
-        match batch.update {
-            BatchUpdate::Replace => {
-                *rows = batch
-                    .candidates
-                    .into_iter()
-                    .take(policy::MAX_SEARCH_SOURCE_ROWS as usize)
-                    .collect()
-            }
-            BatchUpdate::Append => {
-                let mut ids: HashSet<_> = rows.iter().map(|c| c.presentation.id.clone()).collect();
-                for c in batch.candidates {
-                    if rows.len() >= policy::MAX_SEARCH_SOURCE_ROWS as usize {
-                        break;
-                    }
-                    if ids.insert(c.presentation.id.clone()) {
-                        rows.push(c);
-                    }
+        BatchUpdate::Append => {
+            let mut ids: HashSet<_> = rows.iter().map(|c| c.presentation.id.clone()).collect();
+            for c in batch.candidates {
+                if rows.len() >= policy::MAX_SEARCH_SOURCE_ROWS as usize {
+                    break;
+                }
+                if ids.insert(c.presentation.id.clone()) {
+                    rows.push(c);
                 }
             }
         }
-        session.resolution.search_candidates = std::sync::Arc::new(
-            session
-                .resolution
-                .source_candidates
-                .values()
-                .flatten()
-                .cloned()
-                .collect(),
-        );
-        if let Some(s) = session
-            .resolution
-            .search_sources
-            .iter_mut()
-            .find(|s| s.id == id)
-        {
-            s.state = batch.state;
-        }
-        session.note_snapshot_inputs();
-        session.resolution.committed_revision == Some(revision)
-    };
-    if committed {
-        resolver.recompute_current(session_id);
     }
+    session.resolution.search_candidates = std::sync::Arc::new(
+        session
+            .resolution
+            .source_candidates
+            .values()
+            .flatten()
+            .cloned()
+            .collect(),
+    );
+    if let Some(s) = session
+        .resolution
+        .search_sources
+        .iter_mut()
+        .find(|s| s.id == id)
+    {
+        s.state = batch.state;
+    }
+    session.note_snapshot_inputs();
+    session.resolution.committed_revision == Some(revision)
 }

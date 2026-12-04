@@ -5,7 +5,7 @@ impl LauncherView {
         &mut self,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if self.standalone_tool && self.live_state.session_id.is_none() {
+        if self.kind == ViewKind::ToolWindow && self.live_state.session_id.is_none() {
             return self
                 .render_page_shell(
                     l10n::tool_access_changed(self.locale).into(),
@@ -40,7 +40,6 @@ impl LauncherView {
             .child(
                 div()
                     .rounded(px(metrics::CONTROL_RADIUS))
-                    .bg(theme::field())
                     .p(px(metrics::SPACE_MD))
                     .flex()
                     .flex_col()
@@ -65,7 +64,6 @@ impl LauncherView {
             sections = sections.child(
                 div()
                     .rounded(px(metrics::CONTROL_RADIUS))
-                    .bg(theme::field())
                     .p(px(metrics::SPACE_MD))
                     .flex()
                     .flex_col()

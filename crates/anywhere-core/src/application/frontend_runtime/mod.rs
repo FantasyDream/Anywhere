@@ -3,10 +3,15 @@
 //! Frontend bridges may convert these domain values to their own transport DTOs,
 //! but business policy, storage ownership and document lifecycles stay here.
 
+use crate::features::{
+    application_history::{model::SourceMode, service::HistoryService},
+    browser::service::BrowserWorkbenchService,
+    clipboard::service::HistoryService as ClipboardService,
+};
 use crate::{
     application::{
         builtin_registry,
-        settings_service::SettingsService,
+        settings_service::{ModuleStatus, SettingsChange, SettingsService},
         web_plugins::{
             WebDispatchOutcome, WebDocumentBinding, WebHostAction, WebMessageSource,
             WebPackageReview, WebPackageStatus, WebPackageStore,
@@ -16,6 +21,7 @@ use crate::{
     persistence::usage::SqliteUsageRepository,
 };
 use anyhow::{Context, Result};
+use anywhere_platform::Platform;
 use anywhere_protocol::web_plugin::WebPlatform;
 use std::{
     fmt,
@@ -116,6 +122,9 @@ pub struct WebDocumentView {
 pub struct ApplicationRuntime {
     application: Arc<Application>,
     settings: Arc<Mutex<SettingsService>>,
+    clipboard: Arc<ClipboardService>,
+    history: Arc<HistoryService>,
+    browser: Arc<BrowserWorkbenchService>,
     web_packages: Arc<Mutex<Option<WebPackageStore>>>,
     web_platform: Option<WebPlatform>,
     document: Mutex<Option<WebDocumentBinding>>,
@@ -133,6 +142,13 @@ fn resolve_web_platform(platform: &dyn anywhere_platform::Platform) -> Option<We
 
 impl ApplicationRuntime {
     pub fn open(paths: RuntimePaths) -> Result<Arc<Self>> {
+        Self::open_with_platform(paths, anywhere_platform::native_platform()?)
+    }
+
+    pub fn open_with_platform(
+        paths: RuntimePaths,
+        platform: Arc<dyn Platform>,
+    ) -> Result<Arc<Self>> {
         std::fs::create_dir_all(&paths.data_directory)?;
         let mut diagnostics = Vec::new();
         let history = match SqliteUsageRepository::open(&paths.data_directory.join("usage.sqlite3"))
@@ -149,7 +165,7 @@ impl ApplicationRuntime {
             }
         };
         let application = Arc::new(Application::new(
-            anywhere_platform::native_platform()?,
+            platform,
             builtin_registry(),
             history,
             diagnostics,
@@ -187,6 +203,9 @@ impl ApplicationRuntime {
 
         Ok(Arc::new(Self {
             application,
+            clipboard: settings.clipboard(),
+            history: settings.application_history()?,
+            browser: settings.browser()?,
             settings: Arc::new(Mutex::new(settings)),
             web_packages: Arc::new(web_packages),
             web_platform,
@@ -206,6 +225,9 @@ impl ApplicationRuntime {
             Arc::new(Self {
                 application,
                 settings: self.settings.clone(),
+                clipboard: self.clipboard.clone(),
+                history: self.history.clone(),
+                browser: self.browser.clone(),
                 paths: self.paths.clone(),
                 web_packages: self.web_packages.clone(),
                 web_platform: self.web_platform,
@@ -217,16 +239,49 @@ impl ApplicationRuntime {
         ))
     }
 
-    pub fn history_reader(
-        &self,
-    ) -> Result<Arc<crate::features::application_history::service::HistoryService>> {
-        self.settings()?.application_history()
+    pub fn clipboard(&self) -> Arc<ClipboardService> {
+        self.clipboard.clone()
     }
 
-    pub fn browser_workbench(
+    pub fn history_reader(&self) -> Arc<HistoryService> {
+        self.history.clone()
+    }
+
+    pub fn browser_workbench(&self) -> Arc<BrowserWorkbenchService> {
+        self.browser.clone()
+    }
+
+    pub fn settings_statuses(&self) -> RuntimeResult<Vec<ModuleStatus>> {
+        Ok(self.settings()?.statuses())
+    }
+
+    pub fn change_feature(&self, change: SettingsChange) -> Result<()> {
+        self.settings()?.change(&self.application, change)?;
+        Ok(())
+    }
+
+    pub fn configure_application_history(
         &self,
-    ) -> Result<Arc<crate::features::browser::service::BrowserWorkbenchService>> {
-        self.settings()?.browser()
+        id: &str,
+        mode: SourceMode,
+        path: Option<&str>,
+    ) -> Result<()> {
+        self.settings()?
+            .configure_application_history(&self.application, id, mode, path)
+    }
+
+    pub fn configure_application_history_application(
+        &self,
+        id: &str,
+        path: Option<&str>,
+    ) -> Result<()> {
+        self.settings()?
+            .configure_application_history_application(&self.application, id, path)
+    }
+
+    pub fn set_application_history_action_enabled(&self, id: &str, enabled: bool) -> Result<()> {
+        self.settings()?
+            .set_application_history_action_enabled(&self.application, id, enabled)
     }
 
     pub fn configure_browser(&self, chrome: Option<bool>, edge: Option<bool>) -> Result<()> {
@@ -242,7 +297,7 @@ impl ApplicationRuntime {
         &self.application
     }
 
-    pub fn settings(&self) -> RuntimeResult<MutexGuard<'_, SettingsService>> {
+    fn settings(&self) -> RuntimeResult<MutexGuard<'_, SettingsService>> {
         self.settings.lock().map_err(|_| {
             RuntimeError::new(
                 RuntimeErrorKind::Unavailable,
@@ -252,7 +307,7 @@ impl ApplicationRuntime {
         })
     }
 
-    pub fn web_packages(&self) -> RuntimeResult<MutexGuard<'_, Option<WebPackageStore>>> {
+    fn web_packages(&self) -> RuntimeResult<MutexGuard<'_, Option<WebPackageStore>>> {
         self.web_packages.lock().map_err(|_| {
             RuntimeError::new(
                 RuntimeErrorKind::Unavailable,
@@ -372,15 +427,9 @@ impl ApplicationRuntime {
         resume_handle: Option<&str>,
     ) -> Result<WebDocumentView> {
         let binding = self.open_web_document(invocation_id, resume_handle).await?;
-        let source = WebMessageSource {
-            runtime_id: binding.runtime_id(),
-            document_epoch: binding.document_epoch(),
-            origin: binding.origin(),
-            main_frame: true,
-        };
         let invocation = self
             .application
-            .web_invocation(&binding, source)
+            .web_invocation(&binding, None)
             .context("Web invocation unavailable")?;
         let package = self
             .web_package_statuses()?
@@ -446,32 +495,18 @@ impl ApplicationRuntime {
             binding.document_epoch() == action.document_epoch,
             "Web document changed"
         );
-        self.application.validate_web_document(
-            &binding,
-            WebMessageSource {
-                runtime_id: binding.runtime_id(),
-                document_epoch: binding.document_epoch(),
-                origin: binding.origin(),
-                main_frame: true,
-            },
-        )
+        self.application.validate_web_document(&binding, None)
     }
 
     pub fn web_resource(&self, handle: &str, path: &str) -> Result<Vec<u8>> {
         let binding = self.document(handle).map_err(anyhow::Error::new)?;
-        let source = || WebMessageSource {
-            runtime_id: binding.runtime_id(),
-            document_epoch: binding.document_epoch(),
-            origin: binding.origin(),
-            main_frame: true,
-        };
-        self.application.validate_web_document(&binding, source())?;
+        self.application.validate_web_document(&binding, None)?;
         let bytes = self
             .web_packages()?
             .as_ref()
             .context("Web tools are unavailable")?
             .resource(binding.content_digest(), path)?;
-        self.application.validate_web_document(&binding, source())?;
+        self.application.validate_web_document(&binding, None)?;
         Ok(bytes)
     }
 
@@ -530,6 +565,174 @@ mod tests {
         let restored = wrapped.downcast_ref::<RuntimeError>().unwrap();
         assert_eq!(restored.kind, RuntimeErrorKind::Stale);
         assert_eq!(restored.code, "test.stale");
+    }
+
+    #[tokio::test]
+    async fn runtime_boots_with_an_injected_platform_and_publishes_settings() {
+        use crate::application::source_catalog_tests::QuietPlatform;
+        let root = tempfile::tempdir().unwrap();
+        let platform: Arc<dyn Platform> = Arc::new(QuietPlatform);
+        let runtime = ApplicationRuntime::open_with_platform(
+            RuntimePaths::new(root.path().join("data"), root.path().join("plugins")),
+            platform.clone(),
+        )
+        .unwrap();
+        assert!(std::ptr::eq(
+            runtime.application().platform(),
+            platform.as_ref()
+        ));
+        assert!(runtime.web_package_statuses().is_err());
+        assert!(runtime.clipboard().status().is_ok());
+        assert!(!runtime.history_reader().sources().is_empty());
+        assert!(Arc::ptr_eq(
+            &runtime.browser_workbench(),
+            &runtime.browser_workbench()
+        ));
+        let feature = runtime
+            .settings_statuses()
+            .unwrap()
+            .into_iter()
+            .find(|status| status.first_party && status.configurable)
+            .unwrap();
+        runtime
+            .change_feature(SettingsChange::Enable {
+                key: feature.key.clone(),
+                enabled: !feature.enabled,
+            })
+            .unwrap();
+        assert_ne!(
+            runtime
+                .settings_statuses()
+                .unwrap()
+                .into_iter()
+                .find(|status| status.key == feature.key)
+                .unwrap()
+                .enabled,
+            feature.enabled
+        );
+    }
+
+    #[tokio::test]
+    async fn runtime_can_activate_when_usage_storage_is_unavailable() {
+        use crate::application::source_catalog_tests::QuietPlatform;
+        let root = tempfile::tempdir().unwrap();
+        let paths = RuntimePaths::new(root.path().join("data"), root.path().join("plugins"));
+        std::fs::create_dir_all(paths.data_directory.join("usage.sqlite3")).unwrap();
+        let runtime =
+            ApplicationRuntime::open_with_platform(paths, Arc::new(QuietPlatform)).unwrap();
+        let state = runtime.application().activate().await.unwrap().unwrap();
+        assert!(state
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.starts_with("Usage history is unavailable")));
+    }
+
+    #[tokio::test]
+    async fn runtime_supports_optional_web_platform_and_tool_window_shares_services() {
+        use crate::application::source_catalog_tests::QuietPlatform;
+        struct WebQuietPlatform;
+        impl anywhere_platform::ApplicationCatalog for WebQuietPlatform {}
+        impl anywhere_platform::ApplicationHost for WebQuietPlatform {
+            fn frontmost_application(&self) -> Result<Option<anywhere_platform::ApplicationInfo>> {
+                QuietPlatform.frontmost_application()
+            }
+            fn web_platform_id(&self) -> Option<&'static str> {
+                Some(if cfg!(windows) { "windows" } else { "macos" })
+            }
+        }
+        impl anywhere_platform::ContextReader for WebQuietPlatform {
+            fn application_directory(
+                &self,
+                app: &anywhere_platform::ApplicationInfo,
+            ) -> Result<Option<PathBuf>> {
+                QuietPlatform.application_directory(app)
+            }
+        }
+        impl anywhere_platform::ClipboardHost for WebQuietPlatform {
+            fn copy_text(&self, text: &str) -> Result<()> {
+                QuietPlatform.copy_text(text)
+            }
+        }
+        impl anywhere_platform::FileSearchHost for WebQuietPlatform {}
+        impl anywhere_platform::ResourceOpener for WebQuietPlatform {
+            fn open_url(&self, value: &str) -> Result<()> {
+                QuietPlatform.open_url(value)
+            }
+            fn open_file(&self, path: &Path) -> Result<()> {
+                QuietPlatform.open_file(path)
+            }
+            fn reveal_file(&self, path: &Path) -> Result<()> {
+                QuietPlatform.reveal_file(path)
+            }
+            fn open_directory(&self, path: &Path) -> Result<()> {
+                QuietPlatform.open_directory(path)
+            }
+            fn open_terminal(&self, path: &Path) -> Result<()> {
+                QuietPlatform.open_terminal(path)
+            }
+        }
+        impl anywhere_platform::MenuHost for WebQuietPlatform {}
+        impl anywhere_platform::GitHost for WebQuietPlatform {}
+        impl anywhere_platform::BrowserWorkbenchHost for WebQuietPlatform {}
+
+        let root = tempfile::tempdir().unwrap();
+        let runtime = ApplicationRuntime::open_with_platform(
+            RuntimePaths::new(root.path().join("data"), root.path().join("plugins")),
+            Arc::new(WebQuietPlatform),
+        )
+        .unwrap();
+        let statuses = runtime.web_package_statuses().unwrap();
+        assert!(!statuses.is_empty());
+
+        let session = runtime.application().begin_activation().unwrap();
+        let state = runtime
+            .application()
+            .update_context_input(
+                session,
+                r#"{"ok":true}"#.into(),
+                1,
+                None,
+                anywhere_protocol::InputMode::Content,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let action = state
+            .candidates
+            .iter()
+            .find(|candidate| {
+                candidate
+                    .command_id
+                    .as_deref()
+                    .is_some_and(|id| id.starts_with("web:"))
+            })
+            .expect("builtin web command");
+        let executed = runtime
+            .application()
+            .execute(session, 1, action.id.clone())
+            .await
+            .unwrap();
+        let Some(anywhere_protocol::HostView::WebPlugin { invocation_id }) = executed.view else {
+            panic!("expected web plugin view");
+        };
+        let document = runtime
+            .open_web_document_view(&invocation_id, None)
+            .await
+            .unwrap();
+        let (tool, tool_state, tool_invocation) =
+            runtime.tool_window(document.binding.runtime_id()).unwrap();
+        assert_ne!(tool_invocation, invocation_id);
+        assert_eq!(tool_state.session_id, session);
+        assert!(Arc::ptr_eq(&tool.clipboard(), &runtime.clipboard()));
+        assert!(Arc::ptr_eq(
+            &tool.history_reader(),
+            &runtime.history_reader()
+        ));
+        assert!(Arc::ptr_eq(
+            &tool.browser_workbench(),
+            &runtime.browser_workbench()
+        ));
+        assert!(!Arc::ptr_eq(tool.application(), runtime.application()));
     }
 
     #[test]
