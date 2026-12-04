@@ -1,0 +1,23 @@
+apps/gpui/src/app.rs
+  s_ed7ec9f530043e::t_88db6d0bcc8ab9 1118
+apps/gpui/src/host/runtime/tasks.rs
+  s_ed7ec9f530043e::t_88db6d0bcc8ab9 95-106
+apps/gpui/src/launcher/view/tests/async_regressions.rs
+  s_ed7ec9f530043e::t_88db6d0bcc8ab9 1006-1017
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "585d2b8c8334f7bf6db373c1ba810339e5b8d57a",
+  "prompts": {},
+  "sessions": {
+    "s_ed7ec9f530043e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a230fa-695c-7150-b8b7-6f03999b02df",
+        "model": "opencode-go/deepseek-v4.1-flash"
+      },
+      "human_author": "diwen.zhang <diwen.zhang@lkcoffee.com>"
+    }
+  }
+}
