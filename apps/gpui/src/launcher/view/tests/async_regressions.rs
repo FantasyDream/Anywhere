@@ -1003,13 +1003,18 @@ fn start_tasks_refresh_follows_live_executions_and_stops_when_leaving(cx: &mut T
         vec!["-c".to_owned(), "echo hi; sleep 0.2".to_owned()],
     );
     #[cfg(windows)]
-    let (program, arguments) = (
-        std::path::PathBuf::from("cmd.exe"),
-        vec![
-            "/C".to_owned(),
-            "echo hi & ping -n 2 127.0.0.1 > nul".to_owned(),
-        ],
-    );
+    let (program, arguments) = {
+        let program = std::env::var_os("COMSPEC")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::path::PathBuf::from(r"C:\Windows\System32\cmd.exe"));
+        (
+            program,
+            vec![
+                "/C".to_owned(),
+                "echo hi & ping -n 2 127.0.0.1 > nul".to_owned(),
+            ],
+        )
+    };
     let task_id = live
         .web_runtime()
         .application()

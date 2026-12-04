@@ -1115,10 +1115,7 @@ mod tests {
         let options = cx.update(main_window_options);
         assert!(options.show && options.focus && !options.is_minimizable);
         assert!(matches!(options.kind, WindowKind::PopUp));
-        assert!(matches!(
-            options.window_background,
-            WindowBackgroundAppearance::Transparent
-        ));
+        assert_eq!(options.window_background, product_window_background());
         assert!(options
             .titlebar
             .is_some_and(|titlebar| titlebar.appears_transparent));

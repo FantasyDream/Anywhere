@@ -92,13 +92,18 @@ mod tests {
             vec!["-c".to_owned(), "echo ok; sleep 0.25".to_owned()],
         );
         #[cfg(windows)]
-        let (program, arguments) = (
-            PathBuf::from("cmd.exe"),
-            vec![
-                "/C".to_owned(),
-                "echo ok & ping -n 2 127.0.0.1 > nul".to_owned(),
-            ],
-        );
+        let (program, arguments) = {
+            let program = std::env::var_os("COMSPEC")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from(r"C:\Windows\System32\cmd.exe"));
+            (
+                program,
+                vec![
+                    "/C".to_owned(),
+                    "echo ok & ping -n 2 127.0.0.1 > nul".to_owned(),
+                ],
+            )
+        };
         anywhere_platform::process::ProcessRequest {
             title: "Test task".to_owned(),
             program,
