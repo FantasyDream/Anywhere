@@ -1,3 +1,5 @@
+pub use anywhere_core::application::ActivationInput;
+pub use anywhere_core::features::application_history::model::SourceInstallation as AppHistoryInstallation;
 pub use anywhere_core::features::browser::model::{
     BrowserAvailabilityState as BrowserWorkbenchAvailability,
     BrowserEntryKind as BrowserWorkbenchEntryKind, BrowserItem as BrowserWorkbenchItem,
@@ -6,12 +8,13 @@ pub use anywhere_core::features::browser::model::{
     BrowserWorkbenchInput as BrowserWorkbenchRouteInput,
     BrowserWorkbenchSnapshot as BrowserWorkbenchViewSnapshot,
 };
+pub use anywhere_core::features::preview::PreviewResource as PreviewFile;
 use anywhere_core::features::{
     application_history::model::{Notice as HistoryNotice, SourceMode},
     clipboard::service::HistoryNotice as ClipboardNotice,
 };
 pub use anywhere_platform::{BrowserKind, BrowserTabTarget};
-use anywhere_protocol::{ContextSource, ExecutionSessionStatus};
+use anywhere_protocol::ExecutionSessionStatus;
 use gpui_kit::SharedString;
 use std::path::PathBuf;
 
@@ -34,13 +37,6 @@ pub struct ClipboardSnapshot {
     pub storage_usage: Option<(u32, u32)>,
     pub notice: Option<ClipboardNotice>,
     pub items: Vec<ClipboardItem>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AppHistoryInstallation {
-    pub bundle_id: String,
-    pub name: String,
-    pub path: PathBuf,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -74,26 +70,7 @@ pub struct AppHistoryObjectAction {
     pub enabled: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ShortcutCatalogAction {
-    pub action_id: String,
-    pub title: String,
-    pub localized_titles: std::collections::BTreeMap<String, String>,
-    pub context_types: Vec<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ShortcutCandidate {
-    pub candidate_id: String,
-    pub title: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ActivationInput {
-    pub source: ContextSource,
-    pub text: String,
-    pub valid_until_ms: Option<i64>,
-}
+pub use anywhere_core::application::ShortcutAction as ShortcutCatalogAction;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AppHistorySnapshot {
@@ -175,11 +152,4 @@ pub struct WebDocument {
     pub entry: String,
     pub title: String,
     pub builtin: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PreviewFile {
-    pub id: String,
-    pub paths: Vec<String>,
-    pub title: String,
 }

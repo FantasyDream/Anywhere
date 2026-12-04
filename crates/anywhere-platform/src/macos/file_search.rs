@@ -1,6 +1,12 @@
 //! One bounded Spotlight filename query. No shell, private index or content read.
-use crate::{FileSearchEngine, FileSearchHit};
-use anyhow::{bail, Context, Result};
+use crate::{
+    file_search::{self, RipgrepBackend},
+    FileIndexResults, FileSearchBackend, FileSearchEngine, FileSearchHit, FileSearchOptions,
+    FileSearchQuery,
+};
+#[cfg(test)]
+use anyhow::Context;
+use anyhow::{bail, Result};
 use std::{
     collections::BTreeSet,
     path::{Component, Path, PathBuf},
@@ -29,113 +35,91 @@ pub(crate) const SUPPORTED_ENGINES: &[FileSearchEngine] = &[
 
 pub(crate) const DEFAULT_ENGINE: FileSearchEngine = FileSearchEngine::SystemIndex;
 
-pub(super) fn search(
-    query: &str,
-    limit: usize,
-    cancelled: &(dyn Fn() -> bool + Sync),
-) -> Result<Vec<FileSearchHit>> {
-    if query.len() > 256
-        || query.trim().chars().count() < 2
-        || query.chars().any(char::is_control)
-        || limit == 0
-        || cancelled()
-    {
-        return Ok(Vec::new());
-    }
-    search_with_options(
-        query,
-        limit,
-        &crate::FileSearchOptions::default(),
-        cancelled,
-    )
-}
+struct SpotlightBackend;
 
-pub(super) fn search_with_options(
-    query: &str,
-    limit: usize,
-    options: &crate::FileSearchOptions,
-    cancelled: &(dyn Fn() -> bool + Sync),
-) -> Result<Vec<FileSearchHit>> {
-    use crate::FileSearchEngine;
-    match options.engine {
-        FileSearchEngine::DirectScan => Ok(Vec::new()),
-        FileSearchEngine::SystemIndex | FileSearchEngine::Everything => {
-            index_search(query, limit, options, cancelled, TIMEOUT)
-        }
-        FileSearchEngine::Ripgrep => {
-            crate::file_search::ripgrep(query, limit, options, cancelled, TIMEOUT)
-        }
-        FileSearchEngine::Combined => {
-            let (index, scan) = std::thread::scope(|scope| {
-                let index = scope.spawn(|| {
-                    index_search(query, limit, options, cancelled, Duration::from_millis(700))
-                });
-                let scan = scope.spawn(|| {
-                    crate::file_search::ripgrep(
-                        query,
-                        limit,
-                        options,
-                        cancelled,
-                        Duration::from_millis(1600),
-                    )
-                });
-                (
-                    index
-                        .join()
-                        .unwrap_or_else(|_| Err(anyhow::anyhow!("index worker failed"))),
-                    scan.join()
-                        .unwrap_or_else(|_| Err(anyhow::anyhow!("scan worker failed"))),
-                )
-            });
-            if cancelled() {
-                return Ok(Vec::new());
-            }
-            crate::file_search::merge(index, scan, limit)
-        }
+impl FileSearchBackend for SpotlightBackend {
+    fn engine(&self) -> FileSearchEngine {
+        FileSearchEngine::SystemIndex
     }
-}
 
-fn index_search(
-    query: &str,
-    limit: usize,
-    options: &crate::FileSearchOptions,
-    cancelled: &(dyn Fn() -> bool + Sync),
-    timeout: Duration,
-) -> Result<Vec<FileSearchHit>> {
-    if query.len() > 256
-        || query.trim().chars().count() < 2
-        || query.chars().any(char::is_control)
-        || limit == 0
-        || cancelled()
-    {
-        return Ok(Vec::new());
+    fn is_available(&self) -> bool {
+        true
     }
-    let roots: Vec<_> = crate::file_search::roots(options)?
-        .into_iter()
-        .map(|root| {
-            let root = root
-                .canonicalize()
-                .context("search directory unavailable")?;
-            anyhow::ensure!(root.is_dir(), "search root is not a directory");
-            Ok(root)
+
+    fn search(
+        &self,
+        request: &FileSearchQuery<'_>,
+        cancelled: &(dyn Fn() -> bool + Sync),
+    ) -> Result<FileIndexResults> {
+        let roots = file_search::normalize_roots(request.roots)?;
+        let name = std::ffi::CString::new(request.text)?;
+        let encoded = std::ffi::CString::new(serde_json::to_string(&roots)?)?;
+        let search = || {
+            run_spotlight_query(
+                &name,
+                &encoded,
+                &roots,
+                request.limit,
+                request.options,
+                cancelled,
+                request.timeout,
+            )
+        };
+        extern "C" {
+            fn pthread_main_np() -> std::ffi::c_int;
+        }
+        let hits = if unsafe { pthread_main_np() != 0 } {
+            std::thread::scope(|scope| {
+                scope
+                    .spawn(search)
+                    .join()
+                    .unwrap_or_else(|_| Err(anyhow::anyhow!("index worker failed")))
+            })
+        } else {
+            search()
+        }?;
+        Ok(FileIndexResults {
+            truncated: hits.len() >= request.limit,
+            hits,
         })
-        .collect::<Result<_>>()?;
-    let name = std::ffi::CString::new(query.trim())?;
-    let encoded = std::ffi::CString::new(serde_json::to_string(&roots)?)?;
-    extern "C" {
-        fn pthread_main_np() -> std::ffi::c_int;
     }
-    if unsafe { pthread_main_np() != 0 } {
-        return std::thread::scope(|scope| {
-            scope
-                .spawn(|| {
-                    run_spotlight_query(&name, &encoded, &roots, limit, options, cancelled, timeout)
-                })
-                .join()
-                .unwrap_or_else(|_| Err(anyhow::anyhow!("index worker failed")))
-        });
+}
+
+pub(super) fn search_provisional(
+    query: &str,
+    roots: &[PathBuf],
+    options: &FileSearchOptions,
+    cancelled: &(dyn Fn() -> bool + Sync),
+) -> Result<FileIndexResults> {
+    let Some(request) =
+        file_search::provisional_query(query, roots, options, TIMEOUT, 2, cancelled)
+    else {
+        return Ok(FileIndexResults::default());
+    };
+    match options.engine {
+        FileSearchEngine::DirectScan => Ok(FileIndexResults::default()),
+        FileSearchEngine::SystemIndex | FileSearchEngine::Everything => {
+            SpotlightBackend.search(&request, cancelled)
+        }
+        FileSearchEngine::Ripgrep => RipgrepBackend.search(&request, cancelled),
+        FileSearchEngine::Combined => file_search::search_pair(
+            (
+                &SpotlightBackend,
+                &FileSearchQuery {
+                    timeout: Duration::from_millis(700),
+                    ..request
+                },
+            ),
+            (
+                &RipgrepBackend,
+                &FileSearchQuery {
+                    timeout: Duration::from_millis(1600),
+                    ..request
+                },
+            ),
+            cancelled,
+        ),
     }
-    run_spotlight_query(&name, &encoded, &roots, limit, options, cancelled, timeout)
 }
 
 fn run_spotlight_query(
@@ -527,6 +511,29 @@ mod tests {
                     "query child was not reaped"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn spotlight_backend_validates_and_rejects_invalid_roots() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("not-a-dir.txt");
+        std::fs::write(&file, "x").unwrap();
+        let options = FileSearchOptions::default();
+
+        for invalid in [
+            vec![PathBuf::from("relative/root")],
+            vec![file],
+            vec![dir.path().to_path_buf(); 9],
+        ] {
+            let query = FileSearchQuery {
+                text: "report",
+                roots: &invalid,
+                limit: 8,
+                options: &options,
+                timeout: TIMEOUT,
+            };
+            assert!(SpotlightBackend.search(&query, &|| false).is_err());
         }
     }
 }

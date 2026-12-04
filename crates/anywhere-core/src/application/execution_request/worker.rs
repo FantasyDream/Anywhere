@@ -1,22 +1,23 @@
 //! Blocking execution and handoff to independent Web/process lifetimes.
 use super::{ExecutionOutcome, ExecutionRequest};
 use anyhow::{bail, Context, Result};
-use std::sync::atomic::Ordering;
 
 impl ExecutionRequest {
     pub fn spawn(self) -> tokio::task::JoinHandle<Result<ExecutionOutcome>> {
         tokio::task::spawn_blocking(move || self.run())
     }
 
+    fn ensure_execution_current(&self) -> Result<()> {
+        anyhow::ensure!(self.is_current(), "action expired before it started");
+        Ok(())
+    }
+
     fn run(self) -> Result<ExecutionOutcome> {
         let candidate = &self.candidate;
         let resolver = &self.resolver;
-        let execution_ticket = &self.execution_ticket;
+        let execution_ticket = &self.validity.ticket;
         let session_id = execution_ticket.session_id;
         let revision = execution_ticket.revision;
-        let epoch = resolver.session.epoch_guard();
-        let catalog = &resolver.catalog;
-        let history = &resolver.history;
         let session_for_execution = &resolver.session;
         // The opening gate ran when the request arrived; this one runs when the worker
         // actually starts. A blocking worker can wait behind other work, and the user
@@ -29,8 +30,7 @@ impl ExecutionRequest {
             let session = session_for_execution
                 .access()
                 .map_err(|_| anyhow::anyhow!("session lock poisoned"))?;
-            if !execution_ticket.is_current()
-                || epoch.load(Ordering::Acquire) != self.execution_epoch
+            if !self.is_current()
                 || session.state.session_id != session_id
                 || session.state.revision != revision
                 || session
@@ -46,17 +46,17 @@ impl ExecutionRequest {
         let mut output = match &candidate.target {
             crate::core::search::candidate::CandidateTarget::Action { action, context } => {
                 if crate::features::filesystem::search::is_search_target(candidate) {
-                    let policy = self
-                        .file_policy
-                        .read()
-                        .map_err(|_| anyhow::anyhow!("search settings unavailable"))?
-                        .clone();
+                    let policy = self.file_policy.snapshot()?;
                     if !policy.enabled || policy.generation != self.file_generation {
                         bail!("file search settings changed; search again");
                     }
                     crate::features::filesystem::search::validate_target(context)?;
                     crate::features::filesystem::search::validate_in_scope(context, &policy)?;
+                    if !self.file_policy.is_current(self.file_generation) {
+                        bail!("file search settings changed; search again");
+                    }
                 }
+                self.ensure_execution_current()?;
                 crate::core::action::execute::execute(
                     &action.executor,
                     context,
@@ -65,6 +65,7 @@ impl ExecutionRequest {
                 )?
             }
             crate::core::search::candidate::CandidateTarget::LaunchApplication { path, .. } => {
+                self.ensure_execution_current()?;
                 crate::features::applications::launch::execute(path, self.platform.as_ref())?
             }
         };
@@ -81,30 +82,20 @@ impl ExecutionRequest {
             let context = candidate
                 .context()
                 .context("Web action has no invocation input")?;
-            output.view = Some(
-                self.web_plugins
-                    .lock()
-                    .map_err(|_| anyhow::anyhow!("Web service unavailable"))?
-                    .start(
-                        &command,
-                        context,
-                        session.state.session_id,
-                        revision,
-                        self.captured_app.as_ref(),
-                        &self.source_app,
-                    )?,
-            );
+            output.view = Some(self.web_plugins.start(
+                &command,
+                context,
+                session.state.session_id,
+                revision,
+                self.captured_app.as_ref(),
+                &self.source_app,
+            )?);
         }
         // Planning a process is still side-effect free. Revalidate just before spawn;
         // the newly started process then has its own lifetime and identity.
         let execution_session_id = if let Some(request) = output.process.take() {
-            if !execution_ticket.is_current()
-                || epoch.load(Ordering::Acquire) != self.execution_epoch
-                || catalog.version() != self.catalog_version
-            {
-                bail!("action expired before the task started");
-            }
             candidate.validate()?;
+            anyhow::ensure!(self.is_current(), "action expired before the task started");
             Some(self.executions.start(request)?)
         } else {
             None
@@ -117,17 +108,11 @@ impl ExecutionRequest {
         // is enforced before the side effect: once when the request arrives, once when
         // the worker starts.
         let history_result = if self.records_usage {
-            history
-                .lock()
-                .map_err(|_| anyhow::anyhow!("history lock poisoned"))
-                .and_then(|mut history| {
-                    history.record(
-                        self.record_id.as_str(),
-                        &self.context_type,
-                        &self.source_app,
-                        crate::application::session_runtime::now(),
-                    )
-                })
+            resolver.record_usage(
+                self.record_id.as_str(),
+                &self.context_type,
+                &self.source_app,
+            )
         } else {
             Ok(())
         };

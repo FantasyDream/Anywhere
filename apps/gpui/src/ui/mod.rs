@@ -7,6 +7,7 @@ use std::borrow::Cow;
 
 pub const LAUNCHER_WIDTH: f32 = 648.0;
 pub const SETTINGS_HEIGHT: f32 = 508.0;
+#[cfg(test)]
 pub const LAUNCHER_ROW_HEIGHT: f32 = metrics::ROW_HEIGHT;
 pub const LAUNCHER_CORNER_RADIUS: f32 = metrics::RADIUS;
 pub const TASKS_WINDOW_WIDTH: f32 = 920.0;
@@ -15,20 +16,31 @@ pub const TOOL_WINDOW_MIN_HEIGHT: f32 = 360.0;
 
 /// Register the same text faces before GPUI measures any product content.
 pub(crate) fn load_fonts(cx: &gpui_kit::App) {
-    let fonts: [&'static [u8]; 5] = [
-        include_bytes!("../../../../resources/fonts/NotoSansSC-Regular.ttf"),
-        include_bytes!("../../../../resources/fonts/NotoSansSC-Medium.ttf"),
-        include_bytes!("../../../../resources/fonts/NotoSansSC-SemiBold.ttf"),
-        include_bytes!("../../../../resources/fonts/NotoSansSC-Bold.ttf"),
-        include_bytes!("../../../../resources/fonts/FiraMono-Regular.ttf"),
-    ];
-    if let Err(error) = cx
-        .text_system()
-        .add_fonts(fonts.into_iter().map(Cow::Borrowed).collect())
-    {
+    let fonts = PRODUCT_FONTS
+        .iter()
+        .map(|(_, bytes)| Cow::Borrowed(*bytes))
+        .collect();
+    if let Err(error) = cx.text_system().add_fonts(fonts) {
         tracing::warn!(%error, "product_fonts_load_failed");
     }
 }
+
+macro_rules! product_font {
+    ($filename:literal) => {
+        (
+            $filename,
+            include_bytes!(concat!("../../../../resources/fonts/", $filename)),
+        )
+    };
+}
+
+pub(crate) const PRODUCT_FONTS: &[(&str, &[u8])] = &[
+    product_font!("NotoSansSC-Regular.ttf"),
+    product_font!("NotoSansSC-Medium.ttf"),
+    product_font!("NotoSansSC-SemiBold.ttf"),
+    product_font!("NotoSansSC-Bold.ttf"),
+    product_font!("FiraMono-Regular.ttf"),
+];
 
 /// Convert Flutter's ARGB token format to GPUI's packed RGBA format.
 pub fn argb(value: u32) -> u32 {

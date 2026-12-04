@@ -2,7 +2,7 @@ use super::*;
 
 impl LauncherView {
     pub(in crate::launcher::view) fn clipboard_settings(&mut self, cx: &mut Context<Self>) -> Div {
-        let status = self.clipboard.status.as_ref();
+        let status = self.clipboard.model.status.as_ref();
         let retention_label = match status.map(|status| status.retention_days) {
             Some(0) => l10n::until_storage_limit(self.locale),
             Some(days) => l10n::retention_days(self.locale, i64::from(days)),
@@ -14,10 +14,10 @@ impl LauncherView {
             l10n::pause_for(self.locale)
         };
         let storage_usage = status.and_then(|status| status.storage_usage);
-        let controls_disabled = storage_usage.is_none() || self.clipboard.loading;
+        let controls_disabled = storage_usage.is_none() || self.clipboard.model.loading;
         let retention_menu = self.clipboard_settings_choice_button(
             ClipboardSettingsChoice::Retention,
-            retention_label,
+            l10n::manage_storage(self.locale),
             controls_disabled,
             cx,
         );
@@ -47,11 +47,12 @@ impl LauncherView {
                     l10n::history_storage(self.locale),
                     storage_usage
                         .map(|(entries, bytes)| {
-                            l10n::history_storage_usage(
+                            let usage = l10n::history_storage_usage(
                                 self.locale,
                                 i64::from(entries),
                                 &format!("{:.1}", f64::from(bytes) / 1_048_576.0),
-                            )
+                            );
+                            format!("{usage} · {retention_label}")
                         })
                         .unwrap_or_else(|| l10n::clipboard_history(self.locale)),
                     div()
@@ -59,20 +60,7 @@ impl LauncherView {
                         .items_center()
                         .gap(px(metrics::SPACE_SM))
                         .child(retention_menu)
-                        .child(pause_menu)
-                        .child(
-                            Button::new("clipboard-clear-settings")
-                                .ghost().text_color(theme::danger())
-                                .disabled(controls_disabled)
-                                .label(l10n::clear_history(self.locale))
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.present_clipboard_confirmation(
-                                        ClipboardConfirmation::Clear,
-                                        window,
-                                        cx,
-                                    );
-                                })),
-                        ),
+                        .child(pause_menu),
                 ),
             ]))
             .child(
@@ -114,7 +102,7 @@ impl LauncherView {
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let locale = self.locale;
-        let status = self.clipboard.status.as_ref();
+        let status = self.clipboard.model.status.as_ref();
         let options = match choice {
             ClipboardSettingsChoice::Retention => [0, 1, 7, 30, 90]
                 .into_iter()
@@ -178,7 +166,7 @@ impl LauncherView {
                         .checked(*selected)
                         .on_click(move |_, window, cx| {
                             let _ = view.update(cx, |this, cx| {
-                                if this.clipboard.loading {
+                                if this.clipboard.model.loading {
                                     return;
                                 }
                                 match choice {
@@ -193,6 +181,24 @@ impl LauncherView {
                         }),
                     );
                 }
+                if matches!(choice, ClipboardSettingsChoice::Retention) {
+                    let view = view.clone();
+                    menu = menu.separator().item(
+                        PopupMenuItem::new(l10n::clear_history(locale)).on_click(
+                            move |_, window, cx| {
+                                let _ = view.update(cx, |this, cx| {
+                                    if !this.clipboard.model.loading {
+                                        this.present_clipboard_confirmation(
+                                            ClipboardConfirmation::Clear,
+                                            window,
+                                            cx,
+                                        );
+                                    }
+                                });
+                            },
+                        ),
+                    );
+                }
                 menu
             })
     }
@@ -205,6 +211,7 @@ impl LauncherView {
     ) {
         let Some(current) = self
             .clipboard
+            .model
             .status
             .as_ref()
             .map(|status| status.retention_days)
@@ -253,7 +260,7 @@ impl LauncherView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.clipboard.loading {
+        if self.clipboard.model.loading {
             return;
         }
         self.settings_editor.close_pending = false;
@@ -261,10 +268,10 @@ impl LauncherView {
         if self.settings_editor.modal_return_focus.is_none() {
             self.settings_editor.modal_return_focus = window.focused(cx);
         }
-        self.clipboard_confirmation = Some(confirmation);
-        let focus = self.settings_editor.confirm_cancel_focus.clone();
+        self.clipboard.controls.confirmation = Some(confirmation);
+        let focus = self.settings_editor.controls().confirm_cancel_focus.clone();
         cx.defer_in(window, move |this, window, cx| {
-            if this.clipboard_confirmation.is_some() {
+            if this.clipboard.controls.confirmation.is_some() {
                 focus.focus(window, cx);
             }
         });
@@ -276,7 +283,7 @@ impl LauncherView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.clipboard_confirmation = None;
+        self.clipboard.controls.confirmation = None;
         self.restore_settings_modal_focus(window, cx);
         cx.notify();
     }
@@ -291,8 +298,8 @@ impl LauncherView {
         // the first confirmation dismisses the prompt. Only the confirmation
         // that is still presented may submit a destructive operation.
         if !clipboard_confirmation_is_submittable(
-            self.clipboard.loading,
-            self.clipboard_confirmation,
+            self.clipboard.model.loading,
+            self.clipboard.controls.confirmation,
             confirmation,
         ) {
             return;
@@ -300,7 +307,7 @@ impl LauncherView {
         let Some(live) = self.live.clone() else {
             return;
         };
-        self.clipboard_confirmation = None;
+        self.clipboard.controls.confirmation = None;
         self.restore_settings_modal_focus(window, cx);
         let receiver = match confirmation {
             ClipboardConfirmation::Clear => live.clear_clipboard(),

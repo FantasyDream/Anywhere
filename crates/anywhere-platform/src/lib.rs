@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 pub use traits::{
     ApplicationCatalog, ApplicationHost, BrowserWorkbenchHost, ClipboardHost, ContextReader,
-    FileSearchHost, FileSearchIndex, GitHost, MenuHost, Platform, ResourceOpener,
+    FileSearchHost, GitHost, MenuHost, Platform, ResourceOpener,
 };
 #[cfg(any(target_os = "macos", windows, test))]
 pub(crate) mod editor_bridge;
@@ -522,40 +522,23 @@ mod tests {
     }
 
     #[test]
-    fn configured_search_scope_is_rejected_by_the_narrow_port() {
-        struct IndexOnly;
-
-        impl FileSearchHost for IndexOnly {
-            fn search_files(
-                &self,
-                _: &str,
-                _: usize,
-                _: &(dyn Fn() -> bool + Sync),
-            ) -> Result<Vec<FileSearchHit>> {
-                Ok(vec![FileSearchHit {
-                    path: PathBuf::from("/indexed"),
-                    is_directory: false,
-                }])
-            }
-        }
-
-        let search = IndexOnly;
-        let search = &search as &dyn FileSearchHost;
-        let cancelled = || false;
-        assert_eq!(
-            search
-                .search_files_with_options("query", 1, &FileSearchOptions::default(), &cancelled)
-                .unwrap()[0]
-                .path,
-            PathBuf::from("/indexed")
-        );
-        let configured = FileSearchOptions {
+    fn default_file_search_port_fails_closed_and_honors_cancellation() {
+        struct Unsupported;
+        impl FileSearchHost for Unsupported {}
+        let port: &dyn FileSearchHost = &Unsupported;
+        let roots = [PathBuf::from("/scoped")];
+        let options = FileSearchOptions {
             restrict_to_roots: true,
             ..Default::default()
         };
-        assert!(search
-            .search_files_with_options("query", 1, &configured, &cancelled)
+        assert!(port
+            .search_provisional("query", &roots, &options, &|| false)
             .is_err());
+        assert!(port
+            .search_provisional("query", &roots, &options, &|| true)
+            .unwrap()
+            .hits
+            .is_empty());
     }
 
     #[test]

@@ -1,4 +1,4 @@
-use super::{Application, LauncherApplication};
+use super::Application;
 use crate::core::{
     action::descriptor::ActionRegistry,
     context::{registry::ContextProviderRegistry, ExecutionContext},

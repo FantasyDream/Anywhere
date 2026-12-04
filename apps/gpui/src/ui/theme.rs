@@ -32,12 +32,62 @@ pub fn palette_for(
     }
 }
 
-pub fn palette() -> &'static Palette {
-    palette_for(
-        current_window_appearance(),
-        crate::platform::uses_opaque_fallback(),
-        uses_increase_contrast(),
-    )
+pub(crate) fn window_palette(opaque: bool) -> Palette {
+    let appearance = current_window_appearance();
+    let contrast = uses_increase_contrast();
+    let mut palette = *palette_for(appearance, opaque, contrast);
+    let fixed = fixed_for(contrast);
+    let fallback = if appearance == WindowAppearance::Light {
+        fixed.light_fallback_surface
+    } else {
+        fixed.fallback_surface
+    };
+    apply_native_surfaces(
+        &mut palette,
+        opaque,
+        fallback,
+        crate::platform::native_surfaces(),
+    );
+    #[cfg(windows)]
+    if contrast {
+        crate::platform::apply_contrast_colors(&mut palette);
+    }
+    palette
+}
+
+fn apply_native_surfaces(
+    palette: &mut Palette,
+    opaque: bool,
+    fallback: u32,
+    native: Option<crate::platform::NativeSurfaces>,
+) {
+    if opaque {
+        palette.window = native.map_or(fallback, |surface| surface.window);
+        if let Some(surface) = native {
+            palette.editor_surface = surface.document;
+        }
+    }
+    if let Some(surface) = native {
+        palette.action_menu_surface = surface.menu;
+        palette.field = surface.document;
+        palette.elevated = surface.document;
+        palette.primary = surface.label;
+        palette.secondary = surface.secondary_label;
+        palette.muted = surface.secondary_label;
+        palette.control_border = surface.control_outline;
+    }
+}
+
+pub fn palette() -> Palette {
+    window_palette(crate::platform::uses_opaque_fallback())
+}
+
+pub fn commit_surface() -> Hsla {
+    token(palette().commit_surface)
+}
+
+pub fn commit_ink() -> Hsla {
+    token(palette().commit_ink)
 }
 
 pub(crate) fn fixed() -> &'static FixedColors {
@@ -52,20 +102,12 @@ pub(crate) fn fixed_for(increase_contrast: bool) -> &'static FixedColors {
     }
 }
 
-pub fn glass_surface() -> Hsla {
-    window()
-}
-
-pub fn fallback_surface() -> Hsla {
-    token(if surface_is_light() {
-        fixed().light_fallback_surface
+pub fn window_background(opaque: bool) -> Hsla {
+    if opaque {
+        token(window_palette(true).window)
     } else {
-        fixed().fallback_surface
-    })
-}
-
-pub fn menu_surface() -> Hsla {
-    token(fixed().menu_surface)
+        transparent()
+    }
 }
 
 pub fn action_menu_surface() -> Hsla {
@@ -76,12 +118,12 @@ pub fn action_menu_selection() -> Hsla {
     token(palette().action_menu_selection)
 }
 
-pub fn modal_scrim() -> Hsla {
-    token(fixed().modal_scrim)
+pub fn action_menu_selection_ink() -> Hsla {
+    token(palette().action_menu_selection_ink)
 }
 
-pub fn window() -> Hsla {
-    token(palette().window)
+pub fn selected_border() -> Hsla {
+    token(palette().selected_border)
 }
 
 pub fn selected() -> Hsla {
@@ -97,20 +139,40 @@ pub fn result_surface(selected: bool) -> Hsla {
     })
 }
 
+pub fn result_ink(selected: bool) -> Hsla {
+    if selected {
+        token(palette().result_selected_primary)
+    } else {
+        primary()
+    }
+}
+
+pub fn result_detail_ink(selected: bool) -> Hsla {
+    if selected {
+        token(palette().result_selected_secondary)
+    } else {
+        secondary()
+    }
+}
+
+pub fn result_indicator() -> Hsla {
+    token(palette().result_selected_indicator)
+}
+
+pub fn result_pressed() -> Hsla {
+    token(palette().result_selected_hover)
+}
+
 pub fn hover() -> Hsla {
     token(palette().hover)
 }
 
-pub fn field() -> Hsla {
-    token(palette().field)
+pub fn editor_surface() -> Hsla {
+    token(palette().editor_surface)
 }
 
-pub fn card() -> Hsla {
-    token(palette().card)
-}
-
-pub fn control_surface() -> Hsla {
-    token(fixed().control_surface)
+pub fn switch_track() -> Hsla {
+    secondary()
 }
 
 pub fn control_selection() -> Hsla {
@@ -157,9 +219,9 @@ pub fn on_dark_selection_outline() -> Hsla {
 /// kept only when Increase Contrast asks for a stronger boundary.
 pub fn result_selection_outline() -> Hsla {
     if uses_increase_contrast() {
-        selection_outline()
+        result_indicator()
     } else {
-        divider()
+        transparent()
     }
 }
 
@@ -193,10 +255,6 @@ pub fn muted() -> Hsla {
 
 pub fn accent() -> Hsla {
     token(palette().accent)
-}
-
-pub fn accent_fill() -> Hsla {
-    token(fixed().accent_fill)
 }
 
 pub fn warning() -> Hsla {
@@ -275,43 +333,56 @@ pub fn icon_neutral() -> Hsla {
     token(palette().icon_neutral)
 }
 
-pub fn icon_badge_ink() -> Hsla {
-    token(fixed().icon_badge_ink)
-}
-
-pub fn sidebar() -> Hsla {
-    token(palette().sidebar)
-}
-
-pub fn sidebar_selection() -> Hsla {
-    token(palette().sidebar_selection)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use gpui_kit::rgb;
 
     #[test]
+    fn native_window_material_has_no_gpui_fill_in_either_theme() {
+        for appearance in [WindowAppearance::Light, WindowAppearance::Dark] {
+            for contrast in [false, true] {
+                let mut palette = *palette_for(appearance, false, contrast);
+                let native = crate::platform::NativeSurfaces::new(
+                    0xff28_2828,
+                    0xff1e_1e1e,
+                    0xff30_3030,
+                    0xffff_ffff,
+                    0xb3ff_ffff,
+                );
+                apply_native_surfaces(&mut palette, false, 0xff20_2020, Some(native));
+                assert_eq!(palette.window, 0);
+                assert_eq!(palette.action_menu_surface, native.menu);
+                let alpha = palette.editor_surface >> 24;
+                assert!(alpha > 0 && alpha < 255);
+                assert_eq!(palette.control_border, native.control_outline);
+                assert_eq!(palette.primary, native.label);
+                apply_native_surfaces(&mut palette, true, 0xff20_2020, Some(native));
+                assert_eq!(palette.window, native.window);
+                assert_eq!(palette.editor_surface, native.document);
+                apply_native_surfaces(&mut palette, true, 0xff20_2020, None);
+                assert_eq!(palette.window, 0xff20_2020);
+            }
+        }
+        assert_eq!(window_background(false), transparent());
+    }
+
+    #[test]
     fn design_token_argb_colors_keep_their_alpha() {
         assert_eq!(
             token(colors::GLASS_DARK.selected_surface),
-            rgba(0xffffff22).into()
+            rgba(0x00000020).into()
         );
-        assert_eq!(token(colors::GLASS_DARK.window), rgba(0x16191e66).into());
-        assert_eq!(token(colors::GLASS_DARK.field), rgba(0x20232a80).into());
+        assert_eq!(token(colors::GLASS_DARK.window), rgba(0x00000000).into());
+        assert_eq!(token(colors::GLASS_DARK.field), rgba(0xffffff10).into());
         assert_eq!(token(colors::FIXED.menu_surface), rgba(0x2b2e35ff).into());
         assert_eq!(token(colors::FIXED.content_scrim), rgba(0x30343800).into());
         assert_eq!(token(colors::FIXED.page_scrim), rgba(0x30343800).into());
-        assert_eq!(
-            token(colors::GLASS_DARK.result_surface),
-            rgba(0x282c3300).into()
-        );
+        assert_eq!(token(colors::GLASS_DARK.result_surface), transparent());
         assert_eq!(
             token(colors::GLASS_DARK.result_surface_selected),
-            rgba(0xffffff20).into()
+            rgba(0x00000020).into()
         );
-        assert_eq!(modal_scrim(), rgba(0x000000a8).into());
     }
 
     #[test]
@@ -324,7 +395,7 @@ mod tests {
         }
         assert_eq!(
             token(colors::FIXED.light_fallback_surface),
-            rgb(0xf5f6f8).into()
+            rgb(0xf6f6f6).into()
         );
     }
 
@@ -334,14 +405,21 @@ mod tests {
         assert_eq!(on_dark_secondary(), rgb(0xedf0f5).into());
         assert_eq!(on_dark_muted(), rgb(0xdfe4ec).into());
         let opaque = palette_for(WindowAppearance::Dark, true, false);
+        let glass_light = palette_for(WindowAppearance::Light, false, false);
         assert_eq!(token(opaque.accent), rgb(0xa7caff).into());
-        assert_eq!(token(opaque.warning), rgb(0xffc66d).into());
-        assert_eq!(token(opaque.danger), rgb(0xff8078).into());
-        assert_eq!(token(opaque.success), rgb(0x73cc91).into());
+        assert_eq!(token(opaque.warning), rgb(0xedbc76).into());
+        assert_eq!(token(opaque.danger), rgb(0xff9da5).into());
+        assert_eq!(token(opaque.success), rgb(0x8bd5af).into());
+        assert_eq!(token(opaque.selected_border), rgb(0xabd2ff).into());
+        assert_eq!(token(glass_light.selected_border), rgb(0x182c43).into());
+        assert_eq!(
+            token(opaque.action_menu_selection_ink),
+            rgb(0xf3f3f0).into()
+        );
     }
 
     #[test]
-    fn all_six_generated_palettes_preserve_exact_legacy_role_values() {
+    fn generated_palettes_preserve_theme_and_contrast_overrides() {
         let opaque = palette_for(WindowAppearance::Dark, true, false);
         let opaque_contrast = palette_for(WindowAppearance::Dark, true, true);
         let glass_dark = palette_for(WindowAppearance::Dark, false, false);
@@ -350,15 +428,35 @@ mod tests {
         let glass_light_contrast = palette_for(WindowAppearance::Light, false, true);
 
         assert_eq!(opaque.accent, 0xffa7_caff);
-        assert_eq!(glass_dark.accent, 0xffd4_e6ff);
-        assert_eq!(glass_light.accent, 0xff1f_5d99);
-        assert_eq!(opaque_contrast.window, 0x8516_191e);
+        assert_eq!(glass_dark.accent, 0xffee_f5ff);
+        assert_eq!(glass_light.accent, 0xff0b_1b2d);
+        assert_eq!(opaque_contrast.window, 0x0000_0000);
         assert_eq!(glass_dark_contrast.border, 0x66ff_ffff);
-        assert_eq!(glass_light_contrast.window, 0xe6f4_f6f9);
+        assert_eq!(glass_light_contrast.window, 0x0000_0000);
         assert_eq!(glass_light_contrast.selection_outline, 0x8a00_0000);
         assert_eq!(glass_light_contrast.muted, glass_light.secondary);
         assert_eq!(opaque_contrast.muted, opaque.secondary);
         assert_eq!(colors::FIXED.on_dark_divider, 0x1fff_ffff);
         assert_eq!(colors::FIXED_CONTRAST.on_dark_divider, 0x42ff_ffff);
+    }
+
+    #[test]
+    fn unchecked_switch_track_remains_distinct_from_checked_surface() {
+        assert_eq!(switch_track(), secondary());
+        for appearance in [WindowAppearance::Light, WindowAppearance::Dark] {
+            for opaque in [false, true] {
+                for contrast in [false, true] {
+                    let palette = palette_for(appearance, opaque, contrast);
+                    assert_ne!(
+                        palette.secondary, palette.commit_surface,
+                        "switch track must stay distinct from checked surface ({appearance:?}, opaque={opaque}, contrast={contrast})"
+                    );
+                    assert_ne!(
+                        palette.commit_ink, palette.secondary,
+                        "switch thumb must contrast against track ({appearance:?}, opaque={opaque}, contrast={contrast})"
+                    );
+                }
+            }
+        }
     }
 }

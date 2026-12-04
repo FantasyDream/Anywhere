@@ -209,6 +209,7 @@ pub struct LauncherModel {
     pub diagnostics: Vec<String>,
     pub revision: u32,
     pub object_actions_active: bool,
+    object_action_query: String,
     menu_path: Option<Vec<String>>,
     locale: Locale,
     object_action_parent: Option<String>,
@@ -245,6 +246,7 @@ impl LauncherModel {
             diagnostics: Vec::new(),
             revision: 0,
             object_actions_active: false,
+            object_action_query: String::new(),
             menu_path: None,
             locale,
             object_action_parent: None,
@@ -472,6 +474,7 @@ impl LauncherModel {
             return;
         }
         self.object_action_parent = self.selection_id().map(str::to_owned);
+        self.object_action_query.clear();
         self.object_actions_active = true;
         self.selected = 0;
         self.rebuild_rows();
@@ -483,10 +486,23 @@ impl LauncherModel {
         }
         let parent = self.object_action_parent.take();
         self.object_actions_active = false;
+        self.object_action_query.clear();
         self.rebuild_rows();
         if let Some(index) = parent.as_deref().and_then(|id| self.rows.position(id)) {
             self.selected = index;
         }
+    }
+
+    pub fn set_object_action_query(&mut self, query: String) {
+        if self.object_actions_active && self.object_action_query != query {
+            self.object_action_query = query;
+            self.selected = 0;
+            self.rebuild_rows();
+        }
+    }
+
+    pub fn object_action_query(&self) -> &str {
+        &self.object_action_query
     }
 
     pub fn object_action_parent(&self) -> Option<&str> {
@@ -607,10 +623,14 @@ impl LauncherModel {
     fn rebuild_rows(&mut self) {
         let rows = if let Some(source) = &self.source {
             if self.object_actions_active {
+                let query = self.object_action_query.trim().to_lowercase();
                 source
                     .result_actions
                     .iter()
-                    .filter(|candidate| candidate.availability.is_visible())
+                    .filter(|candidate| {
+                        candidate.availability.is_visible()
+                            && (query.is_empty() || candidate.title.to_lowercase().contains(&query))
+                    })
                     .map(|candidate| {
                         LauncherRow::from_protocol(candidate, Some(source), self.locale)
                     })

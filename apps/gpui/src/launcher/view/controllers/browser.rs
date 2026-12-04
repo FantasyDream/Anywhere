@@ -1,7 +1,8 @@
 use super::*;
+use crate::host::{BrowserActionResult, HostRequest};
 use crate::host::{
     BrowserKind, BrowserWorkbenchAvailability, BrowserWorkbenchMode, BrowserWorkbenchQueryRequest,
-    BrowserWorkbenchRouteInput,
+    BrowserWorkbenchRouteInput, BrowserWorkbenchViewSnapshot,
 };
 use crate::launcher::pages::BrowserRowAction;
 
@@ -22,18 +23,19 @@ impl LauncherView {
             .as_ref()
             .map(|r| r.mode)
             .unwrap_or(BrowserWorkbenchMode::Tabs);
-        self.browser.begin_open(browser, mode);
-        set_input_value(&self.browser_input, "", window, cx);
+        self.browser.model.begin_open(browser, mode);
+        self.browser.clear_input(window, cx);
         self.open_screen(Screen::BrowserWorkbench, window, cx);
         if let Some(live) = &self.live {
             match live.open_browser_session() {
                 Ok(session) => {
-                    self.browser.session_id = Some(session);
+                    self.browser.model.session_id = Some(session);
                     self.request_browser_query(cx);
                 }
                 Err(error) => {
                     self.browser
-                        .fail(self.browser.revision, format!("{error:#}"));
+                        .model
+                        .fail(self.browser.model.revision, format!("{error:#}"));
                 }
             }
         }
@@ -41,11 +43,7 @@ impl LauncherView {
     }
 
     pub(in crate::launcher::view) fn close_browser_workbench(&mut self, _cx: &mut Context<Self>) {
-        let session = self.browser.session_id;
-        self.browser.close();
-        if let (Some(live), Some(session_id)) = (self.live.clone(), session) {
-            live.cancel_browser_session(session_id);
-        }
+        self.browser.close(self.live.as_deref());
     }
 
     pub(in crate::launcher::view) fn select_browser_kind(
@@ -53,7 +51,7 @@ impl LauncherView {
         browser: BrowserKind,
         cx: &mut Context<Self>,
     ) {
-        if self.browser.set_browser(browser) {
+        if self.browser.model.set_browser(browser) {
             self.request_browser_query(cx);
             cx.notify();
         }
@@ -64,7 +62,7 @@ impl LauncherView {
         mode: BrowserWorkbenchMode,
         cx: &mut Context<Self>,
     ) {
-        if self.browser.set_mode(mode) {
+        if self.browser.model.set_mode(mode) {
             self.request_browser_query(cx);
             cx.notify();
         }
@@ -75,20 +73,23 @@ impl LauncherView {
         profile_id: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        if self.browser.set_profile_id(profile_id) {
+        if self.browser.model.set_profile_id(profile_id) {
             self.request_browser_query(cx);
             cx.notify();
         }
     }
 
     pub(in crate::launcher::view) fn schedule_browser_query(&mut self, cx: &mut Context<Self>) {
-        let revision = self.browser.next_query_revision();
+        let revision = self.browser.model.next_query_revision();
         cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(90))
                 .await;
             let _ = this.update(cx, |this, cx| {
-                if this.screen != Screen::BrowserWorkbench || this.browser.revision != revision {
+                if this.screen != Screen::BrowserWorkbench
+                    || !this.presence.presented
+                    || this.browser.model.revision != revision
+                {
                     return;
                 }
                 this.query_browser_revision(revision, cx);
@@ -98,7 +99,7 @@ impl LauncherView {
     }
 
     pub(in crate::launcher::view) fn request_browser_query(&mut self, cx: &mut Context<Self>) {
-        let revision = self.browser.next_query_revision();
+        let revision = self.browser.model.next_query_revision();
         self.query_browser_revision(revision, cx);
     }
 
@@ -106,41 +107,48 @@ impl LauncherView {
         let Some(live) = self.live.clone() else {
             return;
         };
-        let Some(session) = self.browser.session_id else {
+        let Some(session) = self.browser.model.session_id else {
             return;
         };
         let request = BrowserWorkbenchQueryRequest {
             session,
             revision,
-            browser: self.browser.browser,
-            mode: self.browser.mode,
-            profile_id: self.browser.profile_id.clone(),
-            query: self.browser.query.clone(),
+            browser: self.browser.model.browser,
+            mode: self.browser.model.mode,
+            profile_id: self.browser.model.profile_id.clone(),
+            query: self.browser.model.query.clone(),
         };
-        let mut receiver = live.query_browser_workbench(request);
+        let receiver = live.query_browser_workbench(request);
+        self.poll_browser_query(receiver, revision, cx);
+    }
+
+    pub(super) fn poll_browser_query(
+        &mut self,
+        receiver: HostRequest<BrowserWorkbenchViewSnapshot>,
+        revision: u64,
+        cx: &mut Context<Self>,
+    ) {
         cx.spawn(async move |this, cx| {
-            let event = receiver
-                .recv()
+            let result = receiver
                 .await
-                .unwrap_or_else(|| LiveEvent::Error("browser workbench query closed".into()));
+                .unwrap_or_else(|_| Err("browser workbench query closed".into()));
             let _ = this.update(cx, |this, cx| {
-                if this.screen != Screen::BrowserWorkbench || this.browser.revision != revision {
+                if this.screen != Screen::BrowserWorkbench
+                    || !this.presence.presented
+                    || this.browser.model.revision != revision
+                {
                     return;
                 }
-                match event {
-                    LiveEvent::BrowserSnapshot(snapshot) => {
-                        if this.browser.apply_snapshot(snapshot) {
-                            this.reveal_result_row(this.browser.selected);
+                match result {
+                    Ok(snapshot) => {
+                        if this.browser.model.apply_snapshot(snapshot) {
+                            this.reveal_result_row(this.browser.model.selected);
                             this.clear_notice();
                         }
                     }
-                    LiveEvent::BrowserError { revision, message } => {
-                        this.browser.fail(revision, message);
+                    Err(error) => {
+                        this.browser.model.fail(revision, error);
                     }
-                    LiveEvent::Error(error) => {
-                        this.browser.fail(revision, error);
-                    }
-                    _ => {}
                 }
                 cx.notify();
             });
@@ -149,7 +157,7 @@ impl LauncherView {
     }
 
     pub(in crate::launcher::view) fn run_browser_primary_action(&mut self, cx: &mut Context<Self>) {
-        let Some(action) = self.browser.primary_action() else {
+        let Some(action) = self.browser.model.primary_action() else {
             return;
         };
         self.execute_browser_row_action(action, cx);
@@ -161,16 +169,16 @@ impl LauncherView {
         cx: &mut Context<Self>,
     ) {
         if self.screen != Screen::BrowserWorkbench
-            || !self.browser.actions_for_selected().contains(&action)
+            || !self.browser.model.actions_for_selected().contains(&action)
         {
             return;
         }
-        let Some(item) = self.browser.selected_item().cloned() else {
+        let Some(item) = self.browser.model.selected_item().cloned() else {
             return;
         };
-        self.browser.close_actions();
+        self.browser.model.close_actions();
         if action == BrowserRowAction::CloseTab {
-            self.browser.close_confirmation = Some(item);
+            self.browser.model.close_confirmation = Some(item);
             cx.notify();
             return;
         }
@@ -193,12 +201,12 @@ impl LauncherView {
             }
             BrowserRowAction::CopyUrl => live.copy_browser_url(item.url),
         };
-        self.poll_browser_action(receiver, action, cx);
+        self.poll_browser_action(receiver, cx);
         cx.notify();
     }
 
     pub(in crate::launcher::view) fn confirm_close_browser_tab(&mut self, cx: &mut Context<Self>) {
-        let Some(item) = self.browser.close_confirmation.take() else {
+        let Some(item) = self.browser.model.close_confirmation.take() else {
             return;
         };
         let (Some(live), Some(target)) = (self.live.clone(), item.tab_target) else {
@@ -206,55 +214,47 @@ impl LauncherView {
             return;
         };
         let receiver = live.close_browser_tab(item.id, target);
-        self.poll_browser_action(receiver, BrowserRowAction::CloseTab, cx);
+        self.poll_browser_action(receiver, cx);
         cx.notify();
     }
 
     pub(in crate::launcher::view) fn cancel_close_browser_tab(&mut self, cx: &mut Context<Self>) {
-        if self.browser.close_confirmation.take().is_some() {
+        if self.browser.model.close_confirmation.take().is_some() {
             cx.notify();
         }
     }
 
     fn poll_browser_action(
         &mut self,
-        mut receiver: Receiver<LiveEvent>,
-        action: BrowserRowAction,
+        receiver: HostRequest<BrowserActionResult>,
         cx: &mut Context<Self>,
     ) {
-        let session = self.browser.session_id;
+        let session = self.browser.model.session_id;
         cx.spawn(async move |this, cx| {
-            let event = receiver
-                .recv()
+            let result = receiver
                 .await
-                .unwrap_or_else(|| LiveEvent::Error("browser workbench action closed".into()));
+                .unwrap_or_else(|_| Err("browser workbench action closed".into()));
             let _ = this.update(cx, |this, cx| {
                 if this.screen != Screen::BrowserWorkbench
                     || !this.presence.presented
-                    || this.browser.session_id != session
+                    || this.browser.model.session_id != session
                 {
                     return;
                 }
-                match event {
-                    LiveEvent::BrowserActionDone { copied_url } => {
-                        if copied_url {
-                            this.show_hud_toast(
-                                l10n::browser_url_copied(this.locale),
-                                IconName::Copy,
-                                components::NoticeKind::Success,
-                                cx,
-                            );
-                        } else if matches!(
-                            action,
-                            BrowserRowAction::ActivateTab
-                                | BrowserRowAction::OpenInProfile
-                                | BrowserRowAction::OpenInDefault
-                        ) {
-                            this.finish_native_list(Screen::BrowserWorkbench, cx);
-                        }
+                match result {
+                    Ok(BrowserActionResult::Copied) => {
+                        this.show_hud_toast(
+                            l10n::browser_url_copied(this.locale),
+                            IconName::Copy,
+                            components::NoticeKind::Success,
+                            cx,
+                        );
                     }
-                    LiveEvent::BrowserTabClosed { id } => {
-                        this.browser.remove_closed_tab(&id);
+                    Ok(BrowserActionResult::Opened) => {
+                        this.finish_native_list(Screen::BrowserWorkbench, cx)
+                    }
+                    Ok(BrowserActionResult::Closed(id)) => {
+                        this.browser.model.remove_closed_tab(&id);
                         this.show_hud_toast(
                             l10n::browser_tab_closed(this.locale),
                             IconName::Check,
@@ -263,10 +263,9 @@ impl LauncherView {
                         );
                         this.request_browser_query(cx);
                     }
-                    LiveEvent::Error(error) => {
+                    Err(error) => {
                         this.set_notice(error, components::NoticeKind::Error);
                     }
-                    _ => {}
                 }
                 cx.notify();
             });
@@ -275,13 +274,13 @@ impl LauncherView {
     }
 
     pub(in crate::launcher::view) fn toggle_browser_actions(&mut self, cx: &mut Context<Self>) {
-        if self.browser.actions_open {
-            self.browser.close_actions();
+        if self.browser.model.actions_open {
+            self.browser.model.close_actions();
         } else {
-            self.browser.open_actions();
+            self.browser.model.open_actions();
         }
-        self.scrolls
-            .browser_actions
+        self.browser
+            .actions_scroll
             .set_offset(gpui_kit::Point::default());
         cx.notify();
     }
@@ -295,7 +294,7 @@ impl LauncherView {
         if self.screen != Screen::BrowserWorkbench || input.modifiers.modified {
             return KeyFlow::Continue;
         }
-        if self.browser.close_confirmation.is_some() {
+        if self.browser.model.close_confirmation.is_some() {
             match input.key {
                 "enter" | "return" => self.confirm_close_browser_tab(cx),
                 "escape" => self.cancel_close_browser_tab(cx),
@@ -303,29 +302,29 @@ impl LauncherView {
             }
             return KeyFlow::Handled;
         }
-        if !self.browser.actions_open {
+        if !self.browser.model.actions_open {
             return KeyFlow::Continue;
         }
         match input.key {
             "down" => {
-                self.browser.select_action_next();
-                self.scrolls
-                    .browser_actions
-                    .scroll_to_item(self.browser.action_selected);
+                self.browser.model.select_action_next();
+                self.browser
+                    .actions_scroll
+                    .scroll_to_item(self.browser.model.action_selected);
             }
             "up" => {
-                self.browser.select_action_previous();
-                self.scrolls
-                    .browser_actions
-                    .scroll_to_item(self.browser.action_selected);
+                self.browser.model.select_action_previous();
+                self.browser
+                    .actions_scroll
+                    .scroll_to_item(self.browser.model.action_selected);
             }
             "enter" | "return" => {
-                if let Some(action) = self.browser.selected_action() {
+                if let Some(action) = self.browser.model.selected_action() {
                     self.execute_browser_row_action(action, cx);
                     return KeyFlow::Handled;
                 }
             }
-            "escape" => self.browser.close_actions(),
+            "escape" => self.browser.model.close_actions(),
             _ => return KeyFlow::Handled,
         }
         cx.notify();
@@ -338,22 +337,22 @@ impl LauncherView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.browser.close_confirmation.is_some() {
+        if self.browser.model.close_confirmation.is_some() {
             return;
         }
         match input.key {
             "down" if !input.modifiers.modified => {
-                self.browser.select_next();
-                self.reveal_result_row(self.browser.selected);
+                self.browser.model.select_next();
+                self.reveal_result_row(self.browser.model.selected);
                 cx.notify();
             }
             "up" if !input.modifiers.modified => {
-                self.browser.select_previous();
-                self.reveal_result_row(self.browser.selected);
+                self.browser.model.select_previous();
+                self.reveal_result_row(self.browser.model.selected);
                 cx.notify();
             }
             "tab" if !input.modifiers.modified => {
-                let next = match self.browser.mode {
+                let next = match self.browser.model.mode {
                     BrowserWorkbenchMode::Tabs => BrowserWorkbenchMode::Bookmarks,
                     BrowserWorkbenchMode::Bookmarks => BrowserWorkbenchMode::History,
                     BrowserWorkbenchMode::History => BrowserWorkbenchMode::Tabs,
@@ -364,9 +363,9 @@ impl LauncherView {
                 self.run_browser_primary_action(cx);
             }
             "escape" => {
-                if !self.browser.query.is_empty() {
-                    set_input_value(&self.browser_input, "", window, cx);
-                    self.browser.set_query(String::new());
+                if !self.browser.model.query.is_empty() {
+                    self.browser.clear_input(window, cx);
+                    self.browser.model.set_query(String::new());
                     self.schedule_browser_query(cx);
                     cx.notify();
                 } else {
@@ -378,7 +377,7 @@ impl LauncherView {
     }
 
     pub(in crate::launcher::view) fn browser_search_placeholder(&self) -> String {
-        match self.browser.mode {
+        match self.browser.model.mode {
             BrowserWorkbenchMode::Tabs => l10n::browser_search_tabs_placeholder(self.locale),
             BrowserWorkbenchMode::Bookmarks => {
                 l10n::browser_search_bookmarks_placeholder(self.locale)
@@ -390,8 +389,8 @@ impl LauncherView {
     pub(in crate::launcher::view) fn browser_availability_message(
         &self,
     ) -> Option<(IconName, String, Option<String>)> {
-        let name = self.browser.browser.display_name();
-        match &self.browser.availability {
+        let name = self.browser.model.browser.display_name();
+        match &self.browser.model.availability {
             BrowserWorkbenchAvailability::Ready => None,
             BrowserWorkbenchAvailability::NotRunning => Some((
                 IconName::Globe,

@@ -1,5 +1,108 @@
 use super::*;
 
+#[derive(Clone)]
+struct RenderedCandidate {
+    index: usize,
+    id: SharedString,
+    revision: u32,
+}
+
+impl RenderedCandidate {
+    fn is_current(&self, view: &LauncherView) -> bool {
+        view.model.revision == self.revision
+            && view.model.rows.id(self.index) == Some(self.id.as_ref())
+    }
+
+    fn is_selected(&self, view: &LauncherView) -> bool {
+        self.is_current(view) && view.model.selected == self.index
+    }
+}
+
+pub(super) struct CandidateRowDisplay {
+    pub icon: AnyElement,
+    pub display_subtitle: Option<SharedString>,
+    pub raw_subtitle_tooltip: Option<SharedString>,
+    pub source_label: Option<SharedString>,
+}
+
+pub(super) fn candidate_row_display(
+    cache: &mut ApplicationIconCache,
+    row: &LauncherRow,
+    screen: Screen,
+    object_actions_active: bool,
+    selected: bool,
+) -> CandidateRowDisplay {
+    let icon = row_icon(cache, row, selected);
+    let is_file = row.kind == CandidateKind::File;
+    let has_path_subtitle = is_file || row.subtitle_is_path;
+    let source_label = row.source_label.clone().filter(|label| {
+        !label.trim().is_empty()
+            && !(is_file && (screen == Screen::FileSearch || object_actions_active))
+    });
+    let row_subtitle = row
+        .subtitle
+        .clone()
+        .filter(|subtitle| !subtitle.trim().is_empty() && subtitle.as_ref() != row.title.as_ref());
+    let readable_extended_subtitle = row_subtitle
+        .as_deref()
+        .and_then(crate::launcher::presentation::readable_extended_path);
+    let raw_subtitle_tooltip = if has_path_subtitle {
+        row_subtitle
+            .as_deref()
+            .map(|path| SharedString::from(crate::launcher::presentation::readable_file_path(path)))
+    } else if let Some(path) = readable_extended_subtitle.as_deref() {
+        Some(SharedString::from(path))
+    } else {
+        row_subtitle.clone()
+    };
+    let display_subtitle = if has_path_subtitle {
+        row_subtitle
+            .as_deref()
+            .map(|path| SharedString::from(format_path_middle_truncated(path)))
+    } else if let Some(path) = readable_extended_subtitle.as_deref() {
+        Some(SharedString::from(format_path_middle_truncated(path)))
+    } else {
+        row_subtitle
+    };
+    let source_label = source_label.filter(|source| Some(source) != display_subtitle.as_ref());
+    CandidateRowDisplay {
+        icon,
+        display_subtitle,
+        raw_subtitle_tooltip,
+        source_label,
+    }
+}
+
+pub(super) fn build_candidate_display_row(
+    id: impl Into<SharedString>,
+    row: &LauncherRow,
+    display: CandidateRowDisplay,
+    query: &str,
+    selected: bool,
+    scale: f32,
+) -> components::ListRow {
+    let mut item = components::ListRow::new(id)
+        .density(components::RowDensity::Regular)
+        .text_scale(scale)
+        .selected(selected)
+        .enabled(row.enabled)
+        .aria_label(row.title.clone())
+        .leading(display.icon)
+        .title(row.title.clone())
+        .title_highlight_query(query.to_owned())
+        .title_tooltip(row.title.clone());
+    if let Some(source) = display.source_label {
+        item = item.source_label(source);
+    }
+    if let Some(subtitle) = display.display_subtitle {
+        let tooltip = display
+            .raw_subtitle_tooltip
+            .unwrap_or_else(|| subtitle.clone());
+        item = item.subtitle(subtitle).subtitle_tooltip(tooltip);
+    }
+    item
+}
+
 impl LauncherView {
     pub(super) fn render_row(
         &mut self,
@@ -8,61 +111,23 @@ impl LauncherView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let row = self.model.rows.get(index).expect("rendered row index");
-        let icon = row_icon(&mut self.icons.cache, &row);
+        let binding = RenderedCandidate {
+            index,
+            id: row.id.clone(),
+            revision: self.model.revision,
+        };
+        let display = candidate_row_display(
+            &mut self.icons.cache,
+            &row,
+            self.screen,
+            self.model.object_actions_active,
+            selected,
+        );
         let enabled = row.enabled;
         let is_menu = row.is_menu;
         let is_file = row.kind == CandidateKind::File;
-        let has_path_subtitle = is_file || row.subtitle_is_path;
-        let source_label = row.source_label.clone().filter(|label| {
-            !label.trim().is_empty()
-                && !(is_file
-                    && (self.screen == Screen::FileSearch || self.model.object_actions_active))
-        });
-        let row_subtitle = row.subtitle.clone().filter(|subtitle| {
-            !subtitle.trim().is_empty() && subtitle.as_ref() != row.title.as_ref()
-        });
-        let readable_extended_subtitle = row_subtitle
-            .as_deref()
-            .and_then(crate::launcher::presentation::readable_extended_path);
-        let raw_subtitle_tooltip = if has_path_subtitle {
-            row_subtitle.as_deref().map(|path| {
-                SharedString::from(crate::launcher::presentation::readable_file_path(path))
-            })
-        } else if let Some(path) = readable_extended_subtitle.as_deref() {
-            Some(SharedString::from(path))
-        } else {
-            row_subtitle.clone()
-        };
-        let display_subtitle = if has_path_subtitle {
-            row_subtitle
-                .as_deref()
-                .map(|path| SharedString::from(format_path_middle_truncated(path)))
-        } else if let Some(path) = readable_extended_subtitle.as_deref() {
-            Some(SharedString::from(format_path_middle_truncated(path)))
-        } else {
-            row_subtitle
-        };
-        let source_label = source_label.filter(|source| Some(source) != display_subtitle.as_ref());
         let shortcut = row.shortcut.clone();
-        let index_shortcut = (!selected && enabled && self.screen == Screen::Launcher && index < 9)
-            .then(|| index + 1)
-            .filter(|digit| {
-                let modifier = if cfg!(target_os = "macos") {
-                    "meta"
-                } else {
-                    "control"
-                };
-                let chord = format!("{modifier}+Digit{digit}");
-                !self
-                    .preferences
-                    .action_shortcuts
-                    .iter()
-                    .any(|binding| binding.shortcut == chord)
-            })
-            .map(|digit| crate::platform::primary_shortcut_label(&digit.to_string()));
-        let title = row.title.clone();
-        let accessibility = row.title.clone();
-        let show_preview = selected && enabled && is_file && self.can_preview_selected_file();
+        let can_preview = is_file && self.can_preview_selected_file();
         let can_show_actions = enabled
             && !is_menu
             && !self.model.object_actions_active
@@ -71,26 +136,20 @@ impl LauncherView {
                 .model
                 .can_show_object_actions(&row, self.screen == Screen::FileSearch);
         let show_actions = selected && can_show_actions;
+        let show_preview = selected && enabled && can_preview && !show_actions;
         let primary_label = || primary_row_label(&row, self.locale);
-        let mut row = components::ListRow::new(format!("candidate-{index}"))
-            .density(components::RowDensity::Regular)
-            .selected(selected)
-            .enabled(enabled)
-            .aria_label(accessibility)
-            .leading(icon)
-            .title(title.clone())
-            .title_highlight_query(self.model.query.clone())
-            .title_id(format!("candidate-{index}-title"))
-            .title_tooltip(title);
-        if let Some(source) = source_label {
-            row = row.source_label(source);
-        }
-        if let Some(subtitle) = display_subtitle {
-            let tooltip = raw_subtitle_tooltip.unwrap_or_else(|| subtitle.clone());
-            row = row
-                .subtitle(subtitle)
-                .subtitle_id(format!("candidate-{index}-subtitle"))
-                .subtitle_tooltip(tooltip);
+        let has_subtitle = display.display_subtitle.is_some();
+        let mut row = build_candidate_display_row(
+            format!("candidate-{index}"),
+            &row,
+            display,
+            &self.model.query,
+            selected,
+            self.reading_scale(),
+        )
+        .title_id(format!("candidate-{index}-title"));
+        if has_subtitle {
+            row = row.subtitle_id(format!("candidate-{index}-subtitle"));
         }
         if let Some(shortcut) = shortcut {
             row = row.trailing(
@@ -103,50 +162,51 @@ impl LauncherView {
                     )))
                     .child(self.keycap(shortcut)),
             );
-        } else if let Some(shortcut) = index_shortcut {
-            row = row.trailing(
-                div()
-                    .opacity(theme::muted().a)
-                    .child(components::keycap(shortcut)),
-            );
-        }
-        if show_preview || show_actions {
-            row = row.trailing(self.candidate_row_actions(index, show_preview, show_actions, cx));
         }
         if selected && enabled {
+            let target = binding.clone();
             let primary_label = primary_label();
             let primary_tooltip = l10n::shortcut_hint(self.locale, primary_label.as_str(), "↵");
+            let scale = self.reading_scale();
             row = row.trailing(
-                components::primary_row_action(
+                components::primary_row_action_at(
                     format!("candidate-{index}-primary"),
-                    primary_label.clone(),
+                    primary_label,
+                    scale,
                 )
                 .test_support()
                 .tooltip(components::text_tooltip(primary_tooltip))
-                .on_click(cx.listener(|this, _, _, cx| {
+                .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
-                    this.activate_selection(cx);
-                }))
-                .child(primary_label)
-                .when(!show_actions, |element| {
-                    element.child(
-                        Icon::new(IconName::CornerDownLeft)
-                            .size(px(12.))
-                            .text_color(theme::secondary()),
-                    )
-                }),
+                    if target.is_selected(this) {
+                        this.activate_selection(cx);
+                    }
+                })),
             );
+        }
+        if show_preview || show_actions {
+            row = row.trailing(self.candidate_row_actions(
+                binding.clone(),
+                show_preview,
+                show_actions,
+                cx,
+            ));
         }
         let surface = row.build();
         if !enabled {
             return surface.test_support();
         }
+        let pointer_target = binding.clone();
+        let menu_target = binding.clone();
+        let click_target = binding.clone();
         surface
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, _, cx| {
-                    this.select_candidate_with_pointer(index);
-                    cx.notify();
+                    if pointer_target.is_current(this) {
+                        this.select_candidate_with_pointer(index);
+                        cx.notify();
+                    }
                 }),
             )
             .when(is_menu || can_show_actions, |surface| {
@@ -155,19 +215,22 @@ impl LauncherView {
                     cx.listener(move |this, _, window, cx| {
                         window.prevent_default();
                         cx.stop_propagation();
+                        if !menu_target.is_current(this) {
+                            return;
+                        }
                         this.select_candidate_with_pointer(index);
                         this.reveal_result_row(index);
                         if is_menu {
                             this.browse_selected_menu(cx);
                         } else {
-                            this.show_object_actions(cx);
+                            this.show_object_actions(window, cx);
                         }
                         cx.notify();
                     }),
                 )
             })
             .on_click(cx.listener(move |this, _, _, cx| {
-                if is_menu {
+                if is_menu && click_target.is_selected(this) {
                     this.model.open_selected_menu();
                     this.resize_current_window(cx);
                 }
@@ -175,8 +238,10 @@ impl LauncherView {
                 cx.notify();
             }))
             .on_double_click(cx.listener(move |this, _, _, cx| {
-                this.model.select_row(index);
-                this.activate_selection(cx);
+                if binding.is_current(this) {
+                    this.select_candidate_with_pointer(index);
+                    this.activate_selection(cx);
+                }
             }))
             .test_support()
     }
@@ -193,22 +258,26 @@ impl LauncherView {
 
     fn candidate_row_actions(
         &self,
-        index: usize,
+        binding: RenderedCandidate,
         show_preview: bool,
         show_actions: bool,
         cx: &Context<Self>,
     ) -> Div {
+        let index = binding.index;
         let preview_space = self.file_search.browsing || self.model.query.trim().is_empty();
         let mut row_actions = div()
             .flex_none()
             .flex()
             .items_center()
             .gap(px(metrics::SPACE_XS));
+        let scale = self.reading_scale();
         if show_preview {
+            let target = binding.clone();
             row_actions = row_actions.child(
-                components::row_action_button(
+                components::row_action_button_scaled(
                     format!("candidate-{index}-preview"),
                     l10n::preview(self.locale),
+                    scale,
                 )
                 .test_support()
                 .tooltip(components::text_tooltip(if preview_space {
@@ -216,22 +285,26 @@ impl LauncherView {
                 } else {
                     l10n::preview(self.locale)
                 }))
-                .on_click(cx.listener(|this, _, _, cx| {
+                .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
-                    this.request_preview(cx);
+                    if target.is_selected(this) {
+                        this.request_preview(cx);
+                    }
                 }))
-                .child(Icon::new(IconName::Eye).size(px(metrics::ICON_SIZE)))
-                .when(preview_space, |element| {
-                    element.child(components::keycap("␣"))
-                }),
+                .child(
+                    Icon::new(IconName::Eye)
+                        .size(px(metrics::ICON_SIZE * scale))
+                        .text_color(theme::result_ink(true)),
+                ),
             );
         }
         if show_actions {
             let shortcut = crate::platform::primary_shortcut_label("K");
             row_actions = row_actions.child(
-                components::row_action_button(
+                components::row_action_button_scaled(
                     format!("candidate-{index}-actions"),
                     l10n::actions(self.locale),
+                    scale,
                 )
                 .test_support()
                 .tooltip(components::text_tooltip(l10n::shortcut_hint(
@@ -239,12 +312,17 @@ impl LauncherView {
                     &l10n::actions(self.locale),
                     &shortcut,
                 )))
-                .on_click(cx.listener(|this, _, _, cx| {
+                .on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
-                    this.show_object_actions(cx);
+                    if binding.is_selected(this) {
+                        this.show_object_actions(window, cx);
+                    }
                 }))
-                .child(Icon::new(IconName::Ellipsis).size(px(metrics::ICON_SIZE)))
-                .child(components::keycap(shortcut)),
+                .child(
+                    Icon::new(IconName::Ellipsis)
+                        .size(px(metrics::ICON_SIZE * scale))
+                        .text_color(theme::result_ink(true)),
+                ),
             );
         }
         row_actions.pl(px(metrics::SPACE_XS))
@@ -263,7 +341,7 @@ fn primary_row_label(row: &LauncherRow, locale: Locale) -> String {
     }
 }
 
-fn row_icon(cache: &mut ApplicationIconCache, row: &LauncherRow) -> AnyElement {
+fn row_icon(cache: &mut ApplicationIconCache, row: &LauncherRow, selected: bool) -> AnyElement {
     if row.kind == CandidateKind::Application {
         let cache_key = row.icon_identity.as_deref().unwrap_or(&row.id);
         if let Some(image) = cache.get(cache_key) {
@@ -280,64 +358,30 @@ fn row_icon(cache: &mut ApplicationIconCache, row: &LauncherRow) -> AnyElement {
         action_icon_appearance(&row.icon, row.kind)
     };
     let tint = if row.enabled {
-        (appearance.tint)()
+        if selected || row.kind != CandidateKind::File {
+            theme::result_detail_ink(selected)
+        } else {
+            (appearance.tint)()
+        }
     } else {
         theme::muted()
     };
-    let marked = appearance.mark.is_some() || appearance.stamp.is_some();
-    let plate = components::squircle_icon_plate(
-        appearance.glyph,
-        tint,
-        if marked {
-            metrics::ICON_SIZE
-        } else {
-            metrics::SPACE_LG
-        },
-    );
-    div()
-        .size(px(metrics::ROW_ICON_SLOT))
-        .relative()
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(plate)
-        .when_some(appearance.mark, |element, mark| {
-            element.child(
-                div()
-                    .absolute()
-                    .right_0()
-                    .bottom_0()
-                    .size(px(metrics::SPACE_MD))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(metrics::PAGE_TITLE_GAP))
-                    .bg(tint)
-                    .child(
-                        Icon::new(mark)
-                            .size(px(metrics::PAGE_MODE_SIZE))
-                            .text_color(theme::icon_badge_ink()),
-                    ),
-            )
-        })
-        .when_some(appearance.stamp, |element, stamp| {
-            element.child(
-                div()
-                    .absolute()
-                    .right_0()
-                    .bottom_0()
-                    .min_w(px(metrics::SPACE_MD))
-                    .px(px(metrics::ROW_INSET_Y_REGULAR))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(metrics::PAGE_TITLE_GAP))
-                    .bg(tint)
-                    .text_size(px(metrics::PAGE_MODE_SIZE))
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(theme::icon_badge_ink())
-                    .child(stamp),
-            )
-        })
-        .into_any_element()
+    let glyph = if row.kind == CandidateKind::File {
+        appearance.mark.unwrap_or(appearance.glyph)
+    } else {
+        appearance.glyph
+    };
+    if appearance.stamp == Some("PDF") {
+        div()
+            .caption_text()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(tint)
+            .child("PDF")
+            .into_any_element()
+    } else {
+        Icon::new(glyph)
+            .size(px(metrics::SPACE_LG))
+            .text_color(tint)
+            .into_any_element()
+    }
 }

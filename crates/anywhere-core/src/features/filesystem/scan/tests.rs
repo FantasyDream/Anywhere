@@ -2,7 +2,7 @@
 
 use super::record::MAX_RECORD;
 use super::*;
-use anywhere_platform::{FileIndexResults, FileSearchHit, FileSearchIndex};
+use anywhere_platform::{FileIndexResults, FileSearchHit, FileSearchHost};
 use std::{
     fs::OpenOptions,
     io::{BufWriter, Write},
@@ -70,11 +70,12 @@ fn all_pages(store: &ScanStore, first: ScanPage) -> BTreeSet<PathBuf> {
 #[test]
 fn provisional_index_keeps_only_verified_hits_and_traversal_finds_unindexed_matches() {
     struct FixtureIndex(Vec<FileSearchHit>);
-    impl FileSearchIndex for FixtureIndex {
-        fn search_index(
+    impl FileSearchHost for FixtureIndex {
+        fn search_provisional(
             &self,
             query: &str,
             roots: &[PathBuf],
+            _: &FileSearchOptions,
             _: &(dyn Fn() -> bool + Sync),
         ) -> Result<FileIndexResults> {
             assert_eq!(query, "report");
@@ -126,7 +127,9 @@ fn provisional_index_keeps_only_verified_hits_and_traversal_finds_unindexed_matc
     )
     .unwrap();
     let provisional = store
-        .provisional_index_hits(&FixtureIndex(hits), "report", &|| false)
+        .provisional_hits(&FixtureIndex(hits), "report", &store.scope.options, &|| {
+            false
+        })
         .unwrap();
     let indexed: std::collections::HashSet<_> =
         provisional.into_iter().map(|hit| hit.path).collect();

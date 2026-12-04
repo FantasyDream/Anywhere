@@ -5,29 +5,46 @@ use serde_json::{json, Value};
 use std::io::Write;
 use tokio::time::{Duration, Instant};
 
-pub(super) fn bounded_json(value: &impl serde::Serialize, limit: usize) -> WebResult<String> {
-    struct Buffer {
-        bytes: Vec<u8>,
-        limit: usize,
+fn write_bounded_json(
+    value: &impl serde::Serialize,
+    limit: usize,
+    output: impl Write,
+) -> WebResult<()> {
+    struct Budget<Output> {
+        output: Output,
+        remaining: usize,
     }
-    impl Write for Buffer {
+    impl<Output: Write> Write for Budget<Output> {
         fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            if bytes.len() > self.limit.saturating_sub(self.bytes.len()) {
+            if bytes.len() > self.remaining {
                 return Err(std::io::Error::other("quota"));
             }
-            self.bytes.extend_from_slice(bytes);
-            Ok(bytes.len())
+            let written = self.output.write(bytes)?;
+            self.remaining -= written;
+            Ok(written)
         }
         fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
+            self.output.flush()
         }
     }
-    let mut buffer = Buffer {
-        bytes: vec![],
-        limit,
-    };
-    serde_json::to_writer(&mut buffer, value).map_err(|_| WebError::new(WebErrorCode::TooLarge))?;
-    String::from_utf8(buffer.bytes).map_err(|_| WebError::new(WebErrorCode::HostFailure))
+    serde_json::to_writer(
+        Budget {
+            output,
+            remaining: limit,
+        },
+        value,
+    )
+    .map_err(|_| WebError::new(WebErrorCode::TooLarge))
+}
+
+pub(super) fn bounded_json(value: &impl serde::Serialize, limit: usize) -> WebResult<String> {
+    let mut bytes = Vec::new();
+    write_bounded_json(value, limit, &mut bytes)?;
+    String::from_utf8(bytes).map_err(|_| WebError::new(WebErrorCode::HostFailure))
+}
+
+pub(super) fn check_reply_budget(value: &Value) -> WebResult<()> {
+    write_bounded_json(value, MAX_TRANSFER_BYTES, std::io::sink())
 }
 
 pub(super) fn failure(id: Option<&str>, error: WebError) -> String {

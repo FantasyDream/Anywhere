@@ -64,23 +64,32 @@ impl LauncherView {
         let selected_enabled = self.preferences.capture_selected_text;
         let clipboard_enabled = self.preferences.capture_clipboard;
         let epoch = self.activation_prefill.epoch;
-        let window_handle = self.window_handle;
         self.activation_prefill.pending = true;
         self.activation_prefill.reconsider = false;
         self.activation_prefill.inflight_captures = Some(captures.clone());
         self.activation_prefill.last_captures = Some(captures.clone());
         self.activation_prefill.last_allow_pending_selection = allow_pending_selection;
-        let mut receiver = live.choose_activation_input(
+        let receiver = live.choose_activation_input(
             captures,
             unix_time_ms(),
             selected_enabled,
             clipboard_enabled,
             allow_pending_selection,
         );
+        self.poll_activation_prefill(receiver, epoch, cx);
+    }
+
+    pub(super) fn poll_activation_prefill(
+        &mut self,
+        receiver: crate::host::HostRequest<Option<crate::host::ActivationInput>>,
+        epoch: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let window_handle = self.window_handle;
         cx.spawn(async move |this, cx| {
-            let Some(event) = receiver.recv().await else {
-                return;
-            };
+            let result = receiver
+                .await
+                .unwrap_or_else(|_| Err("activation prefill closed".to_owned()));
             let offer = this
                 .update(cx, |this, cx| {
                     if this.activation_prefill.epoch != epoch || !this.activation_prefill.enabled {
@@ -101,21 +110,16 @@ impl LauncherView {
                         this.maybe_request_activation_prefill(cx);
                         return None;
                     }
-                    match event {
-                        LiveEvent::ActivationInput(Some(offer))
-                            if this.can_apply_activation_prefill() =>
-                        {
-                            Some(offer)
-                        }
-                        LiveEvent::ActivationInput(_) => {
+                    match result {
+                        Ok(Some(offer)) if this.can_apply_activation_prefill() => Some(offer),
+                        Ok(_) => {
                             this.maybe_request_activation_prefill(cx);
                             None
                         }
-                        LiveEvent::Error(error) => {
+                        Err(error) => {
                             tracing::debug!(%error, "activation_prefill_failed");
                             None
                         }
-                        _ => None,
                     }
                 })
                 .ok()
@@ -159,8 +163,8 @@ impl LauncherView {
         self.model.select_scope(None);
         self.model.set_query(text.to_owned());
         self._editor_sync_guard.set(true);
-        set_input_value(&self.input, text.to_owned(), window, cx);
-        set_textarea_value(&self.content_input, text.to_owned(), window, cx);
+        set_input_value(self.search_input(), text.to_owned(), window, cx);
+        set_textarea_value(self.content_input(), text.to_owned(), window, cx);
         let editor_sync_guard = self._editor_sync_guard.clone();
         cx.defer(move |_| editor_sync_guard.set(false));
         self.sync_mode_editor(previous_mode, InputMode::Content, window, cx);

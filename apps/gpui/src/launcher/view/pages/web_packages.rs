@@ -1,11 +1,150 @@
 use super::*;
 use crate::host::WebPackageOperation;
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 
 impl LauncherView {
+    fn render_web_package_row(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
+        let package = &self.web.packages[index];
+        let selected = self.web.selected == index;
+        let package_id = package.id.clone();
+        let package_name = package.name.clone();
+        let package_available = package.available;
+        let package_enabled = package.enabled;
+        let package_details = if package.available {
+            format!(
+                "{} · {} {}",
+                package.version,
+                package.permission_count,
+                l10n::permissions(self.locale)
+            )
+        } else {
+            l10n::web_package_damaged(self.locale)
+        };
+        let scale = self.reading_scale();
+        let badge_ink = |fallback: gpui_kit::Hsla| {
+            if selected {
+                theme::result_ink(true)
+            } else {
+                fallback
+            }
+        };
+        let row = components::ListRow::new(format!("web-package-{index}"))
+            .density(components::RowDensity::Comfortable)
+            .text_scale(scale)
+            .selected(selected)
+            .aria_label(package_name.clone())
+            .leading(components::row_leading_icon(IconName::Puzzle, selected))
+            .title(package_name)
+            .title_weight(FontWeight::MEDIUM)
+            .subtitle(package_details)
+            .subtitle_color(if package_available {
+                theme::secondary()
+            } else {
+                theme::warning()
+            })
+            .trailing(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(metrics::SPACE_XS))
+                    .when(package.builtin, |row| {
+                        row.child(components::status_badge_scaled(
+                            l10n::built_in(self.locale),
+                            badge_ink(theme::secondary()),
+                            IconName::Puzzle,
+                            scale,
+                        ))
+                    })
+                    .when(!selected, |row| {
+                        row.child(components::status_badge_scaled(
+                            if package_enabled {
+                                l10n::enabled(self.locale)
+                            } else {
+                                l10n::disabled(self.locale)
+                            },
+                            badge_ink(if package_enabled {
+                                theme::success()
+                            } else {
+                                theme::secondary()
+                            }),
+                            if package_enabled {
+                                IconName::Check
+                            } else {
+                                IconName::Minus
+                            },
+                            scale,
+                        ))
+                    }),
+            );
+        let row = if selected && (package_available || package_enabled) {
+            let slot_id = format!("web-toggle-slot-{package_id}");
+            let toggle_label = if package_enabled {
+                l10n::disable_action(self.locale)
+            } else {
+                l10n::enable_action(self.locale)
+            };
+            let toggle_id = SharedString::from(format!("web-toggle-{package_id}"));
+            let operation = if package_enabled {
+                WebPackageOperation::Disable
+            } else {
+                WebPackageOperation::Enable
+            };
+            let toggle_button =
+                components::row_action_button_scaled(toggle_id, toggle_label.clone(), scale)
+                    .test_support()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.change_web_package_operation(package_id.clone(), operation, cx);
+                    }))
+                    .child(toggle_label);
+            row.trailing(
+                div()
+                    .id(slot_id)
+                    .test_support()
+                    .pl(px(metrics::SPACE_SM))
+                    .child(toggle_button),
+            )
+        } else {
+            row
+        };
+        row.build()
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.web.selected = index;
+                cx.notify();
+            }))
+            .test_support()
+            .into_any_element()
+    }
+
     pub(in crate::launcher::view) fn render_web_packages(
         &mut self,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let body = if let Some(review) = &self.web_surface.review {
+            self.render_web_package_review(review, cx)
+        } else {
+            self.render_web_package_list(cx)
+        };
+        let page = self.render_page_shell(
+            SharedString::from(l10n::web_tools(self.locale)),
+            SharedString::default(),
+            None,
+            body.into_any_element(),
+            cx,
+        );
+        let confirmation = self.render_uninstall_confirmation(cx);
+        div()
+            .id("web-packages-surface")
+            .size_full()
+            .relative()
+            .child(page)
+            .children(confirmation)
+            .key_context("WebPackages")
+            .track_focus(&self.surface_focus_handle)
+            .into_any_element()
+    }
+
+    fn render_web_package_list(&self, cx: &mut Context<Self>) -> Div {
         let content = if self.web.packages.is_empty() {
             self.empty_page_state(l10n::no_web_tools_installed(self.locale), None)
         } else {
@@ -21,97 +160,7 @@ impl LauncherView {
                 .track_scroll(&self.scrolls.web_packages)
                 .overflow_y_scroll();
             for index in 0..self.web.packages.len() {
-                let package = &self.web.packages[index];
-                let selected = self.web.selected == index;
-                let package_id = package.id.clone();
-                let package_name = package.name.clone();
-                let package_available = package.available;
-                let package_enabled = package.enabled;
-                let package_details = if package.available {
-                    format!(
-                        "{} {} · {} {}",
-                        package.version,
-                        package.entry,
-                        package.permission_count,
-                        l10n::permissions(self.locale)
-                    )
-                } else {
-                    l10n::web_package_damaged(self.locale)
-                };
-                list = list.child(
-                    components::ListRow::new(format!("web-package-{index}"))
-                        .density(components::RowDensity::Comfortable)
-                        .selected(selected)
-                        .aria_label(package_name.clone())
-                        .leading(components::squircle_icon_plate(
-                            IconName::Puzzle,
-                            theme::accent(),
-                            metrics::ICON_SIZE,
-                        ))
-                        .title(package_name)
-                        .title_weight(FontWeight::MEDIUM)
-                        .subtitle(package_details)
-                        .subtitle_color(if package_available {
-                            theme::secondary()
-                        } else {
-                            theme::warning()
-                        })
-                        .trailing(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(metrics::SPACE_XS))
-                                .when(package.builtin, |row| {
-                                    row.child(components::status_badge(
-                                        l10n::built_in(self.locale),
-                                        theme::secondary(),
-                                        IconName::Puzzle,
-                                    ))
-                                })
-                                .when(package_enabled, |row| {
-                                    row.child(components::status_badge(
-                                        l10n::enabled(self.locale),
-                                        theme::success(),
-                                        IconName::Check,
-                                    ))
-                                }),
-                        )
-                        .trailing(
-                            div()
-                                .id(SharedString::from(format!("web-toggle-slot-{package_id}")))
-                                .test_support()
-                                .pl(px(metrics::SPACE_SM))
-                                .child(
-                                    Button::new(SharedString::from(format!(
-                                        "web-toggle-{package_id}"
-                                    )))
-                                    .secondary()
-                                    .label(if package_enabled {
-                                        l10n::disable_action(self.locale)
-                                    } else {
-                                        l10n::enable_action(self.locale)
-                                    })
-                                    .disabled(!package_available && !package_enabled)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.change_web_package_operation(
-                                            package_id.clone(),
-                                            if package_enabled {
-                                                WebPackageOperation::Disable
-                                            } else {
-                                                WebPackageOperation::Enable
-                                            },
-                                            cx,
-                                        )
-                                    })),
-                                ),
-                        )
-                        .build()
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.web.selected = index;
-                            cx.notify();
-                        }))
-                        .test_support(),
-                );
+                list = list.child(self.render_web_package_row(index, cx));
             }
             list.vertical_scrollbar(&self.scrolls.web_packages)
                 .into_any_element()
@@ -136,59 +185,14 @@ impl LauncherView {
                     .text_color(theme::secondary())
                     .child(package.diagnostics.join("\n"))
             });
-        let review = self
-            .web_surface
-            .review
-            .clone()
-            .as_ref()
-            .map(|review| self.render_web_package_review(review, cx));
-        let footer = self.render_web_packages_footer(selected, cx);
-        let page = if let Some(review) = review {
-            div()
-                .w_full()
-                .min_w(px(0.))
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h(px(0.))
-                .child(
-                    div()
-                        .w_full()
-                        .max_w(px(LAUNCHER_WIDTH))
-                        .min_w(px(0.))
-                        .flex_1()
-                        .min_h(px(0.))
-                        .p(px(metrics::SPACE_MD))
-                        .overflow_y_scrollbar()
-                        .child(review),
-                )
-        } else {
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h(px(0.))
-                .child(content)
-                .children(diagnostics)
-                .child(footer)
-        };
-        let page = self.render_page_shell(
-            SharedString::from(l10n::web_tools(self.locale)),
-            SharedString::from(l10n::installed_packages_and_permissions(self.locale)),
-            None,
-            page.into_any_element(),
-            cx,
-        );
-        let confirmation = self.render_uninstall_confirmation(cx);
         div()
-            .id("web-packages-surface")
-            .size_full()
-            .relative()
-            .child(page)
-            .children(confirmation)
-            .key_context("WebPackages")
-            .track_focus(&self.surface_focus_handle)
-            .into_any_element()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .child(content)
+            .children(diagnostics)
+            .child(self.render_web_packages_footer(selected, cx))
     }
 
     fn render_uninstall_confirmation(&self, cx: &Context<Self>) -> Option<AnyElement> {
@@ -214,7 +218,7 @@ impl LauncherView {
                 .child(
                     Button::new("web-uninstall-cancel")
                         .secondary()
-                        .track_focus(&self.settings_editor.confirm_cancel_focus)
+                        .track_focus(&self.settings_editor.controls().confirm_cancel_focus)
                         .label(l10n::cancel(self.locale))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.close_web_uninstall_prompt(window, cx);
@@ -223,13 +227,22 @@ impl LauncherView {
                 .child(
                     Button::new("web-uninstall-confirm")
                         .danger()
-                        .track_focus(&self.settings_editor.confirm_accept_focus)
+                        .track_focus(&self.settings_editor.controls().confirm_accept_focus)
                         .label(l10n::remove(self.locale))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.confirm_web_uninstall(&id, window, cx);
                         })),
                 ),
         ))
+    }
+
+    fn selected_managed_package(&self, id: &str) -> Option<&crate::host::WebPackage> {
+        self.web.packages.get(self.web.selected).filter(|p| {
+            self.screen == Screen::WebPackages
+                && self.web_surface.review.is_none()
+                && !p.builtin
+                && p.id == id
+        })
     }
 
     fn render_web_packages_footer(
@@ -302,44 +315,58 @@ impl LauncherView {
                 },
             )
             .children(selected.filter(|package| !package.builtin).map(|package| {
-                let id = package.id;
-                let rollback_id = id.clone();
-                let uninstall_id = id;
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(metrics::SPACE_SM))
-                    .child(
-                        Button::new("web-rollback")
-                            .secondary()
-                            .label(l10n::rollback(self.locale))
-                            .disabled(!package.rollback)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.change_web_package_operation(
-                                    rollback_id.clone(),
-                                    WebPackageOperation::Rollback,
-                                    cx,
-                                )
-                            })),
-                    )
-                    .child(
-                        Button::new("web-uninstall")
-                            .ghost()
-                            .text_color(theme::danger())
-                            .label(l10n::remove(self.locale))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.web_surface.uninstall_return_focus = window.focused(cx);
-                                this.web_surface.uninstall_target = Some(uninstall_id.clone());
-                                cx.defer_in(window, move |this, window, cx| {
-                                    if this.screen == Screen::WebPackages
-                                        && this.web_surface.uninstall_target.is_some()
-                                    {
-                                        this.settings_editor.confirm_cancel_focus.focus(window, cx);
+                let view = cx.weak_entity();
+                let locale = self.locale;
+                Button::new("web-package-more")
+                    .track_focus(&self.settings_editor.controls().package_more_focus)
+                    .ghost()
+                    .label(l10n::more_actions(locale))
+                    .dropdown_caret(true)
+                    .dropdown_menu(move |mut menu, _, _| {
+                        if package.rollback {
+                            let view = view.clone();
+                            let id = package.id.clone();
+                            menu = menu.item(PopupMenuItem::new(l10n::rollback(locale)).on_click(
+                                move |_, _, cx| {
+                                    let _ = view.update(cx, |this, cx| {
+                                        if this
+                                            .selected_managed_package(&id)
+                                            .is_some_and(|p| p.rollback)
+                                        {
+                                            this.change_web_package_operation(
+                                                id.clone(),
+                                                WebPackageOperation::Rollback,
+                                                cx,
+                                            );
+                                        }
+                                    });
+                                },
+                            ));
+                        }
+                        let view = view.clone();
+                        let id = package.id.clone();
+                        menu.item(PopupMenuItem::new(l10n::remove(locale)).on_click(
+                            move |_, window, cx| {
+                                let _ = view.update(cx, |this, cx| {
+                                    if this.selected_managed_package(&id).is_none() {
+                                        return;
                                     }
+                                    this.web_surface.uninstall_target = Some(id.clone());
+                                    cx.defer_in(window, |this, window, cx| {
+                                        if this.screen == Screen::WebPackages
+                                            && this.web_surface.uninstall_target.is_some()
+                                        {
+                                            this.settings_editor
+                                                .controls()
+                                                .confirm_cancel_focus
+                                                .focus(window, cx);
+                                        }
+                                    });
+                                    cx.notify();
                                 });
-                                cx.notify();
-                            })),
-                    )
+                            },
+                        ))
+                    })
             }))
     }
 
@@ -347,7 +374,31 @@ impl LauncherView {
         &self,
         review: &crate::host::WebPackageReview,
         cx: &mut Context<Self>,
-    ) -> gpui_kit::Stateful<Div> {
+    ) -> Div {
+        div()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .id("web-package-review")
+                    .test_support()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(
+                        div()
+                            .size_full()
+                            .overflow_y_scrollbar()
+                            .child(self.render_web_review_body(review)),
+                    ),
+            )
+            .child(self.render_web_review_footer(review, cx))
+    }
+
+    fn render_web_review_body(&self, review: &crate::host::WebPackageReview) -> Div {
         use anywhere_core::application::web_plugins::SameWebPackageVersion;
 
         let language = if self.locale == Locale::Zh {
@@ -362,20 +413,14 @@ impl LauncherView {
             .map(|(title, localized)| localized.get(language).unwrap_or(title).as_str())
             .collect::<Vec<_>>()
             .join("\n");
-        let approve_token = review.token.clone();
+        let scale = self.reading_scale();
         div()
-            .id("web-package-review")
             .w_full()
-            .max_w(px(LAUNCHER_WIDTH - 2.0 * metrics::SPACE_MD))
             .min_w(px(0.))
             .p(px(metrics::SPACE_LG))
             .flex()
             .flex_col()
             .gap(px(metrics::SPACE_MD))
-            .rounded(px(metrics::CARD_RADIUS))
-            .bg(theme::field())
-            .border(px(0.7))
-            .border_color(theme::warning())
             .child(
                 div()
                     .flex()
@@ -392,8 +437,10 @@ impl LauncherView {
                             .child(
                                 div()
                                     .truncate()
-                                    .text_size(px(metrics::HEADING_SIZE))
-                                    .line_height(px(metrics::HEADING_SIZE))
+                                    .text_size(px(metrics::HEADING_SIZE * scale))
+                                    .line_height(px(metrics::HEADING_SIZE
+                                        * metrics::BODY_LINE_HEIGHT
+                                        * scale))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(if review.updating {
                                         l10n::update_tool_review(self.locale, &review.name)
@@ -404,7 +451,7 @@ impl LauncherView {
                             .child(
                                 div()
                                     .truncate()
-                                    .caption_text()
+                                    .body_text_scaled(scale)
                                     .text_color(theme::secondary())
                                     .child(format!("{} · {}", review.id, review.version)),
                             ),
@@ -415,20 +462,25 @@ impl LauncherView {
                             .px(px(metrics::SPACE_SM))
                             .py(px(2.))
                             .rounded(px(5.0))
-                            .bg(theme::field())
                             .font_family(fonts::FONT_MONO)
-                            .text_size(px(metrics::CAPTION_SIZE))
-                            .text_color(theme::muted())
+                            .body_text_scaled(scale)
+                            .text_color(theme::secondary())
                             .child(review.digest.chars().take(16).collect::<String>()),
                     ),
             )
-            .child(div().text_color(theme::primary()).caption_text().child(
-                l10n::plugin_command_count(self.locale, &review.details.command_count.to_string()),
-            ))
+            .child(
+                div()
+                    .text_color(theme::primary())
+                    .body_text_scaled(scale)
+                    .child(l10n::plugin_command_count(
+                        self.locale,
+                        &review.details.command_count.to_string(),
+                    )),
+            )
             .when(!commands.is_empty(), |card| {
                 card.child(
                     div()
-                        .caption_text()
+                        .body_text_scaled(scale)
                         .text_color(theme::secondary())
                         .child(commands),
                 )
@@ -436,26 +488,29 @@ impl LauncherView {
             .when(
                 review.details.resolver_count > 0 || review.details.background_actions > 0,
                 |card| {
-                    card.child(div().caption_text().text_color(theme::secondary()).child(
-                        l10n::plugin_background_activity(
-                            self.locale,
-                            &review.details.resolver_count.to_string(),
-                            &review.details.background_actions.to_string(),
-                        ),
-                    ))
+                    card.child(
+                        div()
+                            .body_text_scaled(scale)
+                            .text_color(theme::secondary())
+                            .child(l10n::plugin_background_activity(
+                                self.locale,
+                                &review.details.resolver_count.to_string(),
+                                &review.details.background_actions.to_string(),
+                            )),
+                    )
                 },
             )
             .child(self.render_review_permissions(review))
             .child(
                 div()
-                    .text_size(px(metrics::CAPTION_SIZE))
-                    .text_color(theme::muted())
+                    .body_text_scaled(scale)
+                    .text_color(theme::secondary())
                     .child(l10n::plugin_execution_boundary(self.locale)),
             )
             .when(review.updating, |element| {
                 element.child(
                     div()
-                        .text_size(px(metrics::CAPTION_SIZE))
+                        .body_text_scaled(scale)
                         .text_color(theme::warning())
                         .child(l10n::this_replaces_the_installed_code_closes_its(
                             self.locale,
@@ -465,7 +520,7 @@ impl LauncherView {
             .when_some(review.same_version, |element, installed| {
                 element.child(
                     div()
-                        .text_size(px(metrics::CAPTION_SIZE))
+                        .body_text_scaled(scale)
                         .text_color(theme::secondary())
                         .child(match installed {
                             SameWebPackageVersion::Enabled => {
@@ -479,69 +534,83 @@ impl LauncherView {
             })
             .child(
                 div()
-                    .text_size(px(metrics::CAPTION_SIZE))
-                    .text_color(theme::muted())
+                    .body_text_scaled(scale)
+                    .text_color(theme::secondary())
                     .child(l10n::approval_applies_to_this_package_digest(self.locale)),
             )
+    }
+
+    fn render_web_review_footer(
+        &self,
+        review: &crate::host::WebPackageReview,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        use anywhere_core::application::web_plugins::SameWebPackageVersion;
+
+        let approve_token = review.token.clone();
+        div()
+            .flex_none()
+            .flex()
+            .flex_wrap()
+            .px(px(metrics::SPACE_LG))
+            .py(px(metrics::SPACE_SM))
+            .border_t(px(metrics::DIVIDER_WIDTH))
+            .border_color(theme::divider())
+            .items_center()
+            .justify_end()
+            .gap(px(metrics::SPACE_SM))
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_end()
-                    .gap(px(metrics::SPACE_SM))
-                    .child(
-                        Button::new("cancel-web-review")
-                            .ghost()
-                            .label(l10n::cancel(self.locale))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.cancel_web_package_review(window, cx);
-                            })),
-                    )
-                    .child(
-                        Button::new("approve-web-package")
-                            .primary()
-                            .label(match review.same_version {
-                                Some(SameWebPackageVersion::Disabled) => {
-                                    l10n::approve_and_enable(self.locale)
-                                }
-                                Some(SameWebPackageVersion::Enabled) => l10n::approve(self.locale),
-                                None => l10n::approve_and_install(self.locale),
-                            })
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if this
-                                    .web_surface
-                                    .review
-                                    .as_ref()
-                                    .is_some_and(|review| review.token == approve_token)
-                                {
-                                    if let Some(live) = this.live.clone() {
-                                        let mut receiver =
-                                            live.approve_web_package(approve_token.clone());
-                                        this.web_surface.review = None;
-                                        this.web_surface.review_approving = true;
-                                        let generation = this.live_state.generation;
-                                        cx.spawn(async move |view, cx| {
-                                            let event = receiver.recv().await;
-                                            let _ = view.update(cx, |this, cx| {
-                                                this.web_surface.review_approving = false;
-                                                if let Some(event) = event {
-                                                    if this.live_state.generation == generation {
-                                                        this.apply_auxiliary_event(event, cx);
-                                                    }
-                                                }
-                                                cx.notify();
-                                            });
-                                        })
-                                        .detach();
+                Button::new("cancel-web-review")
+                    .ghost()
+                    .label(l10n::cancel(self.locale))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.cancel_web_package_review(window, cx);
+                    })),
+            )
+            .child(
+                Button::new("approve-web-package")
+                    .primary()
+                    .label(match review.same_version {
+                        Some(SameWebPackageVersion::Disabled) => {
+                            l10n::approve_and_enable(self.locale)
+                        }
+                        Some(SameWebPackageVersion::Enabled) => l10n::approve(self.locale),
+                        None => l10n::approve_and_install(self.locale),
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if this
+                            .web_surface
+                            .review
+                            .as_ref()
+                            .is_some_and(|review| review.token == approve_token)
+                        {
+                            if let Some(live) = this.live.clone() {
+                                let receiver = live.approve_web_package(approve_token.clone());
+                                this.web_surface.review = None;
+                                this.web_surface.review_approving = true;
+                                let generation = this.live_state.generation;
+                                cx.spawn(async move |view, cx| {
+                                    let result = receiver.await;
+                                    let _ = view.update(cx, |this, cx| {
+                                        this.web_surface.review_approving = false;
+                                        if let Ok(result) = result {
+                                            if this.live_state.generation == generation {
+                                                this.apply_package_result(result);
+                                            }
+                                        }
                                         cx.notify();
-                                    }
-                                }
-                            })),
-                    ),
+                                    });
+                                })
+                                .detach();
+                                cx.notify();
+                            }
+                        }
+                    })),
             )
     }
 
     fn render_review_permissions(&self, review: &crate::host::WebPackageReview) -> Div {
+        let scale = self.reading_scale();
         let grant_labels = |grants: &[String]| {
             grants
                 .iter()
@@ -555,14 +624,14 @@ impl LauncherView {
             .gap(px(metrics::SPACE_SM))
             .child(
                 div()
-                    .text_size(px(metrics::CAPTION_SIZE))
+                    .body_text_scaled(scale)
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(theme::primary())
                     .child(l10n::requested_access(self.locale)),
             )
             .child(
                 div()
-                    .text_size(px(metrics::CAPTION_SIZE))
+                    .body_text_scaled(scale)
                     .text_color(theme::secondary())
                     .child(if review.permissions.is_empty() {
                         l10n::no_host_permissions(self.locale)
@@ -579,35 +648,42 @@ impl LauncherView {
             )
             .when(review.updating, |card| {
                 card.when(!review.details.added.is_empty(), |card| {
-                    card.child(div().caption_text().text_color(theme::warning()).child(
-                        l10n::plugin_added_grants(
-                            self.locale,
-                            &grant_labels(&review.details.added),
-                        ),
-                    ))
+                    card.child(
+                        div()
+                            .body_text_scaled(scale)
+                            .text_color(theme::warning())
+                            .child(l10n::plugin_added_grants(
+                                self.locale,
+                                &grant_labels(&review.details.added),
+                            )),
+                    )
                 })
                 .when(!review.details.removed.is_empty(), |card| {
-                    card.child(div().caption_text().text_color(theme::secondary()).child(
-                        l10n::plugin_removed_grants(
-                            self.locale,
-                            &grant_labels(&review.details.removed),
-                        ),
-                    ))
+                    card.child(
+                        div()
+                            .body_text_scaled(scale)
+                            .text_color(theme::secondary())
+                            .child(l10n::plugin_removed_grants(
+                                self.locale,
+                                &grant_labels(&review.details.removed),
+                            )),
+                    )
                 })
                 .children(review.details.scope_changes.iter().map(|(old, new)| {
-                    div().caption_text().text_color(theme::warning()).child(
-                        l10n::plugin_scope_changed(
+                    div()
+                        .body_text_scaled(scale)
+                        .text_color(theme::warning())
+                        .child(l10n::plugin_scope_changed(
                             self.locale,
                             &web_permission_label(old, self.locale),
                             &web_permission_label(new, self.locale),
-                        ),
-                    )
+                        ))
                 }))
             })
             .when(review.details.data_to_url, |card| {
                 card.child(
                     div()
-                        .caption_text()
+                        .body_text_scaled(scale)
                         .text_color(theme::warning())
                         .child(l10n::plugin_data_external_risk(self.locale)),
                 )
@@ -615,7 +691,7 @@ impl LauncherView {
             .when(review.details.any_origin, |card| {
                 card.child(
                     div()
-                        .caption_text()
+                        .body_text_scaled(scale)
                         .text_color(theme::warning())
                         .child(l10n::plugin_any_origin_risk(self.locale)),
                 )
@@ -623,7 +699,7 @@ impl LauncherView {
             .when(review.details.insecure_http, |card| {
                 card.child(
                     div()
-                        .caption_text()
+                        .body_text_scaled(scale)
                         .text_color(theme::warning())
                         .child(l10n::plugin_http_risk(self.locale)),
                 )

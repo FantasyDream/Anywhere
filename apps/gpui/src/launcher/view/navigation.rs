@@ -146,7 +146,7 @@ impl LauncherView {
             } else if matches!(self.screen, Screen::Clipboard | Screen::ClipboardShelf) {
                 self.request_clipboard_search(cx);
             } else if self.screen == Screen::ApplicationHistory {
-                if self.app_history.session_id.is_some() {
+                if self.app_history.model.session_id.is_some() {
                     self.request_app_history_search(cx);
                 } else {
                     self.start_app_history_session(cx);
@@ -175,15 +175,15 @@ impl LauncherView {
     ) {
         if previous_mode == InputMode::Content && input_mode != InputMode::Content {
             set_input_value(
-                &self.input,
-                self.content_input.read(cx).value().to_string(),
+                self.search_input(),
+                self.content_input().read(cx).value().to_string(),
                 window,
                 cx,
             );
         } else if previous_mode != InputMode::Content && input_mode == InputMode::Content {
             set_textarea_value(
-                &self.content_input,
-                self.input.read(cx).value().to_string(),
+                self.content_input(),
+                self.search_input().read(cx).value().to_string(),
                 window,
                 cx,
             );
@@ -285,9 +285,16 @@ impl LauncherView {
         let (Some(live), Some(session_id)) = (self.live.clone(), self.live_state.session_id) else {
             return;
         };
-        self.shortcuts.resolving = Some(binding.action_id.clone());
-        let receiver = live.wait_action_shortcut(session_id, self.model.revision, binding);
-        self.poll(receiver, self.live_state.generation, cx);
+        let action_id = binding.action_id.clone();
+        self.shortcuts.resolving = Some(action_id.clone());
+        let request = live.wait_action_shortcut(session_id, self.model.revision, binding);
+        self.poll_host_result(
+            request,
+            move |this, result, cx| {
+                this.apply_shortcut_resolution(action_id, result, cx);
+            },
+            cx,
+        );
     }
 
     pub fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -304,6 +311,9 @@ impl LauncherView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.kind != ViewKind::Main {
+            return false;
+        }
         if matches!(
             self.runtime_state,
             RuntimeState::Starting | RuntimeState::Failed
@@ -332,6 +342,7 @@ impl LauncherView {
         }
         self.cancel_activation_prefill();
         self.close_preview(cx);
+        self.retire_active_tool_screen(Screen::Settings, cx);
         self.close_web_surface(cx);
         self.screen = Screen::Settings;
         self.settings_editor.dismiss_on_done = dismiss_on_done;
@@ -399,7 +410,11 @@ impl LauncherView {
             Screen::Settings if self.settings_modal_active() => {
                 self.focus_active_settings_modal(window, cx);
             }
-            Screen::Settings => self.settings_editor.focus_handle.focus(window, cx),
+            Screen::Settings => self
+                .settings_editor
+                .controls()
+                .focus_handle
+                .focus(window, cx),
             Screen::WebPackages => {
                 if !self.surface_focus_handle.contains_focused(window, cx) {
                     self.surface_focus_handle.focus(window, cx);
@@ -418,8 +433,24 @@ impl LauncherView {
             return;
         };
         self.shortcuts.catalog_loading = true;
-        let receiver = live.shortcut_catalog();
-        self.poll(receiver, self.live_state.generation, cx);
+        self.poll_host_result(
+            live.shortcut_catalog(),
+            |this, result, _| {
+                this.shortcuts.catalog_loading = false;
+                match result {
+                    Ok(actions) => {
+                        this.shortcuts.catalog = actions;
+                    }
+                    Err(error) if this.is_settings_surface() => {
+                        this.set_notice(error, components::NoticeKind::Error);
+                    }
+                    Err(error) => {
+                        tracing::debug!(%error, "shortcut_catalog_failed_off_settings");
+                    }
+                }
+            },
+            cx,
+        );
     }
 
     pub(super) fn request_app_history_settings_sources(&mut self, cx: &mut Context<Self>) {
@@ -427,7 +458,7 @@ impl LauncherView {
             return;
         };
         let receiver = live.app_history_sources();
-        self.poll(receiver, self.live_state.generation, cx);
+        self.poll_history_sources(receiver, cx);
     }
 
     pub(crate) fn request_main_window_close(
@@ -506,9 +537,7 @@ impl LauncherView {
             && !self.preview.open
             && !self.preview.busy
             && !self.is_settings_surface()
-            && !self.standalone_tool
-            && !self.standalone_shelf
-            && !self.standalone_tasks
+            && self.kind == ViewKind::Main
     }
 
     pub fn prepare_hide(&mut self, cx: &mut Context<Self>) {
@@ -516,28 +545,38 @@ impl LauncherView {
         self.drop_web_host_interaction(cx);
         self.retire_package_review();
         self.cancel_activation_prefill();
-        if self.standalone_shelf {
+        if self.kind == ViewKind::ClipboardShelf {
             crate::platform::remember_clipboard_shelf_position();
         }
-        self.clipboard_inspector = None;
+        self.clipboard.controls.inspector = None;
         self.pending_shortcut_execution = None;
         self.shortcuts.resolving = None;
+        self.shortcuts.catalog_loading = false;
         self.cancel_stream();
         self.live_state.generation = self.live_state.generation.wrapping_add(1);
         self.cancel_tasks_refresh();
         self.file_search.cancel_page();
-        self.tasks.refresh_generation = self.tasks.refresh_generation.wrapping_add(1);
-        self.clipboard.operation_generation = self.clipboard.operation_generation.wrapping_add(1);
-        self.clipboard.query_generation = self.clipboard.query_generation.wrapping_add(1);
-        self.app_history.session_generation = self.app_history.session_generation.wrapping_add(1);
-        self.app_history.query_generation = self.app_history.query_generation.wrapping_add(1);
+        self.tasks.model.refresh_generation = self.tasks.model.refresh_generation.wrapping_add(1);
+        self.browser.model.revision = self.browser.model.revision.wrapping_add(1);
+        self.browser.model.loading = false;
+        self.web_list.model.revision = self.web_list.model.revision.wrapping_add(1);
+        self.web_list.model.loading = false;
+        self.clipboard.model.operation_generation =
+            self.clipboard.model.operation_generation.wrapping_add(1);
+        self.clipboard.model.query_generation =
+            self.clipboard.model.query_generation.wrapping_add(1);
+        self.app_history.model.session_generation =
+            self.app_history.model.session_generation.wrapping_add(1);
+        self.app_history.model.query_generation =
+            self.app_history.model.query_generation.wrapping_add(1);
         if self.screen == Screen::ApplicationHistory {
-            if let (Some(live), Some(session_id)) = (self.live.clone(), self.app_history.session_id)
+            if let (Some(live), Some(session_id)) =
+                (self.live.clone(), self.app_history.model.session_id)
             {
                 live.cancel_app_history_session(session_id);
             }
         }
-        if self.standalone_tool {
+        if self.kind == ViewKind::ToolWindow {
             self.close_preview(cx);
             self.close_web_surface(cx);
             if let (Some(live), Some(id)) = (&self.live, self.live_state.session_id.take()) {
@@ -559,21 +598,21 @@ impl LauncherView {
                 }
             }
         }
-        self.clipboard_search_task = None;
+        self.clipboard.controls.search_task = None;
         self.preview.selection_task = None;
         self.root_navigation_open = false;
         self.model.hide_object_actions();
-        self.app_history.close_object_actions();
-        self.app_history.page_actions_open = false;
-        self.app_history.fallback_actions_open = false;
+        self.app_history.model.close_object_actions();
+        self.app_history.model.page_actions_open = false;
+        self.app_history.model.fallback_actions_open = false;
         self.web_surface.actions_open = false;
         self.web_surface.action_selected = 0;
-        self.tasks.tool_options_open = false;
-        self.tasks.tool_option_selected = 0;
-        self.tasks.task_actions_open = false;
-        self.tasks.task_action_selected = 0;
+        self.tasks.model.tool_options_open = false;
+        self.tasks.model.tool_option_selected = 0;
+        self.tasks.model.task_actions_open = false;
+        self.tasks.model.task_action_selected = 0;
         self.close_preview(cx);
-        if !self.presence.retained_workspace && !self.standalone_shelf && !self.standalone_tasks {
+        if !self.presence.retained_workspace && !self.kind.is_auxiliary() {
             self.release_workspace(cx);
             return;
         }
@@ -633,18 +672,14 @@ impl LauncherView {
         self.live_state.snapshot_gate = None;
         self.live_state.request_revision = 0;
         self.parent_workspace = None;
-        self.app_history.release_workspace();
-        self.clipboard = ClipboardPageModel {
-            query_generation: self.clipboard.query_generation,
-            operation_generation: self.clipboard.operation_generation,
-            ..Default::default()
-        };
+        self.app_history.model.release_workspace();
+        self.clipboard.release_workspace();
         self.file_search = FileSearchPageModel {
             page_generation: self.file_search.page_generation,
             ..Default::default()
         };
-        self.tasks.release_workspace();
-        self.tasks.pending_selection = None;
+        self.tasks.model.release_workspace();
+        self.tasks.model.pending_selection = None;
         if matches!(
             self.runtime_state,
             RuntimeState::Ready | RuntimeState::Preview
@@ -672,15 +707,21 @@ impl LauncherView {
     }
 
     fn clear_workspace_editors(&self, window: &mut Window, cx: &mut Context<Self>) {
-        set_input_value(&self.input, "", window, cx);
-        set_textarea_value(&self.content_input, "", window, cx);
-        set_input_value(&self.clipboard_input, "", window, cx);
-        set_input_value(&self.history_input, "", window, cx);
-        set_input_value(&self.tasks_filter_input, "", window, cx);
+        if let Some(input) = &self.input {
+            set_input_value(input, "", window, cx);
+        }
+        if let Some(content) = &self.content_input {
+            set_textarea_value(content, "", window, cx);
+        }
+        self.clipboard.clear_input(window, cx);
+        self.app_history.clear_input(window, cx);
+        self.tasks.clear_input(window, cx);
+        self.browser.clear_input(window, cx);
+        self.web_list.clear_input(window, cx);
     }
 
     fn should_retain_workspace(&self) -> bool {
-        if self.standalone_shelf || self.standalone_tasks {
+        if self.kind.is_auxiliary() {
             return false;
         }
         self.screen != Screen::Launcher

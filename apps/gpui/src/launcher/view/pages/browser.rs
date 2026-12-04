@@ -1,27 +1,29 @@
 use super::*;
 use crate::host::{BrowserKind, BrowserWorkbenchEntryKind, BrowserWorkbenchMode};
 use crate::launcher::pages::BrowserRowAction;
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 
 impl LauncherView {
     pub(in crate::launcher::view) fn render_browser_workbench(
         &mut self,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let title = SharedString::from(self.browser.browser.display_name());
-        let subtitle = SharedString::from(self.browser_mode_label(self.browser.mode));
+        let title = SharedString::from(l10n::browser_workbench(self.locale));
+        let subtitle = SharedString::from(self.browser_mode_label(self.browser.model.mode));
         let placeholder = self.browser_search_placeholder();
         let panel = self.render_browser_actions_panel(cx);
         let confirm = self.render_browser_close_confirmation(cx);
         let content = self.render_browser_results(cx);
-        let has_actions = self.browser.selected_item().is_some();
-        let trailing = components::page_actions_button(
-            "browser-page-actions",
-            l10n::actions(self.locale),
-            self.browser.actions_open,
-        )
-        .disabled(!has_actions)
-        .on_click(cx.listener(|this, _, _, cx| this.toggle_browser_actions(cx)))
-        .into_any_element();
+        let has_actions = self.browser.model.primary_action().is_some();
+        let trailing = has_actions.then(|| {
+            components::page_actions_button(
+                "browser-page-actions",
+                l10n::actions(self.locale),
+                self.browser.model.actions_open,
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_browser_actions(cx)))
+            .into_any_element()
+        });
 
         let body = div()
             .relative()
@@ -31,16 +33,23 @@ impl LauncherView {
             .min_h_0()
             .child(self.render_browser_toolbar(cx))
             .child(content)
-            .child(self.render_browser_footer(cx))
+            .when(self.browser.model.truncated, |body| {
+                body.child(components::notice(
+                    l10n::browser_results_truncated(self.locale),
+                    components::NoticeKind::Info,
+                ))
+            })
             .into_any_element();
 
         let page = self
             .render_page_shell_with_trailing(
                 title,
                 subtitle,
-                Some((&self.browser_input, "browser-workbench-search", placeholder)),
+                self.browser
+                    .editor()
+                    .map(|input| (input, "browser-workbench-search", placeholder)),
                 body,
-                Some(trailing),
+                trailing,
                 cx,
             )
             .into_any_element();
@@ -64,7 +73,7 @@ impl LauncherView {
 
     fn render_browser_toolbar(&self, cx: &mut Context<Self>) -> Div {
         let mode_pills = BrowserWorkbenchMode::ALL.into_iter().map(|mode| {
-            let selected = self.browser.mode == mode;
+            let selected = self.browser.model.mode == mode;
             let button = Button::new(format!("browser-mode-{}", mode.id()))
                 .small()
                 .label(self.browser_mode_label(mode));
@@ -78,116 +87,105 @@ impl LauncherView {
             }))
         });
 
-        let browser_pills = BrowserKind::ALL.into_iter().map(|kind| {
-            let selected = self.browser.browser == kind;
-            let button = Button::new(format!("browser-kind-{}", kind.id()))
-                .small()
-                .label(kind.display_name());
-            if selected {
-                button.secondary()
-            } else {
-                button.ghost()
-            }
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.select_browser_kind(kind, cx);
-            }))
-        });
-
-        let show_profiles = !matches!(self.browser.mode, BrowserWorkbenchMode::Tabs)
-            && self.browser.profiles.len() > 1;
+        let browser = self.browser.model.browser;
+        let mode = self.browser.model.mode;
+        let profile_id = self.browser.model.profile_id.clone();
+        let profiles = &self.browser.model.profiles;
+        let selected_profile = profiles.iter().find(|p| Some(&p.id) == profile_id.as_ref());
+        let label = selected_profile.map_or_else(
+            || browser.display_name().to_owned(),
+            |profile| format!("{} · {}", browser.display_name(), profile.display_name),
+        );
+        let view = cx.weak_entity();
+        let locale = self.locale;
+        let source = Button::new("browser-source")
+            .ghost()
+            .small()
+            .label(label)
+            .dropdown_caret(true)
+            .dropdown_menu(move |mut menu, _, cx| {
+                let Some(owner) = view.upgrade() else {
+                    return menu;
+                };
+                let profiles = &owner.read(cx).browser.model.profiles;
+                for kind in BrowserKind::ALL {
+                    let view = view.clone();
+                    menu = menu.item(
+                        PopupMenuItem::new(kind.display_name())
+                            .checked(kind == browser)
+                            .on_click(move |_, _, cx| {
+                                let _ =
+                                    view.update(cx, |this, cx| this.select_browser_kind(kind, cx));
+                            }),
+                    );
+                }
+                if mode != BrowserWorkbenchMode::Tabs
+                    && (profiles.len() > 1 || profile_id.is_some())
+                {
+                    menu = menu.separator();
+                    for (id, name) in std::iter::once((None, l10n::browser_all_profiles(locale)))
+                        .chain(
+                            profiles
+                                .iter()
+                                .map(|p| (Some(p.id.clone()), p.display_name.clone())),
+                        )
+                    {
+                        let view = view.clone();
+                        menu =
+                            menu.item(PopupMenuItem::new(name).checked(id == profile_id).on_click(
+                                move |_, _, cx| {
+                                    let _ = view.update(cx, |this, cx| {
+                                        if this.browser.model.browser == browser
+                                            && this.browser.model.mode == mode
+                                        {
+                                            this.select_browser_profile(id.clone(), cx);
+                                        }
+                                    });
+                                },
+                            ));
+                    }
+                }
+                let view = view.clone();
+                menu.separator()
+                    .item(
+                        PopupMenuItem::new(l10n::refresh(locale)).on_click(move |_, _, cx| {
+                            let _ = view.update(cx, |this, cx| this.request_browser_query(cx));
+                        }),
+                    )
+                    .scrollable(true)
+            });
         div()
             .flex()
-            .flex_col()
-            .gap(px(metrics::SPACE_XS))
+            .flex_wrap()
+            .items_center()
+            .justify_between()
             .px(px(metrics::LIST_PADDING_X))
             .py(px(metrics::SPACE_SM))
-            .border_b(px(metrics::DIVIDER_WIDTH))
-            .border_color(theme::divider())
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .justify_between()
-                    .gap(px(metrics::SPACE_SM))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(metrics::SPACE_XS))
-                            .children(mode_pills),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(metrics::SPACE_XS))
-                            .children(browser_pills),
-                    ),
+                    .gap(px(metrics::SPACE_XS))
+                    .children(mode_pills),
             )
-            .when(show_profiles, |toolbar| {
-                toolbar.child(self.render_browser_profile_bar(cx))
-            })
-    }
-
-    fn render_browser_profile_bar(&self, cx: &mut Context<Self>) -> AnyElement {
-        let all_selected = self.browser.profile_id.is_none();
-        let all_btn = Button::new("browser-profile-all")
-            .small()
-            .label(l10n::browser_all_profiles(self.locale));
-        let all_btn = if all_selected {
-            all_btn.secondary()
-        } else {
-            all_btn.ghost()
-        }
-        .on_click(cx.listener(|this, _, _, cx| this.select_browser_profile(None, cx)));
-
-        let profile_btns = self
-            .browser
-            .profiles
-            .iter()
-            .enumerate()
-            .map(|(index, profile)| {
-                let selected = self.browser.profile_id.as_deref() == Some(profile.id.as_str());
-                let target_id = profile.id.clone();
-                let btn = Button::new(format!("browser-profile-{index}"))
-                    .small()
-                    .label(profile.display_name.clone());
-                if selected {
-                    btn.secondary()
-                } else {
-                    btn.ghost()
-                }
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.select_browser_profile(Some(target_id.clone()), cx);
-                }))
-            });
-
-        div()
-            .id("browser-profile-strip")
-            .flex()
-            .items_center()
-            .gap(px(metrics::SPACE_XS))
-            .overflow_x_scroll()
-            .child(all_btn)
-            .children(profile_btns)
-            .into_any_element()
+            .child(source)
     }
 
     fn render_browser_results(&self, cx: &mut Context<Self>) -> AnyElement {
-        if self.browser.items.is_empty() && self.browser.loading {
+        if self.browser.model.items.is_empty() && self.browser.model.loading {
             components::loading_state(l10n::loading(self.locale)).into_any_element()
-        } else if let Some(error) = &self.browser.error {
+        } else if let Some(error) = &self.browser.model.error {
             self.empty_page_state(
                 error.clone(),
                 Some(l10n::return_to_launcher_and_try_again(self.locale)),
             )
         } else if let Some((icon, title, detail)) = self.browser_availability_message() {
-            if self.browser.items.is_empty() {
+            if self.browser.model.items.is_empty() {
                 self.empty_state_with_icon(icon, title, detail)
             } else {
                 self.render_browser_list(cx)
             }
-        } else if self.browser.items.is_empty() {
+        } else if self.browser.model.items.is_empty() {
             self.empty_state_with_icon(
                 IconName::Search,
                 l10n::no_matching_entries(self.locale),
@@ -206,7 +204,7 @@ impl LauncherView {
             .child(
                 gpui_kit::uniform_list(
                     "browser-workbench-results",
-                    self.browser.items.len(),
+                    self.browser.model.items.len(),
                     cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
                         range
                             .map(|index| this.render_browser_row(index, cx))
@@ -215,16 +213,16 @@ impl LauncherView {
                 )
                 .size_full()
                 .px(px(metrics::LIST_PADDING_X))
-                .track_scroll(&self.scrolls.tool_lists.browser),
+                .track_scroll(&self.browser.scroll),
             )
-            .vertical_scrollbar(&self.scrolls.browser_base())
+            .vertical_scrollbar(&self.browser.scroll_base())
             .into_any_element()
     }
 
     fn render_browser_row(&mut self, index: usize, cx: &mut Context<Self>) -> AnyElement {
-        let item = &self.browser.items[index];
-        let revision = self.browser.revision;
-        let selected = self.browser.selected == index;
+        let item = &self.browser.model.items[index];
+        let revision = self.browser.model.revision;
+        let selected = self.browser.model.selected == index;
         let item_id = SharedString::from(item.id.clone());
         let title = SharedString::from(item.title.clone());
         let icon = match item.kind {
@@ -246,41 +244,39 @@ impl LauncherView {
 
         let mut row = components::ListRow::new(format!("browser-item-{item_id}"))
             .density(components::RowDensity::Comfortable)
+            .text_scale(self.reading_scale())
             .selected(selected)
             .aria_label(title.clone())
-            .leading(components::squircle_icon_plate(
-                icon,
-                theme::accent(),
-                metrics::ROW_ICON_SIZE,
-            ))
+            .leading(components::row_leading_icon(icon, selected))
             .title(title.clone())
             .title_tooltip(title)
-            .title_highlight_query(self.browser.query.clone())
+            .title_highlight_query(self.browser.model.query.clone())
             .subtitle(SharedString::from(item.subtitle.clone()))
             .subtitle_tooltip(SharedString::from(item.url.clone()))
             .source_label(SharedString::from(badge));
 
         if selected {
-            if let Some(primary) = self.browser.primary_action() {
+            if let Some(primary) = self.browser.model.primary_action() {
                 let primary_label = self.browser_action_label(primary);
                 let select_id = item.id.clone();
                 row = row.trailing(
                     div().pl(px(metrics::SPACE_XS)).flex().items_center().child(
-                        components::primary_row_action(
+                        components::primary_row_action_at(
                             format!("browser-primary-{item_id}"),
-                            primary_label.clone(),
+                            primary_label,
+                            self.reading_scale(),
                         )
                         .test_support()
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             if this
                                 .browser
+                                .model
                                 .select_rendered_item(revision, index, &select_id)
                             {
                                 this.execute_browser_row_action(primary, cx);
                             }
-                        }))
-                        .child(primary_label),
+                        })),
                     ),
                 );
             }
@@ -291,15 +287,17 @@ impl LauncherView {
             .on_click(cx.listener(move |this, _, _, cx| {
                 if this
                     .browser
+                    .model
                     .select_rendered_item(revision, index, &select_id)
                 {
-                    this.browser.close_actions();
+                    this.browser.model.close_actions();
                     cx.notify();
                 }
             }))
             .on_double_click(cx.listener(move |this, _, _, cx| {
                 if this
                     .browser
+                    .model
                     .select_rendered_item(revision, index, &double_id)
                 {
                     this.run_browser_primary_action(cx);
@@ -310,12 +308,12 @@ impl LauncherView {
     }
 
     fn render_browser_actions_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.browser.actions_open {
+        if !self.browser.model.actions_open {
             return None;
         }
-        let item = self.browser.selected_item()?.clone();
-        let revision = self.browser.revision;
-        let actions = self.browser.actions_for_selected();
+        let item = self.browser.model.selected_item()?.clone();
+        let revision = self.browser.model.revision;
+        let actions = self.browser.model.actions_for_selected();
         if actions.is_empty() {
             return None;
         }
@@ -330,7 +328,7 @@ impl LauncherView {
             .flex()
             .flex_col()
             .overflow_y_scroll()
-            .track_scroll(&self.scrolls.browser_actions);
+            .track_scroll(&self.browser.actions_scroll);
         for (index, action) in actions.iter().enumerate() {
             let chosen = *action;
             let item_id = item.id.clone();
@@ -343,19 +341,21 @@ impl LauncherView {
                 BrowserRowAction::CopyUrl => IconName::Copy,
             };
             rows = rows.child(
-                components::action_popover_row(
+                components::action_popover_row_scaled(
                     format!("browser-action-{index}"),
                     self.browser_action_label(chosen),
                     icon,
-                    self.browser.action_selected == index,
+                    self.browser.model.action_selected == index,
                     true,
                     None,
+                    self.reading_scale(),
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    if this.browser.actions_open
-                        && this.browser.can_execute(revision)
+                    if this.browser.model.actions_open
+                        && this.browser.model.can_execute(revision)
                         && this
                             .browser
+                            .model
                             .selected_item()
                             .is_some_and(|item| item.id == item_id)
                     {
@@ -365,22 +365,26 @@ impl LauncherView {
             );
         }
         Some(
-            components::action_popover("browser-actions-panel", item.title)
-                .debug_selector(|| "browser-actions-panel".into())
-                .child(
-                    div()
-                        .relative()
-                        .h(px(list_height))
-                        .flex_none()
-                        .child(rows)
-                        .vertical_scrollbar(&self.scrolls.browser_actions),
-                )
-                .into_any_element(),
+            components::action_popover_scaled(
+                "browser-actions-panel",
+                item.title,
+                self.reading_scale(),
+            )
+            .debug_selector(|| "browser-actions-panel".into())
+            .child(
+                div()
+                    .relative()
+                    .h(px(list_height))
+                    .flex_none()
+                    .child(rows)
+                    .vertical_scrollbar(&self.browser.actions_scroll),
+            )
+            .into_any_element(),
         )
     }
 
     fn render_browser_close_confirmation(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let item = self.browser.close_confirmation.as_ref()?;
+        let item = self.browser.model.close_confirmation.as_ref()?;
         let browser_name = item.browser.display_name();
         let title = l10n::browser_close_tab_title(self.locale, &item.title);
         let detail = l10n::browser_close_tab_detail(self.locale, browser_name);
@@ -392,7 +396,7 @@ impl LauncherView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(theme::modal_scrim())
+                .occlude()
                 .on_click(cx.listener(|this, _, _, cx| this.cancel_close_browser_tab(cx)))
                 .child(
                     div()
@@ -400,7 +404,7 @@ impl LauncherView {
                         .w(px(metrics::MODAL_WIDTH_COMPACT))
                         .p(px(metrics::SPACE_XL))
                         .rounded(px(metrics::CARD_RADIUS))
-                        .bg(theme::menu_surface())
+                        .bg(theme::action_menu_surface())
                         .border_1()
                         .border_color(theme::border())
                         .flex()
@@ -445,57 +449,6 @@ impl LauncherView {
                 )
                 .into_any_element(),
         )
-    }
-
-    fn render_browser_footer(&self, cx: &mut Context<Self>) -> AnyElement {
-        let revision = self.browser.revision;
-        let mut trailing = Vec::new();
-        if let Some(primary) = self.browser.primary_action() {
-            trailing.push(
-                components::footer_action_button(
-                    "browser-footer-primary",
-                    self.browser_action_label(primary),
-                    "↵",
-                    true,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if this.browser.can_execute(revision) {
-                        this.run_browser_primary_action(cx);
-                    }
-                }))
-                .into_any_element(),
-            );
-        }
-        if self.browser.primary_action().is_some() {
-            trailing.push(
-                components::footer_action_button(
-                    "browser-footer-actions",
-                    l10n::actions(self.locale),
-                    crate::platform::primary_shortcut_label("K"),
-                    false,
-                )
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_browser_actions(cx)))
-                .into_any_element(),
-            );
-        }
-        let status_text = if self.browser.truncated {
-            format!(
-                "{} · {}",
-                self.browser.items.len(),
-                l10n::browser_results_truncated(self.locale)
-            )
-        } else {
-            format!("{}", self.browser.items.len())
-        };
-        components::footer_bar(
-            "browser-footer",
-            div()
-                .caption_text()
-                .text_color(theme::muted())
-                .child(status_text),
-            trailing,
-        )
-        .into_any_element()
     }
 
     fn browser_mode_label(&self, mode: BrowserWorkbenchMode) -> String {

@@ -39,15 +39,15 @@ Clipboard History / Shelf 的首次加载、检索和刷新共用查询代次，
 用量。隐藏恢复后重发当前剪贴板查询。Shelf 的 `⌘↑` / `⌘↓` 跳到首尾并滚入视口；鼠标、方向键和
 快捷键改变所选条目时，共用预览更新与复制反馈清理。
 
-文件、收藏目录等对象的 `⌘K` 二级 Actions 绑定当前对象。返回恢复查询、选择和列表位置；旧对象操作响应不能覆盖新目标。输出页面与菜单、对象动作、文件工具共用主窗口风格，不增加独立的通用功能导航栏。
+文件、收藏目录等对象的 `⌘K` 二级 Actions 绑定当前对象。操作面板按可用空间锚定目标行或进入单独页面，面板搜索使用独立查询。返回恢复查询、选择和列表位置。旧对象操作响应不能覆盖新目标。输出页面与菜单、对象动作、文件工具共用主窗口风格，不增加独立的通用功能导航栏。
 
 对象操作请求同时绑定面板代次、父对象、页面、会话与 revision。回包仍须经过
 共享快照 cursor 门禁，同 revision 的旧快照也不能回滚；旧错误不能关闭后开的
 面板。Core 在发布前复验对象请求代次，较早请求不能先发布并使较新请求过期。
 
-搜索页不显示通用页脚或普通结果条数。选中行右侧显示执行按钮与回车提示，对象支持更多操作时在同一行直接显示 `… ⌘K` 入口，替代主操作的重复回车图标；无更多操作时保留回车提示。主搜索列表支持 `⌘1`–`⌘9` 快速选中并执行第 1–9 项候选。原应用菜单的快捷键不展示，用户自定义的 Action 绑定保留。
+搜索页不显示通用页脚或普通结果条数。选中行右侧显示执行按钮与回车提示，对象支持更多操作时在同一行显示省略号，悬停可看快捷键。主操作旁保留回车提示。主搜索列表支持 `⌘1`–`⌘9` 快速选中并执行第 1–9 项候选。原应用菜单的快捷键不展示，用户自定义的 Action 绑定保留。
 
-文件搜索使用同一输入 / 列表，不保留固定预览区；文件数量、扫描进度和重试显示在类型筛选下方。它的类型标签与 Scope 样式及切换键一致，但语义是文件过滤。
+文件搜索使用同一输入与列表。类型选择器在宽窗页头、窄窗次行显示当前类型，打开后可选择其余类型。扫描状态与重试在结果上方。系统预览从键盘或对象操作打开。
 滚动加载与末行 ↓ 共用同一个分页请求。加载期间按 ↓，仍选中原行时移到下一个结果。
 完整规则见 [文件搜索](file-search.md)。
 
@@ -110,14 +110,13 @@ Clipboard History / Shelf 的 `⌘` 命令、以及与当前 Launcher 匹配的�
 - Launcher 根页按产品返回链处理：内容页先回 Current App；普通查询先清空；
   Current App 空白首页切到空白 Global Search；Global 空白首页最后隐藏。
 - Application History 有查询时 Esc 先清空查询并保留页面；查询为空才返回。
-  页面右上角的可见 Esc 控件与真实 Esc 走同一条返回链，不能从有查询状态直接
-  退出页面。
+  页头左箭头直接回父页，恢复原查询和选择。
 - 菜单浏览仍先返回上一级菜单；输入法候选和系统预览继续优先处理 Esc。Web Tool
   聚焦且没有输入法组字时，Esc 通过当前 document 的受控 IPC 返回原 Launcher
   工作区；旧文档不能关闭替换后的页面。
-- 所有 Web 工具页面（含内置 JSON Workspace 与已导入的第三方 Web 插件）保留页头外开按钮与 `⌘⇧O` 快捷方式以在独立窗口打开副本，并共享透明标题栏与 Liquid Glass 窗口外观；文件搜索、Clipboard History 与 Application History 不提供独立弹窗入口（独立的 `Clipboard Shelf` 与 `Running Tasks` 窗口保持不变）。打开 Web 独立窗口后，主搜索栏可继续用全局快捷键唤起，两个窗口各自保留会话、文档与焦点，失焦及主窗口隐藏均不会关闭它。
+- 所有 Web 工具页面（含内置 JSON Workspace 与已导入的第三方 Web 插件）通过「工具选项 → 在独立窗口打开副本」或 `⌘⇧O` 快捷方式以在独立窗口打开副本，并共享透明标题栏与 Liquid Glass 窗口外观；文件搜索、Clipboard History 与 Application History 不提供独立弹窗入口（独立的 `Clipboard Shelf` 与 `Running Tasks` 窗口保持不变）。打开 Web 独立窗口后，主搜索栏可继续用全局快捷键唤起，两个窗口各自保留会话、文档与焦点，失焦及主窗口隐藏均不会关闭它。
 - 文件页：先退出对象 Actions；有查询先清空，再按一次返回父页。返回按钮直接回父页。
-- Settings 使用带透明标题栏的独立窗口形态。标题栏关闭、Esc 和页面关闭入口都先处理保存与未保存草稿，不套用搜索页面的清空规则。
+- Settings 使用带透明标题栏的独立窗口形态。标题栏关闭和 Esc 都先处理保存与未保存草稿。从搜索打开设置时，页头左箭头可回到搜索。
 - 打开 Settings 先关闭原预览与 Web 文档并撤销在途请求，避免不可见工具继续持有
   原生资源和执行资格；关闭 Settings 后仍按 Launcher 恢复规则处理。
 - 偏好保存、录制剪贴板和功能开关共用设置操作代次，同时只提交一个设置操作；
@@ -164,8 +163,7 @@ Clipboard History / Shelf 的 `⌘` 命令、以及与当前 Launcher 匹配的�
 - Tasks 有当前详情时，`⌘K` 打开任务操作菜单：Copy command；任务不再运行
   时增加 Remove result。无详情时仍打开窗口 Tool options。菜单内用
   `↑` / `↓`、Enter、Esc，切换任务或隐藏页面会关闭旧目标菜单。
-- Tasks Tool options 固定为 Refresh / Launcher；Launcher 与 `⌘L` 走同一
-  返回入口，Keyboard help 只保留在页脚。任务详情与 Copy command 使用
+- Tasks 的 Tool options 提供 Refresh、Launcher 和 Keyboard help。Launcher 与 `⌘L` 走同一返回入口。任务详情与 Copy command 使用
   POSIX argv 引号规则，不用无转义空格拼接。
 - Clipboard History / Shelf、Application History、Plugin Detail 与结果详情
   消费无 Control / Option / Command 的 Tab / Shift+Tab；Settings 的焦点遍历和
@@ -177,7 +175,7 @@ Clipboard History / Shelf 的 `⌘` 命令、以及与当前 Launcher 匹配的�
 Launcher、其文件搜索或内容页失焦后，由系统窗口 / 应用通知驱动，在 220 ms 宽限后确认失焦再隐藏。Settings 与
 Running Tasks 是普通层级窗口：失焦后保持打开，但会像普通应用窗口一样被其他
 应用覆盖，不使用所有 Space。Clipboard Shelf 保持置顶和所有 Space，失焦不隐藏；
-点击原生关闭按钮、页面关闭入口或根页 Esc 才结束 Shelf 窗口。Quick Look 可见时
+点击标题栏关闭按钮或按根页 Esc 可结束 Shelf 窗口。Quick Look 可见时
 暂停 Launcher 的失焦判断，关闭系统预览后再恢复普通焦点规则。从菜单栏或
 Action 再次打开已最小化的 Settings / Tasks / Shelf 时先恢复窗口，再置前并
 恢复键盘所有权。Shelf 首次定位到鼠标所在屏幕右下角，允许拖动并在本次进程内保留位置。
@@ -240,7 +238,7 @@ Application History、ExecutionSessionsView、Settings。以下区分源码路�
 | Tasks | 无 Shift / Command / Control / Option 的 Esc、↑↓、Enter 由原生键路由进入页面；Shift 修饰键保留编辑语义 | 历史 Build 159 桌验通过；v0.14.0 未逐项复验 |
 | Tasks | ⌘. 停止、⌘⌥↑↓ 切任务、⌘L 返回 Launcher | 补齐；空任务页同样可用，移除普通 s 停止任务的误触路径 |
 | Settings | ⌘, 打开、⌘S 保存、Esc 逐层取消、Tab / Shift+Tab 控件焦点 | 已有；输入法组合期间不截获 Esc / Tab，快捷键录制和 Esc 不接受 repeat |
-| Web / 详情 | 插件内部编辑、返回、复制及滚动；宿主省略号 Actions 提供 Reload / Back | WebKit 所有权保持；完整物理矩阵待核对 |
+| Web / 详情 | 插件内部编辑、返回、复制及滚动；宿主提供重载，Launcher 内嵌工具用页头左箭头返回 | WebKit 所有权保持；完整物理矩阵待核对 |
 | 全局 | 两个启动器热键、自定义 Action / Context 快捷键 | 使用现有注册与冲突校验，不重新解释绑定 |
 
 修改键导航与翻页边界已有回归；Tasks 筛选后的滚动定位使用可见列表序号，

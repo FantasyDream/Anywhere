@@ -17,8 +17,8 @@ fn editing_keeps_window_height_until_the_newest_query_returns(cx: &mut TestAppCo
     };
     cx.update(|cx| view.update(cx, |view, cx| view.apply_state(settled(1, ""), cx)));
     sync_test_viewport_to_desired(cx, window, &view);
-    let (old_sender, old_receiver) = tokio::sync::mpsc::channel(1);
-    let (sender, receiver) = tokio::sync::mpsc::channel(1);
+    let (old_sender, old_receiver) = tokio::sync::oneshot::channel();
+    let (sender, receiver) = tokio::sync::oneshot::channel();
     cx.update_window(window, |_, window, cx| {
         let original_size = window.bounds().size;
         view.update(cx, |view, cx| {
@@ -27,7 +27,7 @@ fn editing_keeps_window_height_until_the_newest_query_returns(cx: &mut TestAppCo
             gate.begin_request(3);
             view.live_state.snapshot_gate = Some(gate);
             view.model.set_query("latest".into());
-            view.poll(old_receiver, view.live_state.generation, cx);
+            view.poll_launcher_snapshot(old_receiver, view.live_state.generation, None, cx);
             view.begin_stream(receiver, cx);
             view.live_state.awaiting_query_layout = view.model.query_differs_from_snapshot();
             assert_ne!(view.desired_window_size(), original_size);
@@ -37,13 +37,13 @@ fn editing_keeps_window_height_until_the_newest_query_returns(cx: &mut TestAppCo
     })
     .unwrap();
     old_sender
-        .try_send(LiveEvent::SharedState(Arc::new(settled(2, "old"))))
+        .send(Ok(Some(Arc::new(settled(2, "old")))))
         .unwrap();
     cx.run_until_parked();
     cx.update(|cx| assert!(view.read(cx).live_state.awaiting_query_layout));
 
     sender
-        .try_send(LiveEvent::SharedState(Arc::new(settled(3, "latest"))))
+        .send(Ok(Some(Arc::new(settled(3, "latest")))))
         .unwrap();
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
@@ -58,7 +58,7 @@ fn editing_keeps_window_height_until_the_newest_query_returns(cx: &mut TestAppCo
 #[gpui_kit::test]
 fn object_action_reply_cannot_roll_back_a_newer_snapshot(cx: &mut TestAppContext) {
     let (_window, view) = open_presented_view(cx);
-    let (sender, receiver) = tokio::sync::mpsc::channel(1);
+    let (sender, receiver) = tokio::sync::oneshot::channel();
     cx.update(|cx| {
         view.update(cx, |view, cx| {
             view.model.rows = vec![file_row("file", "test.txt")].into();
@@ -79,15 +79,13 @@ fn object_action_reply_cannot_roll_back_a_newer_snapshot(cx: &mut TestAppContext
         });
     });
     sender
-        .try_send(LiveEvent::SharedState(Arc::new(
-            anywhere_protocol::LauncherState {
-                session_id: 7,
-                revision: 4,
-                snapshot_seq: 9,
-                input: "old".into(),
-                ..Default::default()
-            },
-        )))
+        .send(Ok(Arc::new(anywhere_protocol::LauncherState {
+            session_id: 7,
+            revision: 4,
+            snapshot_seq: 9,
+            input: "old".into(),
+            ..Default::default()
+        })))
         .unwrap();
     cx.run_until_parked();
     cx.update(|cx| {
@@ -99,16 +97,16 @@ fn object_action_reply_cannot_roll_back_a_newer_snapshot(cx: &mut TestAppContext
 #[gpui_kit::test]
 fn launcher_errors_cannot_finish_an_inflight_settings_save(cx: &mut TestAppContext) {
     let (_window, view) = open_presented_view(cx);
-    let (sender, receiver) = tokio::sync::mpsc::channel(1);
+    let (sender, receiver) = tokio::sync::oneshot::channel();
     cx.update(|cx| {
         view.update(cx, |view, cx| {
             view.screen = Screen::Settings;
             view.settings_editor.model.saving = true;
-            view.poll(receiver, view.live_state.generation, cx);
+            view.poll_launcher_snapshot(receiver, view.live_state.generation, None, cx);
         });
     });
     sender
-        .try_send(LiveEvent::Error("old launcher query failed".into()))
+        .send(Err("old launcher query failed".into()))
         .unwrap();
     cx.run_until_parked();
     cx.update(|cx| {
@@ -120,17 +118,15 @@ fn launcher_errors_cannot_finish_an_inflight_settings_save(cx: &mut TestAppConte
 #[gpui_kit::test]
 fn a_snapshot_follow_error_cannot_finish_an_inflight_settings_save(cx: &mut TestAppContext) {
     let (_window, view) = open_presented_view(cx);
-    let (sender, receiver) = tokio::sync::mpsc::channel(1);
+    let (sender, receiver) = tokio::sync::oneshot::channel();
     cx.update(|cx| {
         view.update(cx, |view, cx| {
             view.screen = Screen::Settings;
             view.settings_editor.model.saving = true;
-            view.poll_follow(receiver, view.live_state.generation, None, cx);
+            view.poll_follow(receiver, cx);
         });
     });
-    sender
-        .try_send(LiveEvent::Error("old follow failed".into()))
-        .unwrap();
+    sender.send(Err("old follow failed".into())).unwrap();
     cx.run_until_parked();
     cx.update(|cx| {
         assert!(view.read(cx).settings_editor.model.saving);
@@ -141,14 +137,14 @@ fn a_snapshot_follow_error_cannot_finish_an_inflight_settings_save(cx: &mut Test
 #[gpui_kit::test]
 fn a_closed_settings_channel_keeps_the_close_prompt_open_for_retry(cx: &mut TestAppContext) {
     let (_window, view) = open_presented_view(cx);
-    let (sender, receiver) = tokio::sync::mpsc::channel(1);
+    let (sender, receiver) = tokio::sync::oneshot::channel();
     cx.update(|cx| {
         view.update(cx, |view, cx| {
             view.screen = Screen::Settings;
             view.settings_editor.model.saving = true;
             view.settings_editor.close_pending = true;
             view.settings_editor.exit_intent = Some(SettingsExitIntent::Close);
-            view.poll_settings_save(receiver, view.settings_editor.save_generation, cx);
+            view.poll_settings_snapshot(receiver, view.settings_editor.save_generation, cx);
         });
     });
     drop(sender);
@@ -243,7 +239,7 @@ fn opening_settings_closes_preview_and_web_surfaces(cx: &mut TestAppContext) {
 fn object_action_replies_obey_the_cursor_at_the_same_revision(cx: &mut TestAppContext) {
     let (_window, view) = open_presented_view(cx);
     for (sequence, expected) in [(1, "current"), (3, "newest")] {
-        let (sender, receiver) = tokio::sync::mpsc::channel(1);
+        let (sender, receiver) = tokio::sync::oneshot::channel();
         cx.update(|cx| {
             view.update(cx, |view, cx| {
                 let current = anywhere_protocol::LauncherState {
@@ -265,15 +261,13 @@ fn object_action_replies_obey_the_cursor_at_the_same_revision(cx: &mut TestAppCo
             });
         });
         sender
-            .try_send(LiveEvent::SharedState(Arc::new(
-                anywhere_protocol::LauncherState {
-                    session_id: 7,
-                    revision: 4,
-                    snapshot_seq: sequence,
-                    input: "newest".into(),
-                    ..Default::default()
-                },
-            )))
+            .send(Ok(Arc::new(anywhere_protocol::LauncherState {
+                session_id: 7,
+                revision: 4,
+                snapshot_seq: sequence,
+                input: "newest".into(),
+                ..Default::default()
+            })))
             .unwrap();
         cx.run_until_parked();
         cx.update(|cx| assert_eq!(view.read(cx).model.query, expected));
@@ -283,8 +277,8 @@ fn object_action_replies_obey_the_cursor_at_the_same_revision(cx: &mut TestAppCo
 #[gpui_kit::test]
 fn an_old_object_action_error_cannot_close_a_newer_panel(cx: &mut TestAppContext) {
     let (_window, view) = open_presented_view(cx);
-    let (old_sender, old_receiver) = tokio::sync::mpsc::channel(1);
-    let (new_sender, new_receiver) = tokio::sync::mpsc::channel(1);
+    let (old_sender, old_receiver) = tokio::sync::oneshot::channel();
+    let (new_sender, new_receiver) = tokio::sync::oneshot::channel();
     cx.update(|cx| {
         view.update(cx, |view, cx| {
             view.model.rows = vec![file_row("file", "test.txt")].into();
@@ -299,17 +293,13 @@ fn an_old_object_action_error_cannot_close_a_newer_panel(cx: &mut TestAppContext
             view.notice = Some("new panel".into());
         });
     });
-    old_sender
-        .try_send(LiveEvent::Error("old error".into()))
-        .unwrap();
+    old_sender.send(Err("old error".into())).unwrap();
     cx.run_until_parked();
     cx.update(|cx| {
         assert!(view.read(cx).model.object_actions_active);
         assert_eq!(view.read(cx).notice.as_deref(), Some("new panel"));
     });
-    new_sender
-        .try_send(LiveEvent::Error("current error".into()))
-        .unwrap();
+    new_sender.send(Err("current error".into())).unwrap();
     cx.run_until_parked();
     cx.update(|cx| {
         assert!(!view.read(cx).model.object_actions_active);
@@ -320,20 +310,20 @@ fn an_old_object_action_error_cannot_close_a_newer_panel(cx: &mut TestAppContext
 #[gpui_kit::test]
 fn settings_operations_finish_after_the_launcher_generation_changes(cx: &mut TestAppContext) {
     let (window, view) = open_presented_view(cx);
-    let (sender, receiver) = tokio::sync::mpsc::channel(1);
+    let (sender, receiver) = tokio::sync::oneshot::channel();
     cx.update_window(window, |_, window, cx| {
         view.update(cx, |view, cx| {
             view.screen = Screen::Settings;
             view.settings_editor.model.saving = true;
             view.settings_editor.save_generation = 3;
-            view.poll_settings_save(receiver, 3, cx);
+            view.poll_settings_snapshot(receiver, 3, cx);
             assert!(!view.request_settings_exit(SettingsExitIntent::Close, window, cx));
             view.live_state.generation += 1;
         });
     })
     .unwrap();
     sender
-        .try_send(LiveEvent::Settings(crate::settings::SettingsSnapshot {
+        .send(Ok(crate::settings::SettingsSnapshot {
             clipboard_recording: true,
             features: vec![],
             ..Default::default()
@@ -352,13 +342,13 @@ fn save_during_clipboard_write_commits_the_dirty_draft_when_the_write_finishes(
     cx: &mut TestAppContext,
 ) {
     let (_window, view) = open_presented_view(cx);
-    let (sender, receiver) = tokio::sync::mpsc::channel(1);
+    let (sender, receiver) = tokio::sync::oneshot::channel();
     cx.update(|cx| {
         view.update(cx, |view, cx| {
             view.screen = Screen::Settings;
             view.settings_editor.draft.launch_at_login = !view.preferences.launch_at_login;
             let operation = view.begin_settings_operation();
-            view.poll_settings_save(receiver, operation, cx);
+            view.poll_settings_snapshot(receiver, operation, cx);
             view.save_settings(cx);
             view.save_settings(cx);
             assert_ne!(
@@ -368,7 +358,7 @@ fn save_during_clipboard_write_commits_the_dirty_draft_when_the_write_finishes(
         });
     });
     sender
-        .try_send(LiveEvent::Settings(crate::settings::SettingsSnapshot {
+        .send(Ok(crate::settings::SettingsSnapshot {
             clipboard_recording: true,
             features: vec![],
             ..Default::default()
@@ -390,7 +380,7 @@ fn save_during_clipboard_write_commits_the_dirty_draft_when_the_write_finishes(
 #[gpui_kit::test]
 fn settings_operation_failures_roll_back_the_switch_and_keep_the_draft(cx: &mut TestAppContext) {
     let (_window, view) = open_presented_view(cx);
-    let (sender, receiver) = tokio::sync::mpsc::channel(1);
+    let (sender, receiver) = tokio::sync::oneshot::channel();
     cx.update(|cx| {
         view.update(cx, |view, cx| {
             view.screen = Screen::Settings;
@@ -398,14 +388,14 @@ fn settings_operation_failures_roll_back_the_switch_and_keep_the_draft(cx: &mut 
             view.settings_editor.model.clipboard_recording = true;
             view.settings_editor.draft.launch_at_login = !view.preferences.launch_at_login;
             view.settings_editor.close_pending = true;
-            view.poll_settings_save(receiver, view.settings_editor.save_generation, cx);
+            view.poll_settings_snapshot(receiver, view.settings_editor.save_generation, cx);
         });
     });
     sender
-        .try_send(LiveEvent::SettingsError {
+        .send(Err(crate::host::SettingsFailure {
             message: "denied".into(),
             snapshot: Some(crate::settings::SettingsSnapshot::default()),
-        })
+        }))
         .unwrap();
     cx.run_until_parked();
     cx.update(|cx| {
@@ -429,7 +419,7 @@ fn late_folder_authorization_does_not_overwrite_new_roots(cx: &mut TestAppContex
         view.update(cx, |view, cx| {
             view.screen = Screen::Settings;
             set_textarea_value(
-                &view.settings_editor.file_roots_input,
+                &view.settings_editor.controls().file_roots_input,
                 "/newer-edit".to_owned(),
                 window,
                 cx,
@@ -442,6 +432,7 @@ fn late_folder_authorization_does_not_overwrite_new_roots(cx: &mut TestAppContex
             );
             assert_eq!(
                 view.settings_editor
+                    .controls()
                     .file_roots_input
                     .read(cx)
                     .value()
@@ -462,7 +453,7 @@ fn authorized_search_directories_hide_windows_verbatim_prefixes(cx: &mut TestApp
         view.update(cx, |view, cx| {
             view.screen = Screen::Settings;
             set_textarea_value(
-                &view.settings_editor.file_roots_input,
+                &view.settings_editor.controls().file_roots_input,
                 previous[0].clone(),
                 window,
                 cx,
@@ -478,6 +469,7 @@ fn authorized_search_directories_hide_windows_verbatim_prefixes(cx: &mut TestApp
             );
             assert_eq!(
                 view.settings_editor
+                    .controls()
                     .file_roots_input
                     .read(cx)
                     .value()
@@ -512,7 +504,7 @@ fn persisted_search_directories_hide_windows_verbatim_prefixes() {
 #[gpui_kit::test]
 fn login_item_failure_stays_separate_from_subsequent_settings_updates(cx: &mut TestAppContext) {
     let (_window, view) = open_presented_view(cx);
-    let (sender, receiver) = tokio::sync::mpsc::channel(1);
+    let (sender, receiver) = tokio::sync::oneshot::channel();
     cx.update(|cx| {
         view.update(cx, |view, cx| {
             view.screen = Screen::Settings;
@@ -531,12 +523,10 @@ fn login_item_failure_stays_separate_from_subsequent_settings_updates(cx: &mut T
                 view.settings_editor.model.login_item_error.as_deref(),
                 Some("needs approval")
             );
-            view.poll_settings_save(receiver, view.settings_editor.save_generation, cx);
+            view.poll_login_item(receiver, view.settings_editor.save_generation, cx);
         });
     });
-    sender
-        .try_send(LiveEvent::LoginItemReconciled(None))
-        .unwrap();
+    sender.send(Ok(None)).unwrap();
     cx.run_until_parked();
     cx.update(|cx| {
         assert!(view
@@ -572,8 +562,8 @@ fn feature_switches_cannot_start_a_second_settings_operation(cx: &mut TestAppCon
 #[gpui_kit::test]
 fn web_document_replies_cannot_replace_a_newer_request_or_a_closed_page(cx: &mut TestAppContext) {
     let (_window, view) = open_presented_view(cx);
-    let (old_sender, old_receiver) = tokio::sync::mpsc::channel(1);
-    let (new_sender, new_receiver) = tokio::sync::mpsc::channel(1);
+    let (old_sender, old_receiver) = tokio::sync::oneshot::channel();
+    let (new_sender, new_receiver) = tokio::sync::oneshot::channel();
     cx.update(|cx| {
         view.update(cx, |view, cx| {
             view.screen = Screen::WebTool;
@@ -582,13 +572,9 @@ fn web_document_replies_cannot_replace_a_newer_request_or_a_closed_page(cx: &mut
             view.poll_web_document(new_receiver, cx);
         });
     });
-    new_sender
-        .try_send(LiveEvent::WebDocument(web_document("new")))
-        .unwrap();
+    new_sender.send(Ok(web_document("new"))).unwrap();
     cx.run_until_parked();
-    old_sender
-        .try_send(LiveEvent::WebDocument(web_document("old")))
-        .unwrap();
+    old_sender.send(Ok(web_document("old"))).unwrap();
     cx.run_until_parked();
     cx.update(|cx| {
         assert_eq!(
@@ -597,7 +583,7 @@ fn web_document_replies_cannot_replace_a_newer_request_or_a_closed_page(cx: &mut
         )
     });
     for failure in [false, true] {
-        let (sender, receiver) = tokio::sync::mpsc::channel(1);
+        let (sender, receiver) = tokio::sync::oneshot::channel();
         cx.update(|cx| {
             view.update(cx, |view, cx| {
                 view.screen = Screen::WebTool;
@@ -609,10 +595,10 @@ fn web_document_replies_cannot_replace_a_newer_request_or_a_closed_page(cx: &mut
             });
         });
         sender
-            .try_send(if failure {
-                LiveEvent::Error("late error".into())
+            .send(if failure {
+                Err("late error".into())
             } else {
-                LiveEvent::WebDocument(web_document("late"))
+                Ok(web_document("late"))
             })
             .unwrap();
         cx.run_until_parked();
@@ -628,7 +614,7 @@ fn web_document_replies_cannot_replace_a_newer_request_or_a_closed_page(cx: &mut
 fn web_operation_disconnects_and_failures_allow_retry(cx: &mut TestAppContext) {
     let (_window, view) = open_presented_view(cx);
     for resume in [false, true] {
-        let (sender, receiver) = tokio::sync::mpsc::channel(1);
+        let (sender, receiver) = tokio::sync::oneshot::channel();
         cx.update(|cx| {
             view.update(cx, |view, cx| {
                 view.screen = Screen::WebTool;
@@ -651,11 +637,9 @@ fn web_operation_disconnects_and_failures_allow_retry(cx: &mut TestAppContext) {
             assert_eq!(view.web_surface.document.as_ref().unwrap().handle, "old");
         });
     }
-    let (sender, receiver) = tokio::sync::mpsc::channel(1);
+    let (sender, receiver) = tokio::sync::oneshot::channel();
     cx.update(|cx| view.update(cx, |view, cx| view.poll_web_document(receiver, cx)));
-    sender
-        .try_send(LiveEvent::WebDocument(web_document("retry")))
-        .unwrap();
+    sender.send(Ok(web_document("retry"))).unwrap();
     cx.run_until_parked();
     cx.update(|cx| {
         assert!(view.read(cx).web_surface.error.is_none());
@@ -672,7 +656,7 @@ fn a_hidden_web_document_retains_metadata_and_requires_resume_before_mount(
 ) {
     let (window, view) = open_presented_view(cx);
     for resume in [false, true] {
-        let (sender, receiver) = tokio::sync::mpsc::channel(1);
+        let (sender, receiver) = tokio::sync::oneshot::channel();
         cx.update_window(window, |_, window, cx| {
             view.update(cx, |view, cx| {
                 view.screen = Screen::WebTool;
@@ -692,9 +676,7 @@ fn a_hidden_web_document_retains_metadata_and_requires_resume_before_mount(
             });
         })
         .unwrap();
-        sender
-            .try_send(LiveEvent::WebDocument(web_document("retained")))
-            .unwrap();
+        sender.send(Ok(web_document("retained"))).unwrap();
         cx.run_until_parked();
         cx.update(|cx| {
             let view = view.read(cx);
@@ -727,14 +709,14 @@ fn current_app_wakeup_does_not_resume_the_previous_target(cx: &mut TestAppContex
                 is_current_app: true,
             }];
             view.model.select_scope(Some("app.example".into()));
-            set_input_value(&view.input, "Git 状态", window, cx);
+            set_input_value(view.search_input(), "Git 状态", window, cx);
 
             assert!(view.activate_from_entry(InputMode::Environment, false, window, cx));
             assert!(!view.presence.retained_workspace);
             assert!(view.presence.hidden_at.is_none());
             assert!(view.model.query.is_empty());
             assert!(view.model.selected_scope.is_none());
-            assert!(view.input.read(cx).value().is_empty());
+            assert!(view.search_input().read(cx).value().is_empty());
         });
     })
     .unwrap();

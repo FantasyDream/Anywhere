@@ -3,7 +3,7 @@
 use super::{
     background_runtime::{self, BackgroundFailure},
     invocation::UsageRecord,
-    WebDocumentBinding, WebMessageSource,
+    WebDocumentBinding,
 };
 use crate::application::Application;
 use anyhow::{ensure, Context, Result};
@@ -12,7 +12,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
-    Arc, Mutex,
+    Arc,
 };
 use tokio::sync::{mpsc, oneshot};
 
@@ -37,24 +37,15 @@ impl Drop for Running {
 }
 // A cancelled execution future must retire its binding as well as its VM job.
 struct HeadlessDocument {
-    service: Arc<Mutex<super::WebPluginService>>,
+    service: super::WebPluginBroker,
     binding: WebDocumentBinding,
 }
 impl Drop for HeadlessDocument {
     fn drop(&mut self) {
-        let mut service = crate::core::sync::lock_for_revoke(&self.service, "web_plugins");
+        let mut service = self.service.lock_for_revoke();
         service.close_document(&self.binding);
     }
 }
-pub(super) fn source(binding: &WebDocumentBinding) -> WebMessageSource<'_> {
-    WebMessageSource {
-        runtime_id: binding.runtime_id(),
-        document_epoch: binding.document_epoch(),
-        origin: binding.origin(),
-        main_frame: true,
-    }
-}
-
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct BackgroundFeedback {
@@ -144,7 +135,7 @@ impl Application {
             .lock()
             .map_err(|_| anyhow::anyhow!("plugin service unavailable"))?;
         let diagnostics = web.diagnostics.clone();
-        let invocation = web.authorize(&document.binding, source(&document.binding))?;
+        let invocation = web.authorize(&document.binding, None)?;
         let feedback = BackgroundFeedback::parse(result).inspect_err(|&error| {
             diagnostics.record(
                 &invocation.command.plugin_id,
@@ -182,29 +173,26 @@ impl Application {
                 .web_plugins
                 .lock()
                 .map_err(|_| anyhow::anyhow!("plugin service unavailable"))?;
-            match expected_runtime {
-                PluginRuntime::Background => ensure!(
-                    web.is_background(binding, source(binding))?,
-                    "not a background command"
-                ),
-                PluginRuntime::List => ensure!(
-                    web.is_list(binding, source(binding))?,
-                    "not a native list command"
-                ),
-                PluginRuntime::Webview => anyhow::bail!("webview cannot run in background runtime"),
-            }
             ensure!(
                 !web.backgrounds.contains_key(binding.runtime_id()),
                 "background command already started"
             );
-            let (reference, input) = {
-                let invocation = web.authorize(binding, source(binding))?;
-                (
-                    invocation.command.clone(),
-                    payload_override.unwrap_or_else(|| json!(invocation.input)),
-                )
-            };
-            let registration = &web.catalog.entries[&reference.plugin_id];
+            let (invocation, registration) = web.authorized(binding, None)?;
+            ensure!(
+                matches!(
+                    (&invocation.lifecycle, expected_runtime),
+                    (
+                        super::invocation::RuntimeLifecycle::Background { .. },
+                        PluginRuntime::Background
+                    ) | (
+                        super::invocation::RuntimeLifecycle::List,
+                        PluginRuntime::List
+                    )
+                ),
+                "plugin runtime does not match invocation"
+            );
+            let reference = invocation.command.clone();
+            let input = payload_override.unwrap_or_else(|| json!(invocation.input));
             let command = registration
                 .manifest
                 .commands
@@ -268,66 +256,18 @@ impl Application {
                         continue;
                     }
                     sequence += 1;
-                    let raw = self.dispatch_web_call(binding, source(binding), format!("background_{sequence}"), call).await;
-                    let result = self.background_reply_value(binding, &raw, &mut sequence).await;
+                    let result = self
+                        .dispatch_background_call(binding, format!("background_{sequence}"), call)
+                        .await;
                     let _ = reply.send(result);
                 }
             }
         };
-        crate::core::sync::lock_for_revoke(&self.web_plugins, "web_plugins")
+        self.web_plugins
+            .lock_for_revoke()
             .backgrounds
             .remove(binding.runtime_id());
         result
-    }
-
-    async fn background_reply_value(
-        &self,
-        binding: &WebDocumentBinding,
-        raw: &str,
-        sequence: &mut u64,
-    ) -> WebResult<Value> {
-        let parsed: Value =
-            serde_json::from_str(raw).map_err(|_| WebError::new(WebErrorCode::HostFailure))?;
-        if parsed.get("error").is_some() {
-            let code = serde_json::from_value(parsed["error"]["code"].clone())
-                .map_err(|_| WebError::new(WebErrorCode::HostFailure))?;
-            return Err(WebError::new(code));
-        }
-        if let Some(value) = parsed["result"].get("value") {
-            return Ok(value.clone());
-        }
-        let transfer = &parsed["result"]["transfer"];
-        let ticket = transfer["ticket"]
-            .as_str()
-            .ok_or_else(|| WebError::new(WebErrorCode::HostFailure))?;
-        let bytes = transfer["bytes"]
-            .as_u64()
-            .filter(|bytes| *bytes <= MAX_TRANSFER_BYTES as u64)
-            .ok_or_else(|| WebError::new(WebErrorCode::TooLarge))?;
-        let mut text = String::new();
-        for chunk in 0..=(MAX_TRANSFER_BYTES / MAX_CHUNK_BYTES) {
-            *sequence += 1;
-            let frame = json!({"protocol":PROTOCOL,"requestId":format!("background_{}",sequence),"method":"text.read","params":{"ticket":ticket,"sequence":chunk}}).to_string();
-            let raw = self
-                .dispatch_web_message(binding, source(binding), &frame)
-                .await;
-            let response: Value =
-                serde_json::from_str(&raw).map_err(|_| WebError::new(WebErrorCode::HostFailure))?;
-            let value = &response["result"]["value"];
-            let part = value["text"]
-                .as_str()
-                .filter(|part| part.len() <= MAX_CHUNK_BYTES)
-                .ok_or_else(|| WebError::new(WebErrorCode::Expired))?;
-            if value["sequence"] != chunk || text.len() + part.len() > bytes as usize {
-                return Err(WebError::new(WebErrorCode::HostFailure));
-            }
-            text.push_str(part);
-            if value["done"] == true && text.len() == bytes as usize {
-                return serde_json::from_str(&text)
-                    .map_err(|_| WebError::new(WebErrorCode::HostFailure));
-            }
-        }
-        Err(WebError::new(WebErrorCode::TooLarge))
     }
 }
 

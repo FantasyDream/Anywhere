@@ -1,6 +1,5 @@
 use anywhere_protocol::{
     ActionResult, CandidateKind, ContextCaptureStatus, ContextSource, FileObjectKind,
-    FileSearchFilter,
 };
 use gpui_kit::{
     assets::IconName,
@@ -321,21 +320,6 @@ pub(crate) fn set_textarea_value<C: AppContext>(
 ) {
     let value = value.into();
     input.update(cx, |input, cx| input.set_value(value, window, cx));
-}
-
-pub(crate) fn file_filter_id(filter: FileSearchFilter) -> &'static str {
-    match filter {
-        FileSearchFilter::All => "all",
-        FileSearchFilter::Files => "files",
-        FileSearchFilter::Folders => "folders",
-        FileSearchFilter::Documents => "documents",
-        FileSearchFilter::Pdf => "pdf",
-        FileSearchFilter::Images => "images",
-        FileSearchFilter::Audio => "audio",
-        FileSearchFilter::Video => "video",
-        FileSearchFilter::Archives => "archives",
-        FileSearchFilter::Code => "code",
-    }
 }
 
 #[derive(Clone, Copy)]

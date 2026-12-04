@@ -1,44 +1,36 @@
 use super::*;
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 
 impl LauncherView {
     pub(in crate::launcher::view) fn render_file_search(
         &mut self,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let progress = self.model.file_search_progress();
+        let snapshot_is_current = !self.model.query_differs_from_snapshot()
+            && self.model.revision >= self.live_state.request_revision;
+        let awaiting_snapshot = self.model.loading
+            || (self.live.is_some() && !self.model.query.trim().is_empty() && !snapshot_is_current);
+        let progress = self
+            .model
+            .file_search_progress()
+            .filter(|_| snapshot_is_current && !awaiting_snapshot);
         let status = progress.map(|progress| self.render_file_search_status(progress, cx));
-        let rows = if self.model.loading {
-            div()
-                .flex_1()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap(px(metrics::SPACE_MD))
-                .p(px(metrics::SPACE_XXL))
-                .child(Spinner::new().color(theme::accent()))
-                .child(
-                    div()
-                        .body_text()
-                        .text_color(theme::primary())
-                        .child(l10n::searching(self.locale)),
-                )
-                .child(
-                    div()
-                        .caption_text()
-                        .text_color(theme::muted())
-                        .child(l10n::searching_files(self.locale)),
-                )
+        let rows = if awaiting_snapshot {
+            components::loading_state(l10n::searching(self.locale))
+                .id("file-search-initial-loading")
+                .test_support()
                 .into_any_element()
+        } else if self.model.rows.is_empty() && progress.is_some_and(|progress| !progress.finished)
+        {
+            div().into_any_element()
         } else if self.model.rows.is_empty() {
             let has_issue = progress.is_some_and(|progress| progress.issue_count > 0);
             let idle = self.model.query.trim().is_empty();
             let title = if idle {
                 l10n::find_files_folders(self.locale)
-            } else if progress.is_some_and(|progress| !progress.finished) {
-                l10n::searching(self.locale)
             } else if has_issue {
-                l10n::partial_results(self.locale)
+                l10n::no_results(self.locale)
             } else {
                 l10n::no_matching_files(self.locale)
             };
@@ -61,9 +53,7 @@ impl LauncherView {
             let offer_all_types = !idle
                 && self.file_search.filter != FileSearchFilter::All
                 && !self.model.object_actions_active
-                && progress.is_some_and(|progress| progress.finished && progress.issue_count == 0)
-                && !self.model.query_differs_from_snapshot()
-                && self.model.revision >= self.live_state.request_revision;
+                && progress.is_some_and(|progress| progress.finished && progress.issue_count == 0);
             empty
                 .when(offer_all_types, |state| {
                     state.child(
@@ -138,14 +128,20 @@ impl LauncherView {
             list.into_any_element()
         };
 
-        let filter_bar = self.render_file_search_filter_bar(cx);
+        let filter_bar = self.render_file_search_filter(cx);
 
         let title = self.page_search_title(
             SharedString::from(self.file_range_label()),
-            &self.input,
+            self.search_input(),
             "file-search-input",
             l10n::search_files_folders(self.locale),
         );
+        let reflow = self.should_wrap_search_header(window.viewport_size().width);
+        let (header_filter, row_filter) = if reflow {
+            (None, Some(filter_bar))
+        } else {
+            (Some(filter_bar), None)
+        };
         let mut root = div()
             .id("file-search-surface")
             .key_context("FileSearch")
@@ -156,9 +152,17 @@ impl LauncherView {
             .size_full()
             .flex()
             .flex_col()
-            .child(self.render_page_header(title, None, cx))
+            .child(self.render_page_header(title, header_filter, cx))
             .child(Self::page_header_divider())
-            .child(filter_bar);
+            .when_some(row_filter, |root, filter| {
+                root.child(
+                    div()
+                        .flex_none()
+                        .px(px(metrics::SPACE_XL))
+                        .pb(px(metrics::SPACE_XS))
+                        .child(filter),
+                )
+            });
         root = root.children(status);
         if let Some(notice) = self.notice.clone() {
             root = root.child(
@@ -177,7 +181,12 @@ impl LauncherView {
         progress: &anywhere_protocol::FileSearchProgress,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let count = l10n::file_found_count(self.locale, progress.confirmed_matches as i64);
+        let awaiting_matches = !progress.finished && progress.confirmed_matches == 0;
+        let headline = if awaiting_matches {
+            l10n::searching(self.locale)
+        } else {
+            l10n::file_found_count(self.locale, progress.confirmed_matches as i64)
+        };
         let issues = progress.issue_count > 0;
         let (icon, tint) = if issues {
             (IconName::TriangleAlert, theme::warning())
@@ -187,9 +196,9 @@ impl LauncherView {
             (IconName::Search, theme::accent())
         };
         let mut details = Vec::new();
-        if !progress.finished {
+        if !progress.finished && !awaiting_matches {
             details.push(l10n::searching(self.locale));
-        } else if issues {
+        } else if progress.finished && issues {
             details.push(l10n::partial_results(self.locale));
         }
         if issues {
@@ -200,9 +209,9 @@ impl LauncherView {
         }
         let detail = details.join(" · ");
         let label = if detail.is_empty() {
-            count.clone()
+            headline.clone()
         } else {
-            format!("{count} · {detail}")
+            format!("{headline} · {detail}")
         };
         let leading_indicator: AnyElement = if !progress.finished && !issues {
             Spinner::new()
@@ -242,7 +251,7 @@ impl LauncherView {
                             .caption_text()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme::primary())
-                            .child(count),
+                            .child(headline),
                     )
                     .when(!detail.is_empty(), |row| {
                         row.child(
@@ -269,7 +278,7 @@ impl LauncherView {
             .into_any_element()
     }
 
-    fn render_file_search_filter_bar(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_file_search_filter(&self, cx: &Context<Self>) -> AnyElement {
         let filters = [
             (FileSearchFilter::All, l10n::all_types(self.locale)),
             (FileSearchFilter::Files, l10n::files(self.locale)),
@@ -282,24 +291,34 @@ impl LauncherView {
             (FileSearchFilter::Archives, l10n::archives(self.locale)),
             (FileSearchFilter::Code, l10n::code(self.locale)),
         ];
-        let mut filter_bar = div()
-            .id("file-search-controls")
-            .test_support()
-            .h(px(metrics::PAGE_TOOLBAR_HEIGHT))
-            .flex_shrink_0()
-            .px(px(metrics::SPACE_LG))
-            .flex()
-            .items_center()
-            .overflow_x_scroll()
-            .track_scroll(&self.scrolls.file_filter);
-        for (filter, label) in filters {
-            filter_bar = filter_bar.child(self.file_filter_button(
-                filter,
-                label,
-                self.file_search.filter == filter,
-                cx,
-            ));
-        }
-        filter_bar.into_any_element()
+        let selected = self.file_search.filter;
+        let label = filters
+            .iter()
+            .find(|(filter, _)| *filter == selected)
+            .map(|(_, label)| label.clone())
+            .unwrap_or_else(|| l10n::all_types(self.locale));
+        let owner = cx.weak_entity();
+        Button::new("file-search-controls")
+            .secondary()
+            .label(label)
+            .dropdown_caret(true)
+            .dropdown_menu(move |mut menu, _, _| {
+                for (filter, label) in &filters {
+                    let owner = owner.clone();
+                    let filter = *filter;
+                    menu = menu.item(
+                        PopupMenuItem::new(label.clone())
+                            .checked(filter == selected)
+                            .on_click(move |_, window, cx| {
+                                let _ = owner.update(cx, |this, cx| {
+                                    this.select_file_filter(filter, cx);
+                                    this.focus_active_editor(window, cx);
+                                });
+                            }),
+                    );
+                }
+                menu
+            })
+            .into_any_element()
     }
 }

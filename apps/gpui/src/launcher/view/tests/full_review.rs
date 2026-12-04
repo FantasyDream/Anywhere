@@ -45,7 +45,7 @@ fn action_picker_contains_tab_focus_and_matches_localized_titles(cx: &mut TestAp
     sync_test_viewport_to_desired(cx, window, &view);
     cx.update_window(window, |_, window, cx| {
         view.update(cx, |view, cx| {
-            set_input_value(&view.shortcuts.action_input, "终端", window, cx);
+            set_input_value(&view.shortcuts.controls().action_input, "终端", window, cx);
         });
         window.render_frame(cx);
         assert!(window
@@ -60,6 +60,7 @@ fn action_picker_contains_tab_focus_and_matches_localized_titles(cx: &mut TestAp
             view.update(cx, |view, cx| {
                 assert!(view
                     .settings_editor
+                    .controls()
                     .action_picker_focus
                     .contains_focused(window, cx));
                 assert!(view.settings_modal_active());
@@ -76,7 +77,7 @@ fn clipboard_virtualization_reaches_the_last_of_a_thousand_rows(cx: &mut TestApp
     cx.update(|cx| {
         view.update(cx, |view, cx| {
             view.screen = Screen::Clipboard;
-            view.clipboard.status = Some(crate::host::ClipboardSnapshot {
+            view.clipboard.model.status = Some(crate::host::ClipboardSnapshot {
                 recording: true,
                 recording_enabled: true,
                 available: true,
@@ -102,11 +103,10 @@ fn clipboard_virtualization_reaches_the_last_of_a_thousand_rows(cx: &mut TestApp
         assert!(window.try_find("clipboard-item-0").is_some());
         assert!(window.try_find("clipboard-item-999").is_none());
         view.update(cx, |view, cx| {
-            view.clipboard.selected = 999;
-            view.clipboard.browsing = true;
-            view.scrolls
-                .tool_lists
-                .clipboard
+            view.clipboard.model.selected = 999;
+            view.clipboard.model.browsing = true;
+            view.clipboard
+                .scroll
                 .scroll_to_item_strict(999, gpui_kit::ScrollStrategy::Bottom);
             cx.notify();
         });
@@ -127,15 +127,17 @@ fn hidden_workspace_expires_without_another_activation(cx: &mut TestAppContext) 
     cx.update_window(window, |_, window, cx| {
         view.update(cx, |view, cx| {
             view.model.set_query("retained".into());
-            set_input_value(&view.input, "retained", window, cx);
-            set_textarea_value(&view.content_input, "captured text", window, cx);
-            set_input_value(&view.clipboard_input, "clipboard query", window, cx);
-            set_input_value(&view.history_input, "history query", window, cx);
-            set_input_value(&view.tasks_filter_input, "task query", window, cx);
+            set_input_value(view.search_input(), "retained", window, cx);
+            set_textarea_value(view.content_input(), "captured text", window, cx);
+            view.clipboard
+                .set_input_value("clipboard query", window, cx);
+            view.app_history
+                .set_input_value("history query", window, cx);
+            view.tasks.set_input_value("task query", window, cx);
             view.prepare_hide(cx);
             assert!(view.presence.retained_workspace);
             // Model an output cache built while a hidden view was still retained.
-            task_output = Arc::downgrade(&view.tasks.output_lines("task\noutput".into()));
+            task_output = Arc::downgrade(&view.tasks.model.output_lines("task\noutput".into()));
         });
     })
     .unwrap();
@@ -148,11 +150,11 @@ fn hidden_workspace_expires_without_another_activation(cx: &mut TestAppContext) 
         let view = view.read(cx);
         assert!(!view.presence.retained_workspace && view.presence.hidden_at.is_none());
         assert!(view.model.query.is_empty());
-        assert!(view.input.read(cx).value().is_empty());
-        assert!(view.content_input.read(cx).value().is_empty());
-        assert!(view.clipboard_input.read(cx).value().is_empty());
-        assert!(view.history_input.read(cx).value().is_empty());
-        assert!(view.tasks_filter_input.read(cx).value().is_empty());
+        assert!(view.search_input().read(cx).value().is_empty());
+        assert!(view.content_input().read(cx).value().is_empty());
+        assert!(view.clipboard.input_value(cx).is_empty());
+        assert!(view.app_history.input_value(cx).is_empty());
+        assert!(view.tasks.input_value(cx).is_empty());
         assert!(task_output.upgrade().is_none());
     });
 }

@@ -16,31 +16,25 @@ impl LiveLauncher {
         &self,
         session_id: SessionId,
         input_mode: InputMode,
-    ) -> Receiver<LiveEvent> {
+    ) -> HostRequest<Option<Arc<LauncherState>>> {
         let application = self.application.application().clone();
-        self.spawn(async move {
-            match application
+        self.request(async move {
+            application
                 .activate_session_in_mode(session_id, false, input_mode)
-                .await
-            {
-                Ok(Some(state)) => LiveEvent::SharedState(Arc::new(state)),
-                Ok(None) => LiveEvent::Error("Launcher session was superseded".to_owned()),
-                Err(error) => LiveEvent::Error(format!("{error:#}")),
-            }
+                .await?
+                .map(|state| Some(Arc::new(state)))
+                .context("Launcher session was superseded")
         })
     }
 
-    pub fn resume_current(&self) -> Receiver<LiveEvent> {
+    pub fn resume_current(&self) -> HostRequest<Option<Arc<LauncherState>>> {
         let application = self.application.application().clone();
         let session_id = self.session_id();
-        self.spawn(async move {
-            match application.resume_session(session_id) {
-                Ok(Some(state)) => LiveEvent::SharedState(Arc::new(state)),
-                Ok(None) => {
-                    LiveEvent::Error("Launcher session expired before it could resume".to_owned())
-                }
-                Err(error) => LiveEvent::Error(format!("{error:#}")),
-            }
+        self.request(async move {
+            application
+                .resume_session(session_id)?
+                .map(|state| Some(Arc::new(state)))
+                .context("Launcher session expired before it could resume")
         })
     }
 
@@ -51,23 +45,15 @@ impl LiveLauncher {
         selected_enabled: bool,
         clipboard_enabled: bool,
         allow_pending_selection: bool,
-    ) -> Receiver<LiveEvent> {
+    ) -> HostRequest<Option<ActivationInput>> {
         let application = self.application.application().clone();
-        self.spawn_blocking(move || {
-            Ok(LiveEvent::ActivationInput(
-                application
-                    .choose_activation_input(
-                        &captures,
-                        now_ms,
-                        selected_enabled,
-                        clipboard_enabled,
-                        allow_pending_selection,
-                    )
-                    .map(|input| ActivationInput {
-                        source: input.source,
-                        text: input.text,
-                        valid_until_ms: input.valid_until_ms,
-                    }),
+        self.blocking_request(move || {
+            Ok(application.choose_activation_input(
+                &captures,
+                now_ms,
+                selected_enabled,
+                clipboard_enabled,
+                allow_pending_selection,
             ))
         })
     }
@@ -97,18 +83,14 @@ impl LiveLauncher {
         revision: Revision,
         scope: Option<GroupId>,
         mode: InputMode,
-    ) -> Receiver<LiveEvent> {
+    ) -> HostRequest<Option<Arc<LauncherState>>> {
         let application = self.application.application().clone();
         let session_id = self.session_id();
-        self.spawn(async move {
-            match application
+        self.request(async move {
+            Ok(application
                 .update_context_input(session_id, input, revision, scope, mode)
-                .await
-            {
-                Ok(Some(state)) => LiveEvent::SharedState(Arc::new(state)),
-                Ok(None) => LiveEvent::Ignored,
-                Err(error) => LiveEvent::Error(format!("{error:#}")),
-            }
+                .await?
+                .map(Arc::new))
         })
     }
 
@@ -117,18 +99,14 @@ impl LiveLauncher {
         input: String,
         revision: Revision,
         filter: anywhere_protocol::FileSearchFilter,
-    ) -> Receiver<LiveEvent> {
+    ) -> HostRequest<Option<Arc<LauncherState>>> {
         let application = self.application.application().clone();
         let session_id = self.session_id();
-        self.spawn(async move {
-            match application
+        self.request(async move {
+            Ok(application
                 .update_file_search_input(session_id, input, revision, filter)
-                .await
-            {
-                Ok(Some(state)) => LiveEvent::SharedState(Arc::new(state)),
-                Ok(None) => LiveEvent::Ignored,
-                Err(error) => LiveEvent::Error(format!("{error:#}")),
-            }
+                .await?
+                .map(Arc::new))
         })
     }
 
@@ -149,50 +127,5 @@ impl LiveLauncher {
 
     pub fn is_session_active(&self, session_id: SessionId) -> bool {
         self.application.application().is_session_active(session_id)
-    }
-
-    /// Follow every later snapshot for this session. Kept for host tests that
-    /// exercise the channel adapter explicitly.
-    #[cfg(test)]
-    pub fn follow_snapshots(&self, after: u64) -> Receiver<LiveEvent> {
-        let application = self.application.application().clone();
-        let session_id = self.session_id();
-        let (sender, receiver) = channel(1);
-        self.runtime().spawn(async move {
-            let mut cursor = after;
-            let mut updates = application.state_updates();
-            loop {
-                let next = {
-                    let current = updates.borrow_and_update();
-                    current.as_ref().and_then(|state| {
-                        let state_cursor = snapshot_cursor(state);
-                        (state.session_id == session_id && state_cursor > cursor)
-                            .then(|| state.clone())
-                    })
-                };
-                if let Some(state) = next {
-                    cursor = snapshot_cursor(&state);
-                    if sender.send(LiveEvent::SharedState(state)).await.is_err() {
-                        break;
-                    }
-                }
-                if !application.is_session_active(session_id) {
-                    let _ = sender.send(LiveEvent::Ignored).await;
-                    break;
-                }
-                tokio::select! {
-                    _closed = sender.closed() => {
-                        break;
-                    }
-                    changed = updates.changed() => {
-                        if changed.is_err() {
-                            let _ = sender.send(LiveEvent::Ignored).await;
-                            break;
-                        }
-                    }
-                }
-            }
-        });
-        receiver
     }
 }

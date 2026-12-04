@@ -4,6 +4,84 @@ use anyhow::{Context, Result};
 use anywhere_protocol::web_plugin::{WebInvocation, WebPlatform};
 
 impl Application {
+    pub fn replace_registry(&self, registry: crate::core::action::descriptor::ActionRegistry) {
+        let session_id = {
+            let Ok(mut session) = self.session() else {
+                let mut web = self.web_plugins.lock_for_revoke();
+                web.invalidate();
+                tracing::error!("replace_registry_session_unavailable");
+                return;
+            };
+            let mut web = match self.web_plugins.lock() {
+                Ok(web) => web,
+                Err(error) => {
+                    tracing::error!(%error, "replace_registry_web_unavailable");
+                    let mut web = self.web_plugins.lock_for_revoke();
+                    web.invalidate();
+                    return;
+                }
+            };
+            let registry = match web.restore_actions(&registry) {
+                Ok(registry) => registry,
+                Err(error) => {
+                    tracing::error!(%error, "replace_registry_restore_web_actions_failed");
+                    web.invalidate();
+                    return;
+                }
+            };
+            web.invalidate();
+            self.revoke_tool_windows();
+            // Catalog invalidation and session replacement are one publication boundary.
+            self.resolver.catalog.replace_registry(registry);
+            session.actions = self.resolver.base_registry();
+            session.execution = Default::default();
+            session.state.session_id
+        };
+        // Also rebuild when foreground capture failed and there is no menu discovery.
+        self.resolver.recompute_current(session_id);
+        self.refresh_app_actions(session_id, None);
+    }
+
+    pub(in crate::application) fn publish_selected_catalog(
+        &self,
+        mut selection: crate::application::feature_catalog::CatalogSelection,
+        persist: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
+        let mut session = self.session()?;
+        let mut web = self
+            .web_plugins
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Web service unavailable"))?;
+        selection.registry = web.restore_actions(&selection.registry)?;
+        selection.providers = web.restore_providers(
+            &selection.providers,
+            self.resolver.session.clone(),
+            self.platform.clone(),
+        )?;
+        let retired = self
+            .resolver
+            .catalog
+            .publish(selection, persist, |registry| {
+                web.invalidate();
+                self.resolver.session.advance_execution();
+                session.actions = registry;
+                session.invalidate_execution();
+                self.resolver.abandon_session();
+            })?;
+        self.revoke_tool_windows();
+        drop(web);
+        drop(session);
+        retired.reset();
+        self.file_search_source.clear();
+        Ok(())
+    }
+
+    pub(in crate::application) fn revoke_web_and_tool_windows(&self) {
+        let mut web = self.web_plugins.lock_for_revoke();
+        self.revoke_tool_windows();
+        web.invalidate();
+    }
+
     /// True while an approved background handoff still needs a short completion window.
     pub fn has_background_web_handoff(&self) -> bool {
         self.web_plugins.lock().is_ok_and(|web| {
@@ -29,10 +107,10 @@ impl Application {
 
     /// Resource reads validate identity without cloning the (up to 1 MiB) invocation.
     /// Call again after disk I/O so hiding/revocation cannot publish a stale response.
-    pub fn validate_web_document(
+    pub fn validate_web_document<'src>(
         &self,
         binding: &WebDocumentBinding,
-        source: WebMessageSource<'_>,
+        source: impl Into<Option<WebMessageSource<'src>>>,
     ) -> Result<()> {
         self.web_plugins
             .lock()
@@ -44,15 +122,7 @@ impl Application {
         self.web_plugins
             .lock()
             .map_err(|_| anyhow::anyhow!("plugin service unavailable"))?
-            .is_background(
-                binding,
-                WebMessageSource {
-                    runtime_id: binding.runtime_id(),
-                    document_epoch: binding.document_epoch(),
-                    origin: binding.origin(),
-                    main_frame: true,
-                },
-            )
+            .is_background(binding, None)
     }
     pub fn close_web_document(&self, binding: &WebDocumentBinding) -> Result<()> {
         self.web_plugins
@@ -228,7 +298,7 @@ impl Application {
                 None => web.bind(invocation_id, platform)?,
             }
         };
-        let weak = std::sync::Arc::downgrade(&self.web_plugins);
+        let weak = self.web_plugins.downgrade();
         let document = binding.clone();
         runtime.spawn(async move {
             loop {
@@ -245,10 +315,10 @@ impl Application {
         Ok(binding)
     }
 
-    pub fn web_invocation(
+    pub fn web_invocation<'src>(
         &self,
         binding: &WebDocumentBinding,
-        source: WebMessageSource<'_>,
+        source: impl Into<Option<WebMessageSource<'src>>>,
     ) -> Result<WebInvocation> {
         self.web_plugins
             .lock()

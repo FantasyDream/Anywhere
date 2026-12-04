@@ -1,36 +1,19 @@
 use super::*;
 
 impl LiveLauncher {
-    pub fn execute(&self, revision: Revision, candidate_id: String) -> Receiver<LiveEvent> {
+    pub fn execute(&self, revision: Revision, candidate_id: String) -> HostRequest<ActionResult> {
         let application = self.application.application().clone();
         let session_id = self.session_id();
-        self.spawn(async move {
-            match application
+        self.request(async move {
+            application
                 .execute(session_id, revision, candidate_id)
                 .await
-            {
-                Ok(result) => LiveEvent::ActionResult(result),
-                Err(error) => LiveEvent::Error(format!("{error:#}")),
-            }
         })
     }
 
-    pub fn shortcut_catalog(&self) -> Receiver<LiveEvent> {
+    pub fn shortcut_catalog(&self) -> HostRequest<Vec<ShortcutCatalogAction>> {
         let application = self.application.application().clone();
-        self.spawn_blocking(move || {
-            Ok(LiveEvent::ShortcutCatalog(
-                application
-                    .shortcut_actions()?
-                    .into_iter()
-                    .map(|action| ShortcutCatalogAction {
-                        action_id: action.action_id,
-                        title: action.title,
-                        localized_titles: action.localized_titles,
-                        context_types: action.context_types,
-                    })
-                    .collect(),
-            ))
-        })
+        self.blocking_request(move || application.shortcut_actions())
     }
 
     pub fn wait_action_shortcut(
@@ -38,9 +21,9 @@ impl LiveLauncher {
         session_id: SessionId,
         revision: Revision,
         binding: ActionShortcutBinding,
-    ) -> Receiver<LiveEvent> {
+    ) -> HostRequest<BindingResolution> {
         let application = self.application.application().clone();
-        self.spawn(async move {
+        self.request(async move {
             let action_id = binding.action_id;
             let routes = binding
                 .routes
@@ -51,7 +34,7 @@ impl LiveLauncher {
                     context_type: route.context_type,
                 })
                 .collect::<Vec<_>>();
-            let resolution = if routes.is_empty() {
+            if routes.is_empty() {
                 application
                     .wait_action_binding(session_id, revision, &action_id)
                     .await
@@ -59,27 +42,6 @@ impl LiveLauncher {
                 application
                     .wait_shortcut_intent(session_id, revision, &routes)
                     .await
-            };
-            let resolution = match resolution {
-                Ok(resolution) => resolution,
-                Err(error) => {
-                    return LiveEvent::ActionShortcutFailed {
-                        action_id,
-                        message: format!("{error:#}"),
-                    };
-                }
-            };
-            LiveEvent::ActionShortcutReady {
-                action_id,
-                revision: resolution.state.revision,
-                candidates: resolution
-                    .candidates
-                    .into_iter()
-                    .map(|candidate| ShortcutCandidate {
-                        candidate_id: candidate.id,
-                        title: candidate.title,
-                    })
-                    .collect(),
             }
         })
     }
@@ -122,53 +84,52 @@ impl LiveLauncher {
         receiver
     }
 
-    pub fn object_actions(&self, revision: Revision, candidate_id: String) -> Receiver<LiveEvent> {
+    pub fn object_actions(
+        &self,
+        revision: Revision,
+        candidate_id: String,
+    ) -> HostRequest<Arc<LauncherState>> {
         let application = self.application.application().clone();
         let selection = application.select_action_object(self.session_id(), revision);
-        self.spawn_blocking(move || {
-            let state = application.file_actions_snapshot(selection, candidate_id)?;
-            Ok(LiveEvent::SharedState(Arc::new(state)))
+        self.blocking_request(move || {
+            application
+                .file_actions_snapshot(selection, candidate_id)
+                .map(Arc::new)
         })
     }
 
-    pub fn load_more_files(&self, revision: Revision) -> Receiver<LiveEvent> {
+    pub fn load_more_files(&self, revision: Revision) -> HostRequest<Option<Arc<LauncherState>>> {
         let application = self.application.application().clone();
         let session_id = self.session_id();
-        self.spawn(async move {
-            match application.load_more_files(session_id, revision).await {
-                Ok(Some(state)) => LiveEvent::SharedState(Arc::new(state)),
-                Ok(None) => LiveEvent::Ignored,
-                Err(error) => LiveEvent::Error(format!("{error:#}")),
-            }
+        self.request(async move {
+            Ok(application
+                .load_more_files(session_id, revision)
+                .await?
+                .map(Arc::new))
         })
     }
 
-    pub fn preview_file(&self, revision: Revision, candidate_id: String) -> Receiver<LiveEvent> {
+    pub fn preview_file(
+        &self,
+        revision: Revision,
+        candidate_id: String,
+    ) -> HostRequest<PreviewFile> {
         let application = self.application.application().clone();
-        let session_id = self.session_id();
-        self.spawn(async move {
-            match application
-                .preview_file(session_id, revision, candidate_id)
+        let session = self.session_id();
+        self.request(async move {
+            application
+                .preview_file(session, revision, candidate_id)
                 .await
-            {
-                Ok(value) => LiveEvent::Preview(preview(value)),
-                Err(error) => LiveEvent::Error(format!("{error:#}")),
-            }
         })
     }
 
-    pub fn preview_clipboard(&self, id: i64) -> Receiver<LiveEvent> {
+    pub fn preview_clipboard(&self, id: i64) -> HostRequest<PreviewFile> {
         let application = self.application.clone();
-        self.spawn_blocking(move || {
-            let history = {
-                let settings = application.settings().map_err(anyhow::Error::new)?;
-                settings.clipboard()
-            };
-            Ok(LiveEvent::Preview(preview(
-                application
-                    .application()
-                    .preview_clipboard(history.as_ref(), id)?,
-            )))
+        self.blocking_request(move || {
+            let history = application.clipboard();
+            application
+                .application()
+                .preview_clipboard(history.as_ref(), id)
         })
     }
 }

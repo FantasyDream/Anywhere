@@ -19,12 +19,16 @@ use wry::http::{
 const BOOTSTRAP: &str = include_str!("../../../resources/web-bootstrap.js");
 const WEB_TOKENS_CSS: &str = include_str!("../../../packages/plugin-sdk/styles/tokens.css");
 const WEB_CONTROLS_CSS: &str = include_str!("../../../packages/plugin-sdk/styles/controls.css");
+const WEB_FONTS_CSS: &[u8] = include_bytes!("../../../packages/plugin-sdk/styles/fonts.css");
+const PRESENTATION_PREFIX: &str = "__anywhere_host/";
 const HOST_ESCAPE_FRAME: &str = r#"{"method":"host.escape"}"#;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct WebDocumentPolicy {
     origin: String,
     entry: String,
+    opaque_canvas: bool,
+    reading_scale_percent: u32,
 }
 
 impl WebDocumentPolicy {
@@ -47,7 +51,18 @@ impl WebDocumentPolicy {
             "invalid Web document origin"
         );
         validate_entry(&entry)?;
-        Ok(Self { origin, entry })
+        Ok(Self {
+            origin,
+            entry,
+            opaque_canvas: crate::platform::uses_opaque_fallback(),
+            reading_scale_percent: 100,
+        })
+    }
+
+    pub fn with_appearance(mut self, opaque_canvas: bool, scale: f32) -> Self {
+        self.opaque_canvas = opaque_canvas;
+        self.reading_scale_percent = (scale * 100.).round() as u32;
+        self
     }
 
     pub fn url(&self) -> String {
@@ -136,9 +151,10 @@ impl WebDocumentPolicy {
         let active_origin = self.runtime_origin();
         let injection = format!(
             "<meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"{}\">\
+             <link rel=\"stylesheet\" href=\"/{PRESENTATION_PREFIX}fonts.css\">\
              <style data-anywhere-theme>{}</style>",
             content_security_policy(&active_origin),
-            web_theme_css()
+            web_theme_css(self.opaque_canvas, self.reading_scale_percent)
         );
         inject_document_head(&body, &injection).into_bytes()
     }
@@ -152,6 +168,28 @@ impl WebDocumentPolicy {
         } else {
             bytes
         };
+        self.resource_response(content_type, Cow::Owned(body))
+    }
+
+    pub fn presentation_response(&self, path: &str) -> Option<Response<Cow<'static, [u8]>>> {
+        let path = path.strip_prefix(PRESENTATION_PREFIX)?;
+        if path == "fonts.css" {
+            return Some(
+                self.resource_response("text/css; charset=utf-8", Cow::Borrowed(WEB_FONTS_CSS)),
+            );
+        }
+        let file = path.strip_prefix("fonts/")?;
+        crate::ui::PRODUCT_FONTS
+            .iter()
+            .find(|(name, _)| *name == file)
+            .map(|(_, bytes)| self.resource_response("font/ttf", Cow::Borrowed(bytes)))
+    }
+
+    fn resource_response(
+        &self,
+        content_type: &'static str,
+        body: Cow<'static, [u8]>,
+    ) -> Response<Cow<'static, [u8]>> {
         let active_origin = self.runtime_origin();
         let csp = content_security_policy(&active_origin);
         Response::builder()
@@ -161,7 +199,7 @@ impl WebDocumentPolicy {
             .header(X_CONTENT_TYPE_OPTIONS, "nosniff")
             .header(CACHE_CONTROL, "no-store")
             .header("Access-Control-Allow-Origin", active_origin.as_str())
-            .body(Cow::Owned(body))
+            .body(body)
             .unwrap_or_else(|_| plain_response(500, "Host response failed"))
     }
 }
@@ -298,10 +336,12 @@ fn web_appearance(
     light_surface: bool,
 ) -> impl Iterator<Item = (&'static str, String)> {
     let scheme = if light_surface { "light" } else { "dark" };
-    let fallback = if light_surface {
-        "var(--aw-light-fallback-surface)"
+    let fallback = if palette.window >> 24 == 255 {
+        css_color(palette.window)
+    } else if light_surface {
+        "var(--aw-light-fallback-surface)".to_owned()
     } else {
-        "var(--aw-fallback-surface)"
+        "var(--aw-fallback-surface)".to_owned()
     };
     palette
         .web_variables()
@@ -309,19 +349,23 @@ fn web_appearance(
         .chain(fixed.web_contrast_variables())
         .map(|(name, argb)| (name, css_color(argb)))
         .chain([
-            ("--aw-web-fallback-surface", fallback.to_owned()),
-            (
-                "--aw-select-caret",
-                format!("var(--aw-select-caret-on-{scheme})"),
-            ),
+            ("--aw-web-fallback-surface", fallback),
             ("color-scheme", scheme.to_owned()),
         ])
 }
 
-pub fn web_theme_script(palette: &Palette, fixed: &FixedColors, light_surface: bool) -> String {
-    let assignments: String = web_appearance(palette, fixed, light_surface)
+pub fn web_theme_script(
+    palette: &Palette,
+    fixed: &FixedColors,
+    light_surface: bool,
+    reading_scale: f32,
+) -> String {
+    let mut assignments: String = web_appearance(palette, fixed, light_surface)
         .map(|(name, value)| format!("root.style.setProperty('{name}','{value}','important');"))
         .collect();
+    assignments.push_str(&format!(
+        "root.style.setProperty('--aw-reading-scale','{reading_scale}','important');"
+    ));
     format!("(() => {{ const root=document.documentElement; {assignments} }})();")
 }
 
@@ -350,15 +394,21 @@ fn valid_relative_path(path: &str) -> bool {
             .all(|segment| !matches!(segment, "" | "." | ".."))
 }
 
-fn web_theme_css() -> String {
-    let appearance: String =
-        web_appearance(theme::palette(), theme::fixed(), theme::surface_is_light())
-            .map(|(name, value)| format!("{name}:{value};"))
-            .collect();
-    let canvas = canvas(!crate::platform::uses_opaque_fallback());
+fn web_theme_css(opaque: bool, scale_percent: u32) -> String {
+    let contrast = crate::platform::uses_increase_contrast();
+    let palette = theme::window_palette(opaque);
+    let appearance: String = web_appearance(
+        &palette,
+        theme::fixed_for(contrast),
+        theme::surface_is_light(),
+    )
+    .map(|(name, value)| format!("{name}:{value};"))
+    .collect();
+    let canvas = canvas(!opaque);
+    let scale = scale_percent as f32 / 100.;
     format!(
         "{WEB_TOKENS_CSS}\n{WEB_CONTROLS_CSS}\n\
-         html:root {{ {appearance} --aw-web-canvas:{canvas}; }}\n\
+         html:root {{ {appearance} --aw-web-canvas:{canvas};--aw-reading-scale:{scale}; }}\n\
          html:root, html:root > body, #app, #root, #__next {{\
          background: var(--aw-web-canvas, var(--aw-fallback-surface)) !important;\
          color: var(--aw-text) !important;\
@@ -454,9 +504,36 @@ mod tests {
         assert!(protected.starts_with("<!doctype html><html><head>"));
         assert!(protected.contains("Content-Security-Policy"));
         assert!(protected.contains("frame-src 'none'"));
+        assert!(protected.contains("href=\"/__anywhere_host/fonts.css\""));
+        assert!(protected.contains("@layer anywhere-framework-controls"));
         assert!(protected.contains("--aw-on-dark-primary"));
-        assert!(protected.contains("dialog button"));
+        assert!(protected
+            .contains("color: var(--aw-primary); background: var(--aw-action-menu-surface)"));
         assert!(protected.contains("<body><script src=\"/app.js\"></script></body>"));
+    }
+
+    #[test]
+    fn presentation_assets_serve_only_the_shared_font_files() {
+        let policy = WebDocumentPolicy::new(ORIGIN, "dist/index.html").unwrap();
+        let css = policy
+            .presentation_response("__anywhere_host/fonts.css")
+            .unwrap();
+        let css = std::str::from_utf8(css.body()).unwrap();
+        for (name, font) in crate::ui::PRODUCT_FONTS {
+            assert!(css.contains(&format!("./fonts/{name}")));
+            let url = format!("{ORIGIN}/__anywhere_host/fonts/{name}");
+            let path = policy.resource_path(&url).unwrap();
+            let response = policy.presentation_response(&path).unwrap();
+            assert_eq!(response.headers()[CONTENT_TYPE], "font/ttf");
+            assert_eq!(response.body().len(), font.len());
+            assert!(matches!(response.body(), Cow::Borrowed(_)));
+        }
+        assert!(policy
+            .presentation_response("__anywhere_host/fonts/other.ttf")
+            .is_none());
+        assert!(policy
+            .resource_path("https://example.com/__anywhere_host/fonts.css")
+            .is_none());
     }
 
     #[test]
@@ -481,61 +558,61 @@ mod tests {
                 false,
                 false,
                 true,
-                "#14181fff",
-                "#e8ebf0d9",
+                "#20232bff",
+                "#00000008",
             ),
             (
                 WindowAppearance::Light,
                 false,
                 true,
                 true,
-                "#14181fff",
-                "#e8ebf0d9",
+                "#20232bff",
+                "#00000008",
             ),
             (
                 WindowAppearance::Dark,
                 false,
                 false,
                 false,
-                "#f9fafcff",
-                "#20232a80",
+                "#f3f3f0ff",
+                "#ffffff10",
             ),
             (
                 WindowAppearance::Dark,
                 false,
                 true,
                 false,
-                "#f9fafcff",
-                "#20232a80",
+                "#f3f3f0ff",
+                "#ffffff10",
             ),
             (
                 WindowAppearance::Dark,
                 true,
                 false,
                 false,
-                "#f9fafcff",
-                "#20232a80",
+                "#f3f3f0ff",
+                "#ffffff10",
             ),
             (
                 WindowAppearance::Dark,
                 true,
                 true,
                 false,
-                "#f9fafcff",
-                "#20232a80",
+                "#f3f3f0ff",
+                "#ffffff10",
             ),
             (
                 WindowAppearance::Light,
                 true,
                 true,
                 true,
-                "#14181fff",
-                "#e8ebf0d9",
+                "#20232bff",
+                "#00000008",
             ),
         ];
         for (appearance, opaque, contrast, light_surface, primary, field) in cases {
             let palette = theme::palette_for(appearance, opaque, contrast);
-            let script = web_theme_script(palette, theme::fixed_for(contrast), light_surface);
+            let script = web_theme_script(palette, theme::fixed_for(contrast), light_surface, 1.0);
             for (name, _) in palette.web_variables() {
                 assert!(script.contains(name), "missing {name}");
             }
@@ -568,22 +645,27 @@ mod tests {
             theme::palette_for(WindowAppearance::Light, false, false),
             theme::fixed_for(false),
             true,
+            1.0,
         );
         let dark = web_theme_script(
             theme::palette_for(WindowAppearance::Dark, false, false),
             theme::fixed_for(false),
             false,
+            1.0,
         );
         let opaque = web_theme_script(
             theme::palette_for(WindowAppearance::Dark, true, false),
             theme::fixed_for(false),
             false,
+            1.0,
         );
         let contrast = web_theme_script(
             theme::palette_for(WindowAppearance::Dark, false, true),
             theme::fixed_for(true),
             false,
+            1.25,
         );
+        assert!(contrast.contains("'--aw-reading-scale','1.25'"));
         assert_ne!(light, dark);
         assert_ne!(dark, opaque);
         assert_ne!(dark, contrast);
@@ -602,6 +684,8 @@ mod tests {
         let bootstrap = bootstrap_script("en");
         assert!(bootstrap.contains("event.key !== 'Escape'"));
         assert!(bootstrap.contains("event.isComposing"));
+        assert!(bootstrap.contains("isLeakedNavigationCharacter"));
+        assert!(bootstrap.contains("beforeinput"));
         assert!(bootstrap.contains(r#"{"method":"host.escape"}"#));
     }
 }

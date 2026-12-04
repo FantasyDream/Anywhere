@@ -121,8 +121,15 @@ fn settings_reactivation_keeps_confirmation_focus(cx: &mut TestAppContext) {
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         view.update(cx, |view, cx| {
-            assert!(view.settings_editor.keep_editing_focus.is_focused(window));
-            view.settings_editor.discard_focus.focus(window, cx);
+            assert!(view
+                .settings_editor
+                .controls()
+                .keep_editing_focus
+                .is_focused(window));
+            view.settings_editor
+                .controls()
+                .discard_focus
+                .focus(window, cx);
             assert!(view.open_settings(window, cx));
         });
     })
@@ -132,11 +139,22 @@ fn settings_reactivation_keeps_confirmation_focus(cx: &mut TestAppContext) {
     cx.update_window(window, |_, window, cx| {
         view.update(cx, |view, cx| {
             view.focus_settings_navigation(window, cx);
-            assert!(view.settings_editor.discard_focus.is_focused(window));
+            assert!(view
+                .settings_editor
+                .controls()
+                .discard_focus
+                .is_focused(window));
 
-            view.settings_editor.focus_handle.focus(window, cx);
+            view.settings_editor
+                .controls()
+                .focus_handle
+                .focus(window, cx);
             view.focus_settings_navigation(window, cx);
-            assert!(view.settings_editor.keep_editing_focus.is_focused(window));
+            assert!(view
+                .settings_editor
+                .controls()
+                .keep_editing_focus
+                .is_focused(window));
         });
         window.press("enter", cx);
     })
@@ -205,20 +223,17 @@ fn web_package_review_isolates_the_package_list_and_cancels_first(cx: &mut TestA
                     })
                     .to_vec(),
             );
-            view.apply_auxiliary_event(
-                LiveEvent::WebReview(crate::host::WebPackageReview {
-                    token: "test-token".into(),
-                    id: "imported".into(),
-                    name: "Imported".into(),
-                    version: "1".into(),
-                    digest: "digest".into(),
-                    permissions: vec![],
-                    updating: false,
-                    same_version: None,
-                    details: Default::default(),
-                }),
-                cx,
-            );
+            view.web_surface.review = Some(crate::host::WebPackageReview {
+                token: "test-token".into(),
+                id: "imported".into(),
+                name: "Imported".into(),
+                version: "1".into(),
+                digest: "digest".into(),
+                permissions: vec![],
+                updating: false,
+                same_version: None,
+                details: Default::default(),
+            });
             cx.notify();
         });
     })

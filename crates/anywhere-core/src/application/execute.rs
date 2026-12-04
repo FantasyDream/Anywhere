@@ -31,19 +31,11 @@ impl Application {
                 completed.output.view = None;
                 completed.output.close_window = background.close_window;
                 completed.output.text = background.message;
-                completed.history_result = self
-                    .resolver
-                    .history
-                    .lock()
-                    .map_err(|_| anyhow::anyhow!("history lock poisoned"))
-                    .and_then(|mut history| {
-                        history.record(
-                            &background.usage.action_id,
-                            &background.usage.context_type,
-                            &background.usage.source_app,
-                            crate::application::session_runtime::now(),
-                        )
-                    });
+                completed.history_result = self.resolver.record_usage(
+                    &background.usage.action_id,
+                    &background.usage.context_type,
+                    &background.usage.source_app,
+                );
             }
             Ok::<_, anyhow::Error>(completed)
         }

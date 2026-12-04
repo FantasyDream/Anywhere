@@ -1,0 +1,523 @@
+/* Adapt the stock components rendered by Ant Design and Element Plus. Assign
+   presentation here even when the library's runtime styles load after Host CSS.
+   Keep each library's layout, keyboard behavior, and popup positioning. */
+@layer anywhere-framework-controls {
+  /* Component libraries inherit the host's semantic palette and metrics. */
+  :where(.css-var-root) {
+    --ant-font-family: var(--aw-font-ui) !important;
+    --ant-font-family-code: var(--aw-font-mono) !important;
+    --ant-font-size: var(--aw-control-text-size) !important;
+    --ant-font-size-sm: var(--aw-menu-text-size) !important;
+    --ant-line-height: var(--aw-body-line-height) !important;
+    --ant-control-height: var(--aw-control-height) !important;
+    --ant-control-height-sm: var(--aw-control-height-sm) !important;
+    --ant-control-height-lg: var(--aw-control-height-lg) !important;
+    --ant-border-radius: var(--aw-control-radius) !important;
+    --ant-border-radius-sm: var(--aw-tooltip-radius) !important;
+    --ant-border-radius-lg: var(--aw-card-radius) !important;
+    --ant-color-text: var(--aw-primary) !important;
+    --ant-color-text-heading: var(--aw-primary) !important;
+    --ant-color-text-label: var(--aw-secondary) !important;
+    --ant-color-text-secondary: var(--aw-secondary) !important;
+    --ant-color-text-tertiary: var(--aw-secondary) !important;
+    --ant-color-text-quaternary: var(--aw-muted) !important;
+    --ant-color-text-placeholder: var(--aw-muted) !important;
+    --ant-color-text-description: var(--aw-secondary) !important;
+    --ant-color-bg-container: var(--aw-card) !important;
+    --ant-color-bg-layout: var(--aw-card) !important;
+    --ant-color-bg-elevated: var(--aw-action-menu-surface) !important;
+    --ant-color-bg-spotlight: var(--aw-action-menu-surface) !important;
+    --ant-color-border: var(--aw-control-border) !important;
+    --ant-color-border-secondary: var(--aw-divider) !important;
+    --ant-color-split: var(--aw-divider) !important;
+    --ant-color-fill: var(--aw-button-selection) !important;
+    --ant-color-fill-secondary: var(--aw-selected-surface) !important;
+    --ant-color-fill-tertiary: var(--aw-hover) !important;
+    --ant-color-fill-quaternary: var(--aw-action-surface) !important;
+    --ant-color-primary: var(--aw-commit-surface) !important;
+    --ant-color-primary-hover: var(--aw-commit-surface) !important;
+    --ant-color-primary-active: var(--aw-commit-surface) !important;
+    --ant-color-text-light-solid: var(--aw-commit-ink) !important;
+    --ant-color-link: var(--aw-accent) !important;
+    --ant-color-link-hover: var(--aw-accent) !important;
+    --ant-color-success: var(--aw-success) !important;
+    --ant-color-warning: var(--aw-warning) !important;
+    --ant-color-error: var(--aw-danger) !important;
+    --ant-color-info: var(--aw-accent) !important;
+    --ant-control-item-bg-hover: var(--aw-hover) !important;
+    --ant-control-item-bg-active: var(--aw-result-surface-selected) !important;
+    --ant-control-item-bg-active-hover: var(--aw-result-selected-hover) !important;
+    --ant-box-shadow-secondary: var(--aw-popover-shadow) !important;
+  }
+
+  :root {
+    --el-font-family: var(--aw-font-ui) !important;
+    --el-font-size-base: var(--aw-control-text-size) !important;
+    --el-font-size-small: var(--aw-menu-text-size) !important;
+    --el-font-size-extra-small: var(--aw-menu-text-size) !important;
+    --el-component-size: var(--aw-control-height) !important;
+    --el-component-size-small: var(--aw-control-height-sm) !important;
+    --el-component-size-large: var(--aw-control-height-lg) !important;
+    --el-border-radius-base: var(--aw-control-radius) !important;
+    --el-border-radius-small: var(--aw-tooltip-radius) !important;
+    --el-text-color-primary: var(--aw-primary) !important;
+    --el-text-color-regular: var(--aw-primary) !important;
+    --el-text-color-secondary: var(--aw-secondary) !important;
+    --el-text-color-placeholder: var(--aw-muted) !important;
+    --el-bg-color: var(--aw-card) !important;
+    --el-bg-color-page: var(--aw-card) !important;
+    --el-bg-color-overlay: var(--aw-action-menu-surface) !important;
+    --el-border-color: var(--aw-control-border) !important;
+    --el-border-color-light: var(--aw-divider) !important;
+    --el-border-color-lighter: var(--aw-divider) !important;
+    --el-border-color-extra-light: var(--aw-divider) !important;
+    --el-border-color-hover: var(--aw-selected-border) !important;
+    --el-fill-color: var(--aw-selected-surface) !important;
+    --el-fill-color-light: var(--aw-hover) !important;
+    --el-fill-color-lighter: var(--aw-action-surface) !important;
+    --el-fill-color-blank: var(--aw-card) !important;
+    --el-color-primary: var(--aw-commit-surface) !important;
+    --el-color-primary-light-3: var(--aw-selected-border) !important;
+    --el-color-primary-light-5: var(--aw-selection-outline) !important;
+    --el-color-primary-light-7: var(--aw-selected-surface) !important;
+    --el-color-primary-light-8: var(--aw-result-surface-selected) !important;
+    --el-color-primary-light-9: var(--aw-hover) !important;
+    --el-color-primary-dark-2: var(--aw-commit-surface) !important;
+    --el-color-success: var(--aw-success) !important;
+    --el-color-warning: var(--aw-warning) !important;
+    --el-color-danger: var(--aw-danger) !important;
+    --el-color-error: var(--aw-danger) !important;
+    --el-color-info: var(--aw-accent) !important;
+    --el-box-shadow-light: var(--aw-popover-shadow) !important;
+    --el-popper-border-radius: var(--aw-filter-radius) !important;
+  }
+
+  :where(.ant-btn, .el-button, .ant-select, .el-select, .el-select__wrapper, .ant-switch, .el-switch, .ant-dropdown-menu, .el-select-dropdown, .ant-select-dropdown, .el-dropdown-menu, .ant-checkbox-wrapper, .el-checkbox, .ant-radio-wrapper, .el-radio) {
+    font-family: var(--aw-font-ui) !important;
+    font-size: var(--aw-control-text-size) !important;
+    line-height: var(--aw-body-line-height) !important;
+    color: var(--aw-primary) !important;
+  }
+
+  /* A window may change its appearance while its document is hidden. Apply
+     skin changes immediately, including in a suspended WebKit animation clock. */
+  :where(.ant-btn, .el-button, .ant-input, .ant-input-affix-wrapper, .el-input__wrapper, .el-input__inner, .el-textarea__inner, .ant-select, .ant-select-selector, .ant-select-content, .ant-select-content-value, .ant-select-suffix, .ant-select-clear, .el-select__wrapper, .el-select__caret, .ant-checkbox, .ant-radio, .el-checkbox__inner, .el-radio__inner, .ant-switch, .el-switch__core) {
+    transition: none !important;
+  }
+
+  :where(.ant-switch-handle, .ant-switch-inner, .ant-switch-inner-checked, .ant-switch-inner-unchecked, .el-switch__action,
+    .ant-select-item-option, .ant-dropdown-menu-item, .el-select-dropdown__item, .el-dropdown-menu__item),
+  :where(.ant-switch-handle)::before,
+  :where(.ant-checkbox, .el-checkbox__inner, .ant-radio, .el-radio__inner)::after {
+    transition: none !important;
+  }
+
+  /* Ant Design waits for the animation-end event before retiring a portal. */
+  :where(.ant-select-dropdown, .ant-dropdown, .ant-tooltip, .ant-tooltip-container,
+    .ant-popover, .ant-modal, .ant-modal-mask) {
+    animation-duration: 0.01ms !important;
+    opacity: 1 !important;
+  }
+  :where(.ant-select-dropdown, .ant-dropdown, .ant-tooltip, .ant-tooltip-container,
+    .ant-popover, .ant-modal, .ant-modal-mask):is(.ant-slide-up-leave, .ant-slide-down-leave,
+    .ant-move-up-leave, .ant-move-down-leave, .ant-zoom-leave, .ant-zoom-big-leave,
+    .ant-zoom-big-fast-leave, .ant-fade-leave) {
+    opacity: 0 !important;
+    pointer-events: none !important;
+  }
+  :where(.el-popper, .el-overlay, .el-dialog, .el-message, .el-notification) {
+    animation: none !important;
+    transition: none !important;
+  }
+  :where(.ant-select-dropdown, .ant-dropdown, .ant-tooltip, .ant-popover, .ant-modal, .ant-modal-mask,
+    .el-popper, .el-overlay, .el-message, .el-notification) {
+    opacity: 1 !important;
+  }
+  /* Element Plus Select uses top/left positioning and scaleY for its transition. */
+  :where(.el-select__popper) {
+    transform: none !important;
+    overflow: hidden;
+  }
+
+  /* Keep layout containers clear and use host surfaces for raised controls. */
+  :where(.ant-layout, .ant-layout-header, .ant-layout-sider, .ant-layout-footer,
+    .ant-card, .ant-card-actions, .ant-collapse, .ant-collapse-content, .el-card,
+    .el-collapse-item__header, .el-collapse-item__wrap) {
+    background: var(--aw-card) !important;
+    color: var(--aw-primary) !important;
+  }
+  :where(.ant-card, .el-card) {
+    border-color: var(--aw-divider) !important;
+    border-radius: var(--aw-card-radius) !important;
+    box-shadow: none !important;
+  }
+  :where(.ant-card-body, .el-card__body) { padding: var(--aw-space-lg) !important; }
+  :where(.ant-modal-container, .el-dialog, .el-message-box) {
+    background: var(--aw-action-menu-surface) !important;
+    color: var(--aw-primary) !important;
+    border: var(--aw-divider-width) solid var(--aw-control-border) !important;
+    border-radius: var(--aw-modal-radius) !important;
+    box-shadow: var(--aw-dialog-shadow) !important;
+    max-inline-size: calc(100vw - 2 * var(--aw-space-lg));
+  }
+  :where(.ant-modal-header, .ant-modal-footer) { background: transparent !important; }
+  :where(.ant-modal-title, .el-dialog__title, .el-message-box__title) {
+    font-family: var(--aw-font-ui) !important;
+    font-size: calc(var(--aw-modal-title-size) * var(--aw-reading-scale, 1)) !important;
+    font-weight: var(--aw-heading-weight) !important;
+    line-height: var(--aw-body-line-height) !important;
+    color: var(--aw-primary) !important;
+  }
+  :where(.ant-tooltip-container, .ant-popover-container, .el-popper.is-dark, .el-popover.el-popper) {
+    background: var(--aw-action-menu-surface) !important;
+    color: var(--aw-primary) !important;
+    border: var(--aw-divider-width) solid var(--aw-control-border) !important;
+    border-radius: var(--aw-tooltip-radius) !important;
+    box-shadow: var(--aw-popover-shadow) !important;
+  }
+  :where(.el-popper.is-dark > .el-popper__arrow)::before {
+    background: var(--aw-action-menu-surface) !important;
+    border-color: var(--aw-control-border) !important;
+  }
+  :where(.ant-segmented, .el-segmented) {
+    border-radius: var(--aw-filter-radius) !important;
+    background: transparent !important;
+  }
+  :where(.ant-segmented-item-selected, .ant-segmented-thumb, .el-segmented__item-selected) {
+    background: var(--aw-selected-surface) !important;
+    box-shadow: inset 0 0 0 var(--aw-divider-width) var(--aw-selection-outline) !important;
+    color: var(--aw-primary) !important;
+  }
+  :where(.ant-tabs-tab, .el-tabs__item) {
+    font-family: var(--aw-font-ui) !important;
+    font-size: var(--aw-menu-text-size) !important;
+    color: var(--aw-secondary) !important;
+  }
+  :where(.ant-tabs-tab-active .ant-tabs-tab-btn, .el-tabs__item.is-active) {
+    color: var(--aw-primary) !important;
+    font-weight: var(--aw-heading-weight) !important;
+  }
+  :where(.ant-tabs-ink-bar, .el-tabs__active-bar) {
+    background: var(--aw-result-selected-indicator) !important;
+  }
+  :where(.el-table) {
+    --el-table-bg-color: var(--aw-card) !important;
+    --el-table-tr-bg-color: var(--aw-card) !important;
+    --el-table-header-bg-color: var(--aw-card) !important;
+    --el-table-row-hover-bg-color: var(--aw-hover) !important;
+    --el-table-current-row-bg-color: var(--aw-result-surface-selected) !important;
+  }
+  :where(.ant-table-wrapper) :where(.ant-table, .ant-table-thead > tr > th) {
+    background: var(--aw-card) !important;
+  }
+  :where(.ant-table-wrapper .ant-table-row-selected) > td {
+    background: var(--aw-result-surface-selected) !important;
+    color: var(--aw-result-selected-primary) !important;
+  }
+  :where(.ant-notification-notice, .ant-message-notice, .el-message, .el-notification) {
+    background: var(--aw-action-menu-surface) !important;
+    color: var(--aw-primary) !important;
+    border-color: var(--aw-control-border) !important;
+    border-radius: var(--aw-toast-radius) !important;
+  }
+
+  :where(.ant-btn, .el-button) {
+    min-height: var(--aw-button-height, var(--aw-control-height)) !important;
+    height: auto !important;
+    padding: var(--aw-control-padding-y) var(--aw-button-padding-x, var(--aw-control-padding-x)) !important;
+    gap: var(--aw-space-xs) !important;
+    color: var(--aw-button-ink, var(--aw-primary)) !important;
+    background: var(--aw-button-bg, transparent) !important;
+    border: var(--aw-control-border-width) solid var(--aw-button-border, var(--aw-control-border)) !important;
+    border-radius: var(--aw-control-radius) !important;
+    font-size: var(--aw-button-font-size, var(--aw-control-text-size)) !important;
+    font-weight: var(--aw-button-weight, var(--aw-control-weight)) !important;
+    box-shadow: none !important;
+  }
+  :where(.el-button > span) { gap: var(--aw-space-xs); }
+
+  :where(.ant-btn, .el-button):hover:not(:where(:disabled, [aria-disabled="true"], .ant-btn-disabled, .is-disabled)) {
+    background: var(--aw-button-hover, var(--aw-hover)) !important;
+  }
+  :where(.ant-btn, .el-button):active:not(:where(:disabled, [aria-disabled="true"], .ant-btn-disabled, .is-disabled)) {
+    background: var(--aw-button-active, var(--aw-button-selection)) !important;
+  }
+  :where(.ant-btn, .el-button):focus-visible {
+    outline: none !important;
+    border-color: var(--aw-selected-border) !important;
+    box-shadow: 0 0 0 var(--aw-focus-border-width) color-mix(in srgb, var(--aw-selected-border) 50%, transparent) !important;
+  }
+  :where(.ant-btn, .el-button):where(:disabled, [aria-disabled="true"], .ant-btn-disabled, .is-disabled) {
+    opacity: var(--aw-disabled-opacity) !important;
+  }
+
+  :where(.ant-input:not(.ant-input-affix-wrapper .ant-input), .ant-input-affix-wrapper, .el-input__wrapper, .el-textarea__inner, .ant-select-selector, .ant-select:has(> .ant-select-content), .el-select__wrapper) {
+    min-height: var(--aw-control-height) !important;
+    padding: var(--aw-field-padding-y) var(--aw-field-padding-x) !important;
+    color: var(--aw-primary) !important;
+    background: var(--aw-field) !important;
+    border: var(--aw-field-border-width) solid var(--aw-control-border) !important;
+    border-radius: var(--aw-control-radius) !important;
+    box-shadow: none !important;
+  }
+  :where(.ant-select-selector, .ant-select:has(> .ant-select-content), .el-select__wrapper) {
+    min-height: var(--aw-select-min-height) !important;
+    border-width: var(--aw-control-border-width) !important;
+    padding-block: var(--aw-control-padding-y) !important;
+    padding-inline: var(--aw-control-padding-x) !important;
+    background: var(--aw-editor-surface) !important;
+  }
+  /* Older Select markup absolutely positions its arrow over the editor. */
+  :where(.ant-select-selector) {
+    padding-inline-end: calc(var(--aw-control-padding-x) + var(--aw-icon-size)) !important;
+  }
+  :where(.ant-select > .ant-select-content) {
+    min-height: 0 !important;
+    margin-inline-end: var(--aw-space-xs) !important;
+    padding: 0 !important;
+    background: transparent !important;
+  }
+  :where(.ant-select-content, .ant-select-selection-item, .ant-select-input, .el-select__placeholder) {
+    color: var(--aw-primary) !important;
+  }
+  :where(.ant-select-open .ant-select-content-has-value) {
+    opacity: 1 !important;
+  }
+  :where(.ant-select-content-has-search-value) {
+    color: transparent !important;
+  }
+  :where(.ant-select-arrow, .ant-select-suffix, .el-select__caret) {
+    color: var(--aw-secondary) !important;
+    font-size: var(--aw-caption-size) !important;
+  }
+  :where(.ant-select-suffix .anticon-down, .el-select__caret:not(.el-select__clear)) {
+    inline-size: var(--aw-icon-size);
+    block-size: var(--aw-icon-size);
+    background: currentColor;
+    mask: var(--aw-chevron-shape) center / contain no-repeat;
+  }
+  :where(.ant-select-suffix .anticon-down, .el-select__caret:not(.el-select__clear)) > svg {
+    visibility: hidden;
+  }
+  :where(.ant-input, .ant-input-affix-wrapper, .el-input__wrapper, .el-input__inner, .el-textarea__inner) {
+    font-family: var(--aw-font-ui) !important;
+    font-size: var(--aw-field-text-size) !important;
+    font-weight: var(--aw-body-weight) !important;
+    line-height: var(--aw-body-line-height) !important;
+    color: var(--aw-primary) !important;
+    caret-color: var(--aw-accent) !important;
+  }
+  :where(.ant-input-affix-wrapper .ant-input, .el-input__inner) {
+    height: auto !important;
+    padding: 0 !important;
+    border: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+  }
+  :where(.ant-input, .el-input__inner, .el-textarea__inner)::placeholder,
+  :where(.ant-select-selection-placeholder, .ant-select-placeholder) {
+    color: var(--aw-muted) !important;
+    opacity: 1 !important;
+  }
+  :where(.ant-input:not(.ant-input-affix-wrapper .ant-input):focus-visible, .ant-input-affix-wrapper:focus-within, .el-input__wrapper:focus-within, .el-textarea__inner:focus-visible, .ant-select-focused .ant-select-selector, .ant-select-focused:has(> .ant-select-content), .el-select__wrapper:focus-within, .el-select__wrapper.is-focused) {
+    outline: none !important;
+    border-color: var(--aw-selected-border) !important;
+    box-shadow: inset 0 0 0 calc(var(--aw-field-focus-border-width) - var(--aw-field-border-width)) var(--aw-selected-border) !important;
+  }
+  :where(.ant-input[readonly]:not(.ant-input-affix-wrapper .ant-input), .ant-input-affix-wrapper:has(.ant-input[readonly]), .el-input__wrapper:has(.el-input__inner[readonly]), .el-textarea__inner[readonly]) {
+    background: var(--aw-elevated) !important;
+  }
+  :where(.ant-input-status-error, .ant-input-affix-wrapper-status-error, .ant-select-status-error, .el-form-item.is-error .el-input__wrapper, .el-form-item.is-error .el-textarea__inner, .el-form-item.is-error .el-select__wrapper) {
+    border-color: var(--aw-danger) !important;
+    --aw-selected-border: var(--aw-danger);
+  }
+  :where(.ant-input-disabled, .ant-input-affix-wrapper-disabled, .ant-select-disabled, .el-input.is-disabled, .el-select__wrapper.is-disabled) {
+    opacity: var(--aw-disabled-opacity) !important;
+  }
+
+  :where(.ant-select-dropdown, .ant-dropdown-menu, .el-select__popper, .el-dropdown__popper) {
+    color: var(--aw-primary) !important;
+    background: var(--aw-action-menu-surface) !important;
+    border: var(--aw-divider-width) solid var(--aw-control-border) !important;
+    border-radius: var(--aw-filter-radius) !important;
+    box-shadow: var(--aw-popover-shadow) !important;
+  }
+  :where(.el-dropdown__popper .el-dropdown-menu) {
+    background: transparent !important;
+    border: 0 !important;
+    box-shadow: none !important;
+  }
+  :where(.ant-select-dropdown, .ant-dropdown-menu, .el-select-dropdown__list, .el-dropdown-menu) {
+    padding: var(--aw-space-xs) !important;
+  }
+  :where(.el-select-dropdown__list) { margin-block: 0 !important; }
+  :where(.el-select__popper .el-popper__arrow, .el-dropdown__popper .el-popper__arrow) { display: none !important; }
+  :where(.ant-select-item-option, .ant-dropdown-menu-item, .el-select-dropdown__item, .el-dropdown-menu__item) {
+    display: flex;
+    align-items: center;
+    min-height: var(--aw-menu-item-height) !important;
+    height: auto !important;
+    padding: var(--aw-control-padding-y) var(--aw-space-md) !important;
+    border-radius: var(--aw-result-radius) !important;
+    color: var(--aw-primary) !important;
+    font-family: var(--aw-font-ui) !important;
+    font-size: var(--aw-menu-text-size) !important;
+    line-height: var(--aw-body-line-height) !important;
+  }
+  :where(.ant-select-item-option-active:not(.ant-select-item-option-disabled), .ant-dropdown-menu-item:hover, .el-select-dropdown__item.is-hovering, .el-dropdown-menu__item:hover) {
+    background-color: var(--aw-hover) !important;
+  }
+  :where(.ant-select-item-option-selected, .ant-dropdown-menu-item-selected, .el-select-dropdown__item.is-selected) {
+    position: relative;
+    color: var(--aw-result-selected-primary) !important;
+    background-color: var(--aw-result-surface-selected) !important;
+    font-weight: var(--aw-control-weight) !important;
+  }
+  :where(.ant-select-item-option-selected, .ant-dropdown-menu-item-selected, .el-select-dropdown__item.is-selected)::before {
+    content: '';
+    position: absolute;
+    inset-inline-start: var(--aw-space-xs);
+    inset-block-start: 50%;
+    transform: translateY(-50%);
+    inline-size: var(--aw-row-accent-indicator-width);
+    block-size: var(--aw-row-accent-indicator-height);
+    border-radius: var(--aw-row-accent-indicator-width);
+    background: var(--aw-result-selected-indicator);
+  }
+  :where(.ant-select-item-option-selected.ant-select-item-option-active,
+    .el-select-dropdown__item.is-selected.is-hovering) {
+    background-color: var(--aw-result-selected-hover) !important;
+  }
+  :where(.ant-select-item-option-disabled, .ant-dropdown-menu-item-disabled, .el-select-dropdown__item.is-disabled, .el-dropdown-menu__item.is-disabled) {
+    opacity: var(--aw-disabled-opacity) !important;
+    background-color: transparent !important;
+  }
+
+  :where(.ant-dropdown-menu-item-danger) { color: var(--aw-danger) !important; }
+  :where(.ant-select-item-option-state) { color: var(--aw-result-selected-primary) !important; }
+  :where(.el-select-dropdown.is-multiple .el-select-dropdown__item.is-selected)::after {
+    background-color: var(--aw-result-selected-primary) !important;
+    inset-inline-end: var(--aw-space-md);
+  }
+
+  :where(.ant-checkbox-wrapper, .el-checkbox, .ant-radio-wrapper, .el-radio) {
+    align-items: center !important;
+    gap: var(--aw-space-sm) !important;
+    height: auto !important;
+    font-weight: var(--aw-control-weight) !important;
+  }
+  :where(.ant-checkbox-wrapper, .ant-radio-wrapper)::after { content: none !important; }
+  :where(.ant-checkbox + span, .ant-radio + span, .el-checkbox__label, .el-radio__label) {
+    padding-inline: 0 !important;
+    color: inherit !important;
+    font: inherit !important;
+  }
+  :where(.ant-checkbox, .el-checkbox__inner) { border-radius: var(--aw-space-xs) !important; }
+  :where(.ant-checkbox, .el-checkbox__inner, .ant-radio, .el-radio__inner) {
+    width: var(--aw-icon-size) !important;
+    height: var(--aw-icon-size) !important;
+    background: transparent !important;
+    border: var(--aw-control-border-width) solid var(--aw-control-border) !important;
+  }
+  :where(.ant-checkbox-checked, .ant-checkbox-indeterminate, .el-checkbox__input:is(.is-checked, .is-indeterminate) .el-checkbox__inner, .ant-radio-checked, .el-radio__input.is-checked .el-radio__inner) {
+    background: var(--aw-commit-surface) !important;
+    border-color: var(--aw-commit-surface) !important;
+  }
+  :where(.ant-checkbox-checked:not(.ant-checkbox-indeterminate), .el-checkbox__input.is-checked:not(.is-indeterminate) .el-checkbox__inner)::after,
+  :where(.ant-checkbox-indeterminate)::after,
+  :where(.el-checkbox__input.is-indeterminate .el-checkbox__inner)::before,
+  :where(.ant-radio-checked, .el-radio__input.is-checked .el-radio__inner)::after {
+    content: '';
+    position: absolute;
+    inset: 0 !important;
+    margin: auto !important;
+    background: var(--aw-commit-ink) !important;
+    border: 0 !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
+  :where(.ant-checkbox-checked:not(.ant-checkbox-indeterminate), .el-checkbox__input.is-checked:not(.is-indeterminate) .el-checkbox__inner)::after {
+    width: 100% !important;
+    height: 100% !important;
+    mask: var(--aw-check-shape) center / var(--aw-space-md) no-repeat;
+  }
+  :where(.ant-checkbox-indeterminate)::after,
+  :where(.el-checkbox__input.is-indeterminate .el-checkbox__inner)::before {
+    width: var(--aw-space-sm) !important;
+    height: var(--aw-row-accent-indicator-width) !important;
+    border-radius: var(--aw-row-accent-indicator-width) !important;
+  }
+  :where(.ant-radio-checked, .el-radio__input.is-checked .el-radio__inner)::after {
+    width: var(--aw-draft-indicator-size) !important;
+    height: var(--aw-draft-indicator-size) !important;
+    border-radius: 50% !important;
+  }
+  :where(.el-switch__label) { color: inherit !important; font: inherit !important; }
+  :where(.ant-switch, .el-switch__core) {
+    min-width: var(--aw-switch-width) !important;
+    min-height: var(--aw-switch-height) !important;
+    height: var(--aw-switch-height) !important;
+    border-radius: var(--aw-switch-height) !important;
+    background: var(--aw-secondary) !important;
+    border: 0 !important;
+  }
+  :where(.ant-switch-checked, .el-switch.is-checked .el-switch__core) {
+    background: var(--aw-commit-surface) !important;
+  }
+  :where(.ant-switch-handle, .el-switch__action) {
+    top: var(--aw-switch-inset) !important;
+    left: auto !important;
+    inset-inline-start: var(--aw-switch-inset) !important;
+    width: var(--aw-switch-thumb-size) !important;
+    height: var(--aw-switch-thumb-size) !important;
+  }
+  :where(.ant-switch-checked .ant-switch-handle, .el-switch.is-checked .el-switch__action) {
+    inset-inline-start: calc(100% - var(--aw-switch-thumb-size) - var(--aw-switch-inset)) !important;
+  }
+  :where(.ant-switch-handle)::before,
+  :where(.el-switch__action) {
+    background: var(--aw-commit-ink) !important;
+    box-shadow: none !important;
+  }
+  :where(.ant-checkbox-wrapper-disabled, .el-checkbox.is-disabled, .ant-radio-wrapper-disabled, .el-radio.is-disabled, .ant-switch-disabled, .el-switch.is-disabled) {
+    opacity: var(--aw-disabled-opacity) !important;
+  }
+  :where(.ant-switch:focus-visible, .el-switch:has(input:focus-visible) .el-switch__core,
+    .ant-checkbox:has(input:focus-visible), .ant-radio:has(input:focus-visible),
+    .el-checkbox__input:has(input:focus-visible) .el-checkbox__inner,
+    .el-radio__input:has(input:focus-visible) .el-radio__inner) {
+    outline: var(--aw-focus-border-width) solid var(--aw-selected-border) !important;
+    outline-offset: 2px;
+  }
+  @media (forced-colors: active) {
+    :where(.ant-btn, .el-button, .ant-input, .ant-input-affix-wrapper, .el-input__wrapper, .el-textarea__inner, .ant-select-selector, .ant-select-content, .el-select__wrapper, .ant-checkbox, .el-checkbox__inner, .ant-radio, .el-radio__inner, .ant-switch, .el-switch__core) {
+      forced-color-adjust: auto !important;
+      border-color: ButtonText !important;
+    }
+    :where(.ant-btn, .el-button, .ant-input, .ant-input-affix-wrapper, .el-input__wrapper, .el-textarea__inner, .ant-select, .el-select, .ant-switch, .el-switch):focus-within {
+      outline: var(--aw-focus-border-width) solid Highlight !important;
+    }
+    :where(.ant-select-item-option-selected, .ant-dropdown-menu-item-selected, .el-select-dropdown__item.is-selected)::before {
+      forced-color-adjust: none !important;
+      background: HighlightText;
+    }
+    :where(.ant-select-item-option-selected, .ant-dropdown-menu-item-selected, .el-select-dropdown__item.is-selected, .ant-switch-checked, .el-switch.is-checked .el-switch__core, .ant-checkbox-checked, .ant-checkbox-indeterminate, .el-checkbox__input:is(.is-checked, .is-indeterminate) .el-checkbox__inner, .ant-radio-checked, .el-radio__input.is-checked .el-radio__inner) {
+      forced-color-adjust: none !important;
+      background-color: Highlight !important;
+      border-color: Highlight !important;
+      color: HighlightText !important;
+    }
+    :where(.ant-checkbox-checked, .ant-checkbox-indeterminate, .ant-radio-checked,
+      .el-checkbox__input.is-checked:not(.is-indeterminate) .el-checkbox__inner,
+      .el-radio__input.is-checked .el-radio__inner)::after,
+    :where(.el-checkbox__input.is-indeterminate .el-checkbox__inner, .ant-switch-checked .ant-switch-handle)::before,
+    :where(.el-switch.is-checked .el-switch__action) {
+      forced-color-adjust: none !important;
+      background-color: HighlightText !important;
+    }
+    :where(.ant-select-suffix .anticon-down, .el-select__caret:not(.el-select__clear)) {
+      forced-color-adjust: none;
+      color: ButtonText !important;
+    }
+  }
+}

@@ -2,6 +2,7 @@ use super::*;
 
 impl LauncherView {
     pub(in crate::launcher::view) fn shortcut_settings(&mut self, cx: &mut Context<Self>) -> Div {
+        let defaults = HostPreferences::default();
         let bindings = self.settings_editor.draft.action_shortcuts.clone();
         let context_editing = self.shortcuts.context_draft.is_some();
         let catalog_empty = self.shortcuts.catalog.is_empty();
@@ -28,15 +29,17 @@ impl LauncherView {
                 self.shortcut_setting_row(
                     ShortcutSlot::CurrentApp,
                     l10n::current_app(self.locale),
-                    &self.shortcuts.current_input,
+                    &self.shortcuts.controls().current_input,
                     "current-shortcut",
+                    defaults.current_app_shortcut,
                     cx,
                 ),
                 self.shortcut_setting_row(
                     ShortcutSlot::Universal,
                     l10n::universal_search(self.locale),
-                    &self.shortcuts.universal_input,
+                    &self.shortcuts.controls().universal_input,
                     "universal-shortcut",
+                    defaults.universal_shortcut,
                     cx,
                 ),
             ]))
@@ -64,7 +67,6 @@ impl LauncherView {
                     .child(
                         div()
                             .rounded(px(metrics::CARD_RADIUS))
-                            .bg(theme::card())
                             .border(px(metrics::DIVIDER_WIDTH))
                             .border_color(theme::divider())
                             .child(action_rows)
@@ -133,8 +135,13 @@ impl LauncherView {
         self.shortcuts.pending_global = global;
         self.notice = None;
         if self.shortcuts.pending_action.is_none() {
-            set_input_value(&self.shortcuts.action_input, String::new(), window, cx);
-            let input = self.shortcuts.action_input.clone();
+            set_input_value(
+                &self.shortcuts.controls().action_input,
+                String::new(),
+                window,
+                cx,
+            );
+            let input = self.shortcuts.controls().action_input.clone();
             cx.defer_in(window, move |this, window, cx| {
                 if this.settings_editor.action_picker_open
                     && this.shortcuts.pending_action.is_none()
@@ -212,7 +219,7 @@ impl LauncherView {
         Some(
             div()
                 .id("settings-action-picker")
-                .track_focus(&self.settings_editor.action_picker_focus)
+                .track_focus(&self.settings_editor.controls().action_picker_focus)
                 .tab_group()
                 .tab_index(0)
                 .tab_stop(false)
@@ -222,7 +229,6 @@ impl LauncherView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(theme::modal_scrim())
                 .occlude()
                 .child(
                     div()
@@ -273,6 +279,7 @@ impl LauncherView {
         title: impl Into<SharedString>,
         input: &Entity<InputState>,
         id: &'static str,
+        default_shortcut: String,
         cx: &mut Context<Self>,
     ) -> Div {
         let title = title.into();
@@ -343,30 +350,27 @@ impl LauncherView {
                                 cx.notify();
                             })),
                     )
-                    .child(
-                        Button::new(SharedString::from(format!("{id}-reset")))
-                            .ghost()
-                            .icon(IconName::RotateCcw)
-                            .accessibility_label(l10n::reset_shortcut(self.locale))
-                            .tooltip(l10n::reset_shortcut(self.locale))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                let defaults = HostPreferences::default();
-                                let (input, value) = match slot {
-                                    ShortcutSlot::CurrentApp => (
-                                        &this.shortcuts.current_input,
-                                        defaults.current_app_shortcut,
-                                    ),
-                                    _ => (
-                                        &this.shortcuts.universal_input,
-                                        defaults.universal_shortcut,
-                                    ),
-                                };
-                                this.shortcuts.recording = None;
-                                this.notice = None;
-                                set_input_value(input, value, window, cx);
-                                cx.notify();
-                            })),
-                    ),
+                    .when(shortcut.as_ref() != default_shortcut, |controls| {
+                        controls.child(
+                            Button::new(SharedString::from(format!("{id}-reset")))
+                                .ghost()
+                                .icon(IconName::RotateCcw)
+                                .accessibility_label(l10n::reset_shortcut(self.locale))
+                                .tooltip(l10n::reset_shortcut(self.locale))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.shortcuts.recording = None;
+                                    this.notice = None;
+                                    let input = match slot {
+                                        ShortcutSlot::CurrentApp => {
+                                            &this.shortcuts.controls().current_input
+                                        }
+                                        _ => &this.shortcuts.controls().universal_input,
+                                    };
+                                    set_input_value(input, default_shortcut.clone(), window, cx);
+                                    cx.notify();
+                                })),
+                        )
+                    }),
             );
         div()
             .flex()
@@ -400,6 +404,7 @@ impl LauncherView {
         let recording = self.shortcuts.recording == Some(ShortcutSlot::ContextShortcut);
         let name_is_present = !self
             .shortcuts
+            .controls()
             .context_name_input
             .read(cx)
             .value()
@@ -408,6 +413,7 @@ impl LauncherView {
         let can_save = name_is_present && draft.shortcut.is_some() && !draft.routes.is_empty();
         let query = self
             .shortcuts
+            .controls()
             .action_input
             .read(cx)
             .value()
@@ -420,7 +426,6 @@ impl LauncherView {
             .gap(px(metrics::SPACE_SM))
             .p(px(metrics::SPACE_MD))
             .rounded(px(metrics::CARD_RADIUS))
-            .bg(theme::card())
             .border(px(metrics::DIVIDER_WIDTH))
             .border_color(theme::accent())
             .child(
@@ -433,12 +438,12 @@ impl LauncherView {
                 div()
                     .h(px(34.))
                     .rounded(px(metrics::CONTROL_RADIUS))
-                    .bg(theme::field())
+                    .bg(theme::editor_surface())
                     .px(px(metrics::SPACE_SM))
                     .flex()
                     .items_center()
                     .child(
-                        Input::new(&self.shortcuts.context_name_input)
+                        Input::new(&self.shortcuts.controls().context_name_input)
                             .id("settings-context-shortcut-name")
                             .appearance(false)
                             .bordered(false)
@@ -501,15 +506,13 @@ impl LauncherView {
             )
             .child(components::search_field(
                 "settings-context-action-shortcut-search",
-                &self.shortcuts.action_input,
+                &self.shortcuts.controls().action_input,
                 l10n::find_an_action(self.locale),
             ))
             .child(
                 div()
                     .max_h(px(190.))
                     .overflow_y_scrollbar()
-                    .rounded(px(metrics::CONTROL_RADIUS))
-                    .bg(theme::field())
                     .when(self.shortcuts.catalog_loading, |element| {
                         element.child(
                             div()
@@ -702,6 +705,7 @@ impl LauncherView {
     fn render_action_shortcut_picker_list(&self, cx: &mut Context<Self>) -> AnyElement {
         let query = self
             .shortcuts
+            .controls()
             .action_input
             .read(cx)
             .value()
@@ -790,12 +794,12 @@ impl LauncherView {
                     .flex()
                     .items_center()
                     .rounded(px(metrics::CONTROL_RADIUS))
-                    .bg(theme::field())
+                    .bg(theme::editor_surface())
                     .border(px(metrics::CONTROL_BORDER_WIDTH))
                     .border_color(theme::control_border())
                     .child(components::search_field(
                         "settings-action-shortcut-search",
-                        &self.shortcuts.action_input,
+                        &self.shortcuts.controls().action_input,
                         l10n::find_an_action(self.locale),
                     )),
             )
@@ -905,7 +909,8 @@ impl LauncherView {
                     .items_center()
                     .gap(px(metrics::SPACE_SM))
                     .rounded(px(metrics::CONTROL_RADIUS))
-                    .bg(theme::field())
+                    .border_b(px(metrics::DIVIDER_WIDTH))
+                    .border_color(theme::divider())
                     .child(
                         div()
                             .flex_1()
@@ -972,7 +977,7 @@ impl LauncherView {
         } else {
             action.context_types.join(" · ")
         };
-        let input = self.shortcuts.action_input.clone();
+        let input = self.shortcuts.controls().action_input.clone();
         let can_save = self.shortcuts.pending_value.is_some() && !recording;
         div()
             .flex_1()
@@ -1031,7 +1036,8 @@ impl LauncherView {
                     .items_center()
                     .gap(px(metrics::CONTROL_PADDING_X))
                     .rounded(px(metrics::CONTROL_RADIUS))
-                    .bg(theme::field())
+                    .border_b(px(metrics::DIVIDER_WIDTH))
+                    .border_color(theme::divider())
                     .child(
                         div()
                             .flex_1()

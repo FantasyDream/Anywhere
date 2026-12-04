@@ -14,7 +14,7 @@ pub(crate) use file_search::{
 
 use crate::{
     ApplicationCatalog, ApplicationHost, ApplicationInfo, BundleApplication, ClipboardHost,
-    ClipboardSnapshot, ContextReader, FileIndexResults, FileSearchHost, FileSearchIndex, GitHost,
+    ClipboardSnapshot, ContextReader, FileIndexResults, FileSearchHost, GitHost,
     InstalledApplications, MenuDiscovery, MenuHost, MenuLocator, ResourceOpener,
 };
 use anyhow::{ensure, Result};
@@ -178,10 +178,6 @@ impl FileSearchHost for WindowsPlatform {
         file_search::DEFAULT_ENGINE
     }
 
-    fn file_search_index(&self) -> Option<&dyn FileSearchIndex> {
-        Some(self)
-    }
-
     fn search_provisional(
         &self,
         query: &str,
@@ -190,17 +186,6 @@ impl FileSearchHost for WindowsPlatform {
         cancelled: &(dyn Fn() -> bool + Sync),
     ) -> Result<FileIndexResults> {
         file_search::search_provisional(query, roots, options, cancelled)
-    }
-}
-
-impl FileSearchIndex for WindowsPlatform {
-    fn search_index(
-        &self,
-        query: &str,
-        roots: &[PathBuf],
-        cancelled: &(dyn Fn() -> bool + Sync),
-    ) -> Result<FileIndexResults> {
-        everything::search(query, roots, cancelled)
     }
 }
 

@@ -47,6 +47,14 @@ impl ScanScope {
                 }
             })
     }
+    pub(super) fn canonical_configured_roots(&self) -> Result<Vec<PathBuf>> {
+        Ok(self
+            .configured_roots()?
+            .into_iter()
+            .filter_map(|root| root.canonicalize().ok().filter(|path| path.is_dir()))
+            .collect())
+    }
+
     pub(super) fn configured_roots(&self) -> Result<Vec<PathBuf>> {
         if self.options.roots.is_empty() {
             Ok(vec![
@@ -58,18 +66,22 @@ impl ScanScope {
     }
 }
 impl ScanStore {
+    #[cfg(test)]
     pub fn verify_index_hits(
         &self,
         hits: Vec<FileSearchHit>,
         cancelled: &(dyn Fn() -> bool + Sync),
     ) -> Vec<RankedHit> {
-        let roots: Vec<_> = self
-            .scope
-            .configured_roots()
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(|root| root.canonicalize().ok())
-            .collect();
+        let roots = self.scope.canonical_configured_roots().unwrap_or_default();
+        self.verify_index_hits_in_roots(hits, &roots, cancelled)
+    }
+
+    pub(super) fn verify_index_hits_in_roots(
+        &self,
+        hits: Vec<FileSearchHit>,
+        roots: &[PathBuf],
+        cancelled: &(dyn Fn() -> bool + Sync),
+    ) -> Vec<RankedHit> {
         let mut top = Vec::with_capacity(PAGE_SIZE + 1);
         let mut seen = std::collections::BTreeSet::new();
         for hit in hits.into_iter().take(PAGE_SIZE) {
@@ -79,7 +91,7 @@ impl ScanStore {
             if !seen.insert(hit.path.clone()) {
                 continue;
             }
-            if let Some(ranked) = self.rank_index_hit(&hit, &roots) {
+            if let Some(ranked) = self.rank_index_hit(&hit, roots) {
                 insert_top(&mut top, ranked);
             }
         }

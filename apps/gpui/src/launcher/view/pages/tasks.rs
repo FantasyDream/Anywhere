@@ -32,8 +32,8 @@ impl LauncherView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if self.tasks.take_follow_output_request() {
-            let scroll = self.scrolls.tasks_output_base();
+        if self.tasks.model.take_follow_output_request() {
+            let scroll = ScrollHandles::base(&self.tasks.controls.output_scroll);
             let entity_id = cx.entity_id();
             window.on_next_frame(move |window, _cx| {
                 window.on_next_frame(move |_, cx| {
@@ -47,26 +47,25 @@ impl LauncherView {
             });
         }
         let locale = self.locale;
-        let panel = (self.tasks.tool_options_open
-            || (self.tasks.task_actions_open && self.tasks.detail.is_some()))
+        let panel = (self.tasks.model.tool_options_open
+            || (self.tasks.model.task_actions_open && self.tasks.model.detail.is_some()))
         .then(|| self.render_tasks_candidates(locale, cx));
-        let indices = self.tasks.visible_indices();
+        let indices = self.tasks.model.visible_indices();
         let visible_count = indices.len();
         let active_count = self
             .tasks
+            .model
             .rows
             .iter()
             .filter(|row| row.status.is_active())
             .count();
-        let subtitle = if active_count == 0 {
-            if self.tasks.rows.is_empty() {
-                l10n::no_running_tasks(locale)
-            } else {
+        let subtitle = (!self.tasks.model.rows.is_empty()).then(|| {
+            if active_count == 0 {
                 l10n::all_tasks_finished(locale)
+            } else {
+                l10n::running_count(locale, active_count as i64)
             }
-        } else {
-            l10n::running_count(locale, active_count as i64)
-        };
+        });
 
         let sidebar_rows = div()
             .flex_1()
@@ -84,13 +83,18 @@ impl LauncherView {
                 )
                 .size_full()
                 .px(px(metrics::SPACE_SM))
-                .track_scroll(&self.scrolls.tool_lists.tasks),
+                .track_scroll(&self.tasks.scroll),
             )
-            .vertical_scrollbar(&self.scrolls.tasks_base());
+            .vertical_scrollbar(&self.tasks.scroll_base());
 
-        let sidebar = self.render_tasks_sidebar(locale, visible_count, sidebar_rows);
-        let detail = self.tasks.detail.clone();
-        let detail_area = if self.tasks.rows.is_empty() {
+        let scale = self.reading_scale();
+        let narrow = window.viewport_size().width
+            < px(metrics::TASKS_SIDEBAR_WIDTH * scale.min(1.25) + metrics::TASK_OUTPUT_MIN_WIDTH);
+        let sidebar = self
+            .render_tasks_sidebar(locale, visible_count, sidebar_rows)
+            .when(narrow, |sidebar| sidebar.w_full().flex_1().min_h_0());
+        let detail = self.tasks.model.detail.clone();
+        let detail_area = if self.tasks.model.rows.is_empty() {
             components::empty_state(
                 IconName::Terminal,
                 l10n::no_tasks_yet(locale),
@@ -112,8 +116,31 @@ impl LauncherView {
                 .into_any_element()
         };
 
-        let body = if self.tasks.rows.is_empty() {
+        let body = if self.tasks.model.rows.is_empty() {
             detail_area
+        } else if narrow {
+            if self.tasks.controls.show_narrow_detail && visible_count > 0 {
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        Button::new("tasks-back-to-list")
+                            .ghost()
+                            .icon(IconName::ArrowLeft)
+                            .label(l10n::tasks(locale))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.tasks.controls.show_narrow_detail = false;
+                                this.tasks.focus_input(window, cx);
+                                cx.notify();
+                            })),
+                    )
+                    .child(detail_area)
+                    .into_any_element()
+            } else {
+                sidebar.into_any_element()
+            }
         } else {
             div()
                 .flex_1()
@@ -131,9 +158,6 @@ impl LauncherView {
         };
 
         let toolbar = self.render_tasks_toolbar(locale, subtitle, cx);
-        let find_shortcut = crate::platform::primary_shortcut_label("F");
-        let stop_shortcut = crate::platform::primary_shortcut_label(".");
-        let footer = self.render_tasks_footer(locale, find_shortcut, stop_shortcut, cx);
         div()
             .id("tasks-surface")
             .key_context("Tasks")
@@ -150,7 +174,7 @@ impl LauncherView {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .when(self.standalone_tasks, |element| {
+            .when(self.kind == ViewKind::Tasks, |element| {
                 element.child(self.render_window_titlebar(cx))
             })
             .child(toolbar)
@@ -165,76 +189,10 @@ impl LauncherView {
             })
             .child(div().h(px(metrics::DIVIDER_WIDTH)).bg(theme::divider()))
             .child(body)
-            .child(footer)
             .when_some(panel, |page, panel| {
                 page.child(self.render_action_overlay(panel, cx))
             })
             .into_any_element()
-    }
-
-    fn render_tasks_footer(
-        &self,
-        locale: Locale,
-        find_shortcut: String,
-        stop_shortcut: String,
-        cx: &Context<Self>,
-    ) -> impl IntoElement {
-        let mut actions = Vec::new();
-        if !self.tasks.rows.is_empty() {
-            actions.push(
-                components::footer_action_button(
-                    "tasks-find-footer",
-                    l10n::find_atask(locale),
-                    find_shortcut.clone(),
-                    false,
-                )
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.tasks_filter_input.update(cx, |input, cx| {
-                        input.focus(window, cx);
-                        input.select_all(window, cx);
-                    });
-                }))
-                .into_any_element(),
-            );
-        }
-        if self
-            .tasks
-            .selected_row()
-            .is_some_and(|row| row.status == anywhere_protocol::ExecutionSessionStatus::Running)
-        {
-            actions.push(
-                components::footer_action_button(
-                    "tasks-stop-footer",
-                    l10n::stop(locale),
-                    stop_shortcut.clone(),
-                    true,
-                )
-                .on_click(cx.listener(|this, _, _, cx| this.stop_selected_execution(cx)))
-                .into_any_element(),
-            );
-        }
-        actions.push(
-            Button::new("tasks-keyboard-help-footer")
-                .ghost()
-                .label(l10n::keyboard_help(locale))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.set_notice(
-                        l10n::task_keyboard_help(this.locale, &find_shortcut, &stop_shortcut),
-                        components::NoticeKind::Info,
-                    );
-                    cx.notify();
-                }))
-                .into_any_element(),
-        );
-        components::footer_bar(
-            "tasks-footer",
-            div()
-                .truncate()
-                .caption_text()
-                .text_color(theme::muted())
-                .child(l10n::tasks_keep_running_when_hidden(locale)),
-            actions,
-        )
     }
 
     fn render_tasks_sidebar(
@@ -243,24 +201,26 @@ impl LauncherView {
         visible_count: usize,
         sidebar_rows: impl IntoElement,
     ) -> Div {
+        let scale = self.reading_scale();
         div()
-            .w(px(metrics::TASKS_SIDEBAR_WIDTH))
+            .w(px(metrics::TASKS_SIDEBAR_WIDTH * scale.min(1.25)))
             .h_full()
             .flex_none()
             .flex()
             .flex_col()
-            .bg(theme::sidebar())
-            .child(
-                div()
-                    .mx(px(metrics::CONTROL_PADDING_X))
-                    .mt(px(metrics::SPACE_MD))
-                    .mb(px(metrics::SPACE_SM))
-                    .child(components::search_field(
-                        "task-search",
-                        &self.tasks_filter_input,
-                        l10n::find_atask(locale),
-                    )),
-            )
+            .when_some(self.tasks.editor(), |sidebar, input| {
+                sidebar.child(
+                    div()
+                        .mx(px(metrics::CONTROL_PADDING_X))
+                        .mt(px(metrics::SPACE_MD))
+                        .mb(px(metrics::SPACE_SM))
+                        .child(components::search_field(
+                            "task-search",
+                            input,
+                            l10n::find_atask(locale),
+                        )),
+                )
+            })
             .child(
                 div()
                     .px(px(metrics::SPACE_LG))
@@ -268,7 +228,7 @@ impl LauncherView {
                     .pb(px(metrics::CONTROL_PADDING_X))
                     .flex()
                     .items_center()
-                    .text_size(px(metrics::CAPTION_SIZE))
+                    .caption_text_scaled(scale)
                     .text_color(theme::muted())
                     .child(div().flex_1().child(l10n::tasks(locale)))
                     .child(visible_count.to_string()),
@@ -301,6 +261,7 @@ impl LauncherView {
         row: &crate::host::ExecutionRow,
         cx: &mut Context<Self>,
     ) -> Div {
+        let scale = self.reading_scale();
         let active = row.status.is_active();
         let readable_directory =
             crate::launcher::presentation::readable_extended_path(&row.directory)
@@ -371,7 +332,7 @@ impl LauncherView {
                                     .accessibility_label(l10n::more_actions(locale))
                                     .tooltip(l10n::more_actions(locale))
                                     .on_click(cx.listener(|this, _, window, cx| {
-                                        if this.tasks.task_actions_open {
+                                        if this.tasks.model.task_actions_open {
                                             this.close_task_actions(cx);
                                         } else {
                                             this.open_task_actions(window, cx);
@@ -387,9 +348,14 @@ impl LauncherView {
                     .items_center()
                     .gap(px(metrics::SPACE_MD))
                     .child(if active {
-                        components::status_badge_spinning(status_label, status_color)
+                        components::status_badge_spinning_scaled(status_label, status_color, scale)
                     } else {
-                        components::status_badge(status_label, status_color, status_icon)
+                        components::status_badge_scaled(
+                            status_label,
+                            status_color,
+                            status_icon,
+                            scale,
+                        )
                     })
                     .when_some(
                         {
@@ -403,7 +369,7 @@ impl LauncherView {
                         |element, elapsed| {
                             element.child(
                                 div()
-                                    .text_size(px(metrics::CAPTION_SIZE))
+                                    .caption_text_scaled(scale)
                                     .text_color(theme::muted())
                                     .child(elapsed),
                             )
@@ -412,7 +378,7 @@ impl LauncherView {
                     .when_some(row.exit_code, |element, code| {
                         element.child(
                             div()
-                                .text_size(px(metrics::CAPTION_SIZE))
+                                .caption_text_scaled(scale)
                                 .text_color(theme::muted())
                                 .child(l10n::exit_code(locale, &code.to_string())),
                         )
@@ -424,7 +390,7 @@ impl LauncherView {
                     .aria_label(readable_directory.clone())
                     .test_support()
                     .truncate()
-                    .text_size(px(metrics::LABEL_SIZE))
+                    .label_text_scaled(scale)
                     .text_color(theme::secondary())
                     .tooltip(components::text_tooltip(readable_directory.clone()))
                     .child(readable_directory.clone()),
@@ -433,19 +399,19 @@ impl LauncherView {
                 div()
                     .id("task-command-details-toggle")
                     .role(gpui_kit::Role::Button)
-                    .h(px(30.))
+                    .h(px(metrics::MENU_ROW_HEIGHT * scale))
                     .flex()
                     .items_center()
                     .gap(px(metrics::SPACE_XS))
                     .cursor_pointer()
-                    .text_size(px(metrics::CAPTION_SIZE))
+                    .caption_text_scaled(scale)
                     .text_color(theme::muted())
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.tasks.command_details_open = !this.tasks.command_details_open;
+                        this.tasks.model.command_details_open = !this.tasks.model.command_details_open;
                         cx.notify();
                     }))
                     .child(
-                        Icon::new(if self.tasks.command_details_open {
+                        Icon::new(if self.tasks.model.command_details_open {
                             IconName::ChevronDown
                         } else {
                             IconName::ChevronRight
@@ -454,16 +420,16 @@ impl LauncherView {
                     )
                     .child(l10n::command_details(locale)),
             )
-            .when(self.tasks.command_details_open, |element| {
+            .when(self.tasks.model.command_details_open, |element| {
                 element.child(
                     div()
                         .flex()
                         .flex_col()
                         .gap(px(metrics::SPACE_XS))
                         .font_family(fonts::FONT_MONO)
-                        .text_size(px(metrics::PREVIEW_CODE_SIZE))
+                        .text_size(px(metrics::PREVIEW_CODE_SIZE * scale))
                         .line_height(px(
-                            metrics::PREVIEW_CODE_SIZE * metrics::PREVIEW_CODE_LINE_HEIGHT
+                            metrics::PREVIEW_CODE_SIZE * metrics::PREVIEW_CODE_LINE_HEIGHT * scale
                         ))
                         .text_color(theme::secondary())
                         .child(self.task_detail_copy_row(
@@ -531,7 +497,12 @@ impl LauncherView {
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if let Some(live) = this.live.as_ref() {
                                 let receiver = live.open_execution_directory(task_id.clone());
-                                this.poll(receiver, this.live_state.generation, cx);
+                                this.poll_screen_host(
+                                    receiver,
+                                    |this| this.screen == Screen::Tasks,
+                                    |_, (), _| {},
+                                    cx,
+                                );
                             }
                         })),
                 )
@@ -545,7 +516,7 @@ impl LauncherView {
         cx: &mut Context<Self>,
     ) -> Div {
         let active = detail.row.status.is_active();
-        let output = if self.tasks.diagnostics {
+        let output = if self.tasks.model.diagnostics {
             detail.stderr.clone()
         } else {
             detail.stdout.clone()
@@ -555,7 +526,7 @@ impl LauncherView {
         } else {
             Some(output.clone())
         };
-        let empty_output = if self.tasks.diagnostics {
+        let empty_output = if self.tasks.model.diagnostics {
             l10n::no_diagnostic_output(locale)
         } else if active {
             l10n::waiting_for_output(locale)
@@ -567,8 +538,12 @@ impl LauncherView {
         } else {
             output
         };
-        let (lines, longest_line) = self.tasks.output_lines_and_longest(rendered_output.clone());
-        let diagnostic_output = self.tasks.diagnostics;
+        let (lines, longest_line) = self
+            .tasks
+            .model
+            .output_lines_and_longest(rendered_output.clone());
+        let diagnostic_output = self.tasks.model.diagnostics;
+        let scale = self.reading_scale();
         let header =
             self.render_tasks_output_header(locale, !detail.stderr.is_empty(), copy_output, cx);
         div()
@@ -580,7 +555,7 @@ impl LauncherView {
             .flex_col()
             .overflow_hidden()
             .rounded(px(metrics::CONTROL_RADIUS))
-            .bg(theme::field())
+            .bg(theme::editor_surface())
             .border(px(metrics::FIELD_BORDER_WIDTH))
             .border_color(theme::border())
             .child(header)
@@ -599,11 +574,13 @@ impl LauncherView {
                                     .map(|index| {
                                         div()
                                             .h(px(metrics::PREVIEW_CODE_SIZE
-                                                * metrics::PREVIEW_CODE_LINE_HEIGHT))
+                                                * metrics::PREVIEW_CODE_LINE_HEIGHT
+                                                * scale))
                                             .font_family(fonts::FONT_MONO)
-                                            .text_size(px(metrics::PREVIEW_CODE_SIZE))
+                                            .text_size(px(metrics::PREVIEW_CODE_SIZE * scale))
                                             .line_height(px(metrics::PREVIEW_CODE_SIZE
-                                                * metrics::PREVIEW_CODE_LINE_HEIGHT))
+                                                * metrics::PREVIEW_CODE_LINE_HEIGHT
+                                                * scale))
                                             .text_color(if diagnostic_output {
                                                 theme::warning()
                                             } else {
@@ -620,41 +597,50 @@ impl LauncherView {
                         .with_horizontal_sizing_behavior(
                             gpui_kit::ListHorizontalSizingBehavior::Unconstrained,
                         )
-                        .track_scroll(&self.scrolls.tool_lists.tasks_output)
+                        .track_scroll(&self.tasks.controls.output_scroll)
                         .on_scroll(cx.listener(|this, _, _, cx| {
-                            let previous = this.tasks.follow_output;
-                            this.tasks.update_follow_output(
-                                this.scrolls.tasks_output_base().offset().y,
-                                this.scrolls.tasks_output_base().max_offset().y,
+                            let previous = this.tasks.model.follow_output;
+                            this.tasks.model.update_follow_output(
+                                ScrollHandles::base(&this.tasks.controls.output_scroll)
+                                    .offset()
+                                    .y,
+                                ScrollHandles::base(&this.tasks.controls.output_scroll)
+                                    .max_offset()
+                                    .y,
                             );
-                            if previous != this.tasks.follow_output {
+                            if previous != this.tasks.model.follow_output {
                                 cx.notify();
                             }
                         })),
                     )
-                    .vertical_scrollbar(&self.scrolls.tasks_output_base())
-                    .horizontal_scrollbar(&self.scrolls.tasks_output_base()),
+                    .vertical_scrollbar(&ScrollHandles::base(&self.tasks.controls.output_scroll))
+                    .horizontal_scrollbar(&ScrollHandles::base(&self.tasks.controls.output_scroll)),
             )
     }
 
     fn render_tasks_candidates(&self, locale: Locale, cx: &mut Context<Self>) -> AnyElement {
-        let options = self.tasks.tool_options_open;
+        let options = self.tasks.model.tool_options_open;
         let selected = if options {
-            self.tasks.tool_option_selected
+            self.tasks.model.tool_option_selected
         } else {
-            self.tasks.task_action_selected
+            self.tasks.model.task_action_selected
         };
         let entries = if options {
-            [
+            vec![
                 ("tasks-refresh", IconName::RefreshCw, l10n::refresh(locale)),
                 (
                     "tasks-open-launcher",
                     IconName::ArrowLeft,
                     l10n::launcher(locale),
                 ),
+                (
+                    "tasks-keyboard-help",
+                    IconName::Keyboard,
+                    l10n::keyboard_help(locale),
+                ),
             ]
         } else {
-            [
+            vec![
                 (
                     "task-action-copy-command",
                     IconName::Copy,
@@ -667,13 +653,14 @@ impl LauncherView {
                 ),
             ]
         };
-        components::action_popover(
+        components::action_popover_scaled(
             "task-action-candidates",
             if options {
                 l10n::tool_options(locale)
             } else {
                 l10n::more_actions(locale)
             },
+            self.reading_scale(),
         )
         .debug_selector(move || {
             if options {
@@ -691,19 +678,28 @@ impl LauncherView {
                         || *index == 0
                         || self
                             .tasks
+                            .model
                             .detail
                             .as_ref()
                             .is_some_and(|detail| !detail.row.status.is_active())
                 })
                 .map(|(index, (id, icon, label))| {
-                    components::action_popover_row(id, label, icon, selected == index, true, None)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if options {
-                                this.execute_tool_option(index, cx)
-                            } else {
-                                this.execute_task_action(index, cx)
-                            }
-                        }))
+                    components::action_popover_row_scaled(
+                        id,
+                        label,
+                        icon,
+                        selected == index,
+                        true,
+                        None,
+                        self.reading_scale(),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if options {
+                            this.execute_tool_option(index, cx)
+                        } else {
+                            this.execute_task_action(index, cx)
+                        }
+                    }))
                 }),
         )
         .into_any_element()
@@ -715,27 +711,28 @@ impl LauncherView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(row_id) = self.tasks.rows.get(index).map(|row| row.id.clone()) else {
+        let Some(row_id) = self.tasks.model.rows.get(index).map(|row| row.id.clone()) else {
             return;
         };
-        self.tasks.pending_selection = None;
-        self.tasks.selected = index;
-        self.tasks.clear_detail();
-        self.tasks.request_follow_output();
-        self.tasks.diagnostics = false;
-        self.tasks.command_details_open = false;
-        self.tasks.tool_options_open = false;
-        self.tasks.tool_option_selected = 0;
-        self.tasks.task_actions_open = false;
-        self.tasks.task_action_selected = 0;
+        self.tasks.model.pending_selection = None;
+        self.tasks.model.selected = index;
+        self.tasks.model.clear_detail();
+        self.tasks.model.request_follow_output();
+        self.tasks.model.diagnostics = false;
+        self.tasks.model.command_details_open = false;
+        self.tasks.model.tool_options_open = false;
+        self.tasks.model.tool_option_selected = 0;
+        self.tasks.model.task_actions_open = false;
+        self.tasks.model.task_action_selected = 0;
         self.request_task_detail(row_id, cx);
         self.surface_focus_handle.focus(window, cx);
         cx.notify();
     }
     fn render_task_list_row(&mut self, index: usize, cx: &mut Context<Self>) -> AnyElement {
+        let scale = self.reading_scale();
         let locale = self.locale;
-        let row = self.tasks.rows[index].clone();
-        let selected = self.tasks.selected == index;
+        let row = self.tasks.model.rows[index].clone();
+        let selected = self.tasks.model.selected == index;
         let (status_color, status_icon) = task_status_style(row.status);
         let status_label = match row.status {
             anywhere_protocol::ExecutionSessionStatus::Running => l10n::running(locale),
@@ -746,18 +743,25 @@ impl LauncherView {
         };
         let active = row.status.is_active();
         let elapsed = format_duration_ms(row.started_at_ms, row.finished_at_ms, current_unix_ms());
+        let status_color = if selected {
+            theme::result_ink(true)
+        } else {
+            status_color
+        };
         let element = div()
             .id(SharedString::from(format!("execution-row-{index}")))
             .role(gpui_kit::Role::ListBoxOption)
             .aria_label(row.title.clone())
             .aria_selected(selected)
-            .h(px(metrics::TASK_CARD_HEIGHT))
+            .h(px(metrics::TASK_CARD_HEIGHT * scale))
             .flex_shrink_0()
             .pb(px(metrics::SPACE_XS))
             .cursor_pointer()
-            .on_click(
-                cx.listener(move |this, _, window, cx| this.select_task_row(index, window, cx)),
-            )
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.tasks.controls.show_narrow_detail = true;
+                this.select_task_row(index, window, cx);
+                cx.notify();
+            }))
             .child(
                 div()
                     .h_full()
@@ -765,19 +769,7 @@ impl LauncherView {
                     .py(px(metrics::SPACE_SM))
                     .flex()
                     .items_center()
-                    .result_surface(selected)
-                    .relative()
-                    .when(selected, |card| {
-                        card.child(
-                            div()
-                                .absolute()
-                                .left(px(metrics::SPACE_XS))
-                                .w(px(metrics::SELECTION_INDICATOR_WIDTH))
-                                .h(px(metrics::ROW_ACCENT_INDICATOR_HEIGHT))
-                                .rounded(px(metrics::SELECTION_INDICATOR_WIDTH))
-                                .bg(status_color),
-                        )
-                    })
+                    .result_row(selected, true)
                     .child(
                         div()
                             .flex_1()
@@ -789,9 +781,9 @@ impl LauncherView {
                                 div()
                                     .id(SharedString::from(format!("execution-title-{index}")))
                                     .truncate()
-                                    .body_text()
+                                    .body_text_scaled(scale)
                                     .font_weight(FontWeight::MEDIUM)
-                                    .text_color(theme::primary())
+                                    .text_color(theme::result_ink(selected))
                                     .tooltip(components::text_tooltip(row.title.clone()))
                                     .child(row.title),
                             )
@@ -799,15 +791,11 @@ impl LauncherView {
                                 div()
                                     .id(SharedString::from(format!("execution-directory-{index}")))
                                     .truncate()
-                                    .text_size(px(metrics::LABEL_SIZE))
-                                    .line_height(
-                                        px(metrics::LABEL_SIZE * metrics::BODY_LINE_HEIGHT),
-                                    )
-                                    .text_color(if selected {
-                                        theme::primary()
-                                    } else {
-                                        theme::secondary()
-                                    })
+                                    .text_size(px(metrics::LABEL_SIZE * scale))
+                                    .line_height(px(metrics::LABEL_SIZE
+                                        * metrics::BODY_LINE_HEIGHT
+                                        * scale))
+                                    .text_color(theme::result_detail_ink(selected))
                                     .tooltip(components::text_tooltip(row.directory.clone()))
                                     .child(directory_display(&row.directory).to_owned()),
                             )
@@ -817,30 +805,32 @@ impl LauncherView {
                                     .items_center()
                                     .gap(px(metrics::SPACE_SM))
                                     .child(if active {
-                                        components::status_badge_spinning(
+                                        components::status_badge_spinning_scaled(
                                             status_label,
                                             status_color,
+                                            scale,
                                         )
                                     } else {
-                                        components::status_badge(
+                                        components::status_badge_scaled(
                                             status_label,
                                             status_color,
                                             status_icon,
+                                            scale,
                                         )
                                     })
                                     .when(!elapsed.is_empty(), |element| {
                                         element.child(
                                             div()
-                                                .text_size(px(metrics::CAPTION_SIZE))
-                                                .text_color(theme::muted())
+                                                .caption_text_scaled(scale)
+                                                .text_color(theme::result_detail_ink(selected))
                                                 .child(elapsed),
                                         )
                                     })
                                     .when_some(row.exit_code, |element, code| {
                                         element.child(
                                             div()
-                                                .text_size(px(metrics::CAPTION_SIZE))
-                                                .text_color(theme::muted())
+                                                .caption_text_scaled(scale)
+                                                .text_color(theme::result_detail_ink(selected))
                                                 .child(l10n::exit_code(locale, &code.to_string())),
                                         )
                                     }),
@@ -853,7 +843,7 @@ impl LauncherView {
     fn render_tasks_toolbar(
         &self,
         locale: Locale,
-        subtitle: String,
+        subtitle: Option<String>,
         cx: &mut Context<Self>,
     ) -> Div {
         let tool_options = div()
@@ -870,7 +860,7 @@ impl LauncherView {
             .hover(|style| style.bg(theme::hover()))
             .cursor_pointer()
             .on_click(cx.listener(|this, _, window, cx| {
-                if this.tasks.tool_options_open {
+                if this.tasks.model.tool_options_open {
                     this.close_tool_options(cx);
                 } else {
                     this.open_tool_options(window, cx);
@@ -883,7 +873,7 @@ impl LauncherView {
             )
             .child(
                 div()
-                    .text_size(px(metrics::CAPTION_SIZE))
+                    .caption_text_scaled(self.reading_scale())
                     .text_color(theme::muted())
                     .child(l10n::tool_options(locale)),
             );
@@ -909,13 +899,15 @@ impl LauncherView {
                             .text_color(theme::primary())
                             .child(l10n::running_tasks(locale)),
                     )
-                    .child(
-                        div()
-                            .truncate()
-                            .caption_text()
-                            .text_color(theme::muted())
-                            .child(subtitle),
-                    ),
+                    .when_some(subtitle, |title, subtitle| {
+                        title.child(
+                            div()
+                                .truncate()
+                                .caption_text()
+                                .text_color(theme::muted())
+                                .child(subtitle),
+                        )
+                    }),
             )
             .child(tool_options)
     }
@@ -937,11 +929,11 @@ impl LauncherView {
                 components::filter_chip(
                     "task-output-tab",
                     l10n::output(locale),
-                    !self.tasks.diagnostics,
+                    !self.tasks.model.diagnostics,
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.tasks.diagnostics = false;
-                    this.tasks.request_follow_output();
+                    this.tasks.model.diagnostics = false;
+                    this.tasks.model.request_follow_output();
                     cx.notify();
                 })),
             )
@@ -949,14 +941,14 @@ impl LauncherView {
                 components::filter_chip(
                     "task-diagnostics-tab",
                     l10n::diagnostics(locale),
-                    self.tasks.diagnostics,
+                    self.tasks.model.diagnostics,
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.tasks.diagnostics = true;
-                    this.tasks.request_follow_output();
+                    this.tasks.model.diagnostics = true;
+                    this.tasks.model.request_follow_output();
                     cx.notify();
                 }))
-                .when(has_stderr && !self.tasks.diagnostics, |element| {
+                .when(has_stderr && !self.tasks.model.diagnostics, |element| {
                     element.child(
                         div()
                             .size(px(metrics::SPACE_XS))
@@ -966,44 +958,36 @@ impl LauncherView {
                 }),
             )
             .child(div().flex_1())
-            .child(
-                Button::new("follow-task-output")
-                    .ghost()
-                    .label(if self.tasks.follow_output {
-                        l10n::following(locale)
-                    } else {
-                        l10n::latest(locale)
-                    })
-                    .tooltip(if self.tasks.follow_output {
-                        l10n::follow_new_output(locale)
-                    } else {
-                        l10n::jump_to_latest_output(locale)
-                    })
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.tasks.request_follow_output();
-                        cx.notify();
-                    })),
-            )
-            .child(
-                Button::new("copy-task-output")
-                    .ghost()
-                    .icon(IconName::Copy)
-                    .accessibility_label(l10n::copy_output(locale))
-                    .tooltip(l10n::copy_output(locale))
-                    .disabled(copy_output.is_none())
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        let Some(output) = copy_output.clone() else {
-                            return;
-                        };
-                        cx.write_to_clipboard(ClipboardItem::new_string(output.to_string()));
-                        this.show_hud_toast(
-                            l10n::copied(locale),
-                            IconName::Check,
-                            components::NoticeKind::Success,
-                            cx,
-                        );
-                        cx.notify();
-                    })),
-            )
+            .when(!self.tasks.model.follow_output, |bar| {
+                bar.child(
+                    Button::new("follow-task-output")
+                        .ghost()
+                        .label(l10n::latest(locale))
+                        .tooltip(l10n::jump_to_latest_output(locale))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.tasks.model.request_follow_output();
+                            cx.notify();
+                        })),
+                )
+            })
+            .when_some(copy_output, |bar, output| {
+                bar.child(
+                    Button::new("copy-task-output")
+                        .ghost()
+                        .icon(IconName::Copy)
+                        .accessibility_label(l10n::copy_output(locale))
+                        .tooltip(l10n::copy_output(locale))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(output.to_string()));
+                            this.show_hud_toast(
+                                l10n::copied(locale),
+                                IconName::Check,
+                                components::NoticeKind::Success,
+                                cx,
+                            );
+                            cx.notify();
+                        })),
+                )
+            })
     }
 }

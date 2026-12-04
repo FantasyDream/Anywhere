@@ -1,190 +1,226 @@
 use super::*;
+use crate::host::HostRequest;
+use anywhere_protocol::LauncherState;
 
 impl LauncherView {
-    pub(super) fn begin_stream(&mut self, receiver: Receiver<LiveEvent>, cx: &mut Context<Self>) {
+    pub(super) fn poll_host_result<Reply: 'static>(
+        &mut self,
+        request: HostRequest<Reply>,
+        apply: impl FnOnce(&mut Self, Result<Reply, String>, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let generation = self.live_state.generation;
+        cx.spawn(async move |this, cx| {
+            let result = request
+                .await
+                .unwrap_or_else(|_| Err("host request closed".to_owned()));
+            let _ = this.update(cx, |this, cx| {
+                if generation == this.live_state.generation {
+                    apply(this, result, cx);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn poll_screen_host<Reply: 'static>(
+        &mut self,
+        request: HostRequest<Reply>,
+        screen_matches: impl Fn(&Self) -> bool + 'static,
+        apply: impl FnOnce(&mut Self, Reply, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        self.poll_host_result(
+            request,
+            move |this, result, cx| {
+                if !screen_matches(this) {
+                    return;
+                }
+                match result {
+                    Ok(reply) => apply(this, reply, cx),
+                    Err(error) => this.set_notice(error, components::NoticeKind::Error),
+                }
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn begin_stream(
+        &mut self,
+        request: HostRequest<Option<Arc<LauncherState>>>,
+        cx: &mut Context<Self>,
+    ) {
         let (generation, cancelled) = self.live_state.begin_stream();
-        self.poll_with_cancel(receiver, generation, Some(cancelled), cx);
+        self.poll_launcher_snapshot(request, generation, Some(cancelled), cx);
     }
 
     pub(super) fn cancel_stream(&mut self) {
         self.live_state.cancel_stream();
     }
 
-    pub(super) fn poll(
+    pub(super) fn poll_launcher_snapshot(
         &mut self,
-        receiver: Receiver<LiveEvent>,
+        mut request: HostRequest<Option<Arc<LauncherState>>>,
         generation: u64,
+        mut cancelled: Option<oneshot::Receiver<()>>,
         cx: &mut Context<Self>,
     ) {
-        self.poll_with_cancel(receiver, generation, None, cx);
+        cx.spawn(async move |this, cx| {
+            let result = if let Some(cancel) = cancelled.as_mut() {
+                tokio::select! {
+                    _ = cancel => return,
+                    result = &mut request => result,
+                }
+            } else {
+                request.await
+            };
+            let follow = this
+                .update(cx, |this, cx| {
+                    if generation != this.live_state.generation {
+                        return None;
+                    }
+                    match result {
+                        Ok(Ok(Some(state))) => {
+                            if !this.accept_launcher_snapshot(state, true, cx) {
+                                return None;
+                            }
+                            this.live.clone().map(|live| {
+                                let cursor = this
+                                    .live_state
+                                    .snapshot_gate
+                                    .as_ref()
+                                    .map_or(0, SnapshotGate::cursor);
+                                (live, cursor)
+                            })
+                        }
+                        Ok(Err(error)) => {
+                            this.live_state.awaiting_query_layout = false;
+                            this.model.loading = false;
+                            this.set_notice(error, components::NoticeKind::Error);
+                            cx.notify();
+                            None
+                        }
+                        Ok(Ok(None)) | Err(_) => {
+                            this.finish_query_layout(cx);
+                            None
+                        }
+                    }
+                })
+                .ok()
+                .flatten();
+            if let Some((live, cursor)) = follow {
+                Self::follow_watch_snapshots(this, live, cursor, generation, cancelled, cx).await;
+            }
+        })
+        .detach();
     }
 
-    pub(super) fn poll_with_cancel(
+    fn finish_query_layout(&mut self, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.live_state.awaiting_query_layout) {
+            self.resize_current_window(cx);
+        }
+    }
+
+    fn accept_launcher_snapshot(
         &mut self,
-        receiver: Receiver<LiveEvent>,
-        generation: u64,
-        cancelled: Option<oneshot::Receiver<()>>,
+        state: Arc<LauncherState>,
+        request_reply: bool,
         cx: &mut Context<Self>,
-    ) {
-        self.poll_events(receiver, generation, true, cancelled, cx);
+    ) -> bool {
+        if self.live_state.session_id != Some(state.session_id) {
+            return false;
+        }
+        let accepted = self.live_state.snapshot_gate.as_mut().is_some_and(|gate| {
+            if request_reply {
+                gate.accept_request(&state)
+            } else {
+                gate.accept_update(&state)
+            }
+        });
+        if accepted {
+            let query_layout_ready = std::mem::take(&mut self.live_state.awaiting_query_layout);
+            let applied = self.apply_shared_state(state, cx);
+            self.request_application_icons(cx);
+            if query_layout_ready || applied.rows_changed || applied.scopes_changed {
+                self.resize_current_window(cx);
+            }
+            cx.notify();
+        } else if request_reply {
+            self.finish_query_layout(cx);
+        }
+        accepted
     }
 
     #[cfg(test)]
     pub(super) fn poll_follow(
         &mut self,
-        receiver: Receiver<LiveEvent>,
-        generation: u64,
-        cancelled: Option<oneshot::Receiver<()>>,
+        request: HostRequest<Arc<LauncherState>>,
         cx: &mut Context<Self>,
     ) {
-        self.poll_events(receiver, generation, false, cancelled, cx);
+        self.poll_host_result(
+            request,
+            |this, result, cx| {
+                if let Ok(state) = result {
+                    this.accept_launcher_snapshot(state, false, cx);
+                }
+            },
+            cx,
+        );
     }
 
-    pub(super) fn poll_events(
+    pub(super) fn poll_action_result(
         &mut self,
-        mut receiver: Receiver<LiveEvent>,
-        generation: u64,
-        request_reply: bool,
-        mut cancelled: Option<oneshot::Receiver<()>>,
+        request: HostRequest<anywhere_protocol::ActionResult>,
         cx: &mut Context<Self>,
     ) {
+        let generation = self.live_state.generation;
         let window_handle = self.window_handle;
-        cx.spawn(async move |this, cx| loop {
-            let event = if let Some(cancel) = cancelled.as_mut() {
-                tokio::select! {
-                    _ = cancel => break,
-                    event = receiver.recv() => event,
-                }
-            } else {
-                receiver.recv().await
-            };
-            match event {
-                Some(LiveEvent::SharedState(state)) => {
-                    let outcome = this
-                        .update(cx, |this, cx| {
-                            if generation != this.live_state.generation
-                                || this.live_state.session_id != Some(state.session_id)
-                            {
-                                return (false, None);
-                            }
-                            let accepted =
-                                this.live_state.snapshot_gate.as_mut().is_some_and(|gate| {
-                                    if request_reply {
-                                        gate.accept_request(&state)
-                                    } else {
-                                        gate.accept_update(&state)
-                                    }
-                                });
-                            if accepted {
-                                let query_layout_ready =
-                                    std::mem::take(&mut this.live_state.awaiting_query_layout);
-                                let applied = this.apply_shared_state(state, cx);
-                                this.request_application_icons(cx);
-                                if query_layout_ready
-                                    || applied.rows_changed
-                                    || applied.scopes_changed
-                                {
-                                    this.resize_current_window(cx);
-                                }
-                                cx.notify();
-                            } else if request_reply
-                                && std::mem::take(&mut this.live_state.awaiting_query_layout)
-                            {
-                                this.resize_current_window(cx);
-                            }
-                            let follow = if request_reply && accepted {
-                                this.live.clone().map(|live| {
-                                    let cursor = this
-                                        .live_state
-                                        .snapshot_gate
-                                        .as_ref()
-                                        .map_or(0, SnapshotGate::cursor);
-                                    (live, cursor)
-                                })
-                            } else {
-                                None
-                            };
-                            (!request_reply || accepted, follow)
-                        })
-                        .unwrap_or((false, None));
-                    if !outcome.0 {
-                        break;
-                    }
-                    if request_reply {
-                        let Some((live, cursor)) = outcome.1 else {
-                            break;
-                        };
-                        Self::follow_watch_snapshots(this, live, cursor, generation, cancelled, cx)
-                            .await;
-                        break;
-                    }
-                }
-                Some(LiveEvent::Ignored) | None => {
+        cx.spawn(async move |this, cx| {
+            let result = request
+                .await
+                .unwrap_or_else(|_| Err("host request closed".to_owned()));
+            let result = match result {
+                Ok(result) => result,
+                Err(error) => {
                     let _ = this.update(cx, |this, cx| {
-                        if generation == this.live_state.generation
-                            && std::mem::take(&mut this.live_state.awaiting_query_layout)
-                        {
-                            this.resize_current_window(cx);
-                        }
-                    });
-                    break;
-                }
-                Some(LiveEvent::ActionResult(result)) => {
-                    let result_session_id = result.session_id;
-                    let destination = result.view.clone();
-                    let dismiss = this
-                        .update(cx, |this, cx| {
-                            if generation != this.live_state.generation
-                                || this.live_state.session_id != Some(result_session_id)
-                            {
-                                return None;
-                            }
-                            Some(this.finish_action_result(&result, destination.is_some(), cx))
-                        })
-                        .unwrap_or(None);
-                    let Some(dismiss) = dismiss else {
-                        break;
-                    };
-                    if dismiss {
-                        crate::platform::hide_main_window();
-                    }
-                    if let Some(destination) = destination {
-                        let _ = cx.update_window(window_handle, |_, window, cx| {
-                            let _ = this.update(cx, |this, cx| {
-                                if generation == this.live_state.generation
-                                    && this.live_state.session_id == Some(result_session_id)
-                                {
-                                    this.open_action_destination(destination, window, cx);
-                                }
-                            });
-                        });
-                    }
-                    break;
-                }
-                Some(LiveEvent::Error(error)) => {
-                    this.update(cx, |this, cx| {
                         if generation == this.live_state.generation {
                             this.live_state.awaiting_query_layout = false;
                             this.model.loading = false;
-                            this.shortcuts.catalog_loading = false;
                             this.set_notice(error, components::NoticeKind::Error);
                             cx.notify();
                         }
-                    })
-                    .ok();
-                    break;
+                    });
+                    return;
                 }
-                Some(event) => {
-                    tracing::debug!("launcher_live_event_received");
-                    this.update(cx, |this, cx| {
-                        if generation == this.live_state.generation {
-                            this.apply_auxiliary_event(event, cx);
-                            cx.notify();
+            };
+            let result_session_id = result.session_id;
+            let destination = result.view.clone();
+            let dismiss = this
+                .update(cx, |this, cx| {
+                    if generation != this.live_state.generation
+                        || this.live_state.session_id != Some(result_session_id)
+                    {
+                        return None;
+                    }
+                    Some(this.finish_action_result(&result, destination.is_some(), cx))
+                })
+                .ok()
+                .flatten();
+            let Some(dismiss) = dismiss else { return };
+            if dismiss {
+                crate::platform::hide_main_window();
+            }
+            if let Some(destination) = destination {
+                let _ = cx.update_window(window_handle, |_, window, cx| {
+                    let _ = this.update(cx, |this, cx| {
+                        if generation == this.live_state.generation
+                            && this.live_state.session_id == Some(result_session_id)
+                        {
+                            this.open_action_destination(destination, window, cx);
                         }
-                    })
-                    .ok();
-                    break;
-                }
+                    });
+                });
             }
         })
         .detach();
@@ -218,22 +254,7 @@ impl LauncherView {
                         {
                             return false;
                         }
-                        if this
-                            .live_state
-                            .snapshot_gate
-                            .as_mut()
-                            .is_some_and(|gate| gate.accept_update(&state))
-                        {
-                            let query_layout_ready =
-                                std::mem::take(&mut this.live_state.awaiting_query_layout);
-                            let applied = this.apply_shared_state(state, cx);
-                            this.request_application_icons(cx);
-                            if query_layout_ready || applied.rows_changed || applied.scopes_changed
-                            {
-                                this.resize_current_window(cx);
-                            }
-                            cx.notify();
-                        }
+                        this.accept_launcher_snapshot(state, false, cx);
                         true
                     })
                     .unwrap_or(false);
@@ -243,10 +264,8 @@ impl LauncherView {
             }
             if !live.is_session_active(session_id) {
                 let _ = this.update(cx, |this, cx| {
-                    if generation == this.live_state.generation
-                        && std::mem::take(&mut this.live_state.awaiting_query_layout)
-                    {
-                        this.resize_current_window(cx);
+                    if generation == this.live_state.generation {
+                        this.finish_query_layout(cx);
                     }
                 });
                 break;
@@ -265,211 +284,51 @@ impl LauncherView {
         }
     }
 
-    pub(super) fn apply_auxiliary_event(&mut self, event: LiveEvent, cx: &mut Context<Self>) {
-        match event {
-            LiveEvent::Preferences {
-                preferences,
-                host_error,
-            } => self.apply_preferences_result(preferences, host_error, cx),
-            LiveEvent::Clipboard(snapshot) => {
-                self.clipboard.apply(snapshot);
-                self.notice = None;
-            }
-            LiveEvent::AppHistorySources {
-                session_id,
-                sources,
-                ..
-            } => {
-                self.app_history.apply_sources(session_id, sources);
-                if self.screen == Screen::Settings {
-                    self.clear_notice();
-                } else if self.screen == Screen::ApplicationHistory {
-                    self.request_app_history_search(cx);
-                }
-            }
-            LiveEvent::AppHistory(snapshot) => {
-                self.app_history.apply(snapshot);
-                if let Some(message) = self.app_history.notice_text(self.locale) {
-                    self.set_notice(message, components::NoticeKind::Warning);
-                } else {
-                    self.clear_notice();
-                }
-            }
-            LiveEvent::AppHistoryAction { item_id, copy } => {
-                if copy
-                    && self
-                        .app_history
-                        .selected_item()
-                        .is_some_and(|item| item.id == item_id)
-                {
-                    self.set_notice(l10n::copied(self.locale), components::NoticeKind::Success);
-                }
-            }
-            LiveEvent::AppHistoryObjectActions {
-                request,
-                item_id,
-                revision,
-                actions,
-            } => {
-                if self
-                    .app_history
-                    .apply_object_actions(request, &item_id, revision, actions)
-                {
-                    self.scrolls
-                        .history_actions
-                        .scroll_to_item(self.app_history.object_action_selected);
-                }
-            }
-            LiveEvent::AppHistoryObjectActionsFailed { request } => {
-                if self.app_history.fail_object_actions(request) {
-                    self.set_notice(
-                        l10n::app_history_operation_failed(self.locale),
-                        components::NoticeKind::Error,
-                    );
-                }
-            }
-            LiveEvent::AppHistoryAdaptersOpened { directory } => {
-                self.set_notice(
-                    l10n::opened_folder(self.locale, &directory),
-                    components::NoticeKind::Success,
-                );
-            }
-            LiveEvent::ShortcutCatalog(actions) => {
-                self.shortcuts.catalog = actions;
-                self.shortcuts.catalog_loading = false;
-            }
-            LiveEvent::ActivationInput(_) => {}
-            LiveEvent::ActionShortcutReady {
-                action_id,
-                revision,
-                candidates,
-            } => {
-                if self.shortcuts.resolving.as_deref() != Some(action_id.as_str()) {
-                    return;
-                }
-                self.shortcuts.resolving = None;
-                match candidates.as_slice() {
-                    [candidate] => {
-                        self.set_notice(
-                            l10n::running_action(self.locale, &candidate.title),
-                            components::NoticeKind::Info,
-                        );
-                        if let Some(live) = self.live.clone() {
-                            let receiver = live.execute(revision, candidate.candidate_id.clone());
-                            self.poll(receiver, self.live_state.generation, cx);
-                        }
-                    }
-                    [] => {
-                        self.set_notice(
-                            l10n::no_matching_actions(self.locale),
-                            components::NoticeKind::Warning,
-                        );
-                    }
-                    _ => {
-                        self.set_notice(
-                            l10n::choose_another_action(self.locale),
-                            components::NoticeKind::Info,
-                        );
-                    }
-                }
-            }
-            LiveEvent::ActionShortcutFailed { action_id, message } => {
-                if self.shortcuts.resolving.as_deref() == Some(action_id.as_str()) {
-                    self.shortcuts.resolving = None;
-                    self.set_notice(
-                        l10n::action_failed_with(self.locale, &message),
-                        components::NoticeKind::Error,
-                    );
-                }
-            }
-            LiveEvent::WebPackages(packages) => {
-                self.web.apply(packages);
-                self.notice = None;
-            }
-            LiveEvent::WebReview(review) => {
-                self.web_surface.review = Some(review);
-                self.notice = None;
-            }
-            LiveEvent::WebDocument(document) => {
-                tracing::debug!(
-                    screen = ?self.screen,
-                    had_view = self.web_surface.view.is_some(),
-                    previous_document = self
-                        .web_surface
-                        .document
-                        .as_ref()
-                        .map(|previous| previous.handle.as_str()),
-                    document = %document.handle,
-                    "web_document_event_applied"
-                );
-                if let (Some(previous), Some(live)) =
-                    (self.web_surface.document.as_ref(), self.live.clone())
-                {
-                    if previous.handle != document.handle {
-                        let _ = live.close_web_document(previous.handle.clone());
-                    }
-                }
-                if self.web_surface.view.is_some() {
-                    let _ = self.web_surface.view.as_ref().map(|view| {
-                        view.read(cx)
-                            .raw()
-                            .evaluate_script(&visibility_script(false))
-                    });
-                }
-                self.web_surface.view = None;
-                self.web_surface.ready = false;
-                self.web_surface.error = None;
-                self.web_surface.state_handle = None;
-                self.web_surface.state_version = 0;
-                self.web_surface.document = Some(document);
-                self.notice = None;
-            }
-            LiveEvent::WebFrameReply { handle, frame, .. } => {
-                if self
-                    .web_surface
-                    .document
-                    .as_ref()
-                    .is_some_and(|document| document.handle == handle)
-                {
-                    let _ = self.evaluate_web_script(&reply_script(&frame), cx);
-                }
-            }
-            LiveEvent::WebState { handle, frame } => {
-                if self
-                    .web_surface
-                    .document
-                    .as_ref()
-                    .is_some_and(|document| document.handle == handle)
-                {
-                    let _ = self.evaluate_web_script(&state_script(&frame), cx);
-                }
-            }
-            LiveEvent::DirectoriesAuthorized { .. }
-            | LiveEvent::LoginItemReconciled(_)
-            | LiveEvent::Preview(_)
-            | LiveEvent::SharedState(_)
-            | LiveEvent::ActionResult(_)
-            | LiveEvent::Settings(_)
-            | LiveEvent::SettingsError { .. }
-            | LiveEvent::Executions(_)
-            | LiveEvent::ExecutionDetail(_)
-            | LiveEvent::Ignored
-            | LiveEvent::ClipboardInspector(_)
-            | LiveEvent::WebListSnapshot(_)
-            | LiveEvent::WebListError { .. }
-            | LiveEvent::WebListActionResult { .. }
-            | LiveEvent::BrowserSnapshot(_)
-            | LiveEvent::BrowserError { .. }
-            | LiveEvent::BrowserTabClosed { .. }
-            | LiveEvent::BrowserActionDone { .. }
-            | LiveEvent::Error(_) => {}
+    pub(super) fn apply_shortcut_resolution(
+        &mut self,
+        action_id: String,
+        result: Result<anywhere_core::application::BindingResolution, String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.shortcuts.resolving.as_deref() != Some(action_id.as_str()) {
+            return;
         }
-        cx.notify();
+        self.shortcuts.resolving = None;
+        let resolution = match result {
+            Ok(resolution) => resolution,
+            Err(message) => {
+                self.set_notice(
+                    l10n::action_failed_with(self.locale, &message),
+                    components::NoticeKind::Error,
+                );
+                return;
+            }
+        };
+        match resolution.candidates.as_slice() {
+            [candidate] => {
+                self.set_notice(
+                    l10n::running_action(self.locale, &candidate.title),
+                    components::NoticeKind::Info,
+                );
+                if let Some(live) = self.live.clone() {
+                    let request = live.execute(resolution.state.revision, candidate.id.clone());
+                    self.poll_action_result(request, cx);
+                }
+            }
+            [] => self.set_notice(
+                l10n::no_matching_actions(self.locale),
+                components::NoticeKind::Warning,
+            ),
+            _ => self.set_notice(
+                l10n::choose_another_action(self.locale),
+                components::NoticeKind::Info,
+            ),
+        }
     }
 
     pub(super) fn poll_auxiliary_state(
         &mut self,
-        mut receiver: Receiver<LiveEvent>,
+        request: HostRequest<Arc<LauncherState>>,
         generation: u64,
         cx: &mut Context<Self>,
     ) {
@@ -479,9 +338,9 @@ impl LauncherView {
         let revision = self.model.revision;
         let parent = self.model.object_action_parent().map(str::to_owned);
         cx.spawn(async move |this, cx| {
-            let Some(event) = receiver.recv().await else {
-                return;
-            };
+            let result = request
+                .await
+                .unwrap_or_else(|_| Err("host request closed".to_owned()));
             this.update(cx, |this, cx| {
                 if generation != this.live_state.generation
                     || request_id != this.object_action_generation
@@ -493,8 +352,8 @@ impl LauncherView {
                 {
                     return;
                 }
-                match event {
-                    LiveEvent::SharedState(state) => {
+                match result {
+                    Ok(state) => {
                         if !this
                             .live_state
                             .snapshot_gate
@@ -504,16 +363,21 @@ impl LauncherView {
                             return;
                         }
                         let applied = this.apply_shared_state(state, cx);
+                        if let Some(panel) = &mut this.object_panel {
+                            panel.ready = true;
+                        }
+                        this.sync_object_panel_selection();
                         this.request_application_icons(cx);
                         if applied.rows_changed || applied.scopes_changed {
                             this.resize_current_window(cx);
                         }
                     }
-                    LiveEvent::Error(error) => {
+                    Err(error) => {
                         this.model.hide_object_actions();
+                        this.object_panel = None;
                         this.set_notice(error, components::NoticeKind::Error);
+                        this.resize_current_window(cx);
                     }
-                    event => this.apply_auxiliary_event(event, cx),
                 }
                 cx.notify();
             })

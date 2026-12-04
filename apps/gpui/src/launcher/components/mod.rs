@@ -2,17 +2,19 @@ mod action_popover;
 mod controls;
 mod modal;
 
-pub use action_popover::{action_popover, action_popover_row};
+pub use action_popover::{action_popover_row_scaled, action_popover_scaled};
 pub use controls::{filter_chip, search_field};
-pub use modal::{modal_frame, modal_shell};
+pub use modal::{modal_frame, modal_shell, modal_shell_scaled};
 
-mod footer_bar;
 mod highlight;
+mod hud_toast;
 mod list_row;
 
-pub use footer_bar::{footer_action_button, footer_bar, hud_toast};
-pub use highlight::highlighted_text;
-pub use list_row::{primary_row_action, row_action_button, ListRow, RowDensity};
+pub use highlight::{compute_match_highlights, highlighted_text};
+pub use hud_toast::hud_toast;
+pub use list_row::{
+    primary_row_action_at, row_action_button_scaled, row_leading_icon, ListRow, RowDensity,
+};
 
 use crate::ui::styles::AppStyle as _;
 use gpui_kit::TestSupportExt as _;
@@ -36,6 +38,19 @@ pub fn page_actions_button(id: &'static str, label: String, open: bool) -> Butto
         .accessibility_label(label.clone())
         .tooltip(label)
         .open(open)
+}
+
+pub fn page_refresh_button(id: &'static str, locale: Locale) -> Button {
+    let label = l10n::refresh(locale);
+    Button::new(id)
+        .ghost()
+        .icon(IconName::RefreshCw)
+        .accessibility_label(label.clone())
+        .tooltip(l10n::shortcut_hint(
+            locale,
+            &label,
+            &crate::platform::primary_shortcut_label("R"),
+        ))
 }
 
 use crate::{
@@ -75,20 +90,6 @@ pub fn text_tooltip(
     move |window, cx| Tooltip::new(text.clone()).build(window, cx)
 }
 
-pub fn squircle_icon_plate(icon: IconName, tint: Hsla, icon_size: f32) -> Div {
-    div()
-        .size(px(metrics::ICON_PLATE_SIZE))
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(metrics::ICON_PLATE_RADIUS))
-        .bg(tint.opacity(0.14))
-        .border(px(metrics::DIVIDER_WIDTH))
-        .border_color(tint.opacity(0.24))
-        .child(Icon::new(icon).size(px(icon_size)).text_color(tint))
-}
-
 pub fn loading_state(label: impl Into<SharedString>) -> Div {
     use gpui_kit::component::spinner::Spinner;
     div()
@@ -104,17 +105,26 @@ pub fn loading_state(label: impl Into<SharedString>) -> Div {
 }
 
 pub fn keycap(value: impl Into<SharedString>) -> Div {
+    keycap_scaled(value, 1.0)
+}
+
+pub fn keycap_scaled(value: impl Into<SharedString>, scale: f32) -> Div {
+    keycap_scaled_with_ink(value, scale, theme::secondary())
+}
+
+pub(super) fn keycap_scaled_with_ink(value: impl Into<SharedString>, scale: f32, ink: Hsla) -> Div {
     let value = value.into();
-    let ink = theme::secondary();
     let content = if value.as_ref() == "↵" {
         Icon::new(IconName::CornerDownLeft)
-            .size(px(12.))
+            .size(px(metrics::ROW_KEYCAP_ICON_SIZE * scale))
             .text_color(ink)
             .into_any_element()
     } else {
         div()
-            .text_size(px(metrics::KEYCAP_FONT_SIZE))
-            .line_height(px(metrics::KEYCAP_FONT_SIZE * metrics::KEYCAP_LINE_HEIGHT))
+            .text_size(px(metrics::KEYCAP_FONT_SIZE * scale))
+            .line_height(px(metrics::KEYCAP_FONT_SIZE
+                * metrics::KEYCAP_LINE_HEIGHT
+                * scale))
             .font_weight(FontWeight::MEDIUM)
             .text_color(ink)
             .child(value)
@@ -130,7 +140,7 @@ pub fn keycap(value: impl Into<SharedString>) -> Div {
         .px(px(metrics::KEYCAP_PADDING_X))
         .py(px(metrics::KEYCAP_PADDING_Y))
         .rounded(px(metrics::KEYCAP_RADIUS))
-        .border(px(0.5))
+        .border(px(metrics::DIVIDER_WIDTH))
         .border_color(theme::keycap_border())
         .bg(theme::keycap_surface())
         .child(content)
@@ -143,14 +153,18 @@ pub fn empty_state(
 ) -> Div {
     div()
         .flex_1()
-        .min_h(px(180.))
+        .min_h(px(metrics::EMPTY_STATE_MIN_HEIGHT))
         .flex()
         .flex_col()
         .items_center()
         .justify_center()
         .gap(px(metrics::SPACE_SM))
         .p(px(metrics::SPACE_XXL))
-        .child(Icon::new(icon).size(px(32.)).text_color(theme::muted()))
+        .child(
+            Icon::new(icon)
+                .size(px(metrics::ROW_ICON_SLOT))
+                .text_color(theme::muted()),
+        )
         .child(
             div()
                 .text_size(px(metrics::HEADING_SIZE))
@@ -182,6 +196,14 @@ pub enum NoticeKind {
 }
 
 pub fn notice(message: impl Into<SharedString>, kind: NoticeKind) -> AnyElement {
+    notice_at_scale(message, kind, 1.)
+}
+
+pub fn notice_at_scale(
+    message: impl Into<SharedString>,
+    kind: NoticeKind,
+    scale: f32,
+) -> AnyElement {
     let (color, icon) = match kind {
         NoticeKind::Info => (theme::accent(), gpui_kit::assets::IconName::Info),
         NoticeKind::Warning => (theme::warning(), gpui_kit::assets::IconName::TriangleAlert),
@@ -196,16 +218,21 @@ pub fn notice(message: impl Into<SharedString>, kind: NoticeKind) -> AnyElement 
         .items_start()
         .gap(px(9.))
         .rounded(px(metrics::CONTROL_RADIUS))
-        .bg(theme::card())
         .border(px(metrics::CONTROL_BORDER_WIDTH))
         .border_color(color.opacity(0.24))
-        .child(Icon::new(icon).size(px(16.)).text_color(color))
+        .child(
+            Icon::new(icon)
+                .size(px(metrics::ICON_SIZE * scale))
+                .text_color(color),
+        )
         .child(
             div()
                 .flex_1()
                 .min_w(px(0.))
-                .text_size(px(metrics::LABEL_SIZE))
-                .line_height(px(metrics::LABEL_SIZE * 1.2))
+                .text_size(px(metrics::LABEL_SIZE * scale))
+                .line_height(px(metrics::LABEL_SIZE
+                    * metrics::NOTICE_LINE_HEIGHT
+                    * scale))
                 .text_color(theme::primary())
                 .child(message.into()),
         )
@@ -218,21 +245,26 @@ pub fn section_heading(title: impl Into<SharedString>, icon: gpui_kit::assets::I
         .flex()
         .items_center()
         .gap(px(metrics::SPACE_SM))
-        .child(Icon::new(icon).size(px(14.)).text_color(theme::secondary()))
+        .child(
+            Icon::new(icon)
+                .size(px(metrics::BODY_SIZE))
+                .text_color(theme::secondary()),
+        )
         .child(
             div()
-                .text_size(px(12.))
-                .line_height(px(12. * metrics::BODY_LINE_HEIGHT))
+                .text_size(px(metrics::LABEL_SIZE))
+                .line_height(px(metrics::LABEL_SIZE * metrics::BODY_LINE_HEIGHT))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme::secondary())
                 .child(title.into()),
         )
 }
 
-pub fn status_badge(
+pub fn status_badge_scaled(
     label: impl Into<SharedString>,
     color: Hsla,
     icon: gpui_kit::assets::IconName,
+    scale: f32,
 ) -> Div {
     div()
         .flex_none()
@@ -245,20 +277,23 @@ pub fn status_badge(
         .bg(color.opacity(0.14))
         .child(
             Icon::new(icon)
-                .size(px(metrics::CAPTION_SIZE))
+                .size(px(metrics::CAPTION_SIZE * scale))
                 .text_color(color),
         )
         .child(
             div()
-                .text_size(px(metrics::CAPTION_SIZE))
-                .line_height(px(metrics::CAPTION_SIZE * metrics::CAPTION_LINE_HEIGHT))
+                .caption_text_scaled(scale)
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(color)
                 .child(label.into()),
         )
 }
 
-pub fn status_badge_spinning(label: impl Into<SharedString>, color: Hsla) -> Div {
+pub fn status_badge_spinning_scaled(
+    label: impl Into<SharedString>,
+    color: Hsla,
+    scale: f32,
+) -> Div {
     use gpui_kit::component::{spinner::Spinner, Sizable as _};
     div()
         .flex_none()
@@ -272,8 +307,7 @@ pub fn status_badge_spinning(label: impl Into<SharedString>, color: Hsla) -> Div
         .child(Spinner::new().xsmall().color(color))
         .child(
             div()
-                .text_size(px(metrics::CAPTION_SIZE))
-                .line_height(px(metrics::CAPTION_SIZE * metrics::CAPTION_LINE_HEIGHT))
+                .caption_text_scaled(scale)
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(color)
                 .child(label.into()),
@@ -288,15 +322,6 @@ pub fn clipboard_kind_icon(kind: &str) -> gpui_kit::assets::IconName {
         "rich_text" => IconName::FileText,
         "binary" => IconName::File,
         _ => IconName::Type,
-    }
-}
-
-pub fn clipboard_kind_tint(kind: &str) -> Hsla {
-    match kind {
-        "image" => theme::icon_blue(),
-        "files" => theme::icon_amber(),
-        "rich_text" => theme::icon_purple(),
-        _ => theme::icon_neutral(),
     }
 }
 

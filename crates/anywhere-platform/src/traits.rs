@@ -4,8 +4,8 @@
 //! still injects one adapter through [`Platform`].
 use super::{
     catalog, clipboard, file_search, git, ApplicationInfo, BundleApplication, ClipboardSnapshot,
-    ContextReadError, FileIndexResults, FileSearchEngine, FileSearchHit, FileSearchOptions,
-    GitOperation, GitOutput, InstalledApplications, MenuDiscovery, MenuLocator,
+    ContextReadError, FileIndexResults, FileSearchEngine, FileSearchOptions, GitOperation,
+    GitOutput, InstalledApplications, MenuDiscovery, MenuLocator,
 };
 use anyhow::{bail, Result};
 use std::path::{Path, PathBuf};
@@ -195,11 +195,6 @@ pub trait FileSearchHost: Send + Sync {
         FileSearchEngine::SystemIndex
     }
 
-    /// Optional scoped index for a provisional filename result batch.
-    fn file_search_index(&self) -> Option<&dyn FileSearchIndex> {
-        None
-    }
-
     /// Unified provisional filename query across platform-native indexes and scanners.
     ///
     /// Core still verifies every returned path against the authorized scope and completes
@@ -211,67 +206,25 @@ pub trait FileSearchHost: Send + Sync {
         options: &FileSearchOptions,
         cancelled: &(dyn Fn() -> bool + Sync),
     ) -> Result<FileIndexResults> {
-        if options.engine == FileSearchEngine::DirectScan || cancelled() {
+        if options.engine == FileSearchEngine::DirectScan || roots.is_empty() || cancelled() {
             return Ok(FileIndexResults::default());
         }
-        if let Some(index) = self.file_search_index() {
-            return index.search_index(query, roots, cancelled);
-        }
-        let mut scoped = options.clone();
-        if scoped.roots.is_empty() && !roots.is_empty() {
-            scoped.roots = roots.to_vec();
-        }
-        let hits = self.search_files_with_options(query, 64, &scoped, cancelled)?;
-        Ok(FileIndexResults {
-            hits,
-            truncated: false,
-        })
-    }
-
-    /// Read the system index; callers own cancellation and result limits.
-    fn search_files(
-        &self,
-        _query: &str,
-        _limit: usize,
-        _cancelled: &(dyn Fn() -> bool + Sync),
-    ) -> Result<Vec<FileSearchHit>> {
-        bail!("file search is not supported on this platform")
-    }
-
-    fn search_files_with_options(
-        &self,
-        query: &str,
-        limit: usize,
-        options: &FileSearchOptions,
-        cancelled: &(dyn Fn() -> bool + Sync),
-    ) -> Result<Vec<FileSearchHit>> {
-        if options.engine == FileSearchEngine::DirectScan {
-            return Ok(Vec::new());
-        }
         if options.engine == FileSearchEngine::Ripgrep {
-            return file_search::ripgrep(
-                query,
-                limit,
+            let request = file_search::FileSearchQuery {
+                text: query,
+                roots,
+                limit: file_search::PROVISIONAL_LIMIT,
                 options,
+                timeout: std::time::Duration::from_secs(2),
+            };
+            return file_search::FileSearchBackend::search(
+                &file_search::RipgrepBackend,
+                &request,
                 cancelled,
-                std::time::Duration::from_secs(2),
             );
         }
-        if options != &FileSearchOptions::default() {
-            bail!("configured file search is unsupported");
-        }
-        self.search_files(query, limit, cancelled)
+        bail!("file search is not supported on this platform")
     }
-}
-
-/// A local file index. Core verifies candidate paths and completes the search.
-pub trait FileSearchIndex: Send + Sync {
-    fn search_index(
-        &self,
-        query: &str,
-        roots: &[PathBuf],
-        cancelled: &(dyn Fn() -> bool + Sync),
-    ) -> Result<FileIndexResults>;
 }
 
 /// Explicit local and URL opening, including application-targeted handoff.

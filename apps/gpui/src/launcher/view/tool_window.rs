@@ -48,7 +48,7 @@ impl LauncherView {
     }
 
     pub(super) fn can_open_tool_window(&self) -> bool {
-        !self.standalone_tool
+        self.kind != ViewKind::ToolWindow
             && self.live.is_some()
             && self.screen == Screen::WebTool
             && self.web_surface.document.is_some()

@@ -4,7 +4,7 @@ use anywhere_core::{
     application::web_plugins::*,
     core::{action::descriptor::ActionRegistry, ranking::usage::MemoryUsage},
     persistence::module_storage::ModuleStorageHost,
-    Application, LauncherApplication,
+    Application,
 };
 use anywhere_platform::{
     ApplicationCatalog, ApplicationHost, ApplicationInfo, ClipboardHost, ContextReader,

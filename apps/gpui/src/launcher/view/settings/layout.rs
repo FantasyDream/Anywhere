@@ -17,7 +17,7 @@ impl LauncherView {
                 Input::new(input)
                     .id(id)
                     .appearance(true)
-                    .text_size(px(metrics::BODY_SIZE))
+                    .text_size(px(metrics::BODY_SIZE * self.reading_scale()))
                     .aria_label(placeholder),
             ),
         )
@@ -39,7 +39,6 @@ impl LauncherView {
             .flex_col()
             .gap(px(metrics::SPACE_SM))
             .rounded(px(metrics::CARD_RADIUS))
-            .bg(theme::card())
             .border(px(metrics::DIVIDER_WIDTH))
             .border_color(theme::divider())
             .child(self.settings_row_copy(title, subtitle))
@@ -58,7 +57,6 @@ impl LauncherView {
     pub(super) fn settings_card(&self, content: impl IntoElement) -> Div {
         div()
             .rounded(px(metrics::CARD_RADIUS))
-            .bg(theme::card())
             .border(px(metrics::DIVIDER_WIDTH))
             .border_color(theme::divider())
             .child(content.into_any_element())
@@ -91,9 +89,15 @@ impl LauncherView {
             .px(px(metrics::SPACE_MD))
             .py(px(metrics::SPACE_SM))
             .flex()
+            .flex_wrap()
+            .justify_between()
             .items_center()
             .gap(px(metrics::SPACE_LG))
-            .child(self.settings_row_copy(title, subtitle))
+            .child(
+                self.settings_row_copy(title, subtitle)
+                    .min_w(px(metrics::SETTINGS_COPY_MIN_WIDTH * self.reading_scale()))
+                    .max_w_full(),
+            )
             .child(div().flex_shrink_0().child(control.into_any_element()))
     }
 
@@ -118,25 +122,29 @@ impl LauncherView {
         title: impl Into<SharedString>,
         subtitle: impl Into<SharedString>,
     ) -> Div {
+        let scale = self.reading_scale();
+        let subtitle = subtitle.into();
         div()
             .flex_1()
             .min_w(px(0.))
             .flex()
             .flex_col()
-            .gap(px(2.))
+            .gap(px(metrics::ROW_TEXT_GAP_COMPACT))
             .child(
                 div()
-                    .truncate()
-                    .body_text()
+                    .whitespace_normal()
+                    .body_text_scaled(scale)
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(theme::primary())
                     .child(title.into()),
             )
-            .child(
-                div()
-                    .caption_text()
-                    .text_color(theme::secondary())
-                    .child(subtitle.into()),
-            )
+            .when(!subtitle.is_empty(), |copy| {
+                copy.child(
+                    div()
+                        .caption_text_scaled(scale)
+                        .text_color(theme::secondary())
+                        .child(subtitle),
+                )
+            })
     }
 }

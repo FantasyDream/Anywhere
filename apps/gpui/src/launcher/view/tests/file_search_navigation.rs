@@ -19,7 +19,7 @@ fn prepare_search(
             view.live = Some(Arc::new(live));
             view.preferences.file_search_enabled = true;
             view.input_mode = InputMode::Search;
-            set_input_value(&view.input, "Code", window, cx);
+            set_input_value(view.search_input(), "Code", window, cx);
             view.apply_state(search_snapshot(1, matches), cx);
             if matches {
                 view.model.select_row(1);
@@ -95,18 +95,18 @@ fn launcher_file_search_keeps_query_and_restores_selection_after_file_results(
         );
     });
     dispatch_shortcut(cx, window, "shift-enter");
-    let (late_file, late_reply) = tokio::sync::mpsc::channel(1);
+    let (late_file, late_reply) = tokio::sync::oneshot::channel();
     cx.update_window(window, |_, window, cx| {
         view.update(cx, |view, cx| {
             assert_eq!(view.screen, Screen::FileSearch);
             assert_eq!(view.model.query, "Code");
-            assert_eq!(view.input.read(cx).value().as_ref(), "Code");
+            assert_eq!(view.search_input().read(cx).value().as_ref(), "Code");
             assert!(!view.file_search.browsing);
             assert!(view.model.rows.is_empty());
             view.model.rows = vec![file_row("file", "Code-review.md")].into();
             view.model.set_query("review".into());
             // The file request may still have a reply in flight when the user leaves.
-            view.poll(late_reply, view.live_state.generation, cx);
+            view.poll_launcher_snapshot(late_reply, view.live_state.generation, None, cx);
             view.go_back(window, cx);
             assert_eq!(view.screen, Screen::Launcher);
             assert_eq!(view.model.query, "Code");
@@ -116,12 +116,12 @@ fn launcher_file_search_keeps_query_and_restores_selection_after_file_results(
             );
             view.apply_state(search_snapshot(view.live_state.request_revision, true), cx);
             assert_eq!(view.model.selection_id(), Some("code-insiders"));
-            assert_eq!(view.input.read(cx).value().as_ref(), "Code");
+            assert_eq!(view.search_input().read(cx).value().as_ref(), "Code");
         });
     })
     .unwrap();
     late_file
-        .try_send(LiveEvent::Error("late file request failed".into()))
+        .send(Err("late file request failed".into()))
         .unwrap();
     cx.run_until_parked();
     cx.update(|cx| assert!(view.read(cx).notice.is_none()));
@@ -140,7 +140,7 @@ fn launcher_file_search_does_not_take_shift_enter_from_an_ime_preedit(cx: &mut T
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         let bounds = window.find("launcher-search-input-slot").bounds();
-        let input = view.read(cx).input.clone();
+        let input = view.read(cx).search_input().clone();
         let handler = gpui_kit::ElementInputHandler::new(bounds, input);
         let mut ime = gpui_kit::test::TestInput::new(handler, window);
         ime.compose_text(None, "wen", Some(3..3), cx);

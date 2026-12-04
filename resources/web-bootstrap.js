@@ -38,6 +38,67 @@
     configurable: false,
     writable: false,
   });
+  // AppKit can leak function-key control characters into WKWebView text
+  // controls when a child WebView first becomes first responder. These bytes
+  // never represent editable text, so reject insertion before the page sees it.
+  const isLeakedNavigationCharacter = character => {
+    const code = character.charCodeAt(0);
+    return code >= 0x1c && code <= 0x1f;
+  };
+  const leakedNavigationText = value =>
+    [...value].some(isLeakedNavigationCharacter);
+  const withoutLeakedNavigationText = value =>
+    [...value]
+      .filter(character => !isLeakedNavigationCharacter(character))
+      .join('');
+  const editableTextControl = target =>
+    target &&
+    (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') &&
+    typeof target.value === 'string';
+  document.addEventListener(
+    'beforeinput',
+    event => {
+      if (
+        editableTextControl(event.target) &&
+        typeof event.data === 'string' &&
+        leakedNavigationText(event.data)
+      ) {
+        event.preventDefault();
+      }
+    },
+    true,
+  );
+  document.addEventListener(
+    'input',
+    event => {
+      const target = event.target;
+      if (!editableTextControl(target) || !leakedNavigationText(target.value)) {
+        return;
+      }
+      const value = target.value;
+      const start = target.selectionStart ?? value.length;
+      const end = target.selectionEnd ?? start;
+      const direction = target.selectionDirection ?? 'none';
+      const clean = withoutLeakedNavigationText(value);
+      const removedBefore = [...value.slice(0, start)].filter(
+        isLeakedNavigationCharacter,
+      ).length;
+      const removedWithin = [...value.slice(start, end)].filter(
+        isLeakedNavigationCharacter,
+      ).length;
+      target.value = clean;
+      try {
+        target.setSelectionRange(
+          start - removedBefore,
+          end - removedBefore - removedWithin,
+          direction,
+        );
+      } catch {
+        // Some input types expose selection properties but do not support ranges.
+      }
+    },
+    true,
+  );
   const hostEscapeFrame = '{"method":"host.escape"}';
   window.addEventListener('keydown', event => {
     if (

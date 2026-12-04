@@ -28,8 +28,7 @@ pub(super) struct ObjectActionTicket {
     pub registry: Arc<ActionRegistry>,
     pub facts: SessionFacts,
     pub usage: Arc<UsageSnapshot>,
-    pub epoch: u64,
-    pub catalog: u64,
+    validity: super::execution_request::ExecutionValidity,
     pub inputs: u64,
     pub generation: Arc<std::sync::atomic::AtomicU64>,
     pub expected: u64,
@@ -37,6 +36,7 @@ pub(super) struct ObjectActionTicket {
 struct ObjectActionRequest {
     ticket: ObjectActionTicket,
     file: Candidate,
+    file_policy: Option<search::FileSearchPolicy>,
 }
 
 pub(super) fn resolve_offers(
@@ -95,8 +95,11 @@ impl Application {
             registry: session.actions.clone(),
             facts: session.facts(),
             usage: session.usage.clone(),
-            epoch: self.resolver.session.execution_epoch(),
-            catalog: self.resolver.catalog.version(),
+            validity: super::execution_request::ExecutionValidity::capture(
+                &self.resolver,
+                session_id,
+                revision,
+            ),
             inputs: session.resolution.inputs_epoch,
             generation,
             expected,
@@ -108,20 +111,29 @@ impl Application {
         ticket: &ObjectActionTicket,
         actions: Vec<Candidate>,
     ) -> Result<LauncherState> {
-        {
-            let mut session = self.session()?;
-            anyhow::ensure!(
-                !session.suspended
-                    && self.resolver.is_current(ticket.session_id, ticket.revision)
-                    && self.resolver.session.execution_epoch() == ticket.epoch
-                    && self.resolver.catalog.version() == ticket.catalog
-                    && session.resolution.inputs_epoch == ticket.inputs
-                    && ticket.generation.load(Ordering::Acquire) == ticket.expected,
-                "object actions expired"
-            );
-            session.resolution.object_actions = actions;
-            session.note_snapshot_inputs();
-        }
+        self.commit_object_actions(ticket, actions)?;
+        self.object_actions_state(ticket)
+    }
+
+    fn commit_object_actions(
+        &self,
+        ticket: &ObjectActionTicket,
+        actions: Vec<Candidate>,
+    ) -> Result<()> {
+        let mut session = self.session()?;
+        anyhow::ensure!(
+            !session.suspended
+                && ticket.validity.is_current(&self.resolver)
+                && session.resolution.inputs_epoch == ticket.inputs
+                && ticket.generation.load(Ordering::Acquire) == ticket.expected,
+            "object actions expired"
+        );
+        session.resolution.object_actions = actions;
+        session.note_snapshot_inputs();
+        Ok(())
+    }
+
+    fn object_actions_state(&self, ticket: &ObjectActionTicket) -> Result<LauncherState> {
         let state = self
             .resolver
             .recompute_current(ticket.session_id)
@@ -157,6 +169,7 @@ impl Application {
         selection: ObjectActionSelection,
         candidate_id: CandidateId,
     ) -> Result<ObjectActionRequest> {
+        let file_policy = self.file_search_policy.snapshot();
         let mut session = self.session()?;
         let ticket = self.object_action_ticket_locked(&mut session, selection)?;
         let file = session
@@ -166,21 +179,29 @@ impl Application {
         if !file.presentation.primary_action || file.context().is_none() {
             bail!("choose an object result");
         }
-        Ok(ObjectActionRequest { ticket, file })
+        let file_policy = search::is_search_target(&file)
+            .then_some(file_policy)
+            .transpose()?;
+        Ok(ObjectActionRequest {
+            ticket,
+            file,
+            file_policy,
+        })
     }
 
     fn resolve_object_actions(&self, request: ObjectActionRequest) -> Result<LauncherState> {
-        let ObjectActionRequest { ticket, mut file } = request;
-        if search::is_search_target(&file) {
-            let policy =
-                crate::core::sync::read_or_deny(&self.file_search_policy, "file_search_policy")?
-                    .clone();
+        let ObjectActionRequest {
+            ticket,
+            mut file,
+            file_policy,
+        } = request;
+        if let Some(policy) = file_policy.as_ref() {
             if let crate::core::search::candidate::CandidateTarget::Action {
                 ref mut context, ..
             } = file.target
             {
                 let mut enriched = (**context).clone();
-                enriched.selected_file = search::authorize_single_file(&enriched, &policy);
+                enriched.selected_file = search::authorize_single_file(&enriched, policy);
                 *context = Arc::new(enriched);
             }
         }
@@ -206,7 +227,22 @@ impl Application {
         // object's default must not become Forget merely due to an ID tie.
         actions
             .sort_by_key(|action| action.presentation.command_id != file.presentation.command_id);
-        let state = self.publish_object_actions(&ticket, actions)?;
+        if let Some(policy) = file_policy.as_ref() {
+            self.file_search_policy
+                .with_current(policy.generation, |_| {
+                    self.commit_object_actions(&ticket, actions)
+                })?
+                .context("file search settings changed; search again")??
+        } else {
+            self.commit_object_actions(&ticket, actions)?;
+        }
+        let state = self.object_actions_state(&ticket)?;
+        anyhow::ensure!(
+            file_policy
+                .as_ref()
+                .is_none_or(|policy| self.file_search_policy.is_current(policy.generation)),
+            "file search settings changed; search again"
+        );
         if state.revision != ticket.revision
             || state
                 .result_actions
@@ -309,5 +345,80 @@ mod tests {
             .iter()
             .all(|action| action.execution_context_id
                 == objects[1].presentation.execution_context_id));
+    }
+
+    #[test]
+    fn policy_change_between_prepare_and_resolve_rejects_stale_file_actions() {
+        let root_a = tempfile::tempdir().unwrap();
+        let root_b = tempfile::tempdir().unwrap();
+        let file = root_a.path().canonicalize().unwrap().join("sample.txt");
+        std::fs::write(&file, "sample").unwrap();
+
+        let registry = builtin_registry();
+        let facts = SessionFacts::default();
+        let usage = |_: &str, _: &str| UsageStats::default();
+        let engine = ActionSearch::new(
+            &registry,
+            &usage,
+            &facts,
+            0,
+            crate::features::context_semantic,
+        );
+        let context = ResolvedContext::new(
+            FILE,
+            ContextValue::File(file),
+            ContextSource::UserInput,
+            "file-search",
+        );
+        let candidate = engine
+            .search(&Query::parse(""), &[context], &[])
+            .candidates
+            .into_iter()
+            .find(|c| c.presentation.command_id.as_deref() == Some("core.file.open"))
+            .unwrap();
+
+        let app = Application::new(
+            Arc::new(QuietPlatform),
+            registry,
+            Box::<MemoryUsage>::default(),
+            vec![],
+        );
+        app.configure_file_search(
+            true,
+            anywhere_platform::FileSearchOptions {
+                roots: vec![root_a.path().canonicalize().unwrap()],
+                restrict_to_roots: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        app.resolver.mark_current(1, 0);
+        {
+            let mut session = app.session().unwrap();
+            session.state.session_id = 1;
+            session.actions = app.resolver.base_registry();
+            session.execution.revision = Some(0);
+            session.resolution.committed_revision = Some(0);
+            session
+                .execution
+                .candidates
+                .insert(candidate.presentation.id.clone().into(), candidate.clone());
+        }
+        let prepared = app
+            .prepare_object_actions(
+                app.select_action_object(1, 0),
+                candidate.presentation.id.clone(),
+            )
+            .unwrap();
+        app.configure_file_search(
+            true,
+            anywhere_platform::FileSearchOptions {
+                roots: vec![root_b.path().canonicalize().unwrap()],
+                restrict_to_roots: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(app.resolve_object_actions(prepared).is_err());
     }
 }

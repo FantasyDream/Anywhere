@@ -1,10 +1,7 @@
 //! A normal tool window has a separate session while the launcher remains available.
-use super::{
-    session_model::LauncherSession, web_plugins::WebDocumentBinding, Application,
-    LauncherApplication,
-};
+use super::{session_model::LauncherSession, web_plugins::WebDocumentBinding, Application};
 use anyhow::{ensure, Result};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 impl Application {
     pub(super) fn tool_window(
@@ -18,11 +15,7 @@ impl Application {
             "launcher session expired"
         );
         let revision = parent.state.revision;
-        let (web, invocation) = self
-            .web_plugins
-            .lock()
-            .map_err(|_| anyhow::anyhow!("Web service unavailable"))?
-            .tool_window(document, id, revision)?;
+        let (web, invocation) = self.web_plugins.tool_window(document, id, revision)?;
         let resolver = self.resolver.tool_window();
         {
             let mut session = resolver.session.access()?;
@@ -43,7 +36,7 @@ impl Application {
             object_selection_order: Default::default(),
             previews: self.previews.clone(),
             web_rpc_workers: self.web_rpc_workers.clone(),
-            web_plugins: Arc::new(Mutex::new(web)),
+            web_plugins: web,
             executions: self.executions.clone(),
             platform: self.platform.clone(),
             startup_diagnostics: Vec::new(),
@@ -93,8 +86,7 @@ impl Application {
             };
             let keep = child
                 .web_plugins
-                .lock()
-                .is_ok_and(|mut web| web.retain_tool_window_catalog(catalog.clone(), preserved));
+                .retain_tool_window_catalog(catalog, preserved);
             if keep {
                 windows.push(weak);
             } else {

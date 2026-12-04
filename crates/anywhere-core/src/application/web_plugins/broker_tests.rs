@@ -1,5 +1,5 @@
 use super::{
-    tests::{approval, context, package_named, reference, source, start},
+    tests::{approval, context, package_named, reference, source, start_broker},
     *,
 };
 use crate::{
@@ -118,7 +118,7 @@ fn setup_named(
     };
     let mut input = context("synthetic input");
     input.session_id = app.session().unwrap().state.session_id;
-    let id = start(&mut app.web_plugins.lock().unwrap(), reference, &input);
+    let id = start_broker(&app.web_plugins, reference, &input);
     let binding = app.bind_web_document(&id, WebPlatform::Macos).unwrap();
     (app, binding)
 }
@@ -464,11 +464,7 @@ async fn large_input_is_downloaded_in_bounded_utf8_chunks_and_ticket_is_single_u
     );
     let text = "🚀中".repeat(20000);
     let reference = reference(&app.resolver.base_registry());
-    let id = start(
-        &mut app.web_plugins.lock().unwrap(),
-        &reference,
-        &context(&text),
-    );
+    let id = start_broker(&app.web_plugins, &reference, &context(&text));
     let binding = app.bind_web_document(&id, WebPlatform::Macos).unwrap();
     let response = reply(call(&app, &binding, "input", "invocation.get", json!({})).await);
     let ticket = response["result"]["transfer"]["ticket"].as_str().unwrap();
@@ -561,10 +557,9 @@ async fn queued_clipboard_operation_is_rechecked_after_hide_and_errors_do_not_le
     });
     tokio::time::timeout(Duration::from_secs(2), async {
         loop {
-            if app.web_plugins.lock().unwrap().invocations[&binding.invocation_id]
-                .rpc
-                .pending
-                .contains_key("copy")
+            if app
+                .web_plugins
+                .has_pending_rpc(&binding.invocation_id, "copy")
             {
                 break;
             }
@@ -653,10 +648,9 @@ async fn cancelled_queued_requests_release_bookkeeping_without_waiting_for_worke
         });
         tokio::time::timeout(Duration::from_secs(2), async {
             loop {
-                if app.web_plugins.lock().unwrap().invocations[&binding.invocation_id]
-                    .rpc
-                    .pending
-                    .contains_key("queued-copy")
+                if app
+                    .web_plugins
+                    .has_pending_rpc(&binding.invocation_id, "queued-copy")
                 {
                     break;
                 }
@@ -690,12 +684,7 @@ async fn cancelled_queued_requests_release_bookkeeping_without_waiting_for_worke
             }
         };
         assert_eq!(reply(response)["error"]["code"], "CANCELLED");
-        assert!(
-            app.web_plugins.lock().unwrap().invocations[&binding.invocation_id]
-                .rpc
-                .pending
-                .is_empty()
-        );
+        assert!(app.web_plugins.has_no_pending_rpcs(&binding.invocation_id));
         assert!(port.writes.lock().unwrap().is_empty());
         drop(held);
     }
@@ -711,24 +700,11 @@ async fn idle_documents_eagerly_release_expired_transfers_without_new_requests()
     );
     super::tests::rpc_value(&app, &binding, "ready", "lifecycle.ready").await;
     let id = binding.invocation_id.clone();
-    {
-        let mut web = app.web_plugins.lock().unwrap();
-        web.invocations
-            .get_mut(&id)
-            .unwrap()
-            .rpc
-            .begin_text(100)
-            .unwrap();
-    }
+    app.web_plugins.begin_test_text(&id, 100);
     tokio::task::yield_now().await;
     tokio::time::advance(Duration::from_secs(6)).await;
     tokio::task::yield_now().await;
-    {
-        let mut web = app.web_plugins.lock().unwrap();
-        let rpc = &mut web.invocations.get_mut(&id).unwrap().rpc;
-        assert!(rpc.transfer.is_none());
-        assert!(rpc.pending.is_empty());
-    }
+    assert!(!app.web_plugins.has_transfer_or_pending(&id));
 }
 
 #[tokio::test]
@@ -1046,11 +1022,7 @@ async fn file_capabilities_are_scoped_to_the_captured_identity_and_document() {
     let mut selected = contexts.pop().unwrap();
     assert!(matches!(selected.value, ContextValue::File(_)));
     selected.session_id = session;
-    let id = start(
-        &mut app.web_plugins.lock().unwrap(),
-        &reference(&registry),
-        &selected,
-    );
+    let id = start_broker(&app.web_plugins, &reference(&registry), &selected);
     let binding = app.bind_web_document(&id, WebPlatform::Macos).unwrap();
     let invocation = app.web_invocation(&binding, source(&binding)).unwrap();
     let WebInput::Resources { items, .. } = invocation.input else {
@@ -1138,23 +1110,19 @@ async fn file_capabilities_are_scoped_to_the_captured_identity_and_document() {
         assert_eq!(response["error"]["code"].as_str(), expected, "{case}");
     }
     std::fs::write(&path, "a,b\n1,2").unwrap();
-    let prior = app
-        .web_plugins
-        .lock()
-        .unwrap()
-        .tool_window(&binding, session, 0)
+    let (tool, _, tool_id) = app.tool_window(&binding).unwrap();
+    let tool_binding = tool
+        .bind_web_document(&tool_id, WebPlatform::Macos)
         .unwrap();
-    let (mut tool, tool_id) = prior;
-    let tool_binding = tool.bind(&tool_id, WebPlatform::Macos).unwrap();
     let WebInput::Resources { items, .. } = tool
-        .invocation(&tool_binding, source(&tool_binding))
+        .web_invocation(&tool_binding, source(&tool_binding))
         .unwrap()
         .input
     else {
         panic!("tool file missing")
     };
     assert_ne!(items[0].handle, item.handle);
-    app.web_plugins.lock().unwrap().suspend();
+    app.web_plugins.suspend().unwrap();
     let resumed = app
         .resume_web_document(&binding, WebPlatform::Macos)
         .unwrap();
@@ -1181,9 +1149,69 @@ async fn file_capabilities_are_scoped_to_the_captured_identity_and_document() {
 }
 
 #[tokio::test]
+async fn headless_replies_enforce_the_encoded_size_limit() {
+    use super::background_tests::{background_package, install};
+
+    let repeat = (MAX_TRANSFER_BYTES - 2) / 6;
+    let port = Arc::new(ClipboardPort {
+        text: Mutex::new("\u{1}".repeat(repeat)),
+        ..Default::default()
+    });
+    let app = Application::new(
+        port.clone(),
+        ActionRegistry::default(),
+        Box::<MemoryUsage>::default(),
+        vec![],
+    );
+    let root = tempfile::tempdir().unwrap();
+    let package = background_package(
+        r#"
+        export function parse() {
+          return [{typeId:'plugin.dev.example.background.result',value:'fixture'}];
+        }
+        export function copy() {
+          const reply = JSON.parse(__anywhereInvoke('clipboard.readText', '{}'));
+          return {message: reply.error?.code ?? String(reply.value.length)};
+        }"#,
+        json!([
+            {"name":"context.read","types":["core.text","plugin.dev.example.background.result"]},
+            {"name":"clipboard.readText"}
+        ]),
+    );
+    let _store = install(&app, root.path(), &package);
+    for (length, expected) in [
+        (repeat, repeat.to_string()),
+        (repeat + 1, "TOO_LARGE".into()),
+    ] {
+        *port.text.lock().unwrap() = "\u{1}".repeat(length);
+        let session = app.begin_activation().unwrap();
+        let state = app
+            .update_context_input(
+                session,
+                "fixture".into(),
+                1,
+                None,
+                anywhere_protocol::InputMode::Content,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let action = state
+            .candidates
+            .iter()
+            .find(|candidate| {
+                candidate.command_id.as_deref() == Some("web:dev.example.background:copy")
+            })
+            .unwrap();
+        let result = app.execute(session, 1, action.id.clone()).await.unwrap();
+        assert!(result.succeeded(), "{:?}", result.error);
+        assert_eq!(result.output_text.as_deref(), Some(expected.as_str()));
+    }
+}
+
+#[tokio::test]
 async fn background_handoff_survives_focus_loss_and_denies_new_calls() {
     use super::background_tests::{background_package, install};
-    use crate::application::LauncherApplication;
     let opened = Arc::new(tokio::sync::Notify::new());
     let (resume_open, wait_open) = std::sync::mpsc::channel();
     let halt = Mutex::new(wait_open);

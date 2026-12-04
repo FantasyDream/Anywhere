@@ -40,7 +40,19 @@ try {
   }
   assert.ok(base, output);
   const html = await fetch(base, {signal: controller.signal});
-  assert.match(await html.text(), /src="\/__mock\.js"/);
+  const markup = await html.text();
+  assert.match(markup, /src="\/__mock\.js"/);
+  assert.match(markup, /href="\/__styles\/fonts\.css"/);
+  const styles = await fetch(new URL('/__styles/controls.css', base), {
+    signal: controller.signal,
+  });
+  assert.match(await styles.text(), /@layer anywhere-framework-controls/);
+  const font = await fetch(
+    new URL('/__styles/fonts/FiraMono-Regular.ttf', base),
+    {signal: controller.signal},
+  );
+  assert.equal(font.headers.get('content-type'), 'font/ttf');
+  assert.ok((await font.arrayBuffer()).byteLength > 1000);
   const script = await fetch(new URL('/__mock.js', base), {
     signal: controller.signal,
   });

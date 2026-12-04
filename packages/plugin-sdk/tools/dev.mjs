@@ -85,7 +85,7 @@ const server = createServer(async (request, response) => {
     let body = await readFile(file);
     if (extension === '.html' || extension === '.htm') {
       const injectedHead =
-        '<script type="module" src="/__mock.js"></script><link rel="stylesheet" href="/__styles/tokens.css"><link rel="stylesheet" href="/__styles/controls.css"><link rel="stylesheet" href="/__mock-palettes.css">';
+        '<script type="module" src="/__mock.js"></script><link rel="stylesheet" href="/__styles/fonts.css"><link rel="stylesheet" href="/__styles/tokens.css"><link rel="stylesheet" href="/__styles/controls.css"><link rel="stylesheet" href="/__mock-palettes.css">';
       const html = body.toString('utf8');
       body = /<head[^>]*>/i.test(html)
         ? html.replace(/<head[^>]*>/i, `$&${injectedHead}`)

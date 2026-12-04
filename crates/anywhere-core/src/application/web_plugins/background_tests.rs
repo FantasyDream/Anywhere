@@ -1,9 +1,6 @@
 use super::{tests::*, *};
+use crate::core::context::{ContextValue, ExecutionContext, ResolvedContext};
 use crate::Application;
-use crate::{
-    application::LauncherApplication,
-    core::context::{ContextValue, ExecutionContext, ResolvedContext},
-};
 use anywhere_protocol::{web_plugin::*, *};
 use serde_json::{json, Value};
 use std::{
@@ -174,7 +171,7 @@ async fn headless_actions_use_installed_grants_and_retire_their_internal_binding
             "test",
         );
         input.session_id = id;
-        let invocation = start(&mut app.web_plugins.lock().unwrap(), command, &input);
+        let invocation = start_broker(&app.web_plugins, command, &input);
         let result = app
             .run_headless_web_action(
                 Some(&HostView::WebPlugin {
@@ -185,9 +182,7 @@ async fn headless_actions_use_installed_grants_and_retire_their_internal_binding
             )
             .await;
         assert_eq!(result.is_ok(), allowed);
-        let web = app.web_plugins.lock().unwrap();
-        assert!(web.invocations.is_empty());
-        assert!(web.backgrounds.is_empty());
+        assert!(app.web_plugins.is_idle());
     }
 }
 
@@ -217,7 +212,7 @@ async fn closing_or_replacing_a_background_document_cancels_its_job() {
     );
     input.session_id = id;
     for replace in [false, true] {
-        let invocation = start(&mut app.web_plugins.lock().unwrap(), command, &input);
+        let invocation = start_broker(&app.web_plugins, command, &input);
         let binding = app
             .bind_web_document(&invocation, WebPlatform::Macos)
             .unwrap();
@@ -227,27 +222,20 @@ async fn closing_or_replacing_a_background_document_cancels_its_job() {
             tokio::spawn(async move { app.run_background_command(&binding).await })
         };
         tokio::time::timeout(Duration::from_secs(2), async {
-            while !app
-                .web_plugins
-                .lock()
-                .unwrap()
-                .backgrounds
-                .contains_key(binding.runtime_id())
-            {
+            while !app.web_plugins.has_background(binding.runtime_id()) {
                 tokio::task::yield_now().await;
             }
         })
         .await
         .unwrap();
-        let replacement =
-            replace.then(|| start(&mut app.web_plugins.lock().unwrap(), command, &input));
+        let replacement = replace.then(|| start_broker(&app.web_plugins, command, &input));
         app.close_web_document(&binding).unwrap();
         assert!(tokio::time::timeout(Duration::from_secs(2), work)
             .await
             .unwrap()
             .unwrap()
             .is_err());
-        assert!(app.web_plugins.lock().unwrap().backgrounds.is_empty());
+        assert!(app.web_plugins.has_no_backgrounds());
         if let Some(invocation) = replacement {
             let next = app
                 .bind_web_document(&invocation, WebPlatform::Macos)
@@ -283,7 +271,7 @@ async fn dropping_a_headless_execution_retires_its_binding_and_job() {
         "test",
     );
     input.session_id = id;
-    let invocation = start(&mut app.web_plugins.lock().unwrap(), command, &input);
+    let invocation = start_broker(&app.web_plugins, command, &input);
     let work = {
         let app = app.clone();
         tokio::spawn(async move {
@@ -298,7 +286,7 @@ async fn dropping_a_headless_execution_retires_its_binding_and_job() {
         })
     };
     tokio::time::timeout(Duration::from_secs(2), async {
-        while app.web_plugins.lock().unwrap().backgrounds.is_empty() {
+        while app.web_plugins.has_no_backgrounds() {
             tokio::task::yield_now().await;
         }
     })
@@ -306,9 +294,7 @@ async fn dropping_a_headless_execution_retires_its_binding_and_job() {
     .unwrap();
     work.abort();
     assert!(work.await.unwrap_err().is_cancelled());
-    let web = app.web_plugins.lock().unwrap();
-    assert!(web.invocations.is_empty());
-    assert!(web.backgrounds.is_empty());
+    assert!(app.web_plugins.is_idle());
 }
 
 #[tokio::test]
@@ -355,7 +341,7 @@ async fn removing_resolvers_restarts_the_graph_without_publishing_stale_plugin_c
 }
 
 #[tokio::test]
-async fn headless_context_reads_reuse_chunked_unicode_transfer() {
+async fn headless_context_reads_preserve_unicode_larger_than_a_webview_frame() {
     let code = "export function parse(){return []} export function copy(){const reply=JSON.parse(__anywhereInvoke('context.get','{}'));if(reply.error)throw Error(reply.error.code);return reply.value.value.payload.length}";
     let app = app();
     let root = tempfile::tempdir().unwrap();
@@ -377,7 +363,7 @@ async fn headless_context_reads_reuse_chunked_unicode_transfer() {
         "test",
     );
     input.session_id = id;
-    let invocation = start(&mut app.web_plugins.lock().unwrap(), command, &input);
+    let invocation = start_broker(&app.web_plugins, command, &input);
     let binding = app
         .bind_web_document(&invocation, WebPlatform::Macos)
         .unwrap();
@@ -447,4 +433,72 @@ async fn background_usage_is_recorded_after_valid_feedback_through_launcher() {
             .iter()
             .all(|summary| !summary.contains("sensitive")));
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn headless_background_call_enforces_rpc_timeout() {
+    let app = Arc::new(app());
+    let root = tempfile::tempdir().unwrap();
+    let package = background_package(
+        "export function parse(){return []} export function copy(){}",
+        permissions(),
+    );
+    let _store = install(&app, root.path(), &package);
+    let held = app
+        .web_rpc_workers
+        .clone()
+        .acquire_many_owned(anywhere_protocol::web_bridge::MAX_RUNNING as u32)
+        .await
+        .unwrap();
+    let session = app.begin_activation().unwrap();
+    let registry = app.resolver.base_registry();
+    let crate::core::action::descriptor::ActionExecutor::WebCommand(command) = &registry
+        .get("web:dev.example.background:copy")
+        .unwrap()
+        .executor
+    else {
+        panic!("command missing")
+    };
+    let mut input = ResolvedContext::new(
+        "plugin.dev.example.background.result",
+        ContextValue::Extension("{}".into()),
+        ContextSource::UserInput,
+        "test",
+    );
+    input.session_id = session;
+    let invocation = start_broker(&app.web_plugins, command, &input);
+    let binding = app
+        .bind_web_document(&invocation, WebPlatform::Macos)
+        .unwrap();
+
+    let call = {
+        let app = app.clone();
+        let binding = binding.clone();
+        tokio::spawn(async move {
+            app.dispatch_background_call(
+                &binding,
+                "bg-timeout".into(),
+                anywhere_protocol::web_bridge::WebCall::ClipboardWrite {
+                    text: "late".into(),
+                },
+            )
+            .await
+        })
+    };
+    while !app.web_plugins.has_pending_rpc(&invocation, "bg-timeout") {
+        tokio::task::yield_now().await;
+    }
+    tokio::time::advance(Duration::from_millis(
+        anywhere_protocol::web_bridge::REQUEST_TIMEOUT_MS + 100,
+    ))
+    .await;
+    let err = call.await.unwrap().unwrap_err();
+    assert_eq!(
+        err.code,
+        anywhere_protocol::web_bridge::WebErrorCode::Timeout
+    );
+    assert!(app.web_plugins.has_no_pending_rpcs(&invocation));
+    app.close_web_document(&binding).unwrap();
+    drop(held);
+    assert!(app.web_plugins.is_idle());
 }

@@ -85,9 +85,9 @@ impl LauncherView {
         cx: &mut Context<Self>,
     ) {
         if self.screen == Screen::Settings
-            || self.standalone_shelf
-            || self.standalone_tasks
-            || self.standalone_tool
+            || self.kind == ViewKind::ClipboardShelf
+            || self.kind == ViewKind::Tasks
+            || self.kind == ViewKind::ToolWindow
             || self.preview.open
         {
             cx.propagate();
@@ -146,29 +146,31 @@ impl LauncherView {
         }
         match self.screen {
             Screen::Tasks => {
-                if self.tasks.detail.is_some() {
+                if self.tasks.model.detail.is_some() {
                     self.open_task_actions(window, cx);
                 } else {
                     self.open_tool_options(window, cx);
                 }
             }
             Screen::Clipboard | Screen::ClipboardShelf => {
-                if self.clipboard.actions_open {
+                if self.clipboard.model.actions_open {
                     self.close_clipboard_actions(cx);
-                } else if let Some(item_id) = self.clipboard.selected_item().map(|item| item.id) {
+                } else if let Some(item_id) =
+                    self.clipboard.model.selected_item().map(|item| item.id)
+                {
                     self.open_clipboard_actions(item_id, cx);
                 } else {
                     self.open_empty_clipboard_actions(cx);
                 }
             }
             Screen::ApplicationHistory => {
-                if self.app_history.object_actions_active {
-                    self.app_history.close_object_actions();
+                if self.app_history.model.object_actions_active {
+                    self.app_history.model.close_object_actions();
                     cx.notify();
-                } else if self.app_history.fallback_actions_open {
-                    self.app_history.fallback_actions_open = false;
+                } else if self.app_history.model.fallback_actions_open {
+                    self.app_history.model.fallback_actions_open = false;
                     cx.notify();
-                } else if let Some(item) = self.app_history.selected_item() {
+                } else if let Some(item) = self.app_history.model.selected_item() {
                     if item.can_open {
                         self.request_app_history_object_actions(cx);
                     } else {
@@ -181,7 +183,11 @@ impl LauncherView {
             Screen::WebList => self.toggle_web_list_actions(cx),
             Screen::BrowserWorkbench => self.toggle_browser_actions(cx),
             Screen::Launcher | Screen::FileSearch => {
-                self.show_object_actions(cx);
+                if self.model.object_actions_active {
+                    self.close_object_panel(window, cx);
+                    return;
+                }
+                self.show_object_actions(window, cx);
                 if self.screen == Screen::Launcher
                     && self.model.query.is_empty()
                     && !self.model.object_actions_active
@@ -216,32 +222,17 @@ impl LauncherView {
         cx: &mut Context<Self>,
     ) {
         if self.screen == Screen::Tasks {
-            if !self.tasks.rows.is_empty() {
-                self.tasks_filter_input.update(cx, |input, cx| {
-                    input.focus(window, cx);
-                    input.select_all(window, cx);
-                });
+            if !self.tasks.model.rows.is_empty() {
+                self.tasks.focus_and_select_all(window, cx);
             }
         } else if matches!(self.screen, Screen::Clipboard | Screen::ClipboardShelf) {
-            self.clipboard_input.update(cx, |input, cx| {
-                input.focus(window, cx);
-                input.select_all(window, cx);
-            });
+            self.clipboard.focus_and_select_all(window, cx);
         } else if self.screen == Screen::ApplicationHistory {
-            self.history_input.update(cx, |input, cx| {
-                input.focus(window, cx);
-                input.select_all(window, cx);
-            });
+            self.app_history.focus_and_select_all(window, cx);
         } else if self.screen == Screen::WebList {
-            self.web_list_input.update(cx, |input, cx| {
-                input.focus(window, cx);
-                input.select_all(window, cx);
-            });
+            self.web_list.focus_and_select_all(window, cx);
         } else if self.screen == Screen::BrowserWorkbench {
-            self.browser_input.update(cx, |input, cx| {
-                input.focus(window, cx);
-                input.select_all(window, cx);
-            });
+            self.browser.focus_and_select_all(window, cx);
         } else {
             cx.propagate();
         }
@@ -319,7 +310,7 @@ impl LauncherView {
         cx: &mut Context<Self>,
     ) {
         if self.screen == Screen::ClipboardShelf {
-            if let Some(item_id) = self.clipboard.selected_item().map(|item| item.id) {
+            if let Some(item_id) = self.clipboard.model.selected_item().map(|item| item.id) {
                 self.request_delete_clipboard_item(item_id, cx);
             }
         } else {

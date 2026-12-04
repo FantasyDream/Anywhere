@@ -1,150 +1,177 @@
-# Anywhere GPUI 界面与交互优化方案
+# Anywhere 桌面界面与交互重构实施方案
 
-本文档基于当前 GPUI 前端实现（[apps/gpui/src/](../apps/gpui/src/)）、共享设计令牌（[design-tokens.json](../resources/design-tokens.json)）、Web 默认样式（[web-controls.css](../resources/web-controls.css)）以及视觉契约文档（[ui-design.md](ui-design.md)）的全量代码走查编写，围绕**更美观、更便捷人性化、全方位一致**三大目标给出可落地的演进方案。
+2026-12-01 · V0.15.0 开发预览设计提案 · macOS 15+ / Windows 11。实现依据为 `ce26f2a8` 及当前工作区的 GPUI、Web 宿主与平台材质代码。四张图均为设计稿。2026-12-02 更新了共享样式、Launcher 和主要工具页源码。双端实机验收待执行。
 
-> **实施状态（2026-11-30）**：Phases 1–4 的核心令牌收敛、公共组件（`filter_chip`、`search_field`、`modal_shell`、`ActionPopover`）、Windows `~` 路径缩写与 Settings 表单/弹窗交互调整已在 V0.15.0 发布前的提交 `6e67b025` 中落地源码。当前剩余工作为跨平台物理桌面验证（深浅主题、透明/对比度可访问性、物理中文 IME），由 [macOS 桌面验收](test-acceptance-macos.md) 与 [Windows 桌面验收](test-acceptance-windows.md) 跟踪；后续 UI 打磨仅针对可复现的用户摩擦展开，不再基于本文档做无明确痛点的二次大改。
+**选中项以中性半透明底色和短标记显示。** 结果铺在系统材质上。选中项在浅色和深色主题下均使用配对字色，光标移到别处后仍能认出回车将作用于哪个文件。搜索头、侧栏和普通按钮使用中性色，桌面材质只在窗口底层出现。
 
----
+![macOS 浅色文件搜索提案。第二行的设计规范.pdf 使用灰蓝实底，白字路径显示当前版本，同名归档文件位于下一行。](assets/launcher-file-search.png)
 
-## 一、设计原则与架构护栏
+图中输入「设计」后出现两份同名 PDF。两张平台效果图收短了列表视口，以便比较结果与操作；文件页仍以 648 × 600 逻辑像素申请窗口，在小工作区内缩短。选中行右侧显示「打开」与更多操作，文件名和父目录始终从同一条竖线起排。初次使用的人可以直接点击，熟悉键盘的人按回车完成同一动作。
 
-所有视觉与交互优化均严格遵守项目既有架构契约（[AGENTS.md](../AGENTS.md)）：
+## 设计依据
 
-1. **原生材质优先，绝不叠加整窗蒙层或二层模糊**：继续由 macOS `NSGlassEffectView` / `NSVisualEffectView` 与 Windows DWM/Composition 承载窗口外框、折射高光与阴影；`#launcher-root` 以外的页面背景保持透明，仅模态遮罩与不透明菜单浮层（`action_menu_surface`）阻断底层透字。
-2. **克制抽象，不引入第二套 UI 框架或通用表单 Schema**：优先复用 `gpui_kit` 标准控件、[styles.rs](../apps/gpui/src/ui/styles.rs) 语义样式与 [components/mod.rs](../apps/gpui/src/launcher/components/mod.rs) 公共组件；仅对多页重复且语义完全相同的结构提取轻量构造函数。
-3. **单一真相源与生成器同步**：所有字号、间距、圆角、尺寸与语义色统一收敛至 [design-tokens.json](../resources/design-tokens.json)，新增文案统一写入 `resources/localization/`，通过既有生成脚本同步 Rust 与 Web `--aw-*` 变量，绝不手改生成文件。
-4. **守住核心领域边界**：保持主 Launcher 紧凑无常驻底栏、窗口尺寸无动画瞬时收敛、三种历史记录（Usage / 应用历史 / 剪贴板历史）职责独立、Clipboard History 与独立置顶窗口 Clipboard Shelf 定位清晰。
+- **Spotlight 的起点是输入。** 唤醒、输入应用名、回车打开。Anywhere 的空白全局首页只呈现搜索头，输入后展开结果。初次使用的人能从占位文字「搜索应用或操作」开始。[Apple 聚焦使用手册](https://support.apple.com/zh-cn/guide/mac-help/mchlp1008/mac)
+- **Raycast 让一个对象有明确的默认动作。** 回车直接执行，更多动作通过选中项的操作面板发现。Anywhere 把实际动词写在选中行，按钮、双击和回车走同一条执行路径。[Raycast Action Panel](https://manual.raycast.com/action-panel)
+- **uTools 让已有内容成为操作起点。** 用户带入内容后，就能看到可处理它的工具。Anywhere 借用这条路径，在内容编辑器上方写明「选中文本」或「最近复制」，下方只列适用于这份内容的操作。识别、授权和数据来源沿用现有契约。[uTools 功能指令](https://www.u-tools.cn/docs/guide/what-is-keyword.html) · [Anywhere 默认输入](context-input-navigation.md)
 
----
+## 对照当前实现，先解决五个问题
 
-## 二、现状全面诊断
+1. **浅色悬停与选中太接近。** 截图中，暖白底上的标题几乎读不出，几个深灰色块的分量相近，只有细边和一根竖线提示选中。图示反映视觉问题，源码另有直接证据：`glassLight` 的悬停与选中分别仅叠 5.1% 和 8.6% 的黑，列表已有 3 × 22 的标记；标题、路径、匹配词和部分来源标签仍分别读常规文字与强调色。第一步一起更换选中背景、前景和标记，否则深底上仍可能出现深字。[令牌源](../resources/design-tokens.json) · [结果行渲染](../apps/gpui/src/launcher/components/list_row.rs)
+2. **窗口与控件有时各自判定明暗。** 组件库背景透明，Launcher 根层仍根据当前窗口是否降级绘制窗口色或实底。浅色实底和玻璃共用主要色板，Web 注入又按全局状态选画布。在 Windows 单个窗口合成失败时，子文档与宿主有机会得到不同的背景。另一个可直接复核的组合是浏览器确认框的固定菜单底 `#2B2E35` 配浅色正文 `#14181F`，仅约 **1.31∶1**。Web 弹窗及部分菜单也固定使用深色。把整个前景／背景配对和每窗外观传到这些入口。[Launcher 根表面](../apps/gpui/src/launcher/view/mod.rs) · [主题](../apps/gpui/src/ui/theme.rs) · [浏览器确认框](../apps/gpui/src/launcher/view/pages/browser.rs) · [Web 画布](../apps/gpui/src/web_tool.rs) · [Web 控件](../resources/web-controls.css)
+3. **搜索和操作入口挤占阅读宽度。** 早期界面曾让放大镜兼作模式菜单，并在两个位置重复提供复制。当前剪贴板历史的复制在选中行，更多操作在页头。搜索头左端固定承担输入识别或返回，右端显示文字模式；行尾只留主动作和一个次级入口，数量与扫描信息留在工具页。两份同名文件优先展示可分辨的父目录。[候选行](../apps/gpui/src/launcher/view/candidate_row.rs) · [模式菜单](../apps/gpui/src/launcher/view/controllers/navigation.rs) · [剪贴板页](../apps/gpui/src/launcher/view/pages/clipboard.rs)
+4. **改变文字大小会影响选行和窗口估高。** 窗口已有可用工作区限制，结果总高仍按固定行高乘行数，通知仍按语言给定每行字符数。中英混排长路径或 150% 文字会改变实际行高和换行。视图、窗口估高、滚动和指针命中必须消费同一份文字度量。[共享结果行](../apps/gpui/src/launcher/components/list_row.rs) · [窗口与通知估高](../apps/gpui/src/launcher/view/mod.rs) · [工作区限制](../apps/gpui/src/platform/mod.rs)
+5. **同一对象的“更多”有多种呈现。** Launcher 对象动作下钻，工具页有浮层，原生 WebView 又占独立平台表面。建议把绑定对象、关闭时恢复位置、键鼠入口统一；原生列表按可用空间决定浮层或下钻，Web 正文继续给宿主控件留出独立区域。[对象与导航](../apps/gpui/src/launcher/model.rs) · [工具浮层](../apps/gpui/src/launcher/components/action_popover.rs) · [Web 工具布局](../apps/gpui/src/launcher/view/pages/web_tool.rs)
 
-通过对非测试源码的逐文件审计，当前 UI 存在以下主要短板：
+## 视觉方案
 
-| 维度 | 核心痛点 | 典型代码位置 |
-| --- | --- | --- |
-| **系统一致性** | 非测试代码中仍散落 **160+ 处 `px(...)` 硬编码字面量**；各页面列表左右内边距存在 `10px / 8px / 6px / 4px` 四种规格，切换页面时图标与文字基线跳动 | [mod.rs](../apps/gpui/src/launcher/view/mod.rs#L2356-L2369)、[settings.rs](../apps/gpui/src/launcher/view/settings.rs#L61-L65)、[web_packages.rs](../apps/gpui/src/launcher/view/pages/web_packages.rs#L18-L19) |
-| **系统一致性** | **筛选胶囊栏四套实现**：Launcher/FileSearch（26px 高 / 10px 圆角 / Semibold）、Clipboard（24px 高 / 8px 圆角 / Medium）、Tasks 输出 Tab（32px 高 / 6px 圆角 / 11.5px 字号）、AppHistory 设置（主次按钮切换）各自手写 | [page_shell.rs](../apps/gpui/src/launcher/view/page_shell.rs#L449-L534)、[clipboard.rs](../apps/gpui/src/launcher/view/pages/clipboard.rs#L196-L228)、[tasks.rs](../apps/gpui/src/launcher/view/pages/tasks.rs#L882-L949) |
-| **系统一致性** | **快捷键提示两套形态**：行内预览/更多操作直接拼接裸文本 `"␣"` 与 `"⌘K"`，而候选槽位与底栏使用带边框的 `keycap()`；主窗口 `esc` 键帽不可点击，子页面 `esc` 却可点击 | [candidate_row.rs](../apps/gpui/src/launcher/view/candidate_row.rs#L87-L111)、[mod.rs](../apps/gpui/src/launcher/view/mod.rs#L2671)、[page_shell.rs](../apps/gpui/src/launcher/view/page_shell.rs#L388-L403) |
-| **系统一致性** | **操作浮层实现与契约脱节**：文档规定使用锚定浮层 `row_popup` / `page_popup`，但 Clipboard、AppHistory、Tasks、WebTool 全部采用 `action_candidates` **整页替换正文**，导致打开菜单时原列表与终端输出瞬间消失 | [ui-design.md](ui-design.md)、[clipboard.rs](../apps/gpui/src/launcher/view/pages/clipboard.rs#L8-L12)、[tasks.rs](../apps/gpui/src/launcher/view/pages/tasks.rs#L50-L66) |
-| **视觉美观度** | **副标题与关键词高亮层次偏弱**：候选副标题 `来源 · 路径` 混用同色字符串，匹配高亮仅改字色未提字重；Windows 方形应用图标无圆角修饰；设计文档图标底板尺寸（`26px`）与 Token（`30px`）不一致 | [candidate_row.rs](../apps/gpui/src/launcher/view/candidate_row.rs#L48-L54)、[highlight.rs](../apps/gpui/src/launcher/components/highlight.rs) |
-| **视觉美观度** | **Clipboard 检查器内容被裁切、加载态缺 Spinner**：检查器正文容器设为 `overflow_hidden` 不可滚动，长文本无法阅读；Clipboard 与 AppHistory 加载态显示静态图标而非动态 `Spinner` | [clipboard.rs](../apps/gpui/src/launcher/view/pages/clipboard.rs#L83-L107)、[clipboard.rs](../apps/gpui/src/launcher/view/pages/clipboard.rs#L266-L279) |
-| **视觉美观度** | **Settings 表单密度失衡**：标题字重在 `Normal` 与 `Medium` 间摇摆；Search 页同时常驻大号 `Textarea` 与结构化 Chips 造成视觉冗余；AppHistory 来源卡片底部堆砌 4 个无选中态区分的按钮 | [layout.rs](../apps/gpui/src/launcher/view/settings/layout.rs#L154)、[search.rs](../apps/gpui/src/launcher/view/settings/search.rs#L412-L493)、[application_history.rs](../apps/gpui/src/launcher/view/settings/application_history.rs#L270-L351) |
-| **便捷人性化** | **键鼠协同缺口**：Launcher 与 FileSearch 搜索框不支持点击 `×` 一键清空（`cleanable(false)`），也不支持鼠标右键打开对象动作（Clipboard/AppHistory 却支持）；`⌘1`~`⌘9` 快速执行在主列表毫无视觉线索 | [mod.rs](../apps/gpui/src/launcher/view/mod.rs#L2596)、[candidate_row.rs](../apps/gpui/src/launcher/view/candidate_row.rs#L179-L206)、[input.rs](../apps/gpui/src/launcher/view/input.rs#L104-L133) |
-| **便捷人性化** | **Settings 保存心智分裂**：外观、剪贴板开关、内置功能“点击即保存”，而语言、开机自启、Context 开关、文件搜索开关却需“手动点保存”，用户极易误解是否已生效 | [general.rs](../apps/gpui/src/launcher/view/settings/general.rs#L184-L189)、[controller.rs](../apps/gpui/src/launcher/view/settings/controller.rs#L186-L217) |
-| **便捷人性化** | **跨平台路径缩写失效 & 破坏性操作保护不一**：`format_path_middle_truncated` 仅检查 `HOME` 与 `/`，导致 Windows 下 `C:\Users\...` 无法缩写为 `~\...`；Shelf 删除需确认，Clipboard History 删除却直接销毁且无撤销 | [presentation.rs](../apps/gpui/src/launcher/presentation.rs#L54-L63)、[clipboard_shelf.rs](../apps/gpui/src/launcher/view/pages/clipboard_shelf.rs#L220-L318) |
+### 一个连续的窗口表面
 
----
+普通结果直接排在窗口上，搜索头下方只留一道细线。相邻结果靠文字对齐和间距区分，设置分组靠标题和段前留白区分。只有位于内容上方的操作菜单和确认框使用独立实底、边界和阴影。
 
-## 三、核心优化方案详述
+文件页右上角显示「全部类型 ▾」或当前类型名称。点开列出已有的全部、文件、文件夹、文档、PDF、图片、音频、视频、压缩包和代码。输入框内的 Tab／Shift+Tab 继续循环原有类型顺序；菜单打开后，方向键选择、回车确认、Esc 取消，焦点随后回到输入框。扫描中、部分结果和可恢复错误在列表上方占一行，重试入口随原因出现。
 
-### 专题一：设计令牌收敛与公共组件标准化（全方位一致性基石）
+### 配色与控件状态
 
-```mermaid
-flowchart TD
-    Tokens["resources/design-tokens.json\n单一视觉参数源"] --> GenPy["scripts/generate-design-tokens.py"]
-    GenPy --> RustTokens["ui/design_tokens.rs + ui/theme.rs + ui/styles.rs"]
-    GenPy --> WebVars["web_tool.rs (--aw-* CSS 变量注入)"]
-    RustTokens --> SharedComp["launcher/components/\nFilterChip · SearchField · ListRow · ActionPopover · ModalShell · EmptyState · Keycap"]
-    WebVars --> WebCSS["resources/web-controls.css"]
-    SharedComp --> Pages["Launcher · FileSearch · Clipboard · Shelf · AppHistory · Tasks · Settings · WebPackages"]
-    WebCSS --> Plugins["Web 插件与内置工作区"]
+![浅色与深色的文件结果列表。第二行「团队 › 2026」已选中，其「打开」按钮有键盘焦点；第三行仅鼠标悬停。](assets/launcher-selection-states.png)
+
+第二行「团队 › 2026」是按回车将打开的文件。浅色外观用整行灰蓝实底、白字和左侧白色短线标记它。鼠标移到第三行时，第三行只出现浅灰底，选择仍留在第二行。图中「打开」按钮上的轮廓单独表示键盘焦点。这张实色效果图使用固定配色，在不同阅读器主题下都可作比对。
+
+下列每对色值依次为浅色、深色，采用 sRGB 六位色。色值描述不透明参考表面上的目标，原生玻璃单独验收。
+
+- **背景与文字。** 窗口实底 `#F7F7F4 / #1E2025`，浮层实底 `#FFFFFF / #292C33`。结果标题 `#20232B / #F3F3F0`，路径与说明 `#4D515C / #CDD0D8`，时间与占位文字 `#5C606B / #A7ACB7`。同一行中，文件名优先于父目录，父目录优先于时间。
+- **选中。** 共用中性半透明行底，浅色使用 11% 黑色，深色使用 19% 黑色，左侧保留 2 × 16 pt 的中性色短标记。标题、辅助文本和图标使用当前外观配对的字色。图片与真实应用图标使用原图。
+- **悬停、按下与焦点。** 普通行露出窗口材质，悬停时用共享的轻微底色。已选行的按钮按下时加深中性底。焦点环紧贴接收键盘输入的控件。用上下键浏览且输入焦点仍在搜索框时，选中行保留短标记。鼠标悬停不会改变回车对象。
+- **强调与反馈。** 主按钮底 `#405C86 / #ABD2FF`，文字 `#FFFFFF / #19293E`。其余操作保持普通文字按钮。保存成功用对勾与 `#246547 / #8BD5AF`，警告用三角与 `#825318 / #EDBC76`，失败或删除用错误／垃圾桶图标与 `#A63240 / #FF9DA5`。每个状态均附文字。危险确认默认聚焦「取消」。
+- **色值验算。** 合成后的正文至少 4.5∶1，传达状态的选中短标记至少 3∶1。自动化覆盖浅色叠在暗底和深色叠在亮底的参考值，实际系统合成以桌面截图取样验收。[W3C 文字对比](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html) · [W3C 非文字对比](https://www.w3.org/WAI/WCAG22/Understanding/non-text-contrast.html)
+
+### 图标
+
+当前工具图标普遍带彩色方底，部分再叠小标记；设置分类也各有一种颜色。重构后用轮廓表达动作，用真实图像识别对象。整页的颜色注意力留给选中项和确实需要处理的状态。[现有图标映射](../apps/gpui/src/launcher/presentation.rs) · [图标底板](../apps/gpui/src/launcher/components/mod.rs)
+
+- **动作图标。** 搜索用放大镜，返回用左箭头，复制用双页，预览用眼睛，更多用横向省略号。使用现有图标族的圆端线框，按 24 px 母版约 2 px 笔画缩放。行尾字形 16 px，点击区至少 28 × 28 px。默认取次要文字色，鼠标悬停出现局部底色，键盘聚焦可见描边。每个纯图标按钮都提供与菜单动词一致的可访问名称。
+- **对象图标。** 真实应用图标和图片缩略图在 32 px 槽内等比居中。目录用文件夹，文档用折角纸张，代码用带括号的文件，素色轮廓约 20 px。PDF 与通用文档容易混淆时只留一个「PDF」标记。未知类型回退为普通文件；图标还在加载时占用同一槽位。设置侧栏使用同族单色图标，当前分类以选中底和文字字重标明。[文件类型来源](../resources/file-types.json) · [候选行](../apps/gpui/src/launcher/view/candidate_row.rs)
+
+### 字号、行高与文字放大
+
+本文的字号和组件尺寸均以**逻辑像素**计。GPUI 在目标屏幕上绘制时再映射到设备像素。例如，在默认文字倍率下，14 px 的结果标题在 Windows 100% 和 200% 显示缩放下都是同一逻辑字号，映射到设备像素的字号分别约为 14 和 28。4K 桌面也可按个人阅读距离单独放大文字。[Windows 高 DPI](https://learn.microsoft.com/en-us/windows/win32/hidpi/high-dpi-desktop-application-development-on-windows) · [Apple 高分辨率坐标](https://developer.apple.com/library/archive/documentation/GraphicsAnimation/Conceptual/HighResolutionOSX/Explained/Explained.html)
+
+**默认排版。** 下列数值依次为「字号 / 行高」。界面沿用 Noto Sans SC，命令和输出用 Fira Mono。字号沿用同一套比例，屏幕多出的空间留给文件名、输出和列表。
+
+- 搜索输入 **21 / 30**，页面标题 **16 / 24**。搜索词与输入法组字共用基线，页头按测得的行高预留上下空间。
+- 结果标题、设置正文 **14 / 20**；紧凑结果标题、按钮与菜单项 **13 / 18**；路径、时间与说明 **12 / 18**。用中等字重区分标题，匹配片段用半粗。文件名截断时保留扩展名。
+- 键帽 **11 / 16**，命令与输出 **13 / 20**。关键操作名称至少按按钮字号展示。中英文混排、带下伸笔画的字母和回退字体都按实际字形测量。
+
+**阅读字号。** 拟在「设置 → 通用 → 外观」提供「跟随系统」（默认）、「至少 125%」和「至少 150%」。系统提供独立文字倍率时取它与所选下限中的较大值；平台没有独立倍率时以 100% 为基准。显示缩放由平台处理一次。字号与行高随文字倍率重算，菜单、输入框、行内按钮和点击区域再按内容增高；宿主 Web 控件使用同一组更新后的文字变量。调整后保留输入、选中对象和滚动位置。[Windows 文字缩放](https://learn.microsoft.com/en-us/windows/apps/develop/input/text-scaling) · [Web 公共控件](../resources/web-controls.css)
+
+**行高随内容增长。** 48 / 56 / 64 px 分别是紧凑、标准、宽松结果行的默认最小高度。以标准双行结果为例，上下各留 6 px，两行间距 4 px。150% 文字下，标题行高 30 px、副标题 27 px，整行至少 **73 px**。同一列表按当前密度使用统一实测行高，绘制、窗口估高、滚动定位、分页及指针命中复用此值。现有 Launcher 仍以固定行高估算总高，通知也按字符数估算行数；实施时两处都要接入实际宽度和字体度量。[结果行](../apps/gpui/src/launcher/components/list_row.rs) · [窗口与通知估高](../apps/gpui/src/launcher/view/mod.rs)
+
+### 布局与密度
+
+以下是 macOS 布局示意。方括号表示可点击的控件。文件页在搜索词上方汇总范围和数量，搜索进行中或有可恢复错误时另显示状态。
+
+```text
+空白首页
+  ⌕    搜索应用或操作…                                [全局 ▾] [关闭]
+
+键入「终端」
+  ⌕    终端                            [×] [搜文件 ⇧↵] [全局 ▾]
+  ──────────────────────────────────────────────────────────
+  ▏图标 终端                                             [打开 ↵]
+       应用
+
+在文件搜索中选中第二个同名文件
+       文稿 · 2 个结果
+  [‹]  周报                                  [×]   [全部类型 ▾]
+   文档 周报.pdf
+       归档 › 2025
+  ▏文档 周报.pdf                                     [打开 ↵] […]
+       团队 › 2026
 ```
 
-1. **补齐缺失语义 Token，清零业务页魔法数字**
-   - 在 [design-tokens.json](../resources/design-tokens.json) 中补充少量高频缺失度量：`settingsSidebarWidth` (`172px`)、`tasksSidebarWidth` (`256px`)、`settingsRowMinHeight` (`58px`)、`searchFieldHeight` (`34px`)、`modalWidthCompact` (`360px`)、`modalWidthPicker` (`440px`)、`listPaddingX` (`10px`)。
-   - 清理 [mod.rs](../apps/gpui/src/launcher/view/mod.rs)、[settings.rs](../apps/gpui/src/launcher/view/settings.rs)、[shortcuts.rs](../apps/gpui/src/launcher/view/settings/shortcuts.rs)、[tasks.rs](../apps/gpui/src/launcher/view/pages/tasks.rs)、[web_packages.rs](../apps/gpui/src/launcher/view/pages/web_packages.rs) 中的硬编码像素值（如 `11.5`、`18.`、`22.`、`42.`、`0.7`），统一走 `metrics::*` 与 [styles.rs](../apps/gpui/src/ui/styles.rs) 的 `AppStyle` trait。
-2. **统一 6 类跨页面基础组件**
-   - **统一筛选胶囊 `components::filter_chip`**：合并 `scope_button`、`file_filter_button`、`render_clipboard_filter_bar` 与 Tasks 输出 Tab，统一采用 `FILTER_HEIGHT (26px)`、`FILTER_RADIUS (10px)`、选中态 `selected_surface()` + `SEMIBOLD`、未选中态 `hover()`，消除四个页面胶囊圆角与高度各异的割裂感。
-   - **统一页内搜索框容器 `components::search_field`**：为 Tasks 侧栏、Action 快捷键选择器、Context 路由搜索、AppHistory 设置过滤提供统一的带左侧放大镜图标、一键清空按钮及**聚焦态 `selection_outline()` 高亮外框**（`:focus-within` 等效焦点态）的输入框容器。
-   - **统一列表容器边距**：主窗口 Launcher、FileSearch、Clipboard、AppHistory、WebPackages 列表横向内边距统一对齐 `metrics::ROW_PADDING_X`，保证从首页进入任意子页时左侧图标与标题垂直对齐线纹丝不动（仅窄窗 Clipboard Shelf 保持紧凑 `SPACE_SM`）。
-   - **统一行内动作与键帽展示**：在 `row_action_button` / `primary_row_action` 中内置紧凑 `keycap` 渲染选项，将 [candidate_row.rs](../apps/gpui/src/launcher/view/candidate_row.rs#L87-L111) 与 [clipboard_shelf.rs](../apps/gpui/src/launcher/view/pages/clipboard_shelf.rs#L455) 中裸露的 `"␣"`、`⌘K` 收敛为微型键帽，并在右侧多个行内动作间统一添加 `SPACE_XS (4px)` 间距。
-   - **统一空态与加载态 `components::empty_state` / `components::loading_state`**：补齐带动态 `Spinner` 的 `loading_state`，替换 Clipboard History 与 App History 加载时的静态图标，并将 Clipboard History 与 Shelf 的手写空状态统一收归公共组件。
-   - **统一模态对话框外壳 `components::modal_shell`**：将 [settings.rs](../apps/gpui/src/launcher/view/settings.rs#L247-L345) 的 `render_settings_modal_shell` 提取为公共组件，复用于 Settings 关闭提示、Clipboard 清空/期限确认、Shelf 删除确认以及 [web_interaction.rs](../apps/gpui/src/launcher/view/controllers/web_interaction.rs#L197-L288) 的外部链接授权框；底部按钮改为符合桌面直觉的**右对齐水平双按钮（取消在左、主动作/危险动作在右，三按钮时左置次要项）**，视觉更轻盈干练。
+- **启动器与文件。** 以 648 px 宽窗口为基准，搜索头高 72 px。头部和结果行都从窗口内缘 20 px 处放置 32 px 图标槽，槽后留 12 px，文字起点统一在 64 px。默认字号下标准结果行 56 px，行内两行文字间距 4 px。普通行平铺，页头与列表用一道分隔线。文件类型选择器位于头部右侧，窄窗移到输入下方。扫描进行中或有部分结果时，在头部下方显示一行进度或问题及重试入口。空间不足时，先将「搜文件」收为有名称的图标，再截短次要来源。只有预览一个附加动作时直接显示眼睛，有多项才显示「…」。[共享结果行](../apps/gpui/src/launcher/components/list_row.rs) · [设计参数](../resources/design-tokens.json)
+- **悬浮剪贴板与长列表。** 在 360 px 宽的悬浮窗用 48 px 紧凑行；行尾给「复制」留位，来源和时间挤不下时优先保留可区分条目的摘要。主窗口的双行剪贴板记录用 64 px，可容纳缩略图。没有选择时让列表占满宽度；详情与列表并排后，如文本列不足 240 px，折叠检查器，并在页头「…」里提供「查看详情」；系统预览从操作菜单或快捷键进入。窗口顶部预留平台窗口按钮的空间。
+- **设置与运行任务。** 设置以 172 px 分类栏和一列带标题的表单分组，组间留 24 px，行内留 12 px，开关在同一右边线。运行任务在默认 920 px 窗口保留 256 px 任务栏，右侧输出占剩余宽度；状态词与图标并列，长命令在详情中换行。窄宽度优先折叠次要元数据，保留输出、当前任务和停止按钮。列表行圆角 12 px、控件 8 px；阴影留给浮层。[窗口与页面契约](ui-design.md) · [设置布局](../apps/gpui/src/launcher/view/settings/layout.rs)
 
----
+### 工作区与组件重排
 
-### 专题二：操作浮层（`⌘K` / `…`）重构——保留页面上下文
+![等比例布局对照。左侧逻辑宽 648、默认字号，右侧逻辑宽 416、文字 150%。两份相同的设计文件仍可辨认，窄窗的类型筛选移至第二行。](assets/launcher-responsive-layout.png)
 
-当前在 Clipboard History、Application History、Running Tasks 与 Web Tool 中按 `⌘K` 或点击 `…` 会把整个页面内容替换为 `action_candidates` 列表，造成强烈的视觉跳变与上下文丢失。
+启动器沿用 648 px 首选宽度，任务窗沿用 920 × 600 px 首选尺寸。确定窗口所在屏幕后，先取当前工作区，扣除窗口外框和边距，再把实际客户区交给页面布局。macOS 读取 `visibleFrame`，Windows 使用目标显示器的工作区和 DPI；Dock、菜单栏、任务栏的占用只扣一次。原生窗口的最小尺寸也受工作区上限约束，尤其要处理任务窗既有的 760 × 420 px 下限。[窗口创建](../apps/gpui/src/app.rs) · [macOS 定位](../apps/gpui/src/platform/macos/window.rs) · [Windows 定位](../apps/gpui/src/platform/windows.rs) · [Apple 可用工作区](https://developer.apple.com/documentation/appkit/nsscreen/visibleframe)
 
-- **改为真正的锚定不透明浮层（`ActionPopover`）**：
-  - 对齐 [ui-design.md](ui-design.md) 的设计契约，在页面根部覆盖透明点击拦截层（点击外部即关闭浮层并恢复原输入框焦点），在右上角或跟随选中行安全坐标绘制 `metrics::MENU_WIDTH (264px)` 宽、最大高度 `metrics::POPOVER_MAX_HEIGHT (260px)`、`100%` 不透明 `theme::action_menu_surface()` 的圆角阴影菜单面板。
-  - **统一浮层内部视觉**：顶部可选显示当前作用对象单行截断标题（`MENU_HEADER_HEIGHT`），列表项统一使用 `MENU_ROW_HEIGHT (30px)`，左侧配语义图标（破坏性操作如“删除条目”、“移除结果”统一使用 `theme::danger()` 红色图标与文字），右侧展示对应快捷键 `keycap`（如 `↵`、`␣`、`⌘R`、`⇧⌫`），支持 `↑`/`↓` 循环导航、`Enter` 执行、`Esc` 关闭且底层列表、右侧预览检查器和实时终端输出**全程保持可见**。
-  - *注*：主窗口 Launcher 因窗口高度动态贴合内容（紧凑时仅 `72px` 高），其 `⌘K` 对象动作与菜单层级继续保持现有的列表下钻 + 搜索头返回箭头模式，避免撑破极矮浮窗。
+- **搜索头与结果行。** 实际客户区宽度不足 520 px，或放大文字后搜索框剩余不足 12 个汉字宽时，先将「搜文件」收为图标，再把模式和筛选移至输入框下一行。窄窗清除操作保留在输入控件内，有内容时可点击或走现有清空键位。结果行优先保留标题、主动作和更多按钮，长路径在中间省略。当前应用的领域标签可横向滚动，当前标签自动进入视野。文件页的类型选择器保留当前类型名称。普通页面仅列表、输出和明确可横滚的局部区域滚动。
+- **设置、检查器与任务详情。** 设置分类栏保留 172 px 的前提是主栏还可得到 320 px；不足时分类改为页头选择器。表单一行放不下标签和控件就上下排列。任务窗扣除侧栏、分隔和内边距后，若输出区不足 360 px，则改为「任务列表 → 详情」单栏，返回保留所选任务。剪贴板检查器沿用前述 240 px 文本列门槛。各门槛都看客户区和文字实测宽度，4K 上手动缩窄的窗口也采用相同规则。
+- **高度不足。** 搜索头与必要动作占据可见区域，减少同时显示的结果行数；上下键移动时选中行始终滚入视口。设置确认框的标题和按钮保留，长说明在中间滚动，放大后的按钮可换行。操作菜单优先向空间足够的一侧展开，贴边时翻向另一侧并限制高度，最后一项可通过键盘和滚动到达。
+- **跨屏。** 唤醒依据目标屏幕，拖动中的独立窗口依据窗口当前所在屏幕。跨屏、变更缩放、拔出外接屏或从最小化恢复时重新读取工作区与比例，同步更新字体栅格、图标、预览锚点和指针命中区域。若原位置越界，移回可用区域；保留查询、选择、设置草稿和键盘焦点。[Windows 跨 DPI 处理](../apps/gpui/src/platform/windows/backdrop.rs) · [共享尺寸约束](../apps/gpui/src/platform/mod.rs)
 
----
+### 材质、窗口与 WebView
 
-### 专题三：Launcher 主窗口与文件搜索体验升级（更美观 + 更顺手）
+![Windows 11 深色文件搜索。窗口背景轻微透出桌面色，灰蓝行标出文件，锚定在行尾下方的实底菜单列出绑定文件的操作。](assets/launcher-windows-actions.png)
 
-1. **增强候选列表的视觉精致度与信息扫读效率**
-   - **副标题层次分离**：将 [candidate_row.rs](../apps/gpui/src/launcher/view/candidate_row.rs#L44-L54) 中原本揉成一段纯文本的 `source · subtitle` 拆分为**柔和来源标签（`theme::muted()` 或微型胶囊）+ 主副标题（`theme::secondary()`）**，一眼区分“来自哪个应用/插件”与“具体路径/说明”。
-   - **关键词高亮提振**：升级 [highlight.rs](../apps/gpui/src/launcher/components/highlight.rs)，匹配片段同时应用 `theme::accent()` 与 `FontWeight::SEMIBOLD`，在深浅玻璃材质下均清晰锐利。
-   - **应用图标边缘修饰**：真实应用图标（[candidate_row.rs](../apps/gpui/src/launcher/view/candidate_row.rs#L227-L230)）统一纳入 `ROW_ICON_SLOT (32px)` 居中并添加轻微圆角裁切（`6px`），解决 Windows 方形 `.exe` 图标边缘生硬的问题。
-2. **补齐高频键鼠便捷细节**
-   - **可点击的 `esc` 与输入框一键清空**：为 Launcher 搜索头的 `esc` 键帽（[mod.rs](../apps/gpui/src/launcher/view/mod.rs#L2671)）补齐与子页面一致的点击事件、`cursor_pointer` 及当前层级动态 Tooltip（如“清空输入 Esc” / “返回全局搜索 Esc” / “隐藏窗口 Esc”）；在查询非空时开启 Launcher 与 File Search 输入框的清空按钮。
-   - **全列表统一鼠标右键（Context Menu）**：在 [candidate_row.rs](../apps/gpui/src/launcher/view/candidate_row.rs#L179-L206) 增加 `on_mouse_down(MouseButton::Right, ...)`，右键点击任意候选自动选中该行并打开其对象动作（`⌘K`）或子菜单，与 Clipboard、AppHistory 行为完全一致。
-   - **`⌘1`~`⌘9` 快捷直达提示**：主窗口已支持主键修饰符 + 数字键 `1~9` 直接执行对应行（[input.rs](../apps/gpui/src/launcher/view/input.rs#L104-L133)），在未选中的前 9 行末尾（当无自定义动作快捷键占用时）以低对比度 `muted` 键帽轻量展示 `⌘1`…`⌘9` / `Ctrl+1`…`9`，让高效快捷键自然被用户发现。
-   - **模式切换器可发现性增强**：左上角模式按钮下拉面板（[navigation.rs](../apps/gpui/src/launcher/view/controllers/navigation.rs#L321-L366)）中，在“全局搜索”与“当前应用”右侧直接展示用户当前绑定的全局唤起热键键帽及切换提示（`⌘↵`）。
-3. **人性化空状态脱困引导**
-   - 当 Launcher 在特定 Scope 下无匹配结果且查询非空时，在空状态下方提供一键可点且支持回车/快捷键的引导按钮：**“切换到全部范围搜索 (`Tab`)”**；当全局搜索无匹配应用/动作且文件搜索已启用时，提供轻量提示入口**“在文件中搜索 ‘{query}’”**，消除搜索死胡同。
-4. **修复 Windows 路径人性化缩写**
-   - 修复 [presentation.rs](../apps/gpui/src/launcher/presentation.rs#L49-L85) 的 `format_path_middle_truncated`：兼容读取 Windows `USERPROFILE`（或通过 `anywhere_platform` 主目录能力）并同时支持 `/` 与 `\` 分隔符前缀匹配，使 `C:\Users\<name>\Documents\Github\Anywhere` 在 Windows 上同样优雅地展示为 `~ › Documents › Github › Anywhere`，悬停 Tooltip 保留原始完整路径。
+图中只展示宿主可提供的文件操作示例。打开时根据平台和目标能力取实际列表。窗口后方的桌面是模拟背景，图用于确定层级、遮挡和文字对齐。
 
----
+**macOS。** 搜索、结果和工具窗口共用 AppKit 原生模糊材质。开启辅助显示的减少透明度或增大对比度后，使用当前外观的系统窗口色。[现行材质与内容规范](ui-design.md#材质与可读性)
 
-### 专题四：工具页面（Clipboard / Shelf / App History / Tasks / Web）体验打磨
+**Windows 11。** DWM 为产品窗口统一使用 Desktop Acrylic。关闭透明效果、使用对比度主题、应用外观与系统不一致或材质不可用时，采用匹配的窗口色和可读文字。[Windows 材质实现](../apps/gpui/src/platform/windows/backdrop.rs)
 
-1. **Clipboard History & Clipboard Shelf**
-   - **检查器全文可滚动与代码友好排版**：修复 [clipboard.rs](../apps/gpui/src/launcher/view/pages/clipboard.rs#L266-L279) 检查器预览框的 `overflow_hidden()`，改为带独立 `ScrollHandle` 与细滚动条的可滚动区域（`whitespace_normal` 保留换行）；当检测到多行代码/JSON/终端命令时自动使用 `fonts::FONT_MONO` 提升可读性；颜色色块旁展示标准化 HEX 与 RGB 值并提供一键复制。
-   - **统一破坏性删除保护**：统一 Clipboard History 与 Clipboard Shelf 的单条删除体验——删除后弹出带语义图标的底部 HUD Toast，或在删除动作旁明确红色警示，消除两处剪贴板视图操作反馈不一致的问题。
-2. **Application History**
-   - 当启用多个历史来源时，页头来源切换下拉按钮（[application_history.rs](../apps/gpui/src/launcher/view/pages/application_history.rs#L141-L171)）与左侧标题当前会重复显示同一个来源名称（例如标题是 `Visual Studio Code`，右侧下拉按钮也是 `Visual Studio Code`）；优化为页头模式小标签显示“应用历史”，主输入框聚焦搜索，右侧胶囊仅在多来源时以紧凑图标+切换箭头展示，释放横向搜索宽度。
-3. **Running Tasks**
-   - **侧栏卡片对齐系统语言**：为侧栏选中任务卡片补齐左侧 `3px` 状态语义色指示条（运行中蓝色、成功绿色、失败红色），将硬编码 `86px` 卡片紧凑优化至 `76px` 以在同屏容纳更多任务。
-   - **命令与输出快捷操作**：展开“命令详情”时，在命令行与工作目录旁分别提供一键复制图标按钮与“在文件管理器中打开目录”入口；修复页脚孤立的 `⌘F`、`⌘.` 键帽（[tasks.rs](../apps/gpui/src/launcher/view/pages/tasks.rs#L203-L205)），统一改用 `footer_bar` + `footer_action_button`（带文字说明如 `查找 ⌘F`、`停止 ⌘.`）。
-4. **Web 插件与包管理（WebTool & WebPackages）**
-   - 在 [web_packages.rs](../apps/gpui/src/launcher/view/pages/web_packages.rs) 中，将内置（Built-in）与已启用状态用 `components::status_badge` 可视化呈现；卸载第三方插件按钮使用语义警告/危险样式并接入统一确认框，防止误点直接移除插件。
-   - 检查并对齐 [web-controls.css](../resources/web-controls.css#L196-L197) 中 `.aw-tab` 的圆角、字重与 GPUI `filter_chip` 完全一致。
+**菜单、编辑器和插件。** 菜单圆角 10、确认框 14，背景 100% 不透明。输出、代码编辑、长预览使用独立阅读实底。Shell 读一次本窗口的主题、透明度、对比度、文字倍率；GPUI 根面、行、对话框及该窗口的 Web 文档使用同一组有效值。Web 首帧先拿到 `--aw-*`，已打开文档收到变更后原位更新背景、文字、焦点、勾选符与 `color-scheme`。WebView2/WKWebView 自有子表面，宽窗给宿主操作留侧栏并相应缩小 WebView，剩余正文宽度不足 320 px 时进入独立操作层，暂时隐藏原生正文并暂停命中。收起后恢复原文档焦点与滚动。模糊只做一次，菜单打开后文字下方不得透出另一行。[Web 主题注入](../apps/gpui/src/web_tool.rs) · [宿主控件](../resources/web-controls.css) · [Web 工具边界](../apps/gpui/src/launcher/view/pages/web_tool.rs)
 
----
+**动效。** 键盘选行立即更新，指针悬停可在 100 ms 内淡入；窗口以顶边为锚随内容伸缩，原生材质切换要检查过渡首帧。减少动态效果时取消过渡。连续输入、清空、切换主题要检查原生表面边缘是否露底，特别是 Web 首帧和跨屏后的第一帧。
 
-### 专题五：Settings 设置中心交互减负与精致化重构
+## 一套可预期的操作
 
-1. **统一保存心智模型：低风险项即刻生效 + 草稿项清晰可控**
-   - 将无输入校验冲突风险的离散控件（**界面语言下拉框、开机自启开关、Context 三个采集源开关、文件搜索总开关/隐藏文件开关/搜索引擎选择**）与现有的“外观主题”、“内置功能开关”对齐为**变更即保存生效**，成功后弹出轻量 HUD Toast（文案明确为“已保存设置”而非笼统的“操作已完成”）。
-   - 仅对多行路径文本编辑、全局快捷键录制、复杂 Context 路由构建保留草稿态；当处于未保存草稿态时，顶部工具栏同时提供 **`放弃更改（还原）`** 与 **`保存更改 (⌘S)`** 两个按钮，并在侧栏对应分类右侧显示一枚醒目的 `6px` 警告色未保存圆点，用户无需关窗触发拦截弹窗即可随时回退草稿。
-2. **侧栏导航与键盘无障碍增强**
-   - 为 [settings.rs](../apps/gpui/src/launcher/view/settings.rs#L482-L598) 侧栏分类按钮补齐选中态左侧强调指示条、清晰的键盘 `:focus` 轮廓以及侧栏聚焦时的 `↑` / `↓` 方向键切换分类能力。
-   - 统一所有分类卡片的行标题字重为 `FontWeight::MEDIUM`（修正 [layout.rs](../apps/gpui/src/launcher/view/settings/layout.rs#L154) 中的 `NORMAL`），拉开标题（`13px Medium Primary`）与说明文案（`11px Normal Secondary`）的视觉对比。
-3. **逐分类界面精修**
-   - **通用（General）**：升级外观预览卡片（[general.rs](../apps/gpui/src/launcher/view/settings/general.rs#L62-L144)），在卡片内绘制微缩的“顶部搜索栏 + 2 条模拟结果行 + 强调色指示条”迷你 UI 示意图，直观展现跟随系统、浅色玻璃与深色玻璃的真实质感。
-   - **搜索（Search）**：重构 `settings_list_editor_card`（[search.rs](../apps/gpui/src/launcher/view/settings/search.rs#L412-L493)），默认展示整洁的**结构化标签列表（Chips）+ 快捷添加行**，将多行原始 `Textarea` 收起在“批量文本编辑”折叠开关内（按需展开），消除同一份数据上下重复渲染两遍的杂乱感；Windows 应用搜索路径列表同步改用相同的结构化移除芯片样式。
-   - **快捷键（Shortcuts）**：在全局热键录制按钮旁增加悬停可见的清空/恢复默认按钮；录制快捷键时展示脉冲/高亮焦点边框与“按 Esc 取消”内联提示；若录制的组合键冲突或缺少修饰键，直接在当前录制行下方内联显示原因，而非仅闪现顶栏横幅。
-   - **剪贴板（Clipboard）与应用历史（App History）**：将剪贴板“保留期限”与“暂停录制”从卡片外突兀展开的面板改为标准 `dropdown_menu` 下拉选择器，将“清空历史”按钮设为明确的危险次要样式；将应用历史来源卡片底部的 4 个平铺按钮重构为紧凑的 **3 段式模式分段控件（`自动` | `自定义` | `停用`）**，仅在选中“自定义”时平滑展开路径输入框与保存按钮。
+- **进入和搜索。** 显式全局唤醒直接得到可输入的首页。默认 Current App 唤醒按现有优先级处理可识别选区、15 秒内可识别的剪贴板，再回到当前应用环境。单一范围用「搜索访达中的操作」点明当前应用；多个领域显示范围栏时，应用名留在对应标签，占位文字简化为「搜索可用操作」。范围筛动作，选区或剪贴板的标签说明来源。用户已经打字、选行或切范围后，迟到的识别结果不得改写界面。[默认输入与保留条件](context-input-navigation.md)
+- **选择和执行。** 普通应用与动作默认选中首项；文件页及可预览的剪贴板列表从无选择开始，未选中时回车不会打开文件，第一次方向键或单击建立选择。数据行单击选择，双击、回车或点击动词执行一次。菜单目录以尾部箭头表明单击进入。主动作按真实结果显示「打开」「复制」「运行」或「进入」，切换选中项时随之更新。停用项保留原因。搜索、选择、浏览均不计入执行次数。[Launcher 交互](launcher-interaction.md)
+- **更多操作。** 选中行的「…」、右键与 `⌘K`／`Ctrl+K` 指向同一对象。右键先绑定指针下的行，再展示动作。原生列表默认在目标行右端下方放置 228 px 宽实底面板，贴底时翻到上方。若客户区小于 520 px、两侧均放不下三项或文字放大后超出有效宽度，复用现有下钻页，标题为「周报.pdf 的操作」。可筛选的对象动作使用独立查询，不覆盖父列表查询。关闭后恢复原查询、对象、滚动位置和触发控件，目标行已移位则按对象身份重新定位。预览收入更多时，执行前回到绑定的父对象，复用现有预览授权和资源释放流程。父对象已消失就收起菜单并提示「项目已不可用」。无对象时，仅提供该页实际支持的选项。[导航](../apps/gpui/src/launcher/view/controllers/navigation.rs) · [浮层](../apps/gpui/src/launcher/components/action_popover.rs) · [预览](native-preview.md)
+- **编辑优先。** 输入查询时空格就是空格；浏览到可预览对象后才提示空格预览。输入框聚焦时 `Tab`／`Shift+Tab` 切可见范围或文件类型，设置表单、模态框和 Web 正文使用自己的焦点顺序。内容编辑器保留 `Shift+Enter` 换行。真实输入法有标记文本时，方向键、空格、回车、Esc 优先完成选词或取消组词；候选提交键不能同时执行结果。按住回车也只产生一次动作。[键盘分发](../apps/gpui/src/launcher/view/input.rs) · [预览输入边界](native-preview.md)
+- **返回和关闭。** 关闭确认框、操作菜单或预览只退当前层。对象操作回父对象；普通搜索先清查询；系统菜单内有查询先清查询，再退菜单层。内容页返回当前应用，空白当前应用退到全局，空白全局才隐藏。页头左箭头明确回父页，输入内的 × 只清输入，空白全局按 Esc 或点击窗外失焦后收起。隐藏时立即撤销执行资格，15 秒内可恢复有内容的会话；空白首页从本次前台应用重新开始。[导航与会话恢复](launcher-interaction.md)
+- **键位可发现。** 普通用户看动词，熟练用户在选中项、菜单或提示里看实际可用的键位。更多操作使用 macOS 的 `⌘K`、Windows 的 `Ctrl+K`；模式菜单展示当前生效的唤醒绑定。沿用默认值时，全局搜索为 macOS 的 `⌥Space`、Windows 的 `Ctrl+Alt+K`，当前应用分别为 `⌃⌥Space`、`Ctrl+Alt+Space`。行号速选说明明确自定义快捷键优先。保留用户已有键位与两套全局入口，Windows 从通知区域也能唤醒。[快捷键与入口](launcher-interaction.md)
 
----
+**仅用键盘访问控件。** 搜索框的 Tab 已用于循环范围，鼠标用户可以直接点「全部类型」「打开」「更多」。建议新增 F6／Shift+F6 在搜索区、列表操作区与工具页辅助区间移动实际焦点，进入控件区后 Tab／Shift+Tab 遍历可用控件，Esc 返回触发处。输入法组字、快捷键录制、Web 正文与模态框优先处理自己的按键。焦点轮廓和读屏播报须能定位到同一个控件。
 
-## 四、分阶段实施路线图
+## 各页面的取舍
 
-为保证每次改动小步可测、零回归风险，建议分 **4 个阶段**推进：
+**文件搜索。** 全局有结果时可点「搜文件」或按 `Shift+Enter` 带词进入；无结果时显示一条「在文件中搜索『周报』」。只有文件搜索可用且本次查询已完成才展示相应入口。可选的首页文件快批继续尊重用户开关与目录授权。文件页把范围、类型、扫描进度放在结果上方；有部分结果就允许浏览，重试保留关键词。选中特定类型且扫描完成无匹配时，唯一的恢复按钮是「搜索所有文件类型」。返回全局按原对象身份恢复选择。[文件搜索](file-search.md)
 
-| 阶段 | 核心交付内容 | 涉及主要模块 |
-| --- | --- | --- |
-| **Phase 1：设计令牌与公共组件收敛** | 补齐 `design-tokens.json` 度量并重跑生成脚本；提炼 `filter_chip`、`search_field`、`loading_state`、`modal_shell`、行内键帽按钮；统一各页面列表边距与字重，清理魔法数字 | `resources/design-tokens.json`、`ui/styles.rs`、`launcher/components/`、`page_shell.rs` |
-| **Phase 2：操作浮层重构与主窗口体验升级** | 实现锚定式 `ActionPopover` 替代工具页整页替换；升级 Launcher 副标题层级、关键词加粗高亮、应用图标微圆角、可点击 `esc`、一键清空、鼠标右键菜单、`⌘1~9` 提示、空态脱困按钮及 Windows `~` 路径缩写 | `launcher/view/mod.rs`、`candidate_row.rs`、`navigation.rs`、`presentation.rs`、`pages/file_search.rs` |
-| **Phase 3：工具页深度打磨** | Clipboard 检查器全文滚动与等宽代码排版、颜色值快捷复制、统一删除保护；AppHistory 页头去重；Tasks 侧栏指示条、命令/目录一键复制及标准 `footer_bar`；WebPackages 状态徽章与卸载确认 | `pages/clipboard.rs`、`pages/clipboard_shelf.rs`、`pages/application_history.rs`、`pages/tasks.rs`、`pages/web_packages.rs` |
-| **Phase 4：Settings 减负精修与契约同步** | 收敛即刻生效与草稿回退体验、未保存圆点；重绘外观微缩预览卡、Search 折叠式标签编辑、Shortcuts 录制内联反馈、Clipboard 下拉菜单与 AppHistory 分段模式控件；同步 `web-controls.css` 与 `docs/ui-design.md` | `launcher/view/settings.rs`、`settings/*.rs`、`resources/localization/`、`resources/web-controls.css`、`docs/ui-design.md` |
+**剪贴板与应用历史。** 历史页在选中行提供主动作。剪贴板历史在页头提供操作菜单，应用历史在行尾提供对象菜单。悬浮剪贴板继续独立置顶，单击选择，普通复制后可连续选下一条，「复制并返回原应用」单独命名。两个剪贴板视图的删除确认都默认聚焦「取消」，明确仅删除已保存的这条记录。应用历史显示所选来源，主动作由条目的可打开状态决定，无法打开但可复制时直接标「复制路径或 URI」。[剪贴板历史](../apps/gpui/src/launcher/view/pages/clipboard.rs) · [悬浮剪贴板](../apps/gpui/src/launcher/view/pages/clipboard_shelf.rs) · [应用历史](application-history.md)
 
----
+**运行任务、浏览器工作台与插件。** 任务窗保留左侧任务、右侧输出和当前状态。输出占用一块连续的阅读区域；每条任务的运行状态只占一行文字和一个状态图标。「运行中」「失败」配文字，停止操作绑定当前运行实例。浏览器同名条目用 Profile 和来源区分。宿主绘制的插件列表复用相同行布局，主动作沿用插件声明；Web 正文拥有自己的编辑、Tab 与返回处理，宿主提供统一标题、关闭和授权确认。晚到的插件事件只允许更新仍然持有对应句柄的页面。[任务窗口](../apps/gpui/src/launcher/view/pages/tasks.rs) · [浏览器工作台](browser-feature.md) · [插件列表](../apps/gpui/src/launcher/view/pages/web_list.rs) · [Web 文档](web-plugin-design.md)
 
-## 五、验证与验收标准
+**设置与反馈。** 关联选项共用一个分组标题，标签左对齐，控件右对齐；只在容易误解或需要恢复时出现说明。沿用现有分类、即时设置和草稿机制。主题等切换成功由控件本身反馈；路径、快捷键等草稿在编辑处标明「未保存」，保存或放弃只作用于已有草稿。注册、目录授权或保存失败的原因贴近对应控件，留一个可执行的下一步。关闭草稿对话框后焦点回原控件。文件权限不足、剪贴板采集关闭、查询无匹配分别用「检查搜索目录」「打开剪贴板设置」「搜索所有文件类型」等与原因匹配的文案，保留用户输入。恢复入口显示后，点击与一次明确的键盘操作应到达同一目的地；仅当无可执行结果、没有进行中的搜索且恢复不会写入数据时，才可把回车提示给该入口。[设置控制器](../apps/gpui/src/launcher/view/settings/controller.rs) · [布局与反馈](ui-design.md)
 
-1. **生成物与静态检查**
-   - 更新令牌与多语言词条后执行对应生成脚本，确保 `design_tokens.rs` 与 `l10n/generated.rs` 零手工差异。
-   - 通过全套自动化门禁：`scripts/check-gpui.sh` 与 `scripts/check.sh`，并更新涉及 DOM ID / 测试选择器的视图单元与回归测试（`apps/gpui/src/launcher/view/tests/`）。
-2. **交互与状态一致性核验**
-   - 模态框与新建 `ActionPopover` 打开期间：遮罩阻断底层误触，`Esc` 仅退出当前浮层并精确恢复原编辑器焦点，浅色与深色玻璃下文字对比度 ≥ 4.5:1 且底层文字零透出。
-   - Settings 即刻生效项与草稿项切换、保存、还原、关闭拦截测试全部通过，无异步陈旧状态覆盖（Generation 校验保持完整）。
-3. **跨平台桌面实机验收**
-   - 对照 [test-acceptance-windows.md](test-acceptance-windows.md) 与 [test-acceptance-macos.md](test-acceptance-macos.md)，分别在浅色/深色主题、开启/关闭透明材质（Reduce Transparency）、高对比度（Increase Contrast）及中文输入法组合态下核验视觉表现与焦点流转。
+## 实施顺序与完成条件
+
+1. **配色、图标和主窗口。** 令牌源按 ARGB 写入选中底、选中标题／路径／标记、焦点及浮层的前景背景配对；UI 稿采用 RGB，实底前补 FF。现有生成器校验三套主色板及其对比度覆盖。优先在已有色板补语义字段，浅色实底复用固定 fallback，避免为相同阅读色再复制一套色板。生成 Rust、Web 与 SDK 的对应投影，并同步检查字段、主题矩阵与旧插件 CSS 变量别名。把结果行、来源标签、关键词和行尾按钮一起切换到选中前景。再迁移共享行、图标底板和搜索头，将字号与行高写入共享令牌，并用同一组长路径验证三种密度和文字放大。通过条件为两套主题均可读，文字起点稳定，图标替换或切换选择时行内控件不跳位。[设计参数](../resources/design-tokens.json) · [主题映射](../apps/gpui/src/ui/theme.rs) · [令牌生成器](../scripts/generate-design-tokens.py) · [生成与检查](development.md#生成物)
+2. **对象操作与返回。** 在当前 GPUI 导航上接通行尾、右键、键盘和预览，复用现有选择、父页快照、请求代次与执行校验。GPUI 根据能力显示入口，Core 保持匹配、排序与授权。用可控顺序让 A 的动作迟于 B 返回，验证只显示 B；再撤销 B 或隐藏窗口，验证旧操作无法执行。文件分页、查询返回和 Web 替换页一起回归。[会话模型](../apps/gpui/src/launcher/model.rs) · [快照门禁](../apps/gpui/src/launcher/snapshot_gate.rs)
+3. **工具页与设置。** 先统一历史页和悬浮窗的复制、删除与反馈，再套用到应用历史、运行任务、浏览器和宿主插件列表。按窗口、阅读区域、操作浮层三层接入材质，检查 Web 首帧、切换主题和关闭透明效果时的背景与文字。通过条件为同一命令只有一个常驻文字按钮，读屏能区分对象操作与页面选项，取消删除或关闭草稿后可以从原位置继续。[工具页](../apps/gpui/src/launcher/view/pages/) · [设置页](../apps/gpui/src/launcher/view/settings.rs)
+4. **双端验收。** 实现后先跑受影响的交互回归，再执行 `scripts/check-gpui.sh`、`scripts/check.sh`。按下面的分辨率矩阵和操作场景记录构建、平台、主题与结果，实机通过后把变化同步到视觉和交互专题。下述实机验收为 **Pending**。[macOS 验收](test-acceptance-macos.md) · [Windows 验收](test-acceptance-windows.md)
+
+**实现归属。** 主界面沿用 `gpui-kit 0.9.1`（gpui-fast）；插件沿用带透明能力的 `lb-wry 0.53.3`。页面组合与阅读度量放在 GPUI，AppKit／Win32 适配只提供与窗口有关的事实，Web 复用生成令牌和宿主控件。Core 继续拥有排名、授权与执行，界面从快照读对象和动作。先迁移一个文件列表和一个确认框：两端浅／深＋实底正常后再推广，避免只换色值却漏掉派生前景。[GPUI 依赖](../apps/gpui/Cargo.toml) · [共享样式](../apps/gpui/src/ui/styles.rs) · [架构边界](architecture.md)
+
+### 本次源码交付
+
+- 共享结果行采用成对的浅深选中背景、文字和标记。Launcher 图标去掉彩色底板，保留应用原图。浏览器确认框、通用模态框及插件弹窗使用主题配对的实底。Windows 对比度主题将系统窗口色、正文色及高亮前景背景映射到共享色板。
+- 文件类型在宽窗放进页头，窄窗换至次行。Launcher 与文件搜索的对象操作空间足够时锚定目标行，空间不足时使用独立页面。面板内单独搜索操作，请求未完成时收起旧动作，关闭后恢复原查询、选中行和输入焦点。剪贴板历史的复制集中在选中行，两个剪贴板视图共用按条目确认的删除流程。
+- 设置可选阅读字号下限。共享结果行、搜索头、设置文字和宿主 Web 样式应用有效倍率。分辨率由 GPUI 映射到逻辑客户区。窄设置窗用分类选择器，运行任务切换列表与详情。Web 操作有足够宽度时与原生子视图并排，否则独立显示并隐藏正文。
+- **仍需桌面核验。** 取样比较 macOS 原生材质的清晰度、Windows 混合 DPI 及对比度主题。按下列矩阵验证输入法优先级、VoiceOver／讲述人、F6／Tab 焦点路径、Web 原生焦点和返回滚动。阅读字号优先覆盖搜索、共享列表、设置表单和宿主 Web 控件，插件自行绘制的固定字号及独立工具中的专用控件仍须在高倍率下逐页核对。
+
+### 分辨率与缩放验收矩阵
+
+以下各档均为 **Pending**。这里的 2K 指常见的 2560 × 1440（QHD），4K 指 3840 × 2160（UHD）。Windows 示例的逻辑尺寸为物理分辨率除以显示缩放，尚未扣除任务栏；macOS 记录系统实际报告的逻辑工作区。
+
+- **1080p · 1920 × 1080。** Windows 测 100%、125%、150%，并加测 200% 的低高度情形。125% 对应 1536 × 864，150% 对应 1280 × 720，200% 只剩 960 × 540。重点打开文件页、任务详情和设置确认框。自动化可给 200% 场景提供 960 × 500 的工作区夹具：文件页原请求 600 px 高，预期列表收短、最后一行可滚入，确认框按钮完整留在工作区。实机使用测得的任务栏占用。
+- **2K · 2560 × 1440。** Windows 测 100%、125%、150%、200%。125% 对应 2048 × 1152，150% 约为 1707 × 960。重点检查分数缩放下文字、图标及选中短线清晰，分别用鼠标点击行尾「打开」和「更多」，两者都命中正确目标。
+- **4K · 3840 × 2160。** Windows 测 100%、125%、150%、175%、200%、250%。150% 对应 2560 × 1440，200% 对应 1920 × 1080，250% 对应 1536 × 864。分别对照 2K／100%、1080p／100%、1080p／125%：当实际客户区、文字倍率与内容相同时，应呈现相同的列结构、换行和可见行数。另在 4K／100% 切到 150% 阅读字号，检查正文增大后仍能完成主操作。
+- **macOS 与混合显示器。** 在上述三类外接面板上记录物理模式、系统「看起来像」的尺寸、窗口工作区（pt）和 backing scale；按设备支持的默认、较大文字、更多空间档验收。保持相同查询，在普通屏与 Retina 屏之间移动 Shelf 或任务窗；Windows 做一次 1080p／100% 与 4K／200% 的双向跨屏，再拔下外接屏重新唤醒。选择与滚动位置可恢复，文字清晰，弹层和命中位置随目标屏同步。
+
+**通过条件。** 每一档用默认字号走一遍搜索、文件、剪贴板、任务、设置和宿主 Web 页面。低高度、分数缩放、4K 原生和跨屏场景再叠加 150% 文字，中英文各走一次。记录物理模式、显示缩放、实际工作区、客户区与文字倍率；检查双行字形完整、主操作和关闭可达、焦点环无遮挡、菜单末项可达，跨屏后点击与视觉位置一致。自动布局回归应复用这些逻辑客户区，另覆盖 519／520／521 px 的重排边界；原生清晰度、真实 IME 候选窗位置和双屏命中单列实机结果。[macOS 桌面验收](test-acceptance-macos.md) · [Windows 桌面验收](test-acceptance-windows.md)
+
+### 可复现的验收场景
+
+- **首次使用。** 给首次使用者三个任务：打开一个已安装的应用、找到两份同名文件中指定的那份、查看该文件还有哪些操作。只告知唤醒方式。记录第一次犹豫的位置、是否需要提示和误开对象次数；目标是三项均可独立完成、误开零次。分别用键盘完成全程，再仅用鼠标完成输入以外的选择、执行和返回。
+- **中文输入和返回。** 用真实拼音输入法组词，按空格或回车选词，再按回车打开；只有最后一次触发执行。文件页输入带空格的词，按 ↓ 选中后开预览，按 Esc 关闭，再打开更多并返回。每一步检查文字、焦点、选中对象和滚动位置。Windows 另测外部 QuickLook 不可用时仍能回到文件。
+- **内容与任务。** 在编辑器中选中可识别 URL 后走当前应用唤醒，核对来源与可用动作；显式全局唤醒时直接输入搜索。启动一个后台任务后隐藏 Launcher，任务继续。另开非空查询，隐藏后 5 秒唤醒应恢复原查询；再次隐藏 16 秒，再唤醒应进入新会话。
+- **删除与设置。** 同一测试条目分别从历史页和悬浮窗发起删除并取消，确认记录还在；再确认一次，只删除目标。编辑搜索目录后关闭设置，选「取消」继续编辑，再保存。关闭采集或撤销目录授权后，用键盘和鼠标都应能到达对应恢复入口。
+- **默认画面。** 在浅、深主题各搜索一次「设计」，让焦点留在查询框，指针移出列表。选中路径带「当前版本」的那份文件后，检查两条父路径都能辨认，只有选中行出现「打开」和「…」，普通行共用一块背景。从「全部类型」选 PDF 再返回全部，用键盘重做一次；收起后仍能看出筛选值。打开行尾更多，再取窄窗与足宽窗各一次，检查菜单分别下钻、锚定到相同父对象，Esc 回到原行。
+- **视觉。** 同一组夹具拍四组对照：648 px 搜索窗的应用与两个同名文件、360 px 悬浮剪贴板、打开「清空历史」确认框的设置页、任务输出和其操作菜单。每组覆盖浅色／深色，对照普通、悬停、选中及键盘焦点。在纯白、纯黑和明暗交错的桌面背景上检查玻璃合成后的文字与边界，切换系统透明度后复查实底。Windows 另测 125%／150% 缩放和对比度主题。浅色列表固定选中第二行，把指针移到第三行，再把键盘焦点移入第二行的「打开」按钮。第二行始终保留选中底和短标记，第三行只呈悬停底，轮廓跟随焦点。两种主题均核对正文与选中底、短标记与相邻底色的对比。在玻璃画面上，取同一窗口、同一壁纸和同一位置的背景色样与文字实色，统一转换至 sRGB 后复算。记录当前系统版本、透明度、辅助对比设置、截图和色样坐标。若普通结果达不到门槛，记录失败区域的坐标、材质、外观与色值。主动作完整、菜单无透字、同列不跳位才通过。
+- **原生背景回退。** 在 macOS 15、macOS 26 和 Windows 11 上，各用亮色、暗色与色彩复杂的桌面背景打开 Launcher、设置及一个 Web 工具。检查搜索头、列表和侧栏共享同一表面。保持窗口打开，切换系统明暗主题与透明度；核对窗口和 Web 画布同步切换且当前查询保留。Windows 加测对比度主题。菜单、选中行与确认框单独检查文字对比和边界。此项为 **Pending**。
+- **辅助技术。** 开启增加对比度或减少动态效果，重复搜索、选行、开关菜单。用 VoiceOver／讲述人读出所选对象、主动作、更多和确认框，确认关闭后焦点回到原处。

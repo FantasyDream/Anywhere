@@ -70,7 +70,7 @@ pub(super) struct Invocation {
     pub(super) session_id: anywhere_protocol::SessionId,
     pub(super) launch_revision: Revision,
     pub(super) resource: projection::Resources,
-    app: Option<WebCurrentApp>,
+    pub(super) app: Option<WebCurrentApp>,
     binding: Option<WebDocumentBinding>,
     hidden_at: Option<Instant>,
     pub(super) document_epoch: u64,
@@ -169,15 +169,7 @@ impl WebPluginService {
             diagnostics: self.diagnostics.clone(),
             ..Default::default()
         };
-        let parent = self.authorize(
-            document,
-            WebMessageSource {
-                runtime_id: document.runtime_id(),
-                document_epoch: document.document_epoch(),
-                origin: document.origin(),
-                main_frame: true,
-            },
-        )?;
+        let parent = self.authorize(document, None)?;
         ensure!(parent.session_id == session_id, "Web invocation expired");
         ensure!(
             parent.lifecycle.role() == anywhere_protocol::web_bridge::WebRole::Webview,
@@ -591,33 +583,22 @@ impl WebPluginService {
         Ok(next)
     }
 
-    pub fn invocation(
+    pub fn invocation<'src>(
         &mut self,
         binding: &WebDocumentBinding,
-        source: WebMessageSource<'_>,
+        source: impl Into<Option<WebMessageSource<'src>>>,
     ) -> Result<WebInvocation> {
         Ok(self.authorize(binding, source)?.input.clone())
     }
 
-    pub fn is_background(
+    pub fn is_background<'src>(
         &mut self,
         binding: &WebDocumentBinding,
-        source: WebMessageSource<'_>,
+        source: impl Into<Option<WebMessageSource<'src>>>,
     ) -> Result<bool> {
         Ok(matches!(
             self.authorize(binding, source)?.lifecycle,
             RuntimeLifecycle::Background { .. }
-        ))
-    }
-
-    pub fn is_list(
-        &mut self,
-        binding: &WebDocumentBinding,
-        source: WebMessageSource<'_>,
-    ) -> Result<bool> {
-        Ok(matches!(
-            self.authorize(binding, source)?.lifecycle,
-            RuntimeLifecycle::List
         ))
     }
 
@@ -678,10 +659,11 @@ impl WebPluginService {
         })
     }
 
-    pub fn current_app(
+    #[cfg(test)]
+    pub fn current_app<'src>(
         &mut self,
         binding: &WebDocumentBinding,
-        source: WebMessageSource<'_>,
+        source: impl Into<Option<WebMessageSource<'src>>>,
     ) -> Result<Option<WebCurrentApp>> {
         let (plugin_id, app) = {
             let invocation = self.authorize(binding, source)?;
@@ -699,16 +681,12 @@ impl WebPluginService {
         Ok(app)
     }
 
-    pub(super) fn ready(
+    pub(super) fn ready<'src>(
         &mut self,
         binding: &WebDocumentBinding,
-        source: WebMessageSource<'_>,
+        source: impl Into<Option<WebMessageSource<'src>>>,
     ) -> Result<Option<UsageRecord>> {
-        self.authorize(binding, source)?;
-        let invocation = self
-            .invocations
-            .get_mut(&binding.invocation_id)
-            .context("Web invocation expired")?;
+        let invocation = self.authorize(binding, source)?;
         let RuntimeLifecycle::Webview { ready, .. } = &mut invocation.lifecycle else {
             anyhow::bail!("ready requires a WebView");
         };
@@ -756,15 +734,24 @@ impl WebPluginService {
         });
     }
 
-    pub(super) fn authorize(
+    pub(super) fn authorize<'src>(
         &mut self,
         binding: &WebDocumentBinding,
-        source: WebMessageSource<'_>,
-    ) -> Result<&Invocation> {
+        source: impl Into<Option<WebMessageSource<'src>>>,
+    ) -> Result<&mut Invocation> {
+        self.authorized(binding, source)
+            .map(|(invocation, _)| invocation)
+    }
+
+    pub(super) fn authorized<'src>(
+        &mut self,
+        binding: &WebDocumentBinding,
+        source: impl Into<Option<WebMessageSource<'src>>>,
+    ) -> Result<(&mut Invocation, &super::catalog::Registration)> {
         self.prune();
         let invocation = self
             .invocations
-            .get(&binding.invocation_id)
+            .get_mut(&binding.invocation_id)
             .context("Web invocation expired")?;
         let current = invocation
             .binding
@@ -781,16 +768,16 @@ impl WebPluginService {
             "Web grant expired"
         );
         ensure!(
-            current.runtime_id == binding.runtime_id
-                && current.document_epoch == binding.document_epoch
-                && current.content_digest == binding.content_digest
+            current == binding
                 && current.content_digest == entry.digest
-                && source.main_frame
-                && source.runtime_id == current.runtime_id
-                && source.document_epoch == current.document_epoch
-                && source.origin == current.origin,
+                && source.into().is_none_or(|source| {
+                    source.main_frame
+                        && source.runtime_id == current.runtime_id
+                        && source.document_epoch == current.document_epoch
+                        && source.origin == current.origin
+                }),
             "Web document source mismatch"
         );
-        Ok(invocation)
+        Ok((invocation, entry))
     }
 }

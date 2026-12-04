@@ -88,47 +88,38 @@ impl Application {
             include_hidden,
             restrict_to_roots,
         };
-        let id = {
-            let mut policy = self
-                .file_search_policy
-                .write()
-                .map_err(|_| anyhow::anyhow!("Search settings unavailable"))?;
-            if policy.enabled == enabled
-                && policy.home_files == home_files
-                && policy.options == options
-            {
-                return Ok(());
-            }
-            self.file_search_source.clear();
-            policy.enabled = enabled;
-            policy.home_files = home_files;
-            policy.options = options;
-            policy.generation = policy.generation.wrapping_add(1);
-            drop(policy);
-            let mut session = self.session()?;
-            self.revoke_tool_windows();
-            session.resolution.object_actions.clear();
-            for rows in session.resolution.source_candidates.values_mut() {
-                rows.retain(|c| !crate::features::filesystem::search::is_search_target(c));
-            }
-            session.resolution.file_search = None;
-            session.resolution.file_results_frozen = false;
-            session.resolution.displayed_file_paths.clear();
-            std::sync::Arc::make_mut(&mut session.resolution.search_candidates)
-                .retain(|c| !crate::features::filesystem::search::is_search_target(c));
-            session
-                .resolution
-                .search_sources
-                .retain(|s| s.id != "files");
-            session.execution.file_candidate_indices.clear();
-            session.execution.file_candidates = Vec::new();
-            session
-                .execution
-                .candidates
-                .retain(|_, c| !crate::features::filesystem::search::is_search_target(c));
-            session.note_snapshot_inputs();
-            session.state.session_id
+        let Some((id, scan)) =
+            self.file_search_policy
+                .configure(enabled, home_files, options, || {
+                    let mut session = self.session()?;
+                    let scan = self.file_search_source.take_cancelled_scan();
+                    self.revoke_tool_windows();
+                    session.resolution.object_actions.clear();
+                    for rows in session.resolution.source_candidates.values_mut() {
+                        rows.retain(|c| !crate::features::filesystem::search::is_search_target(c));
+                    }
+                    session.resolution.file_search = None;
+                    session.resolution.file_results_frozen = false;
+                    session.resolution.displayed_file_paths.clear();
+                    std::sync::Arc::make_mut(&mut session.resolution.search_candidates)
+                        .retain(|c| !crate::features::filesystem::search::is_search_target(c));
+                    session
+                        .resolution
+                        .search_sources
+                        .retain(|s| s.id != "files" && s.id != "home-files");
+                    session.execution.file_candidate_indices.clear();
+                    session.execution.file_candidates = Vec::new();
+                    session
+                        .execution
+                        .candidates
+                        .retain(|_, c| !crate::features::filesystem::search::is_search_target(c));
+                    session.note_snapshot_inputs();
+                    Ok((session.state.session_id, scan))
+                })?
+        else {
+            return Ok(());
         };
+        drop(scan);
         self.resolver.recompute_current(id);
         Ok(())
     }
@@ -154,11 +145,7 @@ impl Application {
         // Each request must collect the displayed rows after the previous
         // cursor advance and publication have both completed.
         let permit = self.file_search_source.reserve_page(&ticket).await?;
-        let generation = self
-            .file_search_policy
-            .read()
-            .map_err(|_| anyhow::anyhow!("search settings unavailable"))?
-            .generation;
+        let generation = self.file_search_policy.snapshot()?.generation;
         let (query_id, displayed) = {
             let mut session = self.session()?;
             if !ticket.is_current() || session.input_mode != InputMode::FileSearch {
@@ -196,26 +183,41 @@ impl Application {
             if !ticket.is_current() {
                 return Ok(None);
             }
-            commit_file_batch(
-                &resolver,
-                &policy,
-                generation,
-                session_id,
-                revision,
-                SourcePublication {
-                    id: "files",
-                    append_results: true,
-                },
-                batch,
-            );
-            let state = resolver.latest_tx.borrow().clone();
-            Ok(state
-                .filter(|state| state.session_id == session_id && state.revision == revision)
-                .filter(|_| ticket.is_current())
-                .map(|state| (*state).clone()))
+            Ok(finish_load_more_files(
+                &resolver, &policy, generation, session_id, revision, &ticket, batch,
+            ))
         })
         .await?
     }
+}
+
+fn finish_load_more_files(
+    resolver: &super::session_runtime::Resolver,
+    policy: &crate::features::filesystem::search::FileSearchPolicies,
+    generation: u64,
+    session_id: SessionId,
+    revision: Revision,
+    ticket: &crate::core::context::ExecutionContext,
+    batch: crate::core::search::candidate_source::AsyncCandidateBatch,
+) -> Option<LauncherState> {
+    commit_file_batch(
+        resolver,
+        policy,
+        generation,
+        session_id,
+        revision,
+        SourcePublication {
+            id: "files",
+            append_results: true,
+        },
+        batch,
+    );
+    let state = resolver.latest_tx.borrow().clone()?;
+    (state.session_id == session_id
+        && state.revision == revision
+        && ticket.is_current()
+        && policy.is_current(generation))
+    .then(|| (*state).clone())
 }
 
 struct SourcePublication<'a> {
@@ -225,7 +227,7 @@ struct SourcePublication<'a> {
 
 fn commit_file_batch(
     resolver: &super::session_runtime::Resolver,
-    policy: &std::sync::RwLock<crate::features::filesystem::search::FileSearchPolicy>,
+    policy: &crate::features::filesystem::search::FileSearchPolicies,
     generation: u64,
     session_id: SessionId,
     revision: Revision,
@@ -240,15 +242,8 @@ fn commit_file_batch(
         .metadata::<anywhere_protocol::FileSearchProgress>()
         .cloned();
     let mut fast_published = false;
-    let committed = {
-        let Ok(guard) = policy.read() else {
-            return;
-        };
-        if (guard.generation != generation || !guard.enabled)
-            || !resolver.is_current(session_id, revision)
-        {
-            return;
-        }
+    let mut should_recompute = false;
+    let _ = policy.with_current(generation, |_| {
         let Ok(mut session) = resolver.session.access() else {
             return;
         };
@@ -414,9 +409,9 @@ fn commit_file_batch(
 
             fast_published = true;
         }
-        committed && !fast_published
-    };
-    if committed {
+        should_recompute = committed && !fast_published;
+    });
+    if should_recompute {
         resolver.recompute_current(session_id);
     }
 }
@@ -433,14 +428,13 @@ impl Application {
     ) {
         let resolver = self.resolver.clone();
         let policy = self.file_search_policy.clone();
-        let Ok(guard) = policy.read() else {
+        let Ok(guard) = policy.snapshot() else {
             return;
         };
         if !guard.enabled {
             return;
         }
         let generation = guard.generation;
-        drop(guard);
         if sources.is_empty() {
             if crate::features::filesystem::search::eligible_query(input) {
                 super::search_sources::mark_sources_loading(
@@ -487,11 +481,7 @@ impl Application {
                 },
                 resolver.execution(session_id, revision),
                 resolver.source_workers.clone(),
-                std::sync::Arc::new(move || {
-                    valid_policy
-                        .read()
-                        .is_ok_and(|p| p.generation == generation && p.enabled)
-                }),
+                std::sync::Arc::new(move || valid_policy.is_current(generation)),
                 std::sync::Arc::new(move |batch| {
                     commit_file_batch(
                         &r,
@@ -516,7 +506,7 @@ mod progress_tests {
     use super::*;
     use crate::application::session_runtime::Resolver;
     use crate::core::{action::descriptor::ActionRegistry, ranking::usage::MemoryUsage};
-    use std::sync::{Arc, RwLock};
+    use std::sync::Arc;
     #[test]
     fn a_finished_page_reopens_when_the_scan_commits_more_matches() {
         use crate::core::search::candidate_source::{AsyncCandidateBatch, BatchUpdate};
@@ -524,7 +514,7 @@ mod progress_tests {
 
         let resolver = Resolver::new(ActionRegistry::default(), Box::new(MemoryUsage::default()));
         resolver.reset_session(1);
-        let policy = RwLock::new(crate::features::filesystem::search::FileSearchPolicy::default());
+        let policy = crate::features::filesystem::search::FileSearchPolicies::default();
         {
             let mut session = resolver.session.access().unwrap();
             session.state.session_id = 1;
@@ -615,7 +605,7 @@ mod progress_tests {
         }
         let first = resolver.recompute_current(1).unwrap();
         assert_eq!(first.candidates[0].id, format!("{raw_id}:catalog:2"));
-        let policy = RwLock::new(crate::features::filesystem::search::FileSearchPolicy::default());
+        let policy = crate::features::filesystem::search::FileSearchPolicies::default();
         commit_file_batch(
             &resolver,
             &policy,
@@ -702,8 +692,7 @@ mod progress_tests {
                 });
                 session.execution.action_catalog_version = Some(1);
             }
-            let policy =
-                RwLock::new(crate::features::filesystem::search::FileSearchPolicy::default());
+            let policy = crate::features::filesystem::search::FileSearchPolicies::default();
             let start = std::time::Instant::now();
             for scanned in 1..=100 {
                 commit_file_batch(
@@ -744,5 +733,69 @@ mod progress_tests {
                 .is_empty());
             assert_eq!(state.file_search.as_ref().unwrap().scanned_entries, 100);
         }
+    }
+
+    #[test]
+    fn load_more_files_returns_none_after_policy_reconfiguration() {
+        let app = Application::new(
+            Arc::new(crate::application::source_catalog_tests::QuietPlatform),
+            crate::application::builtin_registry(),
+            Box::<MemoryUsage>::default(),
+            vec![],
+        );
+        let root_a = tempfile::tempdir().unwrap();
+        let root_b = tempfile::tempdir().unwrap();
+        app.configure_file_search(
+            true,
+            anywhere_platform::FileSearchOptions {
+                roots: vec![root_a.path().canonicalize().unwrap()],
+                restrict_to_roots: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let session_id = app.begin_activation().unwrap();
+        app.resolver.mark_current(session_id, 1);
+        {
+            let mut session = app.session().unwrap();
+            session.input_mode = InputMode::FileSearch;
+            session.resolution.committed_revision = Some(1);
+            session.execution.revision = Some(1);
+            session.execution.action_catalog_version = Some(app.resolver.catalog.version());
+        }
+        let ticket = app.resolver.execution(session_id, 1);
+        let stale_generation = app.file_search_policy.snapshot().unwrap().generation;
+
+        // Reconfigure policy between reading a page and committing/returning it.
+        app.configure_file_search(
+            true,
+            anywhere_platform::FileSearchOptions {
+                roots: vec![root_b.path().canonicalize().unwrap()],
+                restrict_to_roots: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        let batch = crate::core::search::candidate_source::AsyncCandidateBatch {
+            update: crate::core::search::candidate_source::BatchUpdate::Replace,
+            candidates: vec![],
+            state: SearchSourceState::Ready,
+            metadata: Some(Arc::new(anywhere_protocol::FileSearchProgress {
+                query_id: 1,
+                scanned_entries: 1,
+                ..Default::default()
+            })),
+        };
+        assert!(finish_load_more_files(
+            &app.resolver,
+            &app.file_search_policy,
+            stale_generation,
+            session_id,
+            1,
+            &ticket,
+            batch,
+        )
+        .is_none());
     }
 }

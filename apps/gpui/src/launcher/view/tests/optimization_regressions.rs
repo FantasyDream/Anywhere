@@ -91,15 +91,15 @@ fn pending_task_selection_waits_until_the_task_appears(cx: &mut TestAppContext) 
     cx.update(|cx| {
         view.update(cx, |view, cx| {
             view.screen = Screen::Tasks;
-            view.tasks.pending_selection = Some("new".to_owned());
+            view.tasks.model.pending_selection = Some("new".to_owned());
             view.apply_tasks_rows(vec![task_row("old")], cx);
-            assert_eq!(view.tasks.pending_selection.as_deref(), Some("new"));
+            assert_eq!(view.tasks.model.pending_selection.as_deref(), Some("new"));
             view.apply_tasks_rows(vec![task_row("old"), task_row("new")], cx);
             assert_eq!(
-                view.tasks.selected_row().map(|row| row.id.as_str()),
+                view.tasks.model.selected_row().map(|row| row.id.as_str()),
                 Some("new")
             );
-            assert!(view.tasks.pending_selection.is_none());
+            assert!(view.tasks.model.pending_selection.is_none());
         });
     });
 }
@@ -110,25 +110,26 @@ fn selecting_an_existing_task_reveals_it_through_a_previous_filter(cx: &mut Test
     cx.update_window(window, |_, window, cx| {
         view.update(cx, |view, cx| {
             view.screen = Screen::Tasks;
-            set_input_value(&view.tasks_filter_input, "task-old", window, cx);
-            view.tasks.set_filter("task-old".to_owned());
+            view.tasks.set_input_value("task-old", window, cx);
+            view.tasks.model.set_filter("task-old".to_owned());
             view.apply_tasks_rows(vec![task_row("old"), task_row("new")], cx);
-            assert_eq!(view.tasks.visible_indices().as_ref(), &[0]);
+            assert_eq!(view.tasks.model.visible_indices().as_ref(), &[0]);
             view.select_execution("new".to_owned(), cx);
             assert_eq!(
-                view.tasks.selected_row().map(|row| row.id.as_str()),
+                view.tasks.model.selected_row().map(|row| row.id.as_str()),
                 Some("new")
             );
-            assert!(view.tasks.pending_selection.is_none());
+            assert!(view.tasks.model.pending_selection.is_none());
         });
     })
     .unwrap();
     cx.run_until_parked();
     cx.update(|cx| {
-        assert!(view.read(cx).tasks_filter_input.read(cx).value().is_empty());
+        assert!(view.read(cx).tasks.input_value(cx).is_empty());
         assert_eq!(
             view.read(cx)
                 .tasks
+                .model
                 .selected_row()
                 .map(|row| row.id.as_str()),
             Some("new")
@@ -144,12 +145,13 @@ fn manual_task_navigation_cancels_an_older_pending_selection(cx: &mut TestAppCon
             view.update(cx, |view, cx| {
                 view.screen = Screen::Tasks;
                 view.tasks
+                    .model
                     .apply_rows(vec![task_row("old"), task_row("other")]);
-                view.tasks.pending_selection = Some("new".to_owned());
+                view.tasks.model.pending_selection = Some("new".to_owned());
                 match method {
                     0 => view.select_task_row(0, window, cx),
                     1 => view.handle_key("down", KeyModifiers::default(), window, cx),
-                    _ => view.tasks_filter_input.update(cx, |input, cx| {
+                    _ => view.tasks.test_input().update(cx, |input, cx| {
                         input.set_value("old", window, cx);
                         cx.emit(InputEvent::Change);
                     }),
@@ -161,7 +163,7 @@ fn manual_task_navigation_cancels_an_older_pending_selection(cx: &mut TestAppCon
         cx.update(|cx| {
             view.update(cx, |view, cx| {
                 assert!(
-                    view.tasks.pending_selection.is_none(),
+                    view.tasks.model.pending_selection.is_none(),
                     "manual route {method}"
                 );
                 view.apply_tasks_rows(
@@ -169,7 +171,7 @@ fn manual_task_navigation_cancels_an_older_pending_selection(cx: &mut TestAppCon
                     cx,
                 );
                 assert_ne!(
-                    view.tasks.selected_row().map(|row| row.id.as_str()),
+                    view.tasks.model.selected_row().map(|row| row.id.as_str()),
                     Some("new")
                 );
             });
@@ -257,15 +259,15 @@ fn task_output_updates_do_not_scroll_the_sidebar_away_from_the_user(cx: &mut Tes
     cx.update(|cx| {
         view.update(cx, |view, cx| {
             view.screen = Screen::Tasks;
-            view.standalone_tasks = true;
+            view.kind = ViewKind::Tasks;
             view.apply_tasks_rows(rows.clone(), cx);
         });
     });
     sync_test_viewport(cx, window, gpui_kit::size(px(920.), px(600.)));
     cx.update_window(window, |_, window, cx| {
         view.update(cx, |view, _| {
-            view.scrolls
-                .tasks_base()
+            view.tasks
+                .scroll_base()
                 .set_offset(gpui_kit::point(px(0.), px(-500.)));
         });
         window.render_frame(cx);
@@ -273,13 +275,13 @@ fn task_output_updates_do_not_scroll_the_sidebar_away_from_the_user(cx: &mut Tes
     .unwrap();
     cx.update(|cx| {
         view.update(cx, |view, cx| {
-            let offset = view.scrolls.tasks_base().offset();
+            let offset = view.tasks.scroll_base().offset();
             assert!(offset.y < px(0.));
             let mut next = rows;
             next[0].output_revision += 1;
             view.apply_tasks_rows(next, cx);
             assert_eq!(
-                view.tasks.selected_row().map(|row| row.id.as_str()),
+                view.tasks.model.selected_row().map(|row| row.id.as_str()),
                 Some("0")
             );
         });
@@ -287,7 +289,7 @@ fn task_output_updates_do_not_scroll_the_sidebar_away_from_the_user(cx: &mut Tes
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(view.read(cx).scrolls.tasks_base().offset().y, px(-500.));
+        assert_eq!(view.read(cx).tasks.scroll_base().offset().y, px(-500.));
     })
     .unwrap();
 }
@@ -310,16 +312,28 @@ fn file_search_empty_filter_recovery_preserves_input_and_exposes_scan_status(
     cx.update_window(window, |_, window, cx| {
         view.update(cx, |view, cx| {
             view.screen = Screen::FileSearch;
+            view.model.loading = true;
+            view.model.rows.clear();
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert!(window.try_find("file-search-initial-loading").is_some());
+        assert!(window.try_find("file-search-summary").is_none());
+        view.update(cx, |view, cx| {
+            view.screen = Screen::FileSearch;
             view.file_search.filter = FileSearchFilter::Pdf;
             view.model.apply(state(false, 2));
-            view.input
+            view.search_input()
                 .update(cx, |input, cx| input.set_value("invoice", window, cx));
             cx.notify();
         });
         window.render_frame(cx);
         let summary = window.find("file-search-summary");
         assert_eq!(summary.role(), Some(gpui_kit::Role::Status));
-        assert!(summary.label().unwrap().contains("2 issues"));
+        let label = summary.label().unwrap();
+        assert!(label.contains("2 issues"));
+        assert!(!label.contains("0"));
+        assert!(window.try_find("file-search-initial-loading").is_none());
         assert!(window.try_find("file-search-all-types").is_none());
         view.update(cx, |view, cx| {
             view.model.apply(state(true, 0));
@@ -339,7 +353,7 @@ fn file_search_empty_filter_recovery_preserves_input_and_exposes_scan_status(
 }
 
 #[gpui_kit::test]
-fn clicking_active_file_filter_preserves_the_browsed_row(cx: &mut TestAppContext) {
+fn selecting_active_file_filter_preserves_the_browsed_row(cx: &mut TestAppContext) {
     let (window, view) = open_view(cx);
     cx.update_window(window, |_, window, cx| {
         view.update(cx, |view, cx| {
@@ -351,7 +365,10 @@ fn clicking_active_file_filter_preserves_the_browsed_row(cx: &mut TestAppContext
             cx.notify();
         });
         window.render_frame(cx);
-        window.click("file-filter-pdf", cx);
+        assert!(window.try_find("file-search-controls").is_some());
+        view.update(cx, |view, cx| {
+            view.select_file_filter(FileSearchFilter::Pdf, cx)
+        });
         let view = view.read(cx);
         assert!(view.file_search.browsing);
         assert_eq!(view.model.selection_id(), Some("two"));
@@ -382,6 +399,416 @@ fn a_disabled_menu_row_does_not_open_the_selected_menu_or_dismiss_a_notice(
         assert_eq!(view.model.selection_id(), Some("menu:parent"));
         assert!(view.model.menu_path().is_none());
         assert_eq!(view.notice.as_deref(), Some("Unavailable"));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn file_filter_reflows_and_rows_grow_with_reading_size(cx: &mut TestAppContext) {
+    let (window, view) = open_view(cx);
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.screen = Screen::FileSearch;
+            view.model.rows = vec![file_row("one", "同名文件.pdf")].into();
+            view.file_search.browsing = true;
+            cx.notify();
+        });
+    });
+    for width in [519., 520., 521.] {
+        sync_test_viewport(cx, window, gpui_kit::size(px(width), px(500.)));
+        cx.update_window(window, |_, window, _| {
+            let header = window.find("file-search-header").bounds();
+            let filter = window.find("file-search-controls").bounds();
+            assert_eq!(filter.top() >= header.bottom(), width < 520.);
+        })
+        .unwrap();
+    }
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.preferences.ui_text_scale = UiTextScale::Largest;
+            cx.notify();
+        });
+    });
+    sync_test_viewport(cx, window, gpui_kit::size(px(416.), px(500.)));
+    cx.update_window(window, |_, window, _| {
+        let row = window.find("candidate-0").bounds();
+        let title = window.find("candidate-0-title").bounds();
+        let primary = window.find("candidate-0-primary").bounds();
+        assert_eq!(row.size.height, px(73.));
+        assert!(title.right() <= primary.left());
+        assert!(primary.right() <= window.viewport_size().width);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn object_panel_keeps_parent_query_when_reflowing_and_closing(cx: &mut TestAppContext) {
+    let (window, view) = open_view(cx);
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |view, cx| {
+            view.screen = Screen::FileSearch;
+            view.model.set_query("report".into());
+            set_input_value(view.search_input(), "report", window, cx);
+            view.model.rows = vec![file_row("one", "report.pdf")].into();
+            view.file_search.browsing = true;
+            cx.notify();
+        });
+    })
+    .unwrap();
+    sync_test_viewport(cx, window, gpui_kit::size(px(648.), px(600.)));
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |view, cx| {
+            let target = view.model.selected_row().unwrap().into_owned();
+            view.begin_object_panel(&target, window, cx);
+            view.model.show_object_actions();
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert!(window.try_find("object-actions-popup").is_some());
+    })
+    .unwrap();
+
+    sync_test_viewport(cx, window, gpui_kit::size(px(416.), px(500.)));
+    cx.update_window(window, |_, window, cx| {
+        assert!(window.try_find("object-actions-popup").is_none());
+        assert!(window.try_find("object-action-query").is_some());
+        let query = view.read(cx).object_panel.as_ref().unwrap().input.clone();
+        query.update(cx, |input, cx| input.set_value("copy", window, cx));
+    })
+    .unwrap();
+    dispatch_shortcut(cx, window, "escape");
+    cx.update(|cx| {
+        let view = view.read(cx);
+        assert!(!view.model.object_actions_active);
+        assert_eq!(view.model.query, "report");
+        assert_eq!(view.search_input().read(cx).value().as_ref(), "report");
+    });
+}
+
+#[gpui_kit::test]
+fn regular_row_title_weight_and_highlight_weight_are_distinct(_cx: &mut TestAppContext) {
+    assert_eq!(
+        components::RowDensity::Regular.title_weight(),
+        FontWeight::MEDIUM
+    );
+    assert_eq!(
+        components::RowDensity::Compact.title_weight(),
+        FontWeight::MEDIUM
+    );
+    assert_ne!(
+        components::RowDensity::Regular.title_weight(),
+        FontWeight::BOLD
+    );
+}
+
+fn clipboard_snapshot(items: Vec<crate::host::ClipboardItem>) -> crate::host::ClipboardSnapshot {
+    let count = items.len() as u32;
+    crate::host::ClipboardSnapshot {
+        recording: true,
+        recording_enabled: true,
+        available: true,
+        paused_until_ms: None,
+        retention_days: 7,
+        storage_usage: Some((count, count)),
+        notice: None,
+        items,
+    }
+}
+
+#[gpui_kit::test]
+fn shelf_rows_keep_two_action_buttons_and_delete_modal_traps_focus(cx: &mut TestAppContext) {
+    let (window, view) = open_view(cx);
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |view, cx| {
+            view.screen = Screen::ClipboardShelf;
+            view.clipboard.model.status = Some(clipboard_snapshot(
+                (1..=2)
+                    .map(|id| crate::host::ClipboardItem {
+                        id,
+                        summary: format!("Clip entry {id}"),
+                        kind: "text".into(),
+                        copied_at_ms: 0,
+                        byte_count: 16,
+                    })
+                    .collect(),
+            ));
+            view.clipboard.model.browsing = true;
+            view.clipboard.focus_input(window, cx);
+            cx.notify();
+        });
+    })
+    .unwrap();
+    sync_test_viewport(cx, window, gpui_kit::size(px(480.), px(520.)));
+    cx.update_window(window, |_, window, cx| {
+        assert!(window.try_find("shelf-more-1").is_some());
+        assert!(window.try_find("shelf-copy-1").is_some());
+        assert!(window.try_find("shelf-preview-1").is_none());
+        view.update(cx, |view, cx| {
+            view.request_delete_clipboard_item(1, cx);
+        });
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let view = view.read(cx);
+        assert!(view.clipboard.controls.delete_return_focus.is_some());
+    });
+    dispatch_shortcut(cx, window, "tab");
+    cx.update_window(window, |_, window, cx| {
+        let view = view.read(cx);
+        assert!(view.clipboard.model.delete_confirm_selected);
+        assert!(view
+            .clipboard
+            .controls
+            .delete_confirm_focus
+            .as_ref()
+            .is_some_and(|handle| handle.is_focused(window)));
+    })
+    .unwrap();
+    dispatch_shortcut(cx, window, "left");
+    dispatch_shortcut(cx, window, "a");
+    cx.update(|cx| {
+        let view = view.read(cx);
+        assert!(!view.clipboard.model.delete_confirm_selected);
+        assert_eq!(view.clipboard.model.delete_pending, Some(1));
+        assert_eq!(view.clipboard.model.query, "");
+    });
+    dispatch_shortcut(cx, window, "space");
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        let view = view.read(cx);
+        assert!(view.clipboard.model.delete_pending.is_none());
+        assert!(view.clipboard.has_focus(window, cx));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn object_panel_preview_navigates_and_restores_parent_scroll_and_focus(cx: &mut TestAppContext) {
+    let (window, view) = open_view(cx);
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |view, cx| {
+            view.screen = Screen::FileSearch;
+            view.model.set_query("item".into());
+            set_input_value(view.search_input(), "item", window, cx);
+            view.model.rows = (0..20)
+                .map(|i| file_row(&format!("id-{i}"), &format!("item-{i}.pdf")))
+                .collect();
+            view.model.select_row(10);
+            view.file_search.browsing = true;
+            view.scrolls
+                .file_search_base()
+                .set_offset(gpui_kit::point(px(0.), px(-120.)));
+            cx.notify();
+        });
+    })
+    .unwrap();
+    sync_test_viewport(cx, window, gpui_kit::size(px(648.), px(520.)));
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |view, cx| {
+            let target = view.model.selected_row().unwrap().into_owned();
+            view.begin_object_panel(&target, window, cx);
+            view.model.show_object_actions();
+            view.model.rows = vec![file_row("open", "Open")].into();
+            if let Some(panel) = view.object_panel.as_mut() {
+                panel.ready = true;
+            }
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert!(window.try_find("object-action-preview").is_some());
+    })
+    .unwrap();
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |view, cx| {
+            view.handle_key("down", KeyModifiers::default(), window, cx);
+            assert!(view.object_panel.as_ref().unwrap().preview_selected);
+            view.model.set_object_action_query("open".into());
+            view.sync_object_panel_selection();
+            assert!(!view.object_panel.as_ref().unwrap().preview_selected);
+            view.close_object_panel(window, cx);
+        });
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        let restored = view.update(cx, |view, cx| {
+            assert!(!view.model.object_actions_active);
+            assert_eq!(view.model.query, "item");
+            assert!(view.scrolls.file_search_base().offset().y < px(-100.));
+            view.active_editor_focused(window, cx)
+        });
+        assert!(restored);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn launcher_search_header_collapses_progressively_without_a_close_button(cx: &mut TestAppContext) {
+    let _directory = tempfile::tempdir().unwrap();
+    let live = LiveLauncher::open_at(
+        anywhere_core::application::frontend_runtime::RuntimePaths::new(
+            _directory.path().join("data"),
+            _directory.path().join("plugins"),
+        ),
+    )
+    .unwrap();
+    let (window, view) = open_view(cx);
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.input_mode = InputMode::Search;
+            cx.notify();
+        });
+    });
+    sync_test_viewport(cx, window, gpui_kit::size(px(648.), px(220.)));
+    cx.update_window(window, |_, window, cx| {
+        assert!(window.try_find("launcher-search-input-slot").is_some());
+        assert!(window.try_find("launcher-mode-toggle").is_some());
+        assert!(window.try_find("launcher-escape").is_none());
+        view.update(cx, |view, cx| {
+            view.live = Some(Arc::new(live));
+            view.preferences.file_search_enabled = true;
+            view.input_mode = InputMode::Search;
+            view.model.set_query("code".into());
+            set_input_value(view.search_input(), "code", window, cx);
+            view.model.rows = vec![file_row("code", "Code")].into();
+            cx.notify();
+        });
+    })
+    .unwrap();
+    sync_test_viewport(cx, window, gpui_kit::size(px(648.), px(220.)));
+    cx.update_window(window, |_, window, cx| {
+        assert!(window.try_find("launcher-search-files").is_some());
+        assert_eq!(view.read(cx).search_header_layout, SearchHeaderLayout::Full);
+        view.update(cx, |view, cx| {
+            view.preferences.ui_text_scale = UiTextScale::Largest;
+            cx.notify();
+        });
+    })
+    .unwrap();
+    sync_test_viewport(cx, window, gpui_kit::size(px(560.), px(240.)));
+    cx.update_window(window, |_, window, cx| {
+        assert!(window.try_find("launcher-search-files").is_some());
+        assert_eq!(
+            view.read(cx).search_header_layout,
+            SearchHeaderLayout::CompactButton
+        );
+    })
+    .unwrap();
+    sync_test_viewport(cx, window, gpui_kit::size(px(480.), px(240.)));
+    cx.update(|cx| {
+        assert_eq!(
+            view.read(cx).search_header_layout,
+            SearchHeaderLayout::Wrapped
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn narrow_clipboard_uses_600px_threshold_and_detail_modal(cx: &mut TestAppContext) {
+    let (window, view) = open_view(cx);
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.screen = Screen::Clipboard;
+            view.clipboard.model.status =
+                Some(clipboard_snapshot(vec![crate::host::ClipboardItem {
+                    id: 1,
+                    summary: "Details sample".into(),
+                    kind: "text".into(),
+                    copied_at_ms: 0,
+                    byte_count: 14,
+                }]));
+            cx.notify();
+        });
+    });
+    sync_test_viewport(cx, window, gpui_kit::size(px(599.), px(500.)));
+    cx.update_window(window, |_, _window, cx| {
+        view.update(cx, |view, cx| {
+            assert!(view.clipboard.controls.narrow_layout);
+            view.clipboard.model.action_target = Some(1);
+            view.execute_clipboard_action(4, cx);
+        });
+        cx.notify(view.entity_id());
+    })
+    .unwrap();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("clipboard-detail-modal").is_some());
+    })
+    .unwrap();
+    dispatch_shortcut(cx, window, "escape");
+    cx.update_window(window, |_, window, cx| {
+        assert!(!view.read(cx).clipboard.controls.detail_overlay_open);
+        assert!(window.try_find("clipboard-detail-modal").is_none());
+    })
+    .unwrap();
+    sync_test_viewport(cx, window, gpui_kit::size(px(600.), px(500.)));
+    cx.update(|cx| {
+        assert!(!view.read(cx).clipboard.controls.narrow_layout);
+    });
+}
+
+#[gpui_kit::test]
+fn tasks_selected_row_uses_accessible_selected_foreground(cx: &mut TestAppContext) {
+    let (window, view) = open_view(cx);
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |view, cx| {
+            view.screen = Screen::Tasks;
+            view.preferences.ui_text_scale = UiTextScale::Largest;
+            view.tasks.model.rows = vec![task_row("one")];
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert_ne!(
+            theme::result_detail_ink(true),
+            theme::result_detail_ink(false)
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn f6_cycles_focus_regions_and_escape_returns_to_editor(cx: &mut TestAppContext) {
+    let (window, view) = open_view(cx);
+    sync_test_viewport(cx, window, gpui_kit::size(px(648.), px(220.)));
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |view, cx| {
+            view.presence.presented = true;
+            view.focus_launcher_input(window, cx);
+        });
+        window.render_frame(cx);
+        assert!(view.update(cx, |view, cx| view.active_editor_focused(window, cx)));
+    })
+    .unwrap();
+    dispatch_shortcut(cx, window, "f6");
+    cx.update_window(window, |_, window, cx| {
+        let focused = view.update(cx, |view, cx| view.active_editor_focused(window, cx));
+        assert!(!focused);
+        assert!(view.read(cx).presence.presented);
+    })
+    .unwrap();
+    dispatch_shortcut(cx, window, "escape");
+    cx.update_window(window, |_, window, cx| {
+        let focused = view.update(cx, |view, cx| view.active_editor_focused(window, cx));
+        assert!(view.read(cx).presence.presented);
+        assert!(focused);
+    })
+    .unwrap();
+
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |view, cx| view.open_settings(window, cx));
+    })
+    .unwrap();
+    sync_test_viewport(cx, window, gpui_kit::size(px(760.), px(520.)));
+    dispatch_shortcut(cx, window, "f6");
+    cx.update_window(window, |_, window, cx| {
+        let view = view.read(cx);
+        assert!(view
+            .settings_editor
+            .controls()
+            .sidebar_focus
+            .is_focused(window));
     })
     .unwrap();
 }

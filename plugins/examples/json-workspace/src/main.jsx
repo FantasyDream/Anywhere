@@ -7,7 +7,7 @@ import {
   useState,
 } from 'preact/hooks';
 import {definePlugin, environment} from '@anywhere/sdk';
-import {i18n, t} from './i18n.mjs';
+import {describeError, i18n, t} from './i18n.mjs';
 import {MAX_BYTES} from './json.mjs';
 import {JSON_ACTIONS, decodeDocument, prepareJsonAction} from './actions.mjs';
 import {QueryEngine, QueryError, MAX_QUERY_LENGTH} from './query.mjs';
@@ -84,7 +84,7 @@ function App() {
       return;
     }
     setNotice({
-      text: error.code ? `Host request: ${error.code}` : error.message,
+      issue: error,
       failed: true,
     });
   }
@@ -140,14 +140,14 @@ function App() {
       } catch (error) {
         setProcessed({
           ...resultStamp,
-          error: error.message,
+          error,
           queryError: error instanceof QueryError,
         });
       }
     } catch (error) {
       setProcessed({
         ...stamp(state.input, state.path, state.spaces, state.mode),
-        error: error.message,
+        error,
       });
     }
   }
@@ -312,46 +312,64 @@ function App() {
   }, []);
 
   const error = fresh ? processed.error : null;
-  const inputInvalid = !!error && !processed.queryError;
+  const feedback = notice?.failed ? notice.issue : error;
+  const inputInvalid = !!error && !processed.queryError && !notice?.failed;
+  const formulaInvalid = !!error && processed.queryError && !notice?.failed;
   const isJavaScript = mode === 'javascript';
   const isFormatting = !stripRoot(path).trim();
-  const summary =
-    error ||
-    (!input.trim()
-      ? t('begin')
-      : !fresh
-        ? composing
-          ? t('editing')
-          : t('updating')
-        : isFormatting
-          ? t('formattedDocument')
-          : count === 0
-            ? t('noMatches')
-            : isJavaScript
-              ? t('jsSummary')
-              : t('pathSummary', {count}));
+  const hasInput = !!input.trim();
+  const runAction = isFormatting
+    ? 'format'
+    : isJavaScript
+      ? 'calculate'
+      : 'query';
+  const emptyResult = error
+    ? t(processed.queryError ? 'fixFormula' : 'fixInput')
+    : hasInput && !fresh
+      ? t(composing ? 'editing' : 'updating')
+      : t('outputHint');
+  const formulaHint = t(
+    isFormatting
+      ? 'wholeDocumentHint'
+      : isJavaScript
+        ? 'jsSummary'
+        : 'pathHint',
+  );
+  const operationStatus = busy
+    ? t('waiting')
+    : notice?.key
+      ? t(notice.key)
+      : count === 0
+        ? t('noMatches')
+        : '';
   return (
     <main class="aw-ui aw-workspace json-workspace" lang={language}>
-      <nav class="json-query-toolbar" aria-label={t('tools')}>
-        <select
-          aria-label={t('mode')}
-          title={t('switchMode', {
-            shortcut: hint('switchMode'),
-            reverse: hint('switchModeReverse'),
-          })}
-          value={mode}
-          onChange={event => {
-            setMode(event.currentTarget.value);
-            setNotice(null);
-            document.getElementById('json-path')?.focus();
-          }}
-        >
-          <option value="javascript">JavaScript</option>
-          <option value="jsonpath">JSONPath</option>
-        </select>
+      <nav
+        class="aw-workspace-toolbar json-query-toolbar"
+        aria-label={t('tools')}
+      >
+        <div class="aw-workspace-select">
+          <select
+            aria-label={t('mode')}
+            title={t('switchMode', {
+              shortcut: hint('switchMode'),
+              reverse: hint('switchModeReverse'),
+            })}
+            value={mode}
+            onChange={event => {
+              setMode(event.currentTarget.value);
+              setNotice(null);
+              document.getElementById('json-path')?.focus();
+            }}
+          >
+            <option value="javascript">JavaScript</option>
+            <option value="jsonpath">JSONPath</option>
+          </select>
+          <span class="aw-icon aw-icon--chevron-down" aria-hidden="true" />
+        </div>
         <div
           class="aw-input-group"
-          data-invalid={fresh && processed.queryError ? 'true' : 'false'}
+          data-invalid={formulaInvalid ? 'true' : 'false'}
         >
           <label
             for="json-path"
@@ -371,13 +389,9 @@ function App() {
             spellcheck={false}
             autocomplete="off"
             autocapitalize="off"
-            aria-describedby={
-              fresh && processed.queryError ? 'json-error' : undefined
-            }
-            placeholder={
-              isJavaScript ? '.users.map(x => x.name)' : '.users[*].name'
-            }
-            aria-invalid={fresh && processed.queryError ? 'true' : 'false'}
+            aria-describedby={formulaInvalid ? 'json-error' : undefined}
+            placeholder={isJavaScript ? '.users[0].name' : '.users[*].name'}
+            aria-invalid={formulaInvalid ? 'true' : 'false'}
             onInput={event => {
               setNotice(null);
               setPath(event.currentTarget.value);
@@ -411,43 +425,49 @@ function App() {
           />
         </div>
         <button
-          class="aw-button--action"
-          disabled={busy || composing || !input.trim()}
+          class="aw-button--primary json-run"
+          disabled={busy || composing || !hasInput}
           onClick={run}
-          title={t(isFormatting ? 'formatHint' : 'calculateHint', {
-            shortcut: hint('calculate'),
-          })}
+          title={t(`${runAction}Hint`, {shortcut: hint('calculate')})}
         >
           <span class="aw-icon aw-icon--run" aria-hidden="true" />
-          {isFormatting
-            ? t('format')
-            : isJavaScript
-              ? t('calculate')
-              : t('query')}{' '}
-          <kbd>{hint('calculate')}</kbd>
+          {t(runAction)}
+          <kbd aria-hidden="true">{hint('calculate')}</kbd>
         </button>
       </nav>
-      {(error || notice?.failed) && (
-        <aside
-          id="json-error"
-          role="alert"
-          class="aw-workspace-notice"
-          data-kind="error"
-        >
-          {notice?.failed ? notice.text : error}
-        </aside>
-      )}
+      <div class="json-feedback">
+        {feedback ? (
+          <aside
+            id="json-error"
+            role="alert"
+            class="aw-workspace-notice"
+            data-kind="error"
+          >
+            <strong>
+              {t(
+                notice?.failed
+                  ? 'operationFailed'
+                  : formulaInvalid
+                    ? 'formulaError'
+                    : 'inputError',
+              )}
+            </strong>{' '}
+            {describeError(feedback)}
+          </aside>
+        ) : (
+          !operationStatus && <p class="json-formula-hint">{formulaHint}</p>
+        )}
+        <output role="status" aria-live="polite" class="json-operation-status">
+          {!feedback && operationStatus}
+        </output>
+      </div>
       <section class="aw-workspace-panes json-panes">
         <article class="aw-pane">
           <header class="aw-pane-header">
             <div class="json-pane-heading">
-              <label for="json-input" title={t('autoFormat')}>
-                {t('input')}
-              </label>
-              <span role="status">
-                {notice && !notice.failed && notice.key !== 'copiedResult'
-                  ? t(notice.key)
-                  : t('bytes', {count: inputBytes})}
+              <label for="json-input">{t('input')}</label>
+              <span>
+                {t('bytes', {count: inputBytes})} · {t('autoFormat')}
               </span>
             </div>
             <div
@@ -623,20 +643,14 @@ function App() {
               </label>
               {output && (
                 <span>
-                  {!isFormatting && (
-                    <>
-                      {isJavaScript
-                        ? t('resultCount', {count: 1})
-                        : t('match', {count})}
-                      {' · '}
-                    </>
-                  )}
+                  {!isFormatting &&
+                    `${t(isJavaScript ? 'resultCount' : 'match', {count})} · `}
                   {t('bytes', {count: outputBytes})}
                 </span>
               )}
             </div>
             <button
-              class="aw-button--action"
+              class="aw-button--ghost"
               disabled={!output || busy || composing}
               onClick={copyResult}
               title={t('copyHint', {shortcut: hint('copy')})}
@@ -646,24 +660,19 @@ function App() {
                 aria-hidden="true"
               />
               {notice?.key === 'copiedResult' ? t('copied') : t('copyResult')}
-              <kbd>{hint('copy')}</kbd>
+              <kbd aria-hidden="true">{hint('copy')}</kbd>
             </button>
           </header>
           <div class="aw-pane-body">
             <JsonEditor
               id="json-output"
               readonly
-              placeholder={t('outputHint')}
+              placeholder={emptyResult}
               value={output}
             />
           </div>
         </article>
       </section>
-      <output role="status" aria-live="polite" class="sr-only">
-        {busy
-          ? t('waiting')
-          : ((notice?.key ? t(notice.key) : notice?.text) ?? summary)}
-      </output>
     </main>
   );
 }

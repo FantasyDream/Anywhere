@@ -1,5 +1,5 @@
 //! Read-only by default. Explicit subcommands opt into OS side effects.
-use anyhow::{bail, Result};
+use anyhow::{bail, Context, Result};
 use anywhere_platform::{native_platform, ApplicationInfo};
 use std::path::Path;
 
@@ -55,13 +55,18 @@ fn main() -> Result<()> {
                 },
                 include_hidden: args.get(6).is_some_and(|v| v == "hidden"),
             };
+            let roots = if options.roots.is_empty() {
+                vec![anywhere_platform::paths::home_directory().context("home directory unavailable")?.canonicalize()?]
+            } else {
+                options.roots.iter().map(|root| root.canonicalize()).collect::<std::io::Result<Vec<_>>>()?
+            };
             let benchmark = args[1] == "search-files-benchmark";
             let runs = if benchmark { 12 } else { 1 };
             let mut elapsed = Vec::new();
             let mut counts = Vec::new();
             for _ in 0..runs {
                 let started = std::time::Instant::now();
-                let hits = platform.search_files_with_options(value, 64, &options, &|| false)?;
+                let hits = platform.search_provisional(value, &roots, &options, &|| false)?.hits;
                 elapsed.push(started.elapsed().as_secs_f64() * 1000.0);
                 counts.push(hits.len());
                 assert!(hits.len() <= 64 && hits.iter().all(|hit| hit.path.is_absolute() && hit.path.exists()));

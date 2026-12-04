@@ -30,9 +30,11 @@ impl LauncherView {
             );
         let theme = self.theme_settings(cx);
         let language = self.language_settings(cx);
+        let text_scale = self.text_scale_settings(cx);
         self.settings_rows_card([
             theme,
             language,
+            text_scale,
             self.settings_row_bare(
                 l10n::open_at_login(self.locale),
                 login_error.unwrap_or_else(|| l10n::open_at_login_description(self.locale)),
@@ -41,178 +43,74 @@ impl LauncherView {
         ])
     }
 
+    fn text_scale_settings(&self, cx: &Context<Self>) -> Div {
+        let locale = self.locale;
+        let selected = self.settings_editor.draft.ui_text_scale;
+        let owner = cx.weak_entity();
+        self.settings_row_bare(
+            l10n::reading_size(locale),
+            l10n::reading_size_description(locale),
+            Button::new("settings-reading-size")
+                .secondary()
+                .disabled(self.settings_editor.model.saving)
+                .label(selected.label(locale))
+                .dropdown_caret(true)
+                .dropdown_menu(move |mut menu, _, _| {
+                    for value in UiTextScale::ALL {
+                        let owner = owner.clone();
+                        menu = menu.item(
+                            PopupMenuItem::new(value.label(locale))
+                                .checked(value == selected)
+                                .on_click(move |_, _, cx| {
+                                    let _ = owner.update(cx, |this, cx| {
+                                        if this.preferences.ui_text_scale != value {
+                                            this.save_instant_preferences(
+                                                |preferences| preferences.ui_text_scale = value,
+                                                cx,
+                                            );
+                                        }
+                                    });
+                                }),
+                        );
+                    }
+                    menu
+                }),
+        )
+    }
+
     fn theme_settings(&self, cx: &Context<Self>) -> Div {
         let locale = self.locale;
         let selected = self.settings_editor.draft.ui_theme;
-        let cards = div()
-            .id("settings-theme")
-            .w_full()
-            .flex()
-            .items_center()
-            .gap(px(metrics::SPACE_SM))
-            .children(UiTheme::ALL.into_iter().map(|mode| {
-                let active = mode == selected;
-                let id = match mode {
-                    UiTheme::System => "settings-theme-system",
-                    UiTheme::Light => "settings-theme-light",
-                    UiTheme::Dark => "settings-theme-dark",
-                };
-                self.render_theme_card(id, mode, active, locale, cx)
-            }));
-        self.settings_stack_row(l10n::theme(locale), l10n::theme_description(locale), cards)
-    }
-
-    fn theme_card_preview(mode: UiTheme) -> Div {
-        let light_bg: gpui_kit::Hsla = gpui_kit::rgba(crate::ui::argb(
-            crate::ui::design_tokens::colors::FIXED.light_fallback_surface,
-        ))
-        .into();
-        let dark_bg: gpui_kit::Hsla = gpui_kit::rgba(crate::ui::argb(
-            crate::ui::design_tokens::colors::FIXED.fallback_surface,
-        ))
-        .into();
-        let light_accent: gpui_kit::Hsla = gpui_kit::rgba(crate::ui::argb(
-            crate::ui::design_tokens::colors::GLASS_LIGHT.accent,
-        ))
-        .into();
-        let dark_accent: gpui_kit::Hsla = gpui_kit::rgba(crate::ui::argb(
-            crate::ui::design_tokens::colors::GLASS_DARK.accent,
-        ))
-        .into();
-        let frame = div()
-            .w_full()
-            .h(px(metrics::ROW_HEIGHT_COMFORTABLE))
-            .rounded(px(metrics::TOOLTIP_RADIUS))
-            .overflow_hidden()
-            .border(px(metrics::DIVIDER_WIDTH))
-            .border_color(theme::border());
-        let miniature = |background, accent: gpui_kit::Hsla| {
-            div()
-                .flex_1()
-                .h_full()
-                .min_w_0()
-                .bg(background)
-                .p(px(metrics::SPACE_XS))
-                .flex()
-                .flex_col()
-                .gap(px(metrics::SPACE_XS))
-                .child(
-                    div()
-                        .h(px(metrics::SPACE_SM))
-                        .rounded(px(metrics::SPACE_XS))
-                        .bg(accent.opacity(0.35))
-                        .px(px(metrics::SPACE_XS))
-                        .flex()
-                        .items_center()
-                        .child(div().w_1_2().h(px(metrics::DIVIDER_WIDTH)).bg(accent)),
-                )
-                .children([true, false].into_iter().map(|selected| {
-                    div()
-                        .relative()
-                        .flex_1()
-                        .flex()
-                        .items_center()
-                        .rounded(px(metrics::SPACE_XS))
-                        .bg(accent.opacity(if selected { 0.22 } else { 0.09 }))
-                        .when(selected, |row| {
-                            row.child(
-                                div()
-                                    .absolute()
-                                    .left_0()
-                                    .w(px(metrics::SELECTION_INDICATOR_WIDTH))
-                                    .h_full()
-                                    .bg(accent),
-                            )
-                        })
-                        .child(
-                            div()
-                                .ml(px(metrics::SPACE_SM))
-                                .w_1_2()
-                                .h(px(metrics::DIVIDER_WIDTH))
-                                .bg(accent.opacity(0.75)),
-                        )
-                }))
-        };
-        match mode {
-            UiTheme::System => frame
-                .flex()
-                .child(miniature(light_bg, light_accent))
-                .child(miniature(dark_bg, dark_accent)),
-            UiTheme::Light => frame.flex().child(miniature(light_bg, light_accent)),
-            UiTheme::Dark => frame.flex().child(miniature(dark_bg, dark_accent)),
-        }
-    }
-
-    fn render_theme_card(
-        &self,
-        id: &'static str,
-        mode: UiTheme,
-        active: bool,
-        locale: Locale,
-        cx: &Context<Self>,
-    ) -> gpui_kit::Stateful<Div> {
-        let label = mode.label(locale);
-        div()
-            .id(id)
-            .role(gpui_kit::Role::Button)
-            .aria_label(label.clone())
-            .aria_selected(active)
-            .flex_1()
-            .min_w_0()
-            .p(px(metrics::SPACE_SM))
-            .rounded(px(metrics::CARD_RADIUS))
-            .border(px(if active {
-                metrics::FIELD_BORDER_WIDTH
-            } else {
-                metrics::DIVIDER_WIDTH
-            }))
-            .border_color(if active {
-                theme::accent()
-            } else {
-                theme::border()
-            })
-            .bg(if active {
-                theme::selected()
-            } else {
-                theme::field()
-            })
-            .hover(|style| style.bg(theme::hover()))
-            .cursor_pointer()
-            .flex()
-            .flex_col()
-            .gap(px(metrics::SPACE_XS))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                if this.settings_editor.draft.ui_theme != mode {
-                    this.save_instant_preferences(|preferences| preferences.ui_theme = mode, cx);
-                }
-            }))
-            .child(Self::theme_card_preview(mode))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(metrics::SPACE_XS))
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(px(metrics::LABEL_SIZE))
-                            .font_weight(if active {
-                                FontWeight::SEMIBOLD
-                            } else {
-                                FontWeight::MEDIUM
-                            })
-                            .text_color(theme::primary())
-                            .child(label),
-                    )
-                    .when(active, |row| {
-                        row.child(
-                            Icon::new(IconName::Check)
-                                .size(px(metrics::CAPTION_SIZE))
-                                .text_color(theme::accent()),
-                        )
-                    }),
-            )
+        let owner = cx.weak_entity();
+        self.settings_row_bare(
+            l10n::theme(locale),
+            l10n::theme_description(locale),
+            Button::new("settings-theme")
+                .secondary()
+                .disabled(self.settings_editor.model.saving)
+                .label(selected.label(locale))
+                .dropdown_caret(true)
+                .dropdown_menu(move |mut menu, _, _| {
+                    for value in UiTheme::ALL {
+                        let owner = owner.clone();
+                        menu = menu.item(
+                            PopupMenuItem::new(value.label(locale))
+                                .checked(value == selected)
+                                .on_click(move |_, _, cx| {
+                                    let _ = owner.update(cx, |this, cx| {
+                                        if this.preferences.ui_theme != value {
+                                            this.save_instant_preferences(
+                                                |preferences| preferences.ui_theme = value,
+                                                cx,
+                                            );
+                                        }
+                                    });
+                                }),
+                        );
+                    }
+                    menu
+                }),
+        )
     }
 
     pub(in crate::launcher::view) fn language_settings(&mut self, cx: &mut Context<Self>) -> Div {

@@ -1,174 +1,35 @@
-use gpui_kit::{Window, WindowBackgroundAppearance};
 use std::{
-    cell::RefCell,
-    ffi::c_void,
-    ptr::{null, null_mut},
+    cell::{Cell, RefCell},
+    ptr::null_mut,
 };
-use windows::{
-    core::{implement, Interface, Result as WinResult, GUID, HSTRING, PCWSTR},
-    Foundation::{IPropertyValue, PropertyValue},
-    Graphics::Effects::{
-        IGraphicsEffect, IGraphicsEffectSource, IGraphicsEffectSource_Impl, IGraphicsEffect_Impl,
+use windows_sys::Win32::{
+    Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
+    Graphics::Dwm::{
+        DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMSBT_NONE, DWMSBT_TRANSIENTWINDOW,
+        DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
+        DWMWCP_ROUND,
     },
-    System::DispatcherQueueController,
-    Win32::{
-        Foundation::{E_INVALIDARG, HWND as WinHwnd},
-        Graphics::Direct2D::CLSID_D2D1GaussianBlur,
-        System::WinRT::{
-            Composition::ICompositorDesktopInterop,
-            CreateDispatcherQueueController, DispatcherQueueOptions,
-            Graphics::Direct2D::{
-                IGraphicsEffectD2D1Interop, IGraphicsEffectD2D1Interop_Impl,
-                GRAPHICS_EFFECT_PROPERTY_MAPPING,
-            },
-            DQTAT_COM_NONE, DQTYPE_THREAD_CURRENT,
-        },
-    },
-    UI::Color,
-    UI::Composition::{
-        CompositionColorBrush, CompositionEffectSourceParameter,
-        CompositionRoundedRectangleGeometry, CompositionSpriteShape, CompositionVisualSurface,
-        Compositor, ContainerVisual, Desktop::DesktopWindowTarget, DropShadow, ShapeVisual,
-        SpriteVisual,
-    },
-};
-use windows_numerics::{Vector2, Vector3};
-use windows_sys::{
-    w,
-    Win32::{
-        Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
-        Graphics::Dwm::{
-            DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMSBT_NONE, DWMWA_BORDER_COLOR,
-            DWMWA_COLOR_NONE, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_HOSTBACKDROPBRUSH,
-            DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
-        },
-        Graphics::Gdi::{
-            ClientToScreen, GetMonitorInfoW, MonitorFromWindow, MONITORINFO,
-            MONITOR_DEFAULTTONEAREST,
-        },
-        System::LibraryLoader::{GetModuleHandleW, GetProcAddress},
-        UI::{
-            Controls::MARGINS,
-            HiDpi::GetDpiForWindow,
-            Input::KeyboardAndMouse::{ReleaseCapture, SetCapture},
-            Shell::{DefSubclassProc, GetWindowSubclass, RemoveWindowSubclass, SetWindowSubclass},
-            WindowsAndMessaging::{
-                CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, GetCursorPos,
-                GetWindowLongW, GetWindowRect, IsIconic, IsWindow, IsWindowVisible, IsZoomed,
-                RegisterClassW, SendMessageW, SetWindowLongW, SetWindowPos, ShowWindow,
-                GWL_EXSTYLE, GWL_STYLE, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTLEFT, HTRIGHT,
-                HTTOP, HTTOPLEFT, HTTOPRIGHT, HWND_NOTOPMOST, HWND_TOPMOST, MINMAXINFO,
-                SPI_SETNONCLIENTMETRICS, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
-                SWP_NOSENDCHANGING, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE,
-                USER_DEFAULT_SCREEN_DPI, WM_ACTIVATE, WM_CAPTURECHANGED, WM_DPICHANGED,
-                WM_GETMINMAXINFO, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOVE, WM_NCDESTROY, WM_NCHITTEST,
-                WM_NCLBUTTONDOWN, WM_SETTINGCHANGE, WM_SHOWWINDOW, WM_SIZE, WM_THEMECHANGED,
-                WM_WINDOWPOSCHANGED, WNDCLASSW, WS_CAPTION, WS_EX_NOACTIVATE,
-                WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
-                WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
-            },
+    Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST},
+    UI::{
+        Controls::MARGINS,
+        HiDpi::GetDpiForWindow,
+        Input::KeyboardAndMouse::{ReleaseCapture, SetCapture},
+        Shell::{DefSubclassProc, GetWindowSubclass, RemoveWindowSubclass, SetWindowSubclass},
+        WindowsAndMessaging::{
+            GetClientRect, GetCursorPos, GetWindowLongW, GetWindowRect, IsWindow, IsZoomed,
+            SendMessageW, SetWindowLongW, SetWindowPos, GWL_STYLE, HTBOTTOM, HTBOTTOMLEFT,
+            HTBOTTOMRIGHT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, MINMAXINFO,
+            SPI_SETNONCLIENTMETRICS, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+            SWP_NOZORDER, USER_DEFAULT_SCREEN_DPI, WM_CAPTURECHANGED, WM_GETMINMAXINFO,
+            WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDOWN,
+            WM_SETTINGCHANGE, WM_SYSCOLORCHANGE, WM_THEMECHANGED, WS_CAPTION, WS_MAXIMIZEBOX,
+            WS_MINIMIZEBOX, WS_SYSMENU, WS_THICKFRAME,
         },
     },
 };
 
-const BACKDROP_CLASS: windows_sys::core::PCWSTR = w!("Anywhere.CompositionBackdrop");
 const BACKDROP_SUBCLASS_ID: usize = 1;
-const BLUR_STANDARD_DEVIATION: f32 = 24.0;
-const D2D1_GAUSSIANBLUR_OPTIMIZATION_BALANCED: u32 = 1;
-const D2D1_BORDER_MODE_HARD: u32 = 1;
-const SHADOW_BLUR_RADIUS_DIP: f32 = 28.0;
-const SHADOW_OFFSET_Y_DIP: f32 = 8.0;
-const SHADOW_PAD_DIP: f32 = 36.0;
 const RESIZE_EDGE_DIP: f32 = 6.0;
-const WCA_ACCENT_POLICY: u32 = 19;
-
-#[repr(C)]
-struct AccentPolicy {
-    accent_state: u32,
-    accent_flags: u32,
-    gradient_color: u32,
-    animation_id: u32,
-}
-
-#[repr(C)]
-struct WindowCompositionAttribData {
-    attrib: u32,
-    pv_data: *mut c_void,
-    cb_data: usize,
-}
-
-#[implement(IGraphicsEffect, IGraphicsEffectSource, IGraphicsEffectD2D1Interop)]
-struct GaussianBlurEffect {
-    source: IGraphicsEffectSource,
-}
-
-impl IGraphicsEffectSource_Impl for GaussianBlurEffect_Impl {}
-
-impl IGraphicsEffect_Impl for GaussianBlurEffect_Impl {
-    fn Name(&self) -> WinResult<HSTRING> {
-        Ok(HSTRING::from("AnywhereBackdropBlur"))
-    }
-
-    fn SetName(&self, _name: &HSTRING) -> WinResult<()> {
-        Ok(())
-    }
-}
-
-impl IGraphicsEffectD2D1Interop_Impl for GaussianBlurEffect_Impl {
-    fn GetEffectId(&self) -> WinResult<GUID> {
-        Ok(CLSID_D2D1GaussianBlur)
-    }
-
-    fn GetNamedPropertyMapping(
-        &self,
-        _name: &PCWSTR,
-        _index: *mut u32,
-        _mapping: *mut GRAPHICS_EFFECT_PROPERTY_MAPPING,
-    ) -> WinResult<()> {
-        Err(E_INVALIDARG.into())
-    }
-
-    fn GetPropertyCount(&self) -> WinResult<u32> {
-        Ok(3)
-    }
-
-    fn GetProperty(&self, index: u32) -> WinResult<IPropertyValue> {
-        let inspectable = match index {
-            0 => PropertyValue::CreateSingle(BLUR_STANDARD_DEVIATION)?,
-            1 => PropertyValue::CreateUInt32(D2D1_GAUSSIANBLUR_OPTIMIZATION_BALANCED)?,
-            2 => PropertyValue::CreateUInt32(D2D1_BORDER_MODE_HARD)?,
-            _ => return Err(E_INVALIDARG.into()),
-        };
-        inspectable.cast()
-    }
-
-    fn GetSource(&self, index: u32) -> WinResult<IGraphicsEffectSource> {
-        if index == 0 {
-            Ok(self.source.clone())
-        } else {
-            Err(E_INVALIDARG.into())
-        }
-    }
-
-    fn GetSourceCount(&self) -> WinResult<u32> {
-        Ok(1)
-    }
-}
-
-struct CompositionRuntime {
-    _dispatcher: DispatcherQueueController,
-    compositor: Compositor,
-}
-
-#[derive(Clone, Copy, Default, PartialEq)]
-struct BackdropLayout {
-    width: i32,
-    height: i32,
-    dpi: u32,
-    zoomed: bool,
-    transparent: bool,
-    dark: bool,
-}
 
 #[derive(Clone, Copy)]
 struct ResizeDrag {
@@ -180,454 +41,27 @@ struct ResizeDrag {
 }
 
 struct BackdropHost {
-    backdrop_hwnd: HWND,
     resizable: bool,
-    _target: DesktopWindowTarget,
-    _root: ContainerVisual,
-    shadow_visual: SpriteVisual,
-    shadow: DropShadow,
-    mask_visual: ShapeVisual,
-    mask_geometry: CompositionRoundedRectangleGeometry,
-    mask_surface: CompositionVisualSurface,
-    blur_visual: SpriteVisual,
-    blur_geometry: CompositionRoundedRectangleGeometry,
-    border_visual: ShapeVisual,
-    border_geometry: CompositionRoundedRectangleGeometry,
-    border_shape: CompositionSpriteShape,
-    border_brush: CompositionColorBrush,
-    outer_border_geometry: CompositionRoundedRectangleGeometry,
-    outer_border_shape: CompositionSpriteShape,
-    outer_border_brush: CompositionColorBrush,
-    layout: RefCell<Option<BackdropLayout>>,
+    frame_extended: bool,
+    material_active: Cell<bool>,
     resize_drag: RefCell<Option<ResizeDrag>>,
 }
 
-thread_local! {
-    static RUNTIME: RefCell<Option<Result<CompositionRuntime, ()>>> = const { RefCell::new(None) };
-}
-
-impl BackdropHost {
-    fn new(owner_hwnd: HWND, resizable: bool) -> Option<Self> {
-        let compositor = compositor()?;
-        let backdrop_hwnd = create_backdrop_window()?;
-        let setup = (|| -> WinResult<Self> {
-            let root = compositor.CreateContainerVisual()?;
-
-            // Rounded mask surface for hardware-accelerated DropShadow.
-            let mask_geometry = compositor.CreateRoundedRectangleGeometry()?;
-            let mask_shape = compositor.CreateSpriteShapeWithGeometry(&mask_geometry)?;
-            let white_brush = compositor.CreateColorBrushWithColor(Color {
-                A: 255,
-                R: 255,
-                G: 255,
-                B: 255,
-            })?;
-            mask_shape.SetFillBrush(&white_brush)?;
-            let mask_visual = compositor.CreateShapeVisual()?;
-            mask_visual.Shapes()?.Append(&mask_shape)?;
-            let mask_surface = compositor.CreateVisualSurface()?;
-            mask_surface.SetSourceVisual(&mask_visual)?;
-            let mask_brush = compositor.CreateSurfaceBrushWithSurface(&mask_surface)?;
-
-            let shadow = compositor.CreateDropShadow()?;
-            shadow.SetMask(&mask_brush)?;
-            let shadow_visual = compositor.CreateSpriteVisual()?;
-            shadow_visual.SetShadow(&shadow)?;
-
-            // Real-time frosted glass blur sampling behind the window.
-            let source: IGraphicsEffectSource =
-                CompositionEffectSourceParameter::Create(&HSTRING::from("Source"))?.cast()?;
-            let effect: IGraphicsEffect = GaussianBlurEffect { source }.into();
-            let factory = compositor.CreateEffectFactory(&effect)?;
-            let brush = factory.CreateBrush()?;
-            let backdrop_brush = compositor.CreateHostBackdropBrush()?;
-            brush.SetSourceParameter(&HSTRING::from("Source"), &backdrop_brush)?;
-
-            let blur_visual = compositor.CreateSpriteVisual()?;
-            blur_visual.SetBrush(&brush)?;
-            let blur_geometry = compositor.CreateRoundedRectangleGeometry()?;
-            let clip = compositor.CreateGeometricClipWithGeometry(&blur_geometry)?;
-            blur_visual.SetClip(&clip)?;
-
-            // Crisp 1px outer rim matching macOS native glass window border.
-            let border_geometry = compositor.CreateRoundedRectangleGeometry()?;
-            let border_shape = compositor.CreateSpriteShapeWithGeometry(&border_geometry)?;
-            let border_brush = compositor.CreateColorBrushWithColor(border_color(true))?;
-            border_shape.SetStrokeBrush(&border_brush)?;
-            let outer_border_geometry = compositor.CreateRoundedRectangleGeometry()?;
-            let outer_border_shape =
-                compositor.CreateSpriteShapeWithGeometry(&outer_border_geometry)?;
-            let outer_border_brush =
-                compositor.CreateColorBrushWithColor(outer_border_color(true))?;
-            outer_border_shape.SetStrokeBrush(&outer_border_brush)?;
-            let border_visual = compositor.CreateShapeVisual()?;
-            let border_shapes = border_visual.Shapes()?;
-            border_shapes.Append(&outer_border_shape)?;
-            border_shapes.Append(&border_shape)?;
-
-            let children = root.Children()?;
-            children.InsertAtTop(&shadow_visual)?;
-            children.InsertAtTop(&blur_visual)?;
-            children.InsertAtTop(&border_visual)?;
-
-            let interop: ICompositorDesktopInterop = compositor.cast()?;
-            let target =
-                unsafe { interop.CreateDesktopWindowTarget(WinHwnd(backdrop_hwnd), false)? };
-            target.SetRoot(&root)?;
-
-            Ok(Self {
-                backdrop_hwnd,
-                resizable,
-                _target: target,
-                _root: root,
-                shadow_visual,
-                shadow,
-                mask_visual,
-                mask_geometry,
-                mask_surface,
-                blur_visual,
-                blur_geometry,
-                border_visual,
-                border_geometry,
-                border_shape,
-                border_brush,
-                outer_border_geometry,
-                outer_border_shape,
-                outer_border_brush,
-                layout: RefCell::new(None),
-                resize_drag: RefCell::new(None),
-            })
-        })();
-        match setup {
-            Ok(host) => {
-                host.sync(owner_hwnd);
-                Some(host)
-            }
-            Err(error) => {
-                tracing::warn!(%error, "windows_composition_backdrop_setup_failed");
-                unsafe { DestroyWindow(backdrop_hwnd) };
-                None
-            }
-        }
-    }
-
-    fn sync(&self, owner_hwnd: HWND) {
-        if unsafe { IsWindow(self.backdrop_hwnd) } == 0 {
-            return;
-        }
-        let visible = unsafe { IsWindowVisible(owner_hwnd) != 0 && IsIconic(owner_hwnd) == 0 };
-        if !visible {
-            unsafe { ShowWindow(self.backdrop_hwnd, SW_HIDE) };
-            return;
-        }
-        let mut client = RECT::default();
-        if unsafe { GetClientRect(owner_hwnd, &mut client) } == 0 {
-            return;
-        }
-        let width = client.right - client.left;
-        let height = client.bottom - client.top;
-        if width <= 0 || height <= 0 {
-            unsafe { ShowWindow(self.backdrop_hwnd, SW_HIDE) };
-            return;
-        }
-        let mut origin = POINT {
-            x: client.left,
-            y: client.top,
-        };
-        if unsafe { ClientToScreen(owner_hwnd, &mut origin) } == 0 {
-            return;
-        }
-        let dpi = unsafe { GetDpiForWindow(owner_hwnd) };
-        let zoomed = unsafe { IsZoomed(owner_hwnd) != 0 };
-        let transparent = transparency_enabled();
-        let dark =
-            crate::platform::current_window_appearance() == crate::platform::WindowAppearance::Dark;
-        let scale = if dpi > 0 {
-            dpi as f32 / USER_DEFAULT_SCREEN_DPI as f32
-        } else {
-            1.0
-        };
-        let pad = if zoomed {
-            0
-        } else {
-            (SHADOW_PAD_DIP * scale).ceil() as i32
-        };
-
-        let desired = BackdropLayout {
-            width,
-            height,
-            dpi,
-            zoomed,
-            transparent,
-            dark,
-        };
-        let mut cached = self.layout.borrow_mut();
-        if *cached != Some(desired) {
-            let size = Vector2 {
-                X: width as f32,
-                Y: height as f32,
-            };
-            let radius = if zoomed {
-                0.0
-            } else {
-                (crate::ui::LAUNCHER_CORNER_RADIUS * scale)
-                    .min(size.X / 2.0)
-                    .min(size.Y / 2.0)
-            };
-            let corner = Vector2 {
-                X: radius,
-                Y: radius,
-            };
-            let pad_f = pad as f32;
-            let content_offset = Vector3 {
-                X: pad_f,
-                Y: pad_f,
-                Z: 0.0,
-            };
-
-            let _ = self.mask_visual.SetSize(size);
-            let _ = self.mask_geometry.SetSize(size);
-            let _ = self.mask_geometry.SetCornerRadius(corner);
-            let _ = self.mask_surface.SetSourceSize(size);
-            let _ = self.shadow.SetBlurRadius(SHADOW_BLUR_RADIUS_DIP * scale);
-            let _ = self.shadow.SetOffset(Vector3 {
-                X: 0.0,
-                Y: SHADOW_OFFSET_Y_DIP * scale,
-                Z: 0.0,
-            });
-            let _ = self.shadow.SetColor(shadow_color(dark));
-            let _ = self.shadow_visual.SetOffset(content_offset);
-            let _ = self.shadow_visual.SetSize(size);
-            let _ = self.shadow_visual.SetIsVisible(!zoomed);
-
-            let _ = self.blur_visual.SetOffset(content_offset);
-            let _ = self.blur_visual.SetSize(size);
-            let _ = self.blur_geometry.SetSize(size);
-            let _ = self.blur_geometry.SetCornerRadius(corner);
-            let _ = self.blur_visual.SetIsVisible(transparent);
-
-            let stroke = scale.round().max(1.0);
-            let outer_stroke = 1.0_f32;
-            let border_size = Vector2 {
-                X: size.X + stroke,
-                Y: size.Y + stroke,
-            };
-            let border_radius = radius + stroke * 0.5;
-            let outer_size = Vector2 {
-                X: size.X + stroke * 2.0 + outer_stroke,
-                Y: size.Y + stroke * 2.0 + outer_stroke,
-            };
-            let outer_radius = radius + stroke + outer_stroke * 0.5;
-            let _ = self.border_brush.SetColor(border_color(dark));
-            let _ = self.border_shape.SetStrokeThickness(stroke);
-            let _ = self.border_shape.SetOffset(Vector2 {
-                X: outer_stroke + stroke * 0.5,
-                Y: outer_stroke + stroke * 0.5,
-            });
-            let _ = self.border_geometry.SetSize(border_size);
-            let _ = self.border_geometry.SetCornerRadius(Vector2 {
-                X: border_radius,
-                Y: border_radius,
-            });
-            let _ = self.outer_border_brush.SetColor(outer_border_color(dark));
-            let _ = self.outer_border_shape.SetStrokeThickness(outer_stroke);
-            let _ = self.outer_border_shape.SetOffset(Vector2 {
-                X: outer_stroke * 0.5,
-                Y: outer_stroke * 0.5,
-            });
-            let _ = self.outer_border_geometry.SetSize(outer_size);
-            let _ = self.outer_border_geometry.SetCornerRadius(Vector2 {
-                X: outer_radius,
-                Y: outer_radius,
-            });
-            let border_inset = stroke + outer_stroke;
-            let _ = self.border_visual.SetOffset(Vector3 {
-                X: pad_f - border_inset,
-                Y: pad_f - border_inset,
-                Z: 0.0,
-            });
-            let _ = self.border_visual.SetSize(Vector2 {
-                X: size.X + border_inset * 2.0,
-                Y: size.Y + border_inset * 2.0,
-            });
-            let _ = self.border_visual.SetIsVisible(!zoomed);
-
-            *cached = Some(desired);
-        }
-        drop(cached);
-
-        sync_topmost_band(owner_hwnd, self.backdrop_hwnd);
-        unsafe {
-            SetWindowPos(
-                self.backdrop_hwnd,
-                owner_hwnd,
-                origin.x - pad,
-                origin.y - pad,
-                width + pad * 2,
-                height + pad * 2,
-                SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOSENDCHANGING,
-            );
-        }
-    }
-}
-
-fn shadow_color(dark: bool) -> Color {
-    if dark {
-        Color {
-            A: 128,
-            R: 0,
-            G: 0,
-            B: 0,
-        }
+fn desired_backdrop(system_background_available: bool) -> i32 {
+    if system_background_available {
+        DWMSBT_TRANSIENTWINDOW
     } else {
-        Color {
-            A: 72,
-            R: 0,
-            G: 0,
-            B: 0,
-        }
+        DWMSBT_NONE
     }
 }
 
-fn border_color(dark: bool) -> Color {
-    if dark {
-        Color {
-            A: 56,
-            R: 255,
-            G: 255,
-            B: 255,
-        }
-    } else {
-        Color {
-            A: 120,
-            R: 255,
-            G: 255,
-            B: 255,
-        }
-    }
-}
-
-fn outer_border_color(dark: bool) -> Color {
-    if dark {
-        Color {
-            A: 72,
-            R: 0,
-            G: 0,
-            B: 0,
-        }
-    } else {
-        Color {
-            A: 54,
-            R: 0,
-            G: 0,
-            B: 0,
-        }
-    }
-}
-
-fn sync_topmost_band(owner_hwnd: HWND, backdrop_hwnd: HWND) {
-    let owner_topmost =
-        (unsafe { GetWindowLongW(owner_hwnd, GWL_EXSTYLE) } & WS_EX_TOPMOST as i32) != 0;
-    let backdrop_topmost =
-        (unsafe { GetWindowLongW(backdrop_hwnd, GWL_EXSTYLE) } & WS_EX_TOPMOST as i32) != 0;
-    if owner_topmost != backdrop_topmost {
-        let insert_after = if owner_topmost {
-            HWND_TOPMOST
-        } else {
-            HWND_NOTOPMOST
-        };
-        unsafe {
-            SetWindowPos(
-                backdrop_hwnd,
-                insert_after,
-                0,
-                0,
-                0,
-                0,
-                SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOSENDCHANGING,
-            );
-        }
-    }
-}
-
-impl Drop for BackdropHost {
-    fn drop(&mut self) {
-        if unsafe { IsWindow(self.backdrop_hwnd) } != 0 {
-            unsafe { DestroyWindow(self.backdrop_hwnd) };
-        }
-    }
-}
-
-fn compositor() -> Option<Compositor> {
-    RUNTIME.with_borrow_mut(|slot| {
-        let runtime = slot.get_or_insert_with(|| {
-            let options = DispatcherQueueOptions {
-                dwSize: size_of::<DispatcherQueueOptions>() as u32,
-                threadType: DQTYPE_THREAD_CURRENT,
-                apartmentType: DQTAT_COM_NONE,
-            };
-            let dispatcher =
-                unsafe { CreateDispatcherQueueController(options) }.map_err(|error| {
-                    tracing::warn!(%error, "windows_dispatcher_queue_init_failed");
-                })?;
-            let compositor = Compositor::new().map_err(|error| {
-                tracing::warn!(%error, "windows_compositor_init_failed");
-            })?;
-            Ok(CompositionRuntime {
-                _dispatcher: dispatcher,
-                compositor,
-            })
-        });
-        runtime
-            .as_ref()
-            .ok()
-            .map(|runtime| runtime.compositor.clone())
-    })
-}
-
-fn create_backdrop_window() -> Option<HWND> {
-    let instance = unsafe { GetModuleHandleW(null()) };
-    let class = WNDCLASSW {
-        lpfnWndProc: Some(DefWindowProcW),
-        hInstance: instance,
-        lpszClassName: BACKDROP_CLASS,
-        ..Default::default()
-    };
-    unsafe { RegisterClassW(&class) };
-    let hwnd = unsafe {
-        CreateWindowExW(
-            WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_NOREDIRECTIONBITMAP,
-            BACKDROP_CLASS,
-            null(),
-            WS_POPUP,
-            0,
-            0,
-            0,
-            0,
-            null_mut(),
-            null_mut(),
-            instance,
-            null(),
-        )
-    };
-    if hwnd.is_null() {
-        None
-    } else {
-        // Non-UWP Win32 windows must opt into HostBackdropBrush sampling via DWM.
-        set_attribute(hwnd, DWMWA_USE_HOSTBACKDROPBRUSH, 1);
-        set_attribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND);
-        set_attribute(hwnd, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE as i32);
-        Some(hwnd)
-    }
-}
-
-pub(super) fn transparency_enabled() -> bool {
-    !matches!(
-        windows_registry::CURRENT_USER
-            .open(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")
-            .and_then(|key| key.get_u32("EnableTransparency")),
-        Ok(0)
-    )
+fn apply_material(hwnd: HWND, frame_extended: bool) -> bool {
+    let use_material = frame_extended
+        && !crate::platform::uses_opaque_fallback()
+        && crate::platform::native_surfaces().is_some();
+    let backdrop = desired_backdrop(use_material);
+    let accepted = set_attribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, backdrop);
+    use_material && accepted
 }
 
 pub(super) struct InstalledBackdrop {
@@ -635,7 +69,7 @@ pub(super) struct InstalledBackdrop {
     pub(super) client_height: i32,
 }
 
-pub(super) fn install(hwnd: HWND, window: &Window) -> Option<InstalledBackdrop> {
+pub(super) fn install(hwnd: HWND) -> Option<InstalledBackdrop> {
     let mut client = RECT::default();
     let has_client = unsafe { GetClientRect(hwnd, &mut client) } != 0;
     let client_width = if has_client {
@@ -650,45 +84,43 @@ pub(super) fn install(hwnd: HWND, window: &Window) -> Option<InstalledBackdrop> 
     };
 
     let resizable = strip_window_frame(hwnd);
-    update_appearance(hwnd);
-    window.set_background_appearance(WindowBackgroundAppearance::Transparent);
-    // gpui-fast-windows applies ACCENT_ENABLE_TRANSPARENTGRADIENT (state=2) for Transparent,
-    // which composites opaque dark pixels on Windows 11. Reset to ACCENT_DISABLED and extend
-    // the DWM frame so DirectComposition alpha blends cleanly over the composition backdrop.
-    disable_window_composition_accent(hwnd);
-    set_attribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, DWMSBT_NONE);
-    set_attribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND);
-    set_attribute(hwnd, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE as i32);
     let full_sheet = MARGINS {
         cxLeftWidth: -1,
         cxRightWidth: -1,
         cyTopHeight: -1,
         cyBottomHeight: -1,
     };
-    unsafe {
-        let _ = DwmExtendFrameIntoClientArea(hwnd, &full_sheet);
-    }
+    let frame_extended = unsafe { DwmExtendFrameIntoClientArea(hwnd, &full_sheet) } >= 0;
+    let _ = set_attribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND);
 
-    if let Some(host) = BackdropHost::new(hwnd, resizable) {
-        let raw = Box::into_raw(Box::new(host));
-        if unsafe {
-            SetWindowSubclass(
-                hwnd,
-                Some(backdrop_subclass_proc),
-                BACKDROP_SUBCLASS_ID,
-                raw as usize,
-            )
-        } != 0
-        {
-            return Some(InstalledBackdrop {
-                client_width,
-                client_height,
-            });
-        }
-        unsafe {
-            drop(Box::from_raw(raw));
-        }
+    let host = Box::new(BackdropHost {
+        resizable,
+        frame_extended,
+        material_active: Cell::new(false),
+        resize_drag: RefCell::new(None),
+    });
+    set_dark_appearance(hwnd);
+    host.material_active
+        .set(apply_material(hwnd, frame_extended));
+    let raw = Box::into_raw(host);
+    // SAFETY: the subclass owns this Box until WM_NCDESTROY, or we reclaim it
+    // below if Windows rejects the registration.
+    if unsafe {
+        SetWindowSubclass(
+            hwnd,
+            Some(backdrop_subclass_proc),
+            BACKDROP_SUBCLASS_ID,
+            raw as usize,
+        )
+    } != 0
+    {
+        return Some(InstalledBackdrop {
+            client_width,
+            client_height,
+        });
     }
+    unsafe { drop(Box::from_raw(raw)) };
+    let _ = set_attribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, DWMSBT_NONE);
 
     None
 }
@@ -697,8 +129,6 @@ pub(super) fn finalize_install(hwnd: HWND, installed: InstalledBackdrop) {
     if unsafe { IsWindow(hwnd) } == 0 {
         return;
     }
-    // Re-apply ACCENT_DISABLED in case GPUI applied window_background after the builder callback.
-    disable_window_composition_accent(hwnd);
     if installed.client_width > 0 && installed.client_height > 0 {
         unsafe {
             SetWindowPos(
@@ -729,7 +159,7 @@ pub(super) fn finalize_install(hwnd: HWND, installed: InstalledBackdrop) {
     unsafe {
         let _ = SendMessageW(hwnd, WM_SETTINGCHANGE, SPI_SETNONCLIENTMETRICS as usize, 0);
     }
-    sync_for_window(hwnd);
+    refresh_material(hwnd);
 }
 
 unsafe extern "system" fn backdrop_subclass_proc(
@@ -781,26 +211,10 @@ unsafe extern "system" fn backdrop_subclass_proc(
         }
     }
     let result = unsafe { DefSubclassProc(hwnd, message, wparam, lparam) };
-    if ref_data != 0
-        && matches!(
-            message,
-            WM_WINDOWPOSCHANGED
-                | WM_SIZE
-                | WM_MOVE
-                | WM_SHOWWINDOW
-                | WM_DPICHANGED
-                | WM_ACTIVATE
-                | WM_SETTINGCHANGE
-                | WM_THEMECHANGED
-        )
+    if matches!(message, WM_THEMECHANGED | WM_SYSCOLORCHANGE)
+        || (message == WM_SETTINGCHANGE && wparam != SPI_SETNONCLIENTMETRICS as usize)
     {
-        if message == WM_THEMECHANGED
-            || (message == WM_SETTINGCHANGE && wparam != SPI_SETNONCLIENTMETRICS as usize)
-        {
-            super::notify_accessibility_display_changed();
-        }
-        let host = unsafe { &*(ref_data as *const BackdropHost) };
-        host.sync(hwnd);
+        super::notify_accessibility_display_changed();
     }
     result
 }
@@ -947,71 +361,46 @@ fn update_resize_drag(hwnd: HWND, host: &BackdropHost) {
     }
 }
 
-fn sync_for_window(hwnd: HWND) {
+fn with_backdrop_host<R>(hwnd: HWND, f: impl FnOnce(&BackdropHost) -> R) -> Option<R> {
     let mut ref_data = 0usize;
-    if unsafe {
+    // SAFETY: this function and the subclass both run on the window thread.
+    // The subclass owns ref_data for as long as it is registered.
+    let installed = unsafe {
         GetWindowSubclass(
             hwnd,
             Some(backdrop_subclass_proc),
             BACKDROP_SUBCLASS_ID,
             &mut ref_data,
         )
-    } != 0
-        && ref_data != 0
-    {
-        let host = unsafe { &*(ref_data as *const BackdropHost) };
-        host.sync(hwnd);
+    };
+    if installed == 0 || ref_data == 0 {
+        return None;
+    }
+    Some(f(unsafe { &*(ref_data as *const BackdropHost) }))
+}
+
+pub(super) fn has_material(hwnd: HWND) -> bool {
+    with_backdrop_host(hwnd, |host| host.material_active.get()).unwrap_or(false)
+}
+
+fn set_dark_appearance(hwnd: HWND) {
+    let dark = i32::from(
+        crate::platform::current_window_appearance() == crate::platform::WindowAppearance::Dark,
+    );
+    let _ = set_attribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, dark);
+}
+
+fn refresh_material(hwnd: HWND) {
+    set_dark_appearance(hwnd);
+    if let Some(frame_extended) = with_backdrop_host(hwnd, |host| host.frame_extended) {
+        let active = apply_material(hwnd, frame_extended);
+        with_backdrop_host(hwnd, |host| host.material_active.set(active));
     }
 }
 
 pub(super) fn update_appearance(hwnd: HWND) {
-    let dark = i32::from(
-        crate::platform::current_window_appearance() == crate::platform::WindowAppearance::Dark,
-    );
-    set_attribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, dark);
-    sync_for_window(hwnd);
-    unsafe {
-        SetWindowPos(
-            hwnd,
-            null_mut(),
-            0,
-            0,
-            0,
-            0,
-            SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER,
-        );
-    }
+    refresh_material(hwnd);
 }
-
-fn disable_window_composition_accent(hwnd: HWND) {
-    type SetWindowCompositionAttributeFn =
-        unsafe extern "system" fn(HWND, *mut WindowCompositionAttribData) -> i32;
-    let module = unsafe { GetModuleHandleW(w!("user32.dll")) };
-    if module.is_null() {
-        return;
-    }
-    let Some(proc) =
-        (unsafe { GetProcAddress(module, c"SetWindowCompositionAttribute".as_ptr().cast()) })
-    else {
-        return;
-    };
-    let set_wca: SetWindowCompositionAttributeFn = unsafe { std::mem::transmute(proc) };
-    let mut policy = AccentPolicy {
-        accent_state: 0,
-        accent_flags: 0,
-        gradient_color: 0,
-        animation_id: 0,
-    };
-    let mut data = WindowCompositionAttribData {
-        attrib: WCA_ACCENT_POLICY,
-        pv_data: std::ptr::from_mut(&mut policy).cast(),
-        cb_data: size_of::<AccentPolicy>(),
-    };
-    unsafe {
-        let _ = set_wca(hwnd, &mut data);
-    }
-}
-
 fn set_attribute(hwnd: HWND, attribute: i32, value: i32) -> bool {
     (unsafe {
         DwmSetWindowAttribute(
@@ -1021,4 +410,15 @@ fn set_attribute(hwnd: HWND, attribute: i32, value: i32) -> bool {
             size_of::<i32>() as u32,
         )
     }) >= 0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn system_backdrop_uses_acrylic_when_available() {
+        assert_eq!(desired_backdrop(true), DWMSBT_TRANSIENTWINDOW);
+        assert_eq!(desired_backdrop(false), DWMSBT_NONE);
+    }
 }

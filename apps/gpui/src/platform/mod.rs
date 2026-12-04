@@ -76,7 +76,12 @@ pub(crate) fn configure_launcher_window_options(options: &mut gpui_kit::WindowOp
 }
 
 pub(crate) fn product_window_background() -> gpui_kit::WindowBackgroundAppearance {
-    gpui_kit::WindowBackgroundAppearance::Transparent
+    if cfg!(windows) {
+        // Keep the GPUI swapchain alpha while DWM supplies the actual material.
+        gpui_kit::WindowBackgroundAppearance::MicaBackdrop
+    } else {
+        gpui_kit::WindowBackgroundAppearance::Transparent
+    }
 }
 
 pub(crate) fn window_content_corner_radius() -> gpui_kit::Pixels {
@@ -102,11 +107,11 @@ pub(crate) use capabilities::{
 pub(crate) use keyboard::{
     primary_key_binding, primary_modifier_only, primary_shortcut_label, settings_save_shortcut,
 };
-pub(crate) use material::set_application_appearance;
 pub use material::{
     current_appearance as current_window_appearance, current_mode as current_window_material,
     uses_increase_contrast, uses_opaque_fallback, uses_reduce_motion, WindowAppearance,
 };
+pub(crate) use material::{native_surfaces, set_application_appearance, NativeSurfaces};
 #[cfg(windows)]
 pub(crate) use preview::WindowsPreviewError;
 pub use preview::{PreviewHost, PreviewPoll};
@@ -579,11 +584,13 @@ pub fn bind_window_identity(window: &gpui_kit::Window, title: &str) -> bool {
     false
 }
 
-#[cfg(target_os = "macos")]
 pub(in crate::platform) const TOOL_WINDOW_IDENTITY_PREFIX: &str = "dev.anywhere.window.tool.";
 
 pub fn tool_window_owner_key(window: gpui_kit::AnyWindowHandle) -> String {
-    format!("dev.anywhere.window.tool.{}", window.window_id().as_u64())
+    format!(
+        "{TOOL_WINDOW_IDENTITY_PREFIX}{}",
+        window.window_id().as_u64()
+    )
 }
 
 #[cfg(target_os = "macos")]
@@ -695,6 +702,9 @@ pub fn refresh_window_material(title: &str) -> bool {
     }
 }
 
+#[cfg(windows)]
+pub(crate) use material::{apply_contrast_colors, system_text_scale};
+
 pub(crate) fn window_uses_opaque_background(window: &gpui_kit::Window) -> bool {
     #[cfg(windows)]
     if !windows::has_window_backdrop(window) {
@@ -729,7 +739,11 @@ pub fn refresh_tool_window_materials() -> bool {
     {
         macos::refresh_tool_window_materials()
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    {
+        windows::refresh_tool_window_materials()
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
     {
         false
     }
@@ -1281,9 +1295,8 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[test]
-    fn native_surfaces_keep_window_layers_and_use_regular_glass() {
+    fn native_surfaces_keep_window_layers() {
         use macos::{window_layer_policy, NativeSurface, WindowLayerPolicy};
-        use material::WindowGlassStyle;
 
         assert_eq!(
             window_layer_policy(NativeSurface::Launcher),
@@ -1305,18 +1318,6 @@ mod tests {
             window_layer_policy(NativeSurface::ToolWindow),
             WindowLayerPolicy::Normal
         );
-        assert_eq!(
-            NativeSurface::Launcher.glass_style(),
-            WindowGlassStyle::Regular
-        );
-        for surface in [
-            NativeSurface::ClipboardShelf,
-            NativeSurface::Settings,
-            NativeSurface::Tasks,
-            NativeSurface::ToolWindow,
-        ] {
-            assert_eq!(surface.glass_style(), WindowGlassStyle::Regular);
-        }
         assert!(WindowLayerPolicy::Spotlight.uses_floating_level());
         assert!(WindowLayerPolicy::Spotlight.joins_all_spaces());
         assert!(WindowLayerPolicy::Spotlight.uses_panel_semantics());

@@ -12,6 +12,7 @@ const bootstrap = readFileSync(
 
 function page(encoding = 'string') {
   const events = new EventTarget();
+  const document = new EventTarget();
   const context = vm.createContext({
     TextEncoder,
     TextDecoder,
@@ -19,7 +20,7 @@ function page(encoding = 'string') {
     Uint8Array,
     addEventListener: events.addEventListener.bind(events),
     dispatchEvent: events.dispatchEvent.bind(events),
-    document: {},
+    document,
   });
   context.window = context;
   context.top = context;
@@ -43,6 +44,38 @@ function page(encoding = 'string') {
     },
   };
 }
+
+test('macOS arrow-key control characters cannot enter editable text', () => {
+  const {context} = page();
+  const editor = {
+    tagName: 'TEXTAREA',
+    value: '{}\u001d',
+    selectionStart: 3,
+    selectionEnd: 3,
+    selectionDirection: 'none',
+    setSelectionRange(start, end, direction) {
+      this.selectionStart = start;
+      this.selectionEnd = end;
+      this.selectionDirection = direction;
+    },
+  };
+  const insertion = Object.assign(
+    new Event('beforeinput', {cancelable: true}),
+    {
+      data: '\u001c',
+    },
+  );
+  Object.defineProperty(insertion, 'target', {value: editor});
+  context.document.dispatchEvent(insertion);
+  assert.equal(insertion.defaultPrevented, true);
+
+  const input = new Event('input');
+  Object.defineProperty(input, 'target', {value: editor});
+  context.document.dispatchEvent(input);
+  assert.equal(editor.value, '{}');
+  assert.equal(editor.selectionStart, 2);
+  assert.equal(editor.selectionEnd, 2);
+});
 
 test('only unhandled Escape from the visible web document reaches the Host', () => {
   const {context} = page();

@@ -38,7 +38,7 @@ flowchart TD
 外观和能力由同一进程表达：`resources/design-tokens.json` 生成 Rust 主题投影与
 Web CSS；`apps/gpui/src/platform/material/` 读取 macOS 明暗、Reduce
 Transparency、Increase Contrast 和 Reduce Motion，安装
-`NSGlassEffectView` / `NSVisualEffectView`。GPUI 只绘制透明内容层和语义色，
+`NSVisualEffectView` 或系统窗口色。GPUI 只绘制透明内容层和语义色，
 Windows 适配在 `platform/material/windows.rs` 和 `platform/windows/backdrop.rs`，按系统透明效果和窗口类型选用原生合成或不透明主题。详见[界面设计](ui-design.md)。
 
 图标缓存、文件结果窗口和 Web document 分别限额；当前没有跨语言的
@@ -91,20 +91,24 @@ Session 或执行动作。`app.rs` 最终创建：
 
 `LiveLauncher` facade 位于 `apps/gpui/src/host/runtime/mod.rs`，在 blocking
 runtime 上执行 Core 服务；同目录按 Launcher、Actions、Settings、Clipboard、
-Application History、Tasks 和 Web 拆分请求方法。`host/runtime_support.rs`
-负责启动偏好应用、目录恢复和领域快照到 GPUI DTO 的纯投影。同步设置或系统
-操作不得阻塞渲染线程。产品路径由
+Application History、Browser、Tasks 和 Web 拆分请求方法。单次回复通过
+`HostRequest<T, E>` 传回领域结果或显示所需的投影。Launcher 快照和任务列表
+订阅使用 `watch`，需要逐条交付的 WebView 消息使用有界队列。
+`host/runtime_support.rs` 负责启动偏好应用、目录恢复和 GPUI 投影。同步设置或
+系统操作由 Tokio 后台线程执行。产品路径由
 `apps/gpui/src/host/mod.rs` 构造，默认数据目录是
 `~/Library/Application Support/Anywhere`（macOS）或 `%LOCALAPPDATA%\Anywhere`（Windows）。
 
-GPUI 内的 Session / revision / snapshot gate / stream cancellation 由
-`launcher/view/live_state.rs` 持有；File Search、Clipboard、Application History、
-Tasks 的页面工作态由 `launcher/model.rs`、`launcher/pages.rs` 与
-`launcher/pages/tasks.rs` 持有。文件分页在 `launcher/view/controllers/file_search.rs`
-复用 Launcher 快照门禁。Tasks 列表只由任务订阅发布。WebView / document / ack
-状态由 `launcher/view/web_surface.rs` 持有；设置编辑态（`SettingsEditor`）、快捷键
-录制态（`ShortcutEditor`）、预览态（`PreviewState`）、窗口滞留态（`WindowPresence`）、
-滚动句柄（`ScrollHandles`）与图标加载器（`IconLoader`）集中在 `launcher/view/state.rs`。
+`ApplicationRuntime::open` 选择原生平台，`open_with_platform` 复用同一装配流程并接收
+注入的 `Platform`。Browser、应用历史和剪贴板服务启动后由运行时持有，独立工具窗
+共享服务句柄。设置、插件包和 Web 文档各自持有可变状态，宿主通过具体操作访问它们。
+
+GPUI 的 Session、revision、快照门禁与取消由 `launcher/view/live_state.rs` 持有。
+Browser、Clipboard、Application History、Tasks 和 Web List 的页面模型、输入订阅、
+选择与滚动由 `launcher/view/page_state.rs` 中的各页面对象持有。文件分页复用 Launcher
+快照门禁。WebView、文档和回复状态由 `launcher/view/web_surface.rs` 持有。
+只有主窗创建设置和快捷键编辑器。独立 Shelf 与 Tasks 窗口各自创建自己的查询编辑器。
+跨页复用的预览、窗口滞留与图标状态位于 `launcher/view/state.rs`。
 固定命令由 `launcher/view/actions.rs` 通过 GPUI `actions!` 与 `key_context` 注册派发，
 其余按键与 IME 优先级拦截位于 `view/input.rs`；根视图负责路由和跨页意图，
 activation / retention 位于 `view/navigation.rs` 与 `view/controllers/navigation.rs`，
@@ -162,9 +166,10 @@ revision、目录授权与动作版本。窗口焦点、选择、语言和布局
 快照流程采用“锁内复制不可变事实 → 锁外匹配 / 排序 → 锁内复验并发布”。
 GPUI 的顺序门禁在 `apps/gpui/src/launcher/snapshot_gate.rs`。
 
-执行请求在排队前冻结候选、来源应用、Session / revision、执行 epoch、功能策略
-与目标 token。worker 在副作用前再次复验。执行成功即使窗口已隐藏仍记录 Usage。
-隐藏窗口立即撤销待执行资格；已经启动的子进程由 ExecutionSession 独立持有。
+执行请求在排队前冻结候选、来源应用、Session、revision、执行代次、功能策略
+与目标 token。执行、进程交接、预览和对象动作复用同一份时效校验，并补充各自的
+目标和文件策略检查。目录授权更新会推进策略代次、取消扫描并撤销旧结果。
+已完成的副作用沿用成功和 Usage 语义，已启动的进程由 ExecutionSession 持有。
 
 空动作列表由 Rust 比较 Usage、最近使用、相关性和稳定 ID。关键词、文件和历史
 结果保持各自契约；GPUI 只过滤当前 Scope 并限制可见行。

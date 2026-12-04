@@ -47,7 +47,8 @@ for directory in [text_tool, csv_tool]:
                     ignore=shutil.ignore_patterns('*.map', '*.d.ts', 'mock.js'))
     shutil.copytree(sdk / 'styles',
                     directory / 'dist/sdk/styles',
-                    dirs_exist_ok=True)
+                    dirs_exist_ok=True,
+                    ignore=shutil.ignore_patterns('fonts', 'fonts.css'))
 issue_tool = ROOT / 'plugins/examples/issue-link'
 run(['node', 'build.mjs'], issue_tool)
 snippets_tool = ROOT / 'plugins/examples/quick-snippets'
