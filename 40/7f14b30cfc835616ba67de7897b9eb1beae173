@@ -1,0 +1,21 @@
+crates/anywhere-gpui/src/app/shell_tests.rs
+  s_5dfa82da4b31c4::t_37cd5d682afafd 114-119
+crates/anywhere-platform/src/private_storage.rs
+  s_5dfa82da4b31c4::t_37cd5d682afafd 3-16,24
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "407f14b30cfc835616ba67de7897b9eb1beae173",
+  "prompts": {},
+  "sessions": {
+    "s_5dfa82da4b31c4": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24337-5054-79c0-bda3-9af50abc84a0",
+        "model": "opencode-go/deepseek-v4.1-flash"
+      },
+      "human_author": "diwen.zhang <diwen.zhang@lkcoffee.com>"
+    }
+  }
+}
