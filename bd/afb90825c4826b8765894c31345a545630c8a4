@@ -1,0 +1,571 @@
+crates/anywhere-core/src/persistence/web_packages.rs
+  s_5dfa82da4b31c4::t_8e31358809a486 115
+docs/usage.md
+  s_5dfa82da4b31c4::t_fa6bce6de9c10c 18
+  s_5dfa82da4b31c4::t_7fb43be36c6fe8 10-12,17
+  s_5dfa82da4b31c4::t_202b132547cd1d 218
+docs/archive/reviews/gpui-regular-glass-2026-11-17.md
+  s_5dfa82da4b31c4::t_202b132547cd1d 23-26
+crates/anywhere-gpui/src/ui/component_theme.rs
+  s_5dfa82da4b31c4::t_c930fb335e5b89 1-3,5-96
+  s_5dfa82da4b31c4::t_7083cde1814377 4
+crates/anywhere-core/src/application/session/coordinator.rs
+  s_5dfa82da4b31c4::t_b0c981942f06ab 26-27
+  s_5dfa82da4b31c4::t_ba86129b7f5b96 3
+scripts/tests/test_docs.py
+  s_5dfa82da4b31c4::t_89f18e30ba52d2 3
+  s_5dfa82da4b31c4::t_665b270cef806d 20
+  s_5dfa82da4b31c4::t_202b132547cd1d 39
+  s_5dfa82da4b31c4::t_e527c462e17f75 21-23
+docs/README.md
+  s_5dfa82da4b31c4::t_9a7c0119a566b9 30
+crates/anywhere-gpui/src/app/shell_tests.rs
+  s_5dfa82da4b31c4::t_a36e392519e431 12-26
+  s_5dfa82da4b31c4::t_c5fdb56c71a263 1-11,27-381
+docs/code-style.md
+  s_5dfa82da4b31c4::t_202b132547cd1d 10,28
+docs/archive/reviews/resource-design-review-2026-10-29.md
+  s_5dfa82da4b31c4::t_202b132547cd1d 11,21
+docs/web-plugin-design.md
+  s_5dfa82da4b31c4::t_202b132547cd1d 41-42,92
+scripts/check-web-examples.sh
+  s_5dfa82da4b31c4::t_202b132547cd1d 18
+crates/anywhere-core/src/application/frontend_runtime/packages.rs
+  s_5dfa82da4b31c4::t_0b22e7ead99a69 1-80
+plugins/examples/quick-snippets/build.mjs
+  s_5dfa82da4b31c4::t_202b132547cd1d 10
+crates/anywhere-gpui/src/launcher/model/rows.rs
+  s_5dfa82da4b31c4::t_2870177a1e9878 1-120
+docs/archive/reviews/gpui-performance-task-review-2026-11-16.md
+  s_5dfa82da4b31c4::t_202b132547cd1d 22,24,26-28
+  s_5dfa82da4b31c4::t_4980d58b6f3444 23,25
+docs/web-plugin-evolution.md
+  s_5dfa82da4b31c4::t_202b132547cd1d 14,25-26,65,75,87-88
+  s_5dfa82da4b31c4::t_6c83ad486bbeb2 24,89
+scripts/package-macos-installer.sh
+  s_5dfa82da4b31c4::t_615e81d4cf3568 113
+  s_5dfa82da4b31c4::t_6faf366763d89b 86,88-91,93-94,97
+  s_5dfa82da4b31c4::t_7fb43be36c6fe8 1-59,61-85,87,92,95-96,98-112,114-142
+  s_5dfa82da4b31c4::t_dbda96fd3ab4de 60
+docs/test-acceptance-windows.md
+  s_5dfa82da4b31c4::t_202b132547cd1d 152
+  s_5dfa82da4b31c4::t_faecc7df8660d9 136
+docs/test-acceptance-macos.md
+  s_5dfa82da4b31c4::t_202b132547cd1d 131,180,266-268,351,468,729,829,835,837,845
+  s_5dfa82da4b31c4::t_a7b5e3b9b58dca 129-130,830-831,833-834,838,842
+plugins/plugin-sdk/tools/anywhere-plugin.mjs
+  s_5dfa82da4b31c4::t_202b132547cd1d 1-269
+AGENTS.md
+  s_5dfa82da4b31c4::t_88360ca0ef0b49 8-14,45-46,59
+  s_5dfa82da4b31c4::t_9a7c0119a566b9 19-20,48
+  s_5dfa82da4b31c4::t_e35d351f3063e8 91
+  s_5dfa82da4b31c4::t_b0c981942f06ab 39-43
+  s_5dfa82da4b31c4::t_202b132547cd1d 26-28,79,88-90,128-129,131
+  s_5dfa82da4b31c4::t_ce941642f3730d 57,61,66,70,78,82
+crates/anywhere-gpui/macos/Info.plist
+  s_5dfa82da4b31c4::t_7fb43be36c6fe8 1-65
+crates/anywhere-core/src/application/frontend_runtime/documents.rs
+  s_5dfa82da4b31c4::t_0b22e7ead99a69 1-190
+crates/anywhere-gpui/src/launcher/view/clipboard/render.rs
+  s_5dfa82da4b31c4::t_864243af420f74 147-149
+crates/anywhere-gpui/src/launcher/view/clipboard/rows.rs
+  s_5dfa82da4b31c4::t_864243af420f74 20-25,27-32,44-54,61-69,98-116,142
+  s_5dfa82da4b31c4::t_7558ab2937b012 1-19,26,33-43,55-60,70-97,117-141,143-194
+.github/workflows/macos.yml
+  s_5dfa82da4b31c4::t_7fb43be36c6fe8 122,127,144-146,148,155-158
+  s_5dfa82da4b31c4::t_f214cdf17c8590 147
+  s_5dfa82da4b31c4::t_202b132547cd1d 56
+scripts/check-docs.py
+  s_5dfa82da4b31c4::t_202b132547cd1d 141
+crates/anywhere-gpui/src/launcher/view/clipboard/model.rs
+  s_5dfa82da4b31c4::t_7558ab2937b012 62-123
+  s_5dfa82da4b31c4::t_0a460e6e1e17ff 1-61,124-160
+crates/anywhere-gpui/src/app/startup.rs
+  s_5dfa82da4b31c4::t_c930fb335e5b89 1-5,7,9-10,19-22,27,32,37,40,44-124,127-128,134-135,139
+  s_5dfa82da4b31c4::t_e550479458035e 6,8,11-18,23-26,28-31,33-36,38-39,41-43,125-126,129-133,136-138
+docs/launcher-interaction.md
+  s_5dfa82da4b31c4::t_202b132547cd1d 84
+  s_5dfa82da4b31c4::t_b0c981942f06ab 194-195
+docs/archive/gpui-ui-alignment-plan.md
+  s_5dfa82da4b31c4::t_202b132547cd1d 1272
+  s_5dfa82da4b31c4::t_6125e4874746ec 568,1434
+docs/ui-optimization-plan.md
+  s_5dfa82da4b31c4::t_202b132547cd1d 19-20,22,49,52,66,91,93,99,104,114,125,139,143-144,148
+  s_5dfa82da4b31c4::t_36ca95543f856a 21,23,116,124,135,137,145
+docs/archive/reviews/code-review-remediation-plan-2026-11-18.md
+  s_5dfa82da4b31c4::t_202b132547cd1d 37,100,183,207,306,333,382,400,436,443-446,452-454,456,466-467,478-479
+docs/platform-portability.md
+  s_5dfa82da4b31c4::t_202b132547cd1d 11,22-24,61,66,68
+docs/archive/web-plugin-development-records.md
+  s_5dfa82da4b31c4::t_202b132547cd1d 38
+crates/anywhere-gpui/src/app/windows.rs
+  s_5dfa82da4b31c4::t_e80657875a7d1b 38-48
+  s_5dfa82da4b31c4::t_c930fb335e5b89 1-37,49-113,115-156,158-193,197-205,207-215,217-223,225-236,238-254
+  s_5dfa82da4b31c4::t_85c4e5c5a18f22 114,157,194-196,206,216,224,237
+scripts/generate-design-tokens.py
+  s_5dfa82da4b31c4::t_202b132547cd1d 285-286,288,291
+scripts/build-gpui.sh
+  s_5dfa82da4b31c4::t_202b132547cd1d 21,36,55
+docs/research/editor-agent-bridge.md
+  s_5dfa82da4b31c4::t_202b132547cd1d 3
+docs/web-plugin-phase-1.md
+  s_5dfa82da4b31c4::t_202b132547cd1d 83,96,101,115,128
+  s_5dfa82da4b31c4::t_88360ca0ef0b49 144
+  s_5dfa82da4b31c4::t_8b0d5f2905ecfd 163,180,195,211
+docs/ui-design.md
+  s_5dfa82da4b31c4::t_202b132547cd1d 4,54,128-130,132,217
+  s_5dfa82da4b31c4::t_20b44220d6909c 131
+crates/anywhere-core/src/application/frontend_runtime/settings.rs
+  s_5dfa82da4b31c4::t_0b22e7ead99a69 1-55
+Cargo.toml
+  s_5dfa82da4b31c4::t_202b132547cd1d 2-10,30,34-36
+scripts/code-style/eslint.config.mjs
+  s_5dfa82da4b31c4::t_202b132547cd1d 1-28,30-43
+  s_5dfa82da4b31c4::t_80b7221a575a07 29
+docs/releasing.md
+  s_5dfa82da4b31c4::t_202b132547cd1d 13
+  s_5dfa82da4b31c4::t_7fb43be36c6fe8 3-4,38,53-55,60-61,119,128-131,239-240,243-244
+scripts/package-macos.sh
+  s_5dfa82da4b31c4::t_202b132547cd1d 22
+scripts/tests/test_code_style.py
+  s_5dfa82da4b31c4::t_202b132547cd1d 55,60-61,81
+crates/anywhere-core/src/application/files/workspace.rs
+  s_5dfa82da4b31c4::t_a36f5fac2e1c76 25,619-637,639-640,642,771-772,793-794,814
+  s_5dfa82da4b31c4::t_7eb3d239e75bfb 2,8,143,195,202,220,229,388-395,408-413,428,448,465,482,515,528,608-611,641,643,699,701-702
+crates/anywhere-plugin/examples/generate_web_path_folding.rs
+  s_5dfa82da4b31c4::t_202b132547cd1d 20
+docs/archive/code-cleanup-and-gpui-runtime-plan.md
+  s_5dfa82da4b31c4::t_202b132547cd1d 262
+docs/archive/reviews/docs-alignment-v0.12-2026-10-23.md
+  s_5dfa82da4b31c4::t_202b132547cd1d 14
+  s_5dfa82da4b31c4::t_e0d97a477eb7ec 10
+docs/archive/gpui-migration.md
+  s_5dfa82da4b31c4::t_202b132547cd1d 20-21,26-27,95,156,159
+docs/archive/gpui-glass-investigation-2026-11-13.md
+  s_5dfa82da4b31c4::t_202b132547cd1d 9
+crates/anywhere-protocol/examples/generate_web_sdk_contract.rs
+  s_5dfa82da4b31c4::t_202b132547cd1d 182
+scripts/setup-code-style.sh
+  s_5dfa82da4b31c4::t_202b132547cd1d 8-9,24
+crates/anywhere-gpui/src/launcher/view/clipboard/shelf.rs
+  s_5dfa82da4b31c4::t_864243af420f74 212-214
+  s_5dfa82da4b31c4::t_acce7f8ac9911c 4-33,145,180-181,209,226
+docs/architecture-refactoring-plan.md
+  s_5dfa82da4b31c4::t_202b132547cd1d 41,43,47,63
+  s_5dfa82da4b31c4::t_8bb15668b96708 83,85
+scripts/check-architecture.py
+  s_5dfa82da4b31c4::t_015abfa76edc7c 46-68
+  s_5dfa82da4b31c4::t_1ed56ad78a3a17 18-24
+crates/anywhere-gpui/src/web_tool.rs
+  s_5dfa82da4b31c4::t_202b132547cd1d 1-691
+crates/anywhere-gpui/src/launcher/view/appearance.rs
+  s_5dfa82da4b31c4::t_c930fb335e5b89 75-98
+  s_5dfa82da4b31c4::t_5c4c9645b15cde 1-74,99-203
+plugins/plugin-sdk/README.md
+  s_5dfa82da4b31c4::t_202b132547cd1d 1-250
+scripts/check-versions.py
+  s_5dfa82da4b31c4::t_202b132547cd1d 9
+scripts/code-style/tsconfig-plugins.json
+  s_5dfa82da4b31c4::t_202b132547cd1d 1-21
+crates/anywhere-core/src/application/frontend_runtime/mod.rs
+  s_5dfa82da4b31c4::t_0b22e7ead99a69 6-16,18,23-25,28,50-52,56,61-68,72-73,75-78,84,88,95,99,103,107,122
+docs/development.md
+  s_5dfa82da4b31c4::t_88360ca0ef0b49 6-9
+  s_5dfa82da4b31c4::t_202b132547cd1d 23,133-150,201-202
+crates/anywhere-gpui/src/launcher/view/candidate_row.rs
+  s_5dfa82da4b31c4::t_2870177a1e9878 1-403
+plugins/editor-companion/README.md
+  s_5dfa82da4b31c4::t_202b132547cd1d 1-31
+crates/anywhere-platform/src/private_storage.rs
+  s_5dfa82da4b31c4::t_8e31358809a486 2-20,52,55,87,117
+  s_5dfa82da4b31c4::t_7cdd692c67ad01 49,54,75-86,88-116
+crates/anywhere-gpui/src/app.rs
+  s_5dfa82da4b31c4::t_c930fb335e5b89 1-3,7-11,13-127,129-161
+  s_5dfa82da4b31c4::t_678f9d01f0be00 4-6,12,128
+scripts/check.sh
+  s_5dfa82da4b31c4::t_202b132547cd1d 18
+.github/workflows/repository.yml
+  s_5dfa82da4b31c4::t_202b132547cd1d 11
+docs/archive/reviews/lifecycle-followup-review-2026-10-30.md
+  s_5dfa82da4b31c4::t_202b132547cd1d 21
+docs/research/builtin-feature-modules.md
+  s_5dfa82da4b31c4::t_202b132547cd1d 162
+.github/workflows/release-assets.yml
+  s_5dfa82da4b31c4::t_202b132547cd1d 63
+  s_5dfa82da4b31c4::t_7fb43be36c6fe8 128-129,132-133,135-136,140,144-145
+scripts/px-literal-budget.json
+  s_5dfa82da4b31c4::t_202b132547cd1d 3-4,14-16
+  s_5dfa82da4b31c4::t_184f6d605ac203 5-13,17-24
+plugins/examples/background-context/package.json
+  s_5dfa82da4b31c4::t_202b132547cd1d 11
+scripts/package-windows.py
+  s_5dfa82da4b31c4::t_202b132547cd1d 28,57
+plugins/examples/json-workspace/package.json
+  s_5dfa82da4b31c4::t_202b132547cd1d 11
+plugins/plugin-sdk/test/quickjs_text.mjs
+  s_5dfa82da4b31c4::t_202b132547cd1d 1-76
+docs/native-preview.md
+  s_5dfa82da4b31c4::t_202b132547cd1d 61,77,91,93-95
+scripts/build-macos.sh
+  s_5dfa82da4b31c4::t_202b132547cd1d 7
+scripts/build-web-examples.py
+  s_5dfa82da4b31c4::t_202b132547cd1d 26
+.github/dependabot.yml
+  s_5dfa82da4b31c4::t_80b7221a575a07 34,44
+  s_5dfa82da4b31c4::t_202b132547cd1d 27-28
+crates/anywhere-gpui/src/host/atomic_write.rs
+  s_5dfa82da4b31c4::t_8e31358809a486 1-9
+scripts/package-plugin-sdk.sh
+  s_5dfa82da4b31c4::t_202b132547cd1d 8
+crates/anywhere-gpui/src/launcher/view/clipboard/mod.rs
+  s_5dfa82da4b31c4::t_7558ab2937b012 7
+  s_5dfa82da4b31c4::t_c8238edaff0427 1-6,8-117
+scripts/check-code-style.py
+  s_5dfa82da4b31c4::t_202b132547cd1d 14,28,109
+scripts/check-web-sdk.sh
+  s_5dfa82da4b31c4::t_202b132547cd1d 5-7,11
+scripts/generate-file-types.py
+  s_5dfa82da4b31c4::t_202b132547cd1d 71
+crates/anywhere-gpui/Cargo.toml
+  s_5dfa82da4b31c4::t_8e31358809a486 1-104
+crates/anywhere-gpui/src/launcher/view/tests/full_review.rs
+  s_5dfa82da4b31c4::t_f135874731ae77 24,26,30,41,47,49,72,74,77-78,100,105,112,121,123-145,150,159-160,163,170-177,181,191-192,194,197-198,207,210,218-220,222,225-226,228,230,232,237,242
+  s_5dfa82da4b31c4::t_6b4c6a0f394f87 168-169,178-179
+docs/archive/reviews/gpui-web-plugin-background-review-2026-11-16.md
+  s_5dfa82da4b31c4::t_202b132547cd1d 21-22,25,47
+  s_5dfa82da4b31c4::t_8e67b313aeeaff 67
+docs/architecture.md
+  s_5dfa82da4b31c4::t_202b132547cd1d 5,38-39,42,110,122,129,197,215,223-224,239-245,284
+  s_5dfa82da4b31c4::t_9a7c0119a566b9 18-19,31-32,78,80,93,99,102
+  s_5dfa82da4b31c4::t_88360ca0ef0b49 52-56,59-70,73-77,79,81,83-87,89-90,92,97-98,100-101,103,105-106,294
+  s_5dfa82da4b31c4::t_b0c981942f06ab 94-96,158
+  s_5dfa82da4b31c4::t_83e5818d59b3e5 82,88,91
+  s_5dfa82da4b31c4::t_63ecc0541c6305 138-139,143-144,181
+.github/workflows/portable.yml
+  s_5dfa82da4b31c4::t_202b132547cd1d 88-90
+  s_5dfa82da4b31c4::t_d7f75922fb6a56 54,65,95
+crates/anywhere-gpui/src/launcher/icon_cache.rs
+  s_5dfa82da4b31c4::t_8e31358809a486 1-217
+crates/anywhere-core/src/application/frontend_runtime/error.rs
+  s_5dfa82da4b31c4::t_0b22e7ead99a69 1-48
+docs/archive/windows-acceptance-2026-11-27.md
+  s_5dfa82da4b31c4::t_202b132547cd1d 69,83
+.gitignore
+  s_5dfa82da4b31c4::t_202b132547cd1d 23
+docs/roadmap.md
+  s_5dfa82da4b31c4::t_202b132547cd1d 67
+crates/anywhere-gpui/src/launcher/view/tests/mod.rs
+  s_5dfa82da4b31c4::t_c930fb335e5b89 4575-4612
+  s_5dfa82da4b31c4::t_6dcc52918bc997 5,8,63-93,2761-2762,2769-2770,2776-2781,2783-2790,2792-2793,5680-5681
+crates/anywhere-search/src/query.rs
+  s_5dfa82da4b31c4::t_0b22e7ead99a69 236-418
+  s_5dfa82da4b31c4::t_90ff69e779ab99 5,135
+crates/anywhere-gpui/src/launcher/view/navigation.rs
+  s_5dfa82da4b31c4::t_2202e41cace50f 234-588
+  s_5dfa82da4b31c4::t_ed30a8bc422aa5 594-597,633
+docs/archive/reviews/gpui-ui-followup-and-glass-plan-2026-11-16.md
+  s_5dfa82da4b31c4::t_202b132547cd1d 16-17,38,40
+scripts/write-package-provenance.py
+  s_5dfa82da4b31c4::t_7fb43be36c6fe8 53-59,77
+  s_5dfa82da4b31c4::t_57831d2b4a63b9 78
+plugins/examples/issue-link/build.mjs
+  s_5dfa82da4b31c4::t_202b132547cd1d 10
+crates/anywhere-gpui/src/ui/mod.rs
+  s_5dfa82da4b31c4::t_c930fb335e5b89 1-49
+docs/plugin-development.md
+  s_5dfa82da4b31c4::t_202b132547cd1d 54,71,198,246,252,256
+plugins/examples/quick-snippets/background.mjs
+  s_5dfa82da4b31c4::t_202b132547cd1d 27
+scripts/check-gpui.sh
+  s_5dfa82da4b31c4::t_202b132547cd1d 10
+docs/archive/reviews/gpui-lifecycle-review-2026-11-17.md
+  s_5dfa82da4b31c4::t_202b132547cd1d 26-27,29
+  s_5dfa82da4b31c4::t_d93ebeecd9da8b 25,28
+docs/developer-actions.md
+  s_5dfa82da4b31c4::t_202b132547cd1d 7
+README.md
+  s_5dfa82da4b31c4::t_9a7c0119a566b9 67
+docs/archive/reviews/gpui-ui-review-2026-11-16.md
+  s_5dfa82da4b31c4::t_202b132547cd1d 57,71,90,128,159
+  s_5dfa82da4b31c4::t_c0cbb48136ecba 43,127,149,180
+docs/archive/reviews/gpui-async-selection-review-2026-11-16.md
+  s_5dfa82da4b31c4::t_202b132547cd1d 23,25-27
+crates/anywhere-gpui/src/app/events.rs
+  s_5dfa82da4b31c4::t_c930fb335e5b89 1-8,10-11,14,16-17,19-20,22-41,43,45,47-48,50-58,60-70,72-98,109-131,133-144,147-154,156,158-162,167-174,176-181,183,187-188,190-195,197-201,207-211,213-218,220,224-225,230-237,239-249,251-257,259-284,286-288,294-296,298,303,317-319,321-328,330-339,341-349,354-357,379-386,388,391-399
+  s_5dfa82da4b31c4::t_e80657875a7d1b 18,21,42,44,46,49,59,71,99-105,107-108,132,145-146,155,157,163-166,175,182,184-186,189,196,202-206,212,219,221-223,226-229,238,250,258,285,289-293,297,299-302,304,307-308,311-316,320,329,358-372,374-378,387,389-390,400-410
+  s_5dfa82da4b31c4::t_f245ce1562af1f 9,12-13,15,106,305-306,309-310,340,351,373
+crates/anywhere-core/src/application/frontend_runtime/bootstrap.rs
+  s_5dfa82da4b31c4::t_0b22e7ead99a69 1-91
+.prettierrc.cjs
+  s_5dfa82da4b31c4::t_80b7221a575a07 1
+crates/anywhere-core/src/application/frontend_runtime/tests.rs
+  s_5dfa82da4b31c4::t_0b22e7ead99a69 1-202
+.gitattributes
+  s_5dfa82da4b31c4::t_202b132547cd1d 13-15
+scripts/check-plugin-starter.sh
+  s_5dfa82da4b31c4::t_202b132547cd1d 55
+scripts/tests/test_npm_sources.py
+  s_5dfa82da4b31c4::t_202b132547cd1d 30
+scripts/generate-gpui-localizations.py
+  s_5dfa82da4b31c4::t_202b132547cd1d 13
+Cargo.lock
+  s_5dfa82da4b31c4::t_6863e104a2a2d8 211,249,323-330
+crates/anywhere-core/Cargo.toml
+  s_5dfa82da4b31c4::t_dea7c7aeb58a1c 24
+crates/anywhere-core/examples/web_sdk_conformance/json.rs
+  s_5dfa82da4b31c4::t_f1b3997efc074d 15,22,26
+crates/anywhere-core/src/application/catalog/app_actions.rs
+  s_5dfa82da4b31c4::t_876da53a647fcd 2,9,120,269,292
+crates/anywhere-core/src/application/catalog/applications.rs
+  s_5dfa82da4b31c4::t_e3ec1b884b178a 16,60
+crates/anywhere-core/src/application/catalog/applications/tests.rs
+  s_5dfa82da4b31c4::t_84f2aff21e6e44 139
+crates/anywhere-core/src/application/catalog/composition.rs
+  s_5dfa82da4b31c4::t_a1fbdbc801d3b1 45,65,69
+crates/anywhere-core/src/application/catalog/features.rs
+  s_5dfa82da4b31c4::t_1540c3e063ad4a 24,34,46,208
+crates/anywhere-core/src/application/catalog/mod.rs
+  s_5dfa82da4b31c4::t_c50f1e9ac37f6f 1-6
+crates/anywhere-core/src/application/catalog/native.rs
+  s_5dfa82da4b31c4::t_8196a915a49224 2,18,33,48,110
+crates/anywhere-core/src/application/catalog/shortcuts.rs
+  s_5dfa82da4b31c4::t_8dc4b5f78e4ba8 2,6-9,21,385
+crates/anywhere-core/src/application/execution/execute.rs
+  s_5dfa82da4b31c4::t_8979987ee45d46 7-8,15
+crates/anywhere-core/src/application/execution/history_objects.rs
+  s_5dfa82da4b31c4::t_92c0683fafc786 2,112,167,214,343
+crates/anywhere-core/src/application/execution/mod.rs
+  s_5dfa82da4b31c4::t_ca7af47500c7ab 1-4
+crates/anywhere-core/src/application/execution/objects.rs
+  s_5dfa82da4b31c4::t_ae0e582dd63d27 2,20-21,25,31,42,53,72,74,83,98,109,113,125,136,153,162,192,307,342,398
+crates/anywhere-core/src/application/execution/request.rs
+  s_5dfa82da4b31c4::t_8496515b5d28c0 5,25,38,45,52-54,59-63,71,90
+crates/anywhere-core/src/application/execution/request/worker.rs
+  s_5dfa82da4b31c4::t_8abe83538eea39 79
+crates/anywhere-core/src/application/feature_policy_tests.rs
+  s_5dfa82da4b31c4::t_47468663f73a48 171,377
+crates/anywhere-core/src/application/files/mod.rs
+  s_5dfa82da4b31c4::t_b03525b1cff794 1-2
+crates/anywhere-core/src/application/files/preview.rs
+  s_5dfa82da4b31c4::t_757db27333604b 2,43,220
+crates/anywhere-core/src/application/launcher_service.rs
+  s_5dfa82da4b31c4::t_ac611661d9a831 3,49,81-84,92-95,169-170,172,174-177,181-185,191,193,203,207-209,214,225,230-235,242,245,260,340,349,363,365,419-420,534,604,609,615-616,675
+crates/anywhere-core/src/application/mod.rs
+  s_5dfa82da4b31c4::t_b850a4da9b52a3 1,3-5,8,10,13-19,22,26-31
+crates/anywhere-core/src/application/session/activate.rs
+  s_5dfa82da4b31c4::t_464810c2f31289 6-8,13,27,35-38,46,61,261-263,274,394,522-580,608
+crates/anywhere-core/src/application/session/capture.rs
+  s_5dfa82da4b31c4::t_ee6f57c02df5b1 6-8,24,35,124,271
+crates/anywhere-core/src/application/session/capture/clipboard.rs
+  s_5dfa82da4b31c4::t_d3570646937ec0 4,136-138
+crates/anywhere-core/src/application/session/input.rs
+  s_5dfa82da4b31c4::t_80632e3aeed6d1 27-28,50-52,63,122-123,318-319
+crates/anywhere-core/src/application/session/mod.rs
+  s_5dfa82da4b31c4::t_e84cdbbbafac4a 1-12
+crates/anywhere-core/src/application/session/model.rs
+  s_5dfa82da4b31c4::t_87f007ad859451 78,80,99,102,108-115,131-134,169
+crates/anywhere-core/src/application/session/query.rs
+  s_5dfa82da4b31c4::t_3b853cf474fba2 5,8,11,25,43,64,79,85,111,113
+crates/anywhere-core/src/application/session/resolver.rs
+  s_5dfa82da4b31c4::t_9807bbfa925c1c 6-8,33-42,44,64,78,94,98,103,108,114,120,124-129,170,205,352,421-422,557,560-561
+crates/anywhere-core/src/application/session/resolver/publication.rs
+  s_5dfa82da4b31c4::t_3586d18f38aa45 3,21,216-218,221-222,224-225
+crates/anywhere-core/src/application/session/snapshot.rs
+  s_5dfa82da4b31c4::t_52b6b79c65e745 27,176-177,248,263
+crates/anywhere-core/src/application/session/snapshot/cache.rs
+  s_5dfa82da4b31c4::t_3611def88b2de7 12,76
+crates/anywhere-core/src/application/session/source_runtime.rs
+  s_5dfa82da4b31c4::t_3c49e10581199c 19
+crates/anywhere-core/src/application/session/sources.rs
+  s_5dfa82da4b31c4::t_61a4b9f9d2b7ef 2,8,66,97
+crates/anywhere-core/src/application/session/tool_window.rs
+  s_5dfa82da4b31c4::t_97a9963a858100 2-4,9,12,16,25-26,52,67,78,80
+crates/anywhere-core/src/application/settings_service.rs
+  s_5dfa82da4b31c4::t_99be47c00c786c 4,377
+crates/anywhere-core/src/application/web_plugins/application.rs
+  s_5dfa82da4b31c4::t_93603d522f5c1d 47,219,287
+crates/anywhere-core/src/application/web_plugins/background_action.rs
+  s_5dfa82da4b31c4::t_0629439f43888e 105
+crates/anywhere-core/src/application/web_plugins/background_provider.rs
+  s_5dfa82da4b31c4::t_d4c2372437d5fb 32,46
+crates/anywhere-core/src/application/web_plugins/broker_tests.rs
+  s_5dfa82da4b31c4::t_9e10980af278cd 995
+crates/anywhere-core/src/application/web_plugins/host_state.rs
+  s_5dfa82da4b31c4::t_37c8a52b6f6b13 25,31,35,129,158
+crates/anywhere-core/src/application/web_plugins/input_tests.rs
+  s_5dfa82da4b31c4::t_b84edff4e76c46 456
+crates/anywhere-core/src/application/web_plugins/invocation.rs
+  s_5dfa82da4b31c4::t_94bc83a2771134 260
+crates/anywhere-core/src/core/ranking/mod.rs
+  s_5dfa82da4b31c4::t_5eeab2e31c8159 2
+crates/anywhere-core/src/core/ranking/usage.rs
+  s_5dfa82da4b31c4::t_ccab768dd47fb5 11
+crates/anywhere-core/src/core/search/mod.rs
+  s_5dfa82da4b31c4::t_58c273a31555ac 6
+crates/anywhere-core/tests/mvp/context_sources.rs
+  s_5dfa82da4b31c4::t_e08c7d80b43317 460
+crates/anywhere-core/tests/mvp/file_search.rs
+  s_5dfa82da4b31c4::t_6e02ab3d6c8ae8 177
+crates/anywhere-core/tests/mvp/menu.rs
+  s_5dfa82da4b31c4::t_beff840373b61b 18
+crates/anywhere-core/tests/mvp/session.rs
+  s_5dfa82da4b31c4::t_ab38939474a955 163,166,632-634,1281
+crates/anywhere-core/tests/mvp/shortcuts.rs
+  s_5dfa82da4b31c4::t_6cca3a70c19b5f 199,203
+crates/anywhere-gpui/src/host/preferences.rs
+  s_5dfa82da4b31c4::t_320d016a874ffe 523-534
+crates/anywhere-gpui/src/host/runtime/actions.rs
+  s_5dfa82da4b31c4::t_c70be9096fa833 94,100
+crates/anywhere-gpui/src/host/runtime/browser.rs
+  s_5dfa82da4b31c4::t_ab760db6922729 11,13,21,33,35,45,47,59,71,73
+crates/anywhere-gpui/src/host/runtime/launcher.rs
+  s_5dfa82da4b31c4::t_9f2f1a2f8d0322 22-27,35-37,90,92,105,107
+crates/anywhere-gpui/src/host/runtime/mod.rs
+  s_5dfa82da4b31c4::t_70dcf043a857e7 82-98,137
+crates/anywhere-gpui/src/launcher/mod.rs
+  s_5dfa82da4b31c4::t_9ac75f7848da3f 15-19
+crates/anywhere-gpui/src/launcher/snapshot_gate.rs
+  s_5dfa82da4b31c4::t_7b97fcb9996451 33-34,36,62-67,74,76,82,84-159
+crates/anywhere-gpui/src/launcher/view/activation_prefill.rs
+  s_5dfa82da4b31c4::t_3efd4b69d4245d 140-144
+crates/anywhere-gpui/src/launcher/view/application_history/controller.rs
+  s_5dfa82da4b31c4::t_8b95c98d099216 5,25,86,90-93,152-155,178,231,235,248-252,257,281,317-320,376-379,387-390,399-402,412,426-429,435,455-458
+crates/anywhere-gpui/src/launcher/view/application_history/mod.rs
+  s_5dfa82da4b31c4::t_466d47f71f5970 1-38
+crates/anywhere-gpui/src/launcher/view/application_history/model.rs
+  s_5dfa82da4b31c4::t_001d76571d66de 1,283
+crates/anywhere-gpui/src/launcher/view/browser/controller.rs
+  s_5dfa82da4b31c4::t_aaf7e111ffa06f 59-72,138,368
+crates/anywhere-gpui/src/launcher/view/browser/mod.rs
+  s_5dfa82da4b31c4::t_89b5befdb8dd5b 1-37
+crates/anywhere-gpui/src/launcher/view/clipboard/interaction.rs
+  s_5dfa82da4b31c4::t_1004dc46eed5d6 1,5,15,24-28,44-47,60,68,75,106-110,123-127,168,184,189-193,202-205,217-231,233,235-249,253-255,258,472
+crates/anywhere-gpui/src/launcher/view/clipboard/requests.rs
+  s_5dfa82da4b31c4::t_97b4050286c39e 1-355
+crates/anywhere-gpui/src/launcher/view/dispatch.rs
+  s_5dfa82da4b31c4::t_5b5e77a188af95 1-206
+crates/anywhere-gpui/src/launcher/view/editor.rs
+  s_5dfa82da4b31c4::t_b3ecb3b56f1fc0 1-155
+crates/anywhere-gpui/src/launcher/view/file_search/controller.rs
+  s_5dfa82da4b31c4::t_c60e3a48d1ca63 5-9,32,75,219-279
+crates/anywhere-gpui/src/launcher/view/file_search/mod.rs
+  s_5dfa82da4b31c4::t_80e08df697e918 3-7
+crates/anywhere-gpui/src/launcher/view/file_search/model.rs
+  s_5dfa82da4b31c4::t_e1abcaae62fb3e 1-65
+crates/anywhere-gpui/src/launcher/view/home.rs
+  s_5dfa82da4b31c4::t_1b313766ed26f5 1-2,4-5,93,120,130,137-142,150,166-170,188,215,294-298,355,510,541,546-549,551-553,555-566,568,570-580,582-583,586-599,601-618,621-647,649-651,654-668,671-687,690-702,705-716,718-728,731-738,740-782
+crates/anywhere-gpui/src/launcher/view/keyboard.rs
+  s_5dfa82da4b31c4::t_69537242d02584 1-383
+crates/anywhere-gpui/src/launcher/view/mod.rs
+  s_5dfa82da4b31c4::t_a993e39f058a54 1-505
+crates/anywhere-gpui/src/launcher/view/object_panel.rs
+  s_5dfa82da4b31c4::t_b2b5c3dcdf5d25 574-603
+crates/anywhere-gpui/src/launcher/view/page_state.rs
+  s_5dfa82da4b31c4::t_9d50f18a87a44f 14,18,33,47
+crates/anywhere-gpui/src/launcher/view/render.rs
+  s_5dfa82da4b31c4::t_f02bbe555a0858 1-171
+crates/anywhere-gpui/src/launcher/view/screen_routes.rs
+  s_5dfa82da4b31c4::t_8753749b4a6186 490-548
+crates/anywhere-gpui/src/launcher/view/settings/controller.rs
+  s_5dfa82da4b31c4::t_7f844cbefc9c65 13-16,61,107,148,194,199,226,252,280,287-291,303,357,368,391,458,469-473,482-486,490,536,549,571,640-644,692,701-704,767-771,839-843,865,962-1012
+crates/anywhere-gpui/src/launcher/view/settings/mod.rs
+  s_5dfa82da4b31c4::t_a28d53dbcca51d 5
+crates/anywhere-gpui/src/launcher/view/snapshot.rs
+  s_5dfa82da4b31c4::t_c11c8c8ff2cc1c 1-220
+crates/anywhere-gpui/src/launcher/view/startup.rs
+  s_5dfa82da4b31c4::t_611e99c6dc749c 1-417
+crates/anywhere-gpui/src/launcher/view/streams.rs
+  s_5dfa82da4b31c4::t_65d133fd5ad6e5 134-138,240,358
+crates/anywhere-gpui/src/launcher/view/tasks/controller.rs
+  s_5dfa82da4b31c4::t_58362bc8745c9a 70,76-80,91-94,102,145,157,173-177,190,196-200,206-210,229-233,257,263-265,273-277,294-298,319,369,441
+crates/anywhere-gpui/src/launcher/view/tasks/mod.rs
+  s_5dfa82da4b31c4::t_f623fa2deb40f9 1-54
+crates/anywhere-gpui/src/launcher/view/tests/async_regressions.rs
+  s_5dfa82da4b31c4::t_088bc0b6bdaf08 3,292
+crates/anywhere-gpui/src/launcher/view/tests/clipboard/async_results.rs
+  s_5dfa82da4b31c4::t_0d98c74f8df42e 1-265
+crates/anywhere-gpui/src/launcher/view/tests/clipboard/interaction.rs
+  s_5dfa82da4b31c4::t_2da88fac8aad43 1-962
+crates/anywhere-gpui/src/launcher/view/tests/clipboard/mod.rs
+  s_5dfa82da4b31c4::t_3a46d4592099a1 1-27
+crates/anywhere-gpui/src/launcher/view/tests/file_search_navigation.rs
+  s_5dfa82da4b31c4::t_2f9b9758dda074 9-11
+crates/anywhere-gpui/src/launcher/view/tests/interaction_matrix.rs
+  s_5dfa82da4b31c4::t_f0c9a2208718a5 1-330
+crates/anywhere-gpui/src/launcher/view/tests/lifecycle_regressions.rs
+  s_5dfa82da4b31c4::t_c31b5785df5a70 76,253
+crates/anywhere-gpui/src/launcher/view/tests/page_models.rs
+  s_5dfa82da4b31c4::t_37d11853cc4bc7 1-501
+crates/anywhere-gpui/src/launcher/view/tests/tool_windows.rs
+  s_5dfa82da4b31c4::t_1d2c53ab6874b0 564-667
+crates/anywhere-gpui/src/launcher/view/tool_window.rs
+  s_5dfa82da4b31c4::t_871276c13b1dda 132
+crates/anywhere-gpui/src/launcher/view/web/controller.rs
+  s_5dfa82da4b31c4::t_118c3a71cf59ea 1,9,29-32,42,67-71,92,112,126,135-138,240,253,265-269,391,408,485,628,642,740,762
+crates/anywhere-gpui/src/launcher/view/web/interaction.rs
+  s_5dfa82da4b31c4::t_8b4adf5c603ede 264
+crates/anywhere-gpui/src/launcher/view/web/mod.rs
+  s_5dfa82da4b31c4::t_970f79f8b70d8e 1-11
+crates/anywhere-gpui/src/launcher/view/web/model.rs
+  s_5dfa82da4b31c4::t_f3c71b01915815 1-39
+crates/anywhere-gpui/src/launcher/view/web/surface.rs
+  s_5dfa82da4b31c4::t_b228eeffcceeec 9,15,21,23-29,56,99,142,202-205
+crates/anywhere-gpui/src/launcher/view/web_list/controller.rs
+  s_5dfa82da4b31c4::t_00d5a439d7dfa2 69
+crates/anywhere-gpui/src/launcher/view/web_list/mod.rs
+  s_5dfa82da4b31c4::t_877653be65184c 1-36
+crates/anywhere-gpui/src/launcher/view/window.rs
+  s_5dfa82da4b31c4::t_4642d91e49738d 1-206
+crates/anywhere-protocol/src/launcher.rs
+  s_5dfa82da4b31c4::t_d13339d9ccfca4 75-79
+crates/anywhere-search/Cargo.toml
+  s_5dfa82da4b31c4::t_1f2bc5222539b9 1-9
+crates/anywhere-search/src/lib.rs
+  s_5dfa82da4b31c4::t_faaa7d2f0a89c6 1-5
+crates/anywhere-search/src/score.rs
+  s_5dfa82da4b31c4::t_342d842bc4ca07 2-10
+crates/vendor/gpui-fast-windows/PATCH.md
+  s_5dfa82da4b31c4::t_6bc6e0392f91a4 15
+docs/archive/flutter-3.50-memory.md
+  s_5dfa82da4b31c4::t_c64a2c373c0853 114-115
+docs/archive/mvp-migration/v0.14-flutter-era.md
+  s_5dfa82da4b31c4::t_d758f7965e059f 35
+docs/archive/mvp-v0.10.md
+  s_5dfa82da4b31c4::t_ea22d15e253b2e 98
+docs/archive/reviews/review-flutter-rust-boundaries-2026-10-12.md
+  s_5dfa82da4b31c4::t_2fe20d4695249d 73,95
+docs/archive/reviews/review-maintainability-v0.5.md
+  s_5dfa82da4b31c4::t_4af4bdac1516b0 22,95
+docs/archive/reviews/review-v0.7-architecture-2026-10-12.md
+  s_5dfa82da4b31c4::t_2c61b9f2d3a1e3 36,65-66,68,105,113
+docs/archive/reviews/review-v0.8-2026-10-13.md
+  s_5dfa82da4b31c4::t_aaa44bf08773ad 134
+docs/current-app-actions.md
+  s_5dfa82da4b31c4::t_2fd50e8829dd5c 21
+docs/file-search.md
+  s_5dfa82da4b31c4::t_a36c226a95bd94 74-76,78
+docs/performance.md
+  s_5dfa82da4b31c4::t_5ddd96db08069b 37-38
+plugins/examples/background-context/package-lock.json
+  s_5dfa82da4b31c4::t_74a542c15f8a3f 11,18,30
+plugins/examples/json-workspace/package-lock.json
+  s_5dfa82da4b31c4::t_ef2cb1280bbc3a 11,23,35
+scripts/check-npm-sources.py
+  s_5dfa82da4b31c4::t_d85544190bc173 27-31,34
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "bdafb90825c4826b8765894c31345a545630c8a4",
+  "prompts": {},
+  "sessions": {
+    "s_5dfa82da4b31c4": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24337-5054-79c0-bda3-9af50abc84a0",
+        "model": "opencode-go/deepseek-v4.1-flash"
+      },
+      "human_author": "diwen.zhang <diwen.zhang@lkcoffee.com>"
+    }
+  }
+}
