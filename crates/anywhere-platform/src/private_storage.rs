@@ -1,6 +1,19 @@
 //! Preparing a private local data file is an OS concern, independent of SQLite.
 use anyhow::{ensure, Context, Result};
-use std::{fs::OpenOptions, io::Write as _, path::Path};
+use std::{
+    fs::OpenOptions,
+    io::Write as _,
+    path::Path,
+    sync::{Mutex, MutexGuard},
+};
+
+static REPLACE_LOCK: Mutex<()> = Mutex::new(());
+
+fn replacement_lock() -> Result<MutexGuard<'static, ()>> {
+    REPLACE_LOCK
+        .lock()
+        .map_err(|_| anyhow::anyhow!("private replacement lock is poisoned"))
+}
 
 /// Replace a private data file with a synced temporary file in its own directory.
 ///
@@ -8,6 +21,7 @@ use std::{fs::OpenOptions, io::Write as _, path::Path};
 /// Returns an error if the temporary file cannot be written, synced or persisted.
 pub fn replace_file(path: &Path, bytes: &[u8]) -> Result<()> {
     let parent = path.parent().context("private file needs a directory")?;
+    let _guard = replacement_lock()?;
     let mut file = tempfile::NamedTempFile::new_in(parent)?;
     file.write_all(bytes)?;
     file.as_file().sync_all()?;

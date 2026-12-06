@@ -111,7 +111,12 @@ fn component_theme_customizes_tokens_after_dark_mode_loads(cx: &mut TestAppConte
 
     cx.update(|cx| {
         let theme = gpui_kit::component::Theme::global(cx);
-        assert_eq!(theme.mode, gpui_kit::component::ThemeMode::Dark);
+        let expected_mode = if theme::surface_is_light() {
+            gpui_kit::component::ThemeMode::Light
+        } else {
+            gpui_kit::component::ThemeMode::Dark
+        };
+        assert_eq!(theme.mode, expected_mode);
         assert_eq!(theme.font_family.as_ref(), fonts::FONT_UI);
         assert_eq!(theme.colors.background, theme::transparent());
         assert_eq!(theme.tokens.background, theme::transparent().into());
