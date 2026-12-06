@@ -1,0 +1,22 @@
+crates/anywhere-gpui/src/launcher/view/tests/async_regressions.rs
+  s_5dfa82da4b31c4::t_e591ab9ed5a723 682,709-718,734,757-761
+crates/anywhere-gpui/src/host/runtime/mod.rs
+  s_5dfa82da4b31c4::t_818a8d64ac8ab4 96-97
+  s_5dfa82da4b31c4::t_e591ab9ed5a723 94-95,98-108
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "0c96c98aff6af9c04abd18ef59b2b889e82fc622",
+  "prompts": {},
+  "sessions": {
+    "s_5dfa82da4b31c4": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24337-5054-79c0-bda3-9af50abc84a0",
+        "model": "opencode-go/deepseek-v4.1-flash"
+      },
+      "human_author": "diwen.zhang <diwen.zhang@lkcoffee.com>"
+    }
+  }
+}
