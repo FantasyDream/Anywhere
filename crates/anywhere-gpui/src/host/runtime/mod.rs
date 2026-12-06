@@ -91,6 +91,21 @@ impl LiveLauncher {
         Self::open_with_runtime(&paths, true, runtime)
     }
 
+    #[cfg(test)]
+    pub(crate) fn drive_runtime_for_test(&self, duration: std::time::Duration) {
+        self.runtime()
+            .block_on(async move { tokio::time::sleep(duration).await });
+    }
+
+    #[cfg(test)]
+    pub(crate) fn enter_runtime_for_test<Output>(
+        &self,
+        operation: impl FnOnce() -> Output,
+    ) -> Output {
+        let _entered = self.runtime().enter();
+        operation()
+    }
+
     fn open_with_runtime(
         paths: &RuntimePaths,
         explicit_data_directory: bool,

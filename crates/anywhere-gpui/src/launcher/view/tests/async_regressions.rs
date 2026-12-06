@@ -679,7 +679,7 @@ fn start_tasks_refresh_follows_live_executions_and_stops_when_leaving(cx: &mut T
     let plugins = directory.path().join("plugins");
     std::fs::create_dir_all(&plugins).unwrap();
     let live = Arc::new(
-        LiveLauncher::open_at(
+        LiveLauncher::open_at_with_manual_runtime(
             anywhere_core::application::frontend_runtime::RuntimePaths::new(
                 directory.path().join("data"),
                 plugins,
@@ -706,14 +706,16 @@ fn start_tasks_refresh_follows_live_executions_and_stops_when_leaving(cx: &mut T
         )
     };
     let task_id = live
-        .web_runtime()
-        .application()
-        .start_execution_session_for_test(anywhere_platform::process::ProcessRequest {
-            title: "GPUI test task".to_owned(),
-            program,
-            arguments,
-            directory: directory.path().to_path_buf(),
-            environment: Default::default(),
+        .enter_runtime_for_test(|| {
+            live.web_runtime()
+                .application()
+                .start_execution_session_for_test(anywhere_platform::process::ProcessRequest {
+                    title: "GPUI test task".to_owned(),
+                    program,
+                    arguments,
+                    directory: directory.path().to_path_buf(),
+                    environment: Default::default(),
+                })
         })
         .unwrap();
 
@@ -729,6 +731,7 @@ fn start_tasks_refresh_follows_live_executions_and_stops_when_leaving(cx: &mut T
 
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
     while std::time::Instant::now() < deadline {
+        live.drive_runtime_for_test(std::time::Duration::from_millis(20));
         cx.run_until_parked();
         let has_row = cx.update(|cx| {
             view.read(cx)
@@ -741,7 +744,6 @@ fn start_tasks_refresh_follows_live_executions_and_stops_when_leaving(cx: &mut T
         if has_row {
             break;
         }
-        std::thread::sleep(std::time::Duration::from_millis(20));
     }
 
     cx.update_window(window, |_, window, cx| {
@@ -752,8 +754,9 @@ fn start_tasks_refresh_follows_live_executions_and_stops_when_leaving(cx: &mut T
         });
     })
     .unwrap();
-    let _ = live
-        .web_runtime()
-        .application()
-        .stop_execution_session(&task_id);
+    let _ = live.enter_runtime_for_test(|| {
+        live.web_runtime()
+            .application()
+            .stop_execution_session(&task_id)
+    });
 }
