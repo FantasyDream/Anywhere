@@ -38,13 +38,13 @@ flowchart LR
 
 ## 2 将 GPUI 宿主请求改为强类型接口
 
-**原基线。** `LiveEvent` 有 36 个变体，多条单次请求通过容量为 1 的 `mpsc` 返回，调用方按变体解包。`dto.rs` 声明了 17 个结构体，其中既有与 Core 值重复的镜像，也有承载显示语义的模型。Launcher 后续快照已经直接订阅 `watch`，Browser 和 Web List 已传递领域数据，但回复仍由 `LiveEvent` 包装。 [宿主调度](../apps/gpui/src/host/runtime/mod.rs) · [数据投影](../apps/gpui/src/host/runtime_support.rs) · [Launcher 订阅](../apps/gpui/src/host/runtime/launcher.rs)
+**原基线。** `LiveEvent` 有 36 个变体，多条单次请求通过容量为 1 的 `mpsc` 返回，调用方按变体解包。`dto.rs` 声明了 17 个结构体，其中既有与 Core 值重复的镜像，也有承载显示语义的模型。Launcher 后续快照已经直接订阅 `watch`，Browser 和 Web List 已传递领域数据，但回复仍由 `LiveEvent` 包装。 [宿主调度](../crates/anywhere-gpui/src/host/runtime/mod.rs) · [数据投影](../crates/anywhere-gpui/src/host/runtime_support.rs) · [Launcher 订阅](../crates/anywhere-gpui/src/host/runtime/launcher.rs)
 
-**实施。** 单次请求通过可等待的带类型结果交付，调用方显式处理成功、无结果和错误。耗时 Core／系统操作继续由宿主的 Tokio 运行时调度。控制器保留请求标识、取消和发布前复核，Launcher 保留 `SnapshotGate` 对首个回复与后续更新的区分。只有最新值有意义的持续状态订阅使用 `watch`，逐条交付的交互仍使用有界消息或单次响应。Tasks 迁移时保留首次读取、合并刷新和停止订阅的行为。 [快照门禁](../apps/gpui/src/launcher/snapshot_gate.rs) · [任务订阅](../apps/gpui/src/host/runtime/tasks.rs)
+**实施。** 单次请求通过可等待的带类型结果交付，调用方显式处理成功、无结果和错误。耗时 Core／系统操作继续由宿主的 Tokio 运行时调度。控制器保留请求标识、取消和发布前复核，Launcher 保留 `SnapshotGate` 对首个回复与后续更新的区分。只有最新值有意义的持续状态订阅使用 `watch`，逐条交付的交互仍使用有界消息或单次响应。Tasks 迁移时保留首次读取、合并刷新和停止订阅的行为。 [快照门禁](../crates/anywhere-gpui/src/launcher/snapshot_gate.rs) · [任务订阅](../crates/anywhere-gpui/src/host/runtime/tasks.rs)
 
 **实现结果。** 单次宿主请求统一使用 `HostRequest<Reply>`（`oneshot::Receiver<Result<Reply, String>>`），火发后不管的清理操作（关闭文档、保留/释放预览、关闭 Web 列表）直接提交后台运行时并记录告警。去除了 `LiveEvent` 和测试用快照中继，保留 Launcher 快照门禁、Tasks 的 `watch` 订阅、设置失败时的恢复快照和 WebView 有界队列。快捷键目录及同名值类型（`PreviewFile`、`ActivationInput`、`AppHistoryInstallation`）直接复用 Core 类型，保留带呈现语义的投影 DTO；控制器统一处理 `RecvError` 通道关闭与跨界面归属校验，避免状态锁死或污染当前界面。
 
-**迁移顺序。** 先改 Browser 与 Web List 查询和动作，再改剪贴板、应用历史、Tasks、设置与 Web 文档，最后收口 Launcher 激活、输入、执行与辅助响应。按调用方删除重复 DTO，保留本地化错误、设置草稿、显示摘要与输出文本等具有实际呈现职责的投影。 `LiveEvent` 仅在剩余调用方和测试全部迁移后退役。 [宿主 DTO](../apps/gpui/src/host/dto.rs) · [控制器事件消费](../apps/gpui/src/launcher/view/controllers/streams.rs)
+**迁移顺序。** 先改 Browser 与 Web List 查询和动作，再改剪贴板、应用历史、Tasks、设置与 Web 文档，最后收口 Launcher 激活、输入、执行与辅助响应。按调用方删除重复 DTO，保留本地化错误、设置草稿、显示摘要与输出文本等具有实际呈现职责的投影。 `LiveEvent` 仅在剩余调用方和测试全部迁移后退役。 [宿主 DTO](../crates/anywhere-gpui/src/host/dto.rs) · [控制器事件消费](../crates/anywhere-gpui/src/launcher/view/streams.rs)
 
 **退出标准。** 每类单次操作能在签名上区分返回值，控制器无需用通配分支吞掉不匹配的宿主结果。测试覆盖快照去重、晚到成功和错误、切页取消、设置失败后恢复以及任务首次更新与终止。
 
@@ -60,7 +60,7 @@ flowchart LR
 
 ## 4 将工具页面状态移出 LauncherView
 
-**现状。** 基线的 `LauncherView` 有 58 个字段，`Screen` 有 12 个变体，窗口构造有 4 种 `ViewKind`。独立 Shelf 和 Tasks 窗口沿用根视图构造，仍建立设置和快捷键编辑器对象。部分工具已拥有独立模型和渲染文件，但输入、订阅、清理和焦点依然分散在根视图及控制器中。 [视图构造](../apps/gpui/src/launcher/view/mod.rs) · [页面外壳](../apps/gpui/src/launcher/view/page_shell.rs) · [独立窗口](../apps/gpui/src/launcher/tool_windows.rs)
+**现状。** 基线的 `LauncherView` 有 58 个字段，`Screen` 有 12 个变体，窗口构造有 4 种 `ViewKind`。独立 Shelf 和 Tasks 窗口沿用根视图构造，仍建立设置和快捷键编辑器对象。部分工具已拥有独立模型和渲染文件，但输入、订阅、清理和焦点依然分散在根视图及控制器中。 [视图构造](../crates/anywhere-gpui/src/launcher/view/mod.rs) · [页面外壳](../crates/anywhere-gpui/src/launcher/view/page_shell.rs) · [独立窗口](../crates/anywhere-gpui/src/launcher/tool_windows.rs)
 
 **实施。** 以 Browser 做首个完整页面切片，将页面状态、编辑器和订阅、选择与滚动、异步代次和离页释放交给同一页面所有者。根壳负责路由、共享窗口呈现、全局键盘策略和跨页焦点恢复。Shelf 和 Tasks 的独立窗口各自构造实际需要的页面状态，复用对应工具的操作逻辑。Web 文档窗口最后迁移，把关闭顺序、预览资源回收和焦点归还与候选项 1 的句柄契约配套验证。共享 GPUI 组件、主题 token 与本地化继续服务两端。 [Launcher 交互](launcher-interaction.md) · [界面设计](ui-design.md) · [系统预览](native-preview.md)
 
@@ -80,9 +80,9 @@ flowchart LR
 
 ## 6 统一执行时效与文件搜索策略
 
-**原基线核对。** 评审指出了时效校验漂移。当前执行请求已经检查会话、执行代次、目录版本及 Feature 策略快照身份，文件候选执行还检查范围和文件搜索策略代次。预览也检查文件搜索策略是否启用及其代次。两者的差异主要在于预览采用独立校验闭包，进程交接前也手写了一组较窄的检查。哪些策略对相应操作具有约束力，需要通过可控时序回归确认。 [请求冻结](../crates/anywhere-core/src/application/execution_request.rs) · [执行 worker](../crates/anywhere-core/src/application/execution_request/worker.rs) · [文件预览](../crates/anywhere-core/src/application/file_preview.rs)
+**原基线核对。** 评审指出了时效校验漂移。当前执行请求已经检查会话、执行代次、目录版本及 Feature 策略快照身份，文件候选执行还检查范围和文件搜索策略代次。预览也检查文件搜索策略是否启用及其代次。两者的差异主要在于预览采用独立校验闭包，进程交接前也手写了一组较窄的检查。哪些策略对相应操作具有约束力，需要通过可控时序回归确认。 [请求冻结](../crates/anywhere-core/src/application/execution/request.rs) · [执行 worker](../crates/anywhere-core/src/application/execution/request/worker.rs) · [文件预览](../crates/anywhere-core/src/application/files/preview.rs)
 
-**实施。** 基于现有 `ExecutionContext` 和 `ExecutionRequest` 收拢会话、执行代次、目录和 Feature 策略的共同校验。由各入口附加其实际所需的文件策略、菜单目标、选中对象或查询身份。文件搜索策略存储负责配置快照、代次及发布所需的短临界区，调用方使用操作接口。执行、预览、对象操作、首页快批与文件分页保留各自检查时点。已完成副作用的动作沿用成功结果与 Usage 记录语义。将普通执行、后台 Action、Web `ready`、List Action 的 Usage 落盘调用收口，保留各自记录触发点、幂等性和失败反馈。 [文件工作区](../crates/anywhere-core/src/application/file_workspace.rs) · [对象操作](../crates/anywhere-core/src/application/object_actions.rs) · [首页异步候选](../crates/anywhere-core/src/application/search_sources.rs) · [执行结果](../crates/anywhere-core/src/application/execute.rs)
+**实施。** 基于现有 `ExecutionContext` 和 `ExecutionRequest` 收拢会话、执行代次、目录和 Feature 策略的共同校验。由各入口附加其实际所需的文件策略、菜单目标、选中对象或查询身份。文件搜索策略存储负责配置快照、代次及发布所需的短临界区，调用方使用操作接口。执行、预览、对象操作、首页快批与文件分页保留各自检查时点。已完成副作用的动作沿用成功结果与 Usage 记录语义。将普通执行、后台 Action、Web `ready`、List Action 的 Usage 落盘调用收口，保留各自记录触发点、幂等性和失败反馈。 [文件工作区](../crates/anywhere-core/src/application/files/workspace.rs) · [对象操作](../crates/anywhere-core/src/application/execution/objects.rs) · [首页异步候选](../crates/anywhere-core/src/application/session/sources.rs) · [执行结果](../crates/anywhere-core/src/application/execution/execute.rs)
 
 **实现结果。** 执行、进程交接、预览和对象动作共用 `ExecutionValidity`。文件策略由 `FileSearchPolicies` 管理，并在同一临界区撤销旧扫描与已提交文件结果。首页候选和文件分页提交时复核代次。取消或过期的预览请求释放未交付的资源。各执行入口共用 Usage 写入方法。
 

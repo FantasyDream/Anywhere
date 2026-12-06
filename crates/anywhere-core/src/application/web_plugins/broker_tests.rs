@@ -992,7 +992,7 @@ async fn url_confirmation_uses_canonical_origin_and_rejects_busy_or_revoked_requ
 #[cfg(any(target_os = "macos", windows))]
 #[tokio::test]
 async fn file_capabilities_are_scoped_to_the_captured_identity_and_document() {
-    use crate::{application::context_capture::finder_contexts, core::context::ContextValue};
+    use crate::{application::session::capture::finder_contexts, core::context::ContextValue};
     let root = tempfile::tempdir().unwrap();
     let dir = root.path().canonicalize().unwrap();
     let path = dir.join("选区.csv");

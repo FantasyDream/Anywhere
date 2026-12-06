@@ -208,13 +208,13 @@ dependencies = [
  "anywhere-platform",
  "anywhere-plugin",
  "anywhere-protocol",
+ "anywhere-search",
  "async-trait",
  "dunce",
  "getrandom 0.4.3",
  "glob",
  "hex",
  "image",
- "pinyin",
  "roxmltree 0.21.2",
  "rquickjs",
  "rusqlite",
@@ -246,6 +246,7 @@ dependencies = [
  "global-hotkey",
  "gpui-kit",
  "gpui-webview",
+ "hashlink",
  "image",
  "lb-wry",
  "objc2 0.6.5",
@@ -317,6 +318,14 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "anywhere-search"
+version = "0.15.0"
+dependencies = [
+ "anywhere-protocol",
+ "pinyin",
 ]
 
 [[package]]

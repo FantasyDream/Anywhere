@@ -40,7 +40,7 @@ Tooltip 和输入框颜色变化；共享 Web 控件使用 120 ms 背景 / 边�
 
 ### UI01 · P1 · 设置关闭确认框没有隔离底层交互
 
-- 位置：[settings.rs](../../../apps/gpui/src/launcher/view/settings.rs) 的
+- 位置：[settings.rs](../../../crates/anywhere-gpui/src/launcher/view/settings/mod.rs) 的
   `render_settings`，以及 Launcher 的 Settings Tab 路由。
 - 诊断复现：打开脏草稿关闭确认后，Tab 仍能聚焦底层 Search 分类，Space 能切换
   分类，确认框继续显示；直接点击遮罩下的 `open-at-login`，开关也从 true 变为 false。
@@ -54,7 +54,7 @@ Tooltip 和输入框颜色变化；共享 Web 控件使用 120 ms 背景 / 边�
 ### UI10 · P1 · 剪贴板批量删除和缩短期限没有确认
 
 - 位置：`settings.rs` 的 `clipboard-clear-settings`、`clipboard-retention`；
-  [clipboard.rs](../../../apps/gpui/src/host/runtime/clipboard.rs) 的运行时调用；
+  [clipboard.rs](../../../crates/anywhere-gpui/src/host/runtime/clipboard.rs) 的运行时调用；
   [service.rs](../../../crates/anywhere-core/src/features/clipboard/service.rs) 的
   `set_retention_days` / `clear`。
 - 源码确认：Clear 点击后直接执行清空；期限按钮直接写入 30 天。若原期限为 90 天，
@@ -68,7 +68,7 @@ Tooltip 和输入框颜色变化；共享 Web 控件使用 120 ms 背景 / 边�
 
 ### TEST01 · P1 验收缺口 · 部分尺寸测试没有改变实际布局 viewport
 
-- 位置：[view/mod.rs](../../../apps/gpui/src/launcher/view/mod.rs) 中使用
+- 位置：[view/mod.rs](../../../crates/anywhere-gpui/src/launcher/view/mod.rs) 中使用
   `resize_window_for_screen` / `window.resize` 的布局测试，例如模式选择器和长候选测试。
 - 诊断复现：调用 `window.resize(360×360)` 后，bounds 为 360×360，viewport 仍为
   **1536×1080**；调用 `TestAppContext::simulate_window_resize` 后二者才一致。
@@ -87,7 +87,7 @@ Tooltip 和输入框颜色变化；共享 Web 控件使用 120 ms 背景 / 边�
 ### UI02 · P2 · 多行提示覆盖搜索头与结果行
 
 - 位置：Launcher `render_launcher` 的固定 44 点 notice 包装，及
-  [components/mod.rs](../../../apps/gpui/src/launcher/components/mod.rs) 的可换行 Notice。
+  [components/mod.rs](../../../crates/anywhere-gpui/src/launcher/components/mod.rs) 的可换行 Notice。
 - 诊断复现：8 行错误提示的 Notice 高 147.5 点，从 y=20.5 开始；搜索头占
   y=0–72，结果行从 y=116.5 开始。三者实际重叠。
 - 方案：取消固定 44 点与无限换行内容的组合。按实际测量高度为提示分配区域；
@@ -124,8 +124,8 @@ Tooltip 和输入框颜色变化；共享 Web 控件使用 120 ms 背景 / 边�
 
 ### UI05 · P2 · Clipboard Shelf 页头进入原生交通灯区域
 
-- 位置：[clipboard_shelf.rs](../../../apps/gpui/src/launcher/view/pages/clipboard_shelf.rs)
-  的首个 64 点 header；[app.rs](../../../apps/gpui/src/app.rs) 的 `shelf_window_options`；
+- 位置：[clipboard_shelf.rs](../../../crates/anywhere-gpui/src/launcher/view/clipboard/shelf.rs)
+  的首个 64 点 header；[app.rs](../../../crates/anywhere-gpui/src/app.rs) 的 `shelf_window_options`；
   原生配置保留三颗窗口按钮。
 - 几何证据：Shelf 状态图标占 x=20–46、y=19–45；原生交通灯从约 x=14、y=16
   开始布置。480 和 360 点宽度下都进入同一区域。Tasks 有 28 点 titlebar inset，
@@ -146,7 +146,7 @@ Tooltip 和输入框颜色变化；共享 Web 控件使用 120 ms 背景 / 边�
 
 ### UI07 · P2 · 未支持工具页的长输入被裁切且无法滚动
 
-- 位置：[unsupported_tool.rs](../../../apps/gpui/src/launcher/view/pages/unsupported_tool.rs)。
+- 位置：[unsupported_tool.rs](../../../crates/anywhere-gpui/src/launcher/view/unsupported_tool.rs)。
 - 诊断复现：648×480 viewport 中，60 行输入使内容容器高 1293 点、输入文字高
   1098 点；页面外层裁切，内部没有滚动入口。
 - 方案：内容区使用 `flex_1 + min_h(0)` 和普通 GPUI 滚动区域；长标识符与输入
@@ -156,7 +156,7 @@ Tooltip 和输入框颜色变化；共享 Web 控件使用 120 ms 背景 / 边�
 ### UI08 · P2 · 放弃语言草稿没有恢复当前界面语言
 
 - 位置：`settings.rs` 的 `language_settings`，以及
-  [controller.rs](../../../apps/gpui/src/launcher/view/settings/controller.rs) 的 `discard_settings`。
+  [controller.rs](../../../crates/anywhere-gpui/src/launcher/view/settings/controller.rs) 的 `discard_settings`。
 - 诊断复现：已保存中文 → 点击切英文 → Discard。草稿和已保存值均为 Zh，当前
   `locale` 仍为 En，返回 Launcher 后继续显示英文。
 - 方案：统一语言预览和恢复入口；Discard 根据已保存语言同步 locale、模型、各输入
@@ -177,7 +177,7 @@ Tooltip 和输入框颜色变化；共享 Web 控件使用 120 ms 背景 / 边�
 
 ### UI11 · P3 · 成功、帮助和错误反馈使用了错误的视觉语义
 
-- 位置：[tasks.rs](../../../apps/gpui/src/launcher/view/pages/tasks.rs) 的全页 notice
+- 位置：[tasks.rs](../../../crates/anywhere-gpui/src/launcher/view/tasks/render.rs) 的全页 notice
   固定使用 Error；Launcher / Shelf 的通用 notice 固定使用 Warning。
 - 源码确认：Tasks 的“已复制”与键盘帮助也会以错误样式显示；相似操作在不同页面
   显示不同颜色和图标。

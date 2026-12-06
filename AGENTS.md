@@ -5,19 +5,27 @@ Read [README.md](README.md) for product status and
 not a second product specification. Prefer current code and topic guides over
 old plans; dated records under `docs/archive/` describe earlier implementations.
 
+## Workspace layout
+
+Product Cargo packages live in `crates/<package-name>/`. Patched upstream crates
+live in `crates/vendor/`. Plugin sources, SDK and editor companion live under
+`plugins/`. Shared resource sources and repo tooling live in `resources/`
+and `scripts/`.
+
 ## Boundaries
 
 | Area | Owns | Entry points |
 |---|---|---|
-| Rust Core | Context, Action, matching, ranking and execution contracts | `crates/anywhere-core/src/core/` |
+| Search | Text matching, transliteration and numeric scoring | `crates/anywhere-search/src/` |
+| Rust Core | Context, Action, candidate ordering and execution contracts | `crates/anywhere-core/src/core/` |
 | Application | Session orchestration, cancellation, snapshots and service wiring | `crates/anywhere-core/src/application/` |
 | Shared frontend runtime | GPUI-facing Application, settings, usage and Web document ownership | `crates/anywhere-core/src/application/frontend_runtime/` |
 | Features | Domain behavior and statically registered first-party capabilities | `crates/anywhere-core/src/features/` |
 | Persistence | SQLite, bounded source reads and stored preferences | `crates/anywhere-core/src/persistence/` |
 | Platform | OS capabilities, application identity, paths and native operations | `crates/anywhere-platform/src/` |
-| GPUI | Pages, input, selection, focus, settings, tool surfaces and window presentation | `apps/gpui/src/` |
-| macOS bridge | Thin AppKit boundaries for floating windows, status item, Quick Look, login item and WebKit | `apps/gpui/src/platform/` (`platform/macos/`, `platform/material/`), `apps/gpui/src/host/` |
-| Web plugins | Plugin business logic through the shared SDK and theme | `packages/plugin-sdk/`, `plugins/examples/` |
+| GPUI | Pages, input, selection, focus, settings, tool surfaces and window presentation | `crates/anywhere-gpui/src/` |
+| macOS bridge | Thin AppKit boundaries for floating windows, status item, Quick Look, login item and WebKit | `crates/anywhere-gpui/src/platform/` (`platform/macos/`, `platform/material/`), `crates/anywhere-gpui/src/host/` |
+| Web plugins | Plugin business logic through the shared SDK and theme | `plugins/plugin-sdk/`, `plugins/examples/` |
 
 First-party features are compiled modules with registration contributions, not
 hot-loaded plugins. Third-party plugins use the existing package/grant/SDK
@@ -28,14 +36,16 @@ script data into native file authority. Legacy declarative TOML plugins have bee
 
 ## Find the behavior before editing
 
-- Product entry: `apps/gpui/src/app.rs` (with window render owners in `launcher/tool_windows.rs`). It owns the main GPUI window, global
-  hotkey dispatch, status-item restoration and the independent Clipboard Shelf
-  and Running Tasks windows. The product has one UI implementation and one presentation stack.
+- Product entry: `crates/anywhere-gpui/src/app.rs` assembles the desktop shell.
+  `app/startup.rs` connects the runtime, `app/events.rs` routes hotkeys and
+  status-item events, and `app/windows.rs` owns window options and the Clipboard
+  Shelf and Running Tasks window pairs. Rendering lives in `launcher/tool_windows.rs`
+  and the associated Launcher views.
 - Launcher navigation, retention and selection:
-  `apps/gpui/src/launcher/model.rs`, `launcher/view/` (`controllers/`, `pages/`),
-  `launcher/snapshot_gate.rs`, `application/session_*` (`session_coordinator.rs`, `session_runtime/`) and
+  `crates/anywhere-gpui/src/launcher/model.rs`, the feature directories in `launcher/view/`,
+  `launcher/snapshot_gate.rs`, `application/session/` and
   [launcher-interaction.md](docs/launcher-interaction.md).
-- Action ranking: `core/action/matcher.rs`, `core/ranking/` and
+- Action ranking: `crates/anywhere-search/src/` (query and scoring), `core/action/matcher.rs`, `core/ranking/usage.rs` and
   `core/search/`. Empty action lists compare usage count, last use, relevance
   and stable IDs. GPUI only filters the chosen scope and limits visible rows.
   Keyword search, file results and source history lists have separate contracts.
@@ -44,20 +54,20 @@ script data into native file authority. Legacy declarative TOML plugins have bee
   own matching, scope checks, record format, enumeration, byte budgets and result delivery.
   `result_store.rs` keeps continuous external sorting; see
   [file-search.md](docs/file-search.md).
-- Installed application index: `application/application_index.rs` owns scan
+- Installed application index: `application/catalog/applications.rs` owns scan
   generations, full/filtered catalogs, exclusions and completion
-  notifications; `session_runtime.rs` revalidates its immutable snapshot
+  notifications; `application/session/resolver.rs` revalidates its immutable snapshot
   before publication.
-- Activation Context reads: `application/context_capture.rs` owns source
+- Activation Context reads: `application/session/capture.rs` owns source
   policy, frozen application reads and late capture publication; its
   `clipboard.rs` owns clipboard requests, age and fact publication.
   `activate.rs` joins these with Git and Usage refreshes without sharing the
   capture policy lock.
-- Committed execution requests: `application/execution_request.rs` freezes the
+- Committed execution requests: `application/execution/request.rs` freezes the
   target, source and authorization before queueing; its `worker.rs` runs
   blocking dispatch, Web/process handoff and Usage recording. `execute.rs` maps
   results and menu recovery.
-- Feature catalog publication: `application/feature_catalog.rs` owns
+- Feature catalog publication: `application/catalog/features.rs` owns
   definitions, providers, candidate sources, policy, catalog versions and
   startup binding claims; Application revokes Session / Web execution under
   the same publication locks.
@@ -65,20 +75,20 @@ script data into native file authority. Legacy declarative TOML plugins have bee
   `crates/anywhere-core/resources/application-history/`; catalog and transforms
   in `application/application_history/`; state and authority in
   `features/application_history/`; object actions in
-  `application/history_object_actions.rs`; UI in
-  `apps/gpui/src/launcher/view/` and `host/runtime/`. See
+  `application/execution/history_objects.rs`; UI in
+  `crates/anywhere-gpui/src/launcher/view/` and `host/runtime/`. See
   [the source guide](docs/application-history-sources.md).
 - Settings close decisions, drafts, authorization and native effects live in
-  `apps/gpui/src/launcher/view/settings.rs`, `launcher/view/settings/` (`controller.rs` and per-category modules),
+  `crates/anywhere-gpui/src/launcher/view/settings/mod.rs`, `launcher/view/settings/` (`controller.rs` and per-category modules),
   `host/native_window.rs`, `host/preferences.rs` and
   `host/runtime/`; domain-to-GPUI snapshot projection belongs in
   `host/runtime_support.rs`. Hotkey parsing belongs in `host/hotkeys.rs`;
   login-item reconciliation in `host/login_item.rs`; directory bookmarks in
   `host/directory_access.rs`.
-- Native Quick Look ownership lives in `apps/gpui/src/platform/preview.rs`.
-  Web document policy and IPC framing live in `apps/gpui/src/web_tool.rs`;
-  GPUI WebView mounting and lifecycle live in `launcher/view/` and
-  `launcher/view/pages/`.
+- Browser workbench UI: `crates/anywhere-gpui/src/launcher/view/browser/` owns the page model, query lifecycle, keyboard actions and rendering. Its service and OS adapters remain under Core features and Platform.
+- Native Quick Look ownership lives in `crates/anywhere-gpui/src/platform/preview.rs`.
+  Web document policy and IPC framing live in `crates/anywhere-gpui/src/web_tool.rs`;
+  GPUI WebView mounting and lifecycle live in `launcher/view/web/`.
 - A new first-party capability should contribute through its registration,
   registry and `HostView::NativeTool` interfaces instead of adding an
   application-specific branch to the Launcher.
@@ -115,10 +125,10 @@ Do not merge them into a global activity log.
 
 The GPUI app owns product pages. Shared values come from
 `resources/design-tokens.json`; Rust projections are generated into
-`apps/gpui/src/ui/design_tokens.rs`. File-type icons and filters come from
-`resources/file-types.json` (`apps/gpui/src/launcher/file_icons.rs`). User-facing strings come from
+`crates/anywhere-gpui/src/ui/design_tokens.rs`. File-type icons and filters come from
+`resources/file-types.json` (`crates/anywhere-gpui/src/launcher/file_icons.rs`). User-facing strings come from
 `resources/localization/`; the typed Rust projection is
-`apps/gpui/src/l10n/generated.rs`. Web documents receive
+`crates/anywhere-gpui/src/l10n/generated.rs`. Web documents receive
 `resources/web-bootstrap.js` and `resources/web-controls.css` automatically.
 
 Use ordinary GPUI components first and customize only actual layout or semantic

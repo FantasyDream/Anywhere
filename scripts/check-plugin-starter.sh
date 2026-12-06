@@ -52,7 +52,7 @@ for variant in web ts background hybrid; do
     ANYWHERE_DATA_DIR="$STARTER_WORK/host-$variant" cargo run -p anywhere-core --example web_sdk_conformance --locked -- --import "$package"
   fi
   if [[ "$variant" != background ]]; then
-    node "$ROOT/packages/plugin-sdk/test/dev-server.mjs" "$project"
+    node "$ROOT/plugins/plugin-sdk/test/dev-server.mjs" "$project"
   fi
 done
 

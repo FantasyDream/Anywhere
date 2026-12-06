@@ -25,7 +25,7 @@ def require_windows_x64(executable):
 
 
 def build_installer(wix, executable, notices, staging):
-    with (ROOT / 'apps/gpui/macos/Info.plist').open('rb') as source:
+    with (ROOT / 'crates/anywhere-gpui/macos/Info.plist').open('rb') as source:
         version = plistlib.load(source)['CFBundleShortVersionString']
     if not re.fullmatch(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)',
                         version):
@@ -54,7 +54,7 @@ def build_installer(wix, executable, notices, staging):
         f'ReleaseVersion={version}', '-d', f'Executable={executable}', '-d',
         f'RepoRoot={ROOT}', '-d', f'Notices={notices_path}', '-d',
         f'LicenseRtf={license_rtf}', '-o', installer,
-        ROOT / 'apps/gpui/windows/Anywhere.wxs'
+        ROOT / 'crates/anywhere-gpui/windows/Anywhere.wxs'
     ],
                    cwd=ROOT,
                    check=True)

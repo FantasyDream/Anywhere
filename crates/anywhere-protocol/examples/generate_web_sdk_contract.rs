@@ -179,7 +179,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     for (path, expected) in [
         ("resources/web-plugin-bridge.schema.json", schema),
-        ("packages/plugin-sdk/src/contract.ts", typescript),
+        ("plugins/plugin-sdk/src/contract.ts", typescript),
     ] {
         let path = root.join(path);
         if check {

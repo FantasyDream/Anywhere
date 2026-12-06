@@ -8,7 +8,7 @@
     "test": "node --disallow-code-generation-from-strings --test test/*.test.mjs"
   },
   "dependencies": {
-    "@anywhere/sdk": "file:../../../packages/plugin-sdk",
+    "@anywhere/sdk": "file:../../plugin-sdk",
     "@nyariv/sandboxjs": "0.9.7",
     "acorn": "8.19.0",
     "i18next": "27.2.10",

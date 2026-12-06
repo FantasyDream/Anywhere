@@ -112,13 +112,7 @@ impl WebPackageRepository {
             bytes.len() <= MAX_RECEIPTS_BYTES,
             "Web receipts exceed size limit"
         );
-        let mut file = tempfile::NamedTempFile::new_in(&self.root)?;
-        file.write_all(&bytes)?;
-        file.flush()?;
-        file.as_file().sync_all()?;
-        file.persist(self.root.join("receipts.json"))
-            .map_err(|e| e.error)?;
-        Ok(())
+        anywhere_platform::private_storage::replace_file(&self.root.join("receipts.json"), &bytes)
     }
     pub fn stage(&self, package: &VerifiedWebPackage) -> Result<()> {
         let destination = self.root.join(package.digest());

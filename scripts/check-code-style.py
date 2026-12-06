@@ -11,7 +11,7 @@ from architecture_rules import production_source
 
 ROOT = Path(__file__).resolve().parent.parent
 PYTOOLS = ROOT / '.tools/code-style/python/bin'
-NODETOOLS = ROOT / 'tools/code-style/node_modules'
+NODETOOLS = ROOT / 'scripts/code-style/node_modules'
 SWIFT_FORMAT = ROOT / '.tools/code-style/swift-format/.build/release/swift-format'
 PX_LITERAL_PATTERN = re.compile(r'\bpx\(\s*\d+(?:\.\d*)?\s*\)')
 PX_BUDGET_PATH = ROOT / 'scripts/px-literal-budget.json'
@@ -25,7 +25,7 @@ def check_px_literal_budget(root=ROOT, budget_path=PX_BUDGET_PATH):
     if not budget_path.is_file():
         return []
     budget = json.loads(budget_path.read_text()).get('files', {})
-    gpui_src = root / 'apps/gpui/src'
+    gpui_src = root / 'crates/anywhere-gpui/src'
     if not gpui_src.is_dir():
         return []
     errors = []
@@ -106,7 +106,7 @@ def main():
         if language == 'web':
             run([
                 'node', NODETOOLS / 'eslint/bin/eslint.js', '--config',
-                'tools/code-style/eslint.config.mjs', '--max-warnings=0',
+                'scripts/code-style/eslint.config.mjs', '--max-warnings=0',
                 *(['--fix'] if args.fix else []), *files
             ])
         elif language == 'jsx':

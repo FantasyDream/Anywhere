@@ -23,7 +23,7 @@ def run(args, path):
 
 
 run([sys.executable, 'scripts/generate-design-tokens.py', '--check'], ROOT)
-sdk = ROOT / 'packages/plugin-sdk'
+sdk = ROOT / 'plugins/plugin-sdk'
 if '--sdk-ready' not in sys.argv:
     run([
         'npm', 'ci', '--registry=https://registry.npmjs.org',

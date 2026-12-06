@@ -138,7 +138,7 @@ def main():
     ]:
         if not (ROOT / name).is_file():
             failures.append(f"Missing project file: {name}")
-    sdk_license = ROOT / "packages/plugin-sdk/LICENSE"
+    sdk_license = ROOT / "plugins/plugin-sdk/LICENSE"
     project_license = ROOT / "LICENSE"
     if (not project_license.is_file() or not sdk_license.is_file() or
             sdk_license.read_bytes() != project_license.read_bytes()):

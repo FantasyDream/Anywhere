@@ -1,0 +1,155 @@
+//! Search editor selection, focus, and placeholders.
+use super::*;
+
+impl LauncherView {
+    pub(super) fn refresh_editor_placeholders(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let locale = self.locale;
+        self.input_placeholder = self.desired_search_placeholder();
+        let search_placeholder = self.input_placeholder.clone();
+        if let Some(input) = &self.input {
+            input.update(cx, |input, cx| {
+                input.set_placeholder(search_placeholder, window, cx)
+            });
+        }
+        if let Some(content) = &self.content_input {
+            content.update(cx, |input, cx| {
+                input.set_placeholder(l10n::edit_captured_content(locale), window, cx)
+            });
+        }
+        let clipboard_placeholder = if self.kind == ViewKind::ClipboardShelf {
+            l10n::search_clipboard(locale)
+        } else {
+            l10n::search_history(locale)
+        };
+        self.clipboard
+            .set_placeholder(clipboard_placeholder, window, cx);
+        self.app_history
+            .set_placeholder(l10n::app_history_search(locale), window, cx);
+        self.web_list
+            .set_placeholder(l10n::web_list_search_placeholder(locale), window, cx);
+        self.browser
+            .set_placeholder(self.browser_search_placeholder(), window, cx);
+        self.tasks
+            .set_placeholder(l10n::find_atask(locale), window, cx);
+        if let Some(controls) = &self.settings_editor.controls {
+            controls.history_filter_input.update(cx, |input, cx| {
+                input.set_placeholder(l10n::app_history_filter_sources(locale), window, cx)
+            });
+        }
+        if let Some(controls) = &self.shortcuts.controls {
+            controls.action_input.update(cx, |input, cx| {
+                input.set_placeholder(l10n::find_an_action(locale), window, cx)
+            });
+            controls.context_name_input.update(cx, |input, cx| {
+                input.set_placeholder(l10n::e_gopen_terminal(locale), window, cx)
+            });
+        }
+    }
+
+    pub(super) fn search_input(&self) -> &Entity<InputState> {
+        self.input
+            .as_ref()
+            .expect("launcher search editor requires the main window")
+    }
+
+    pub(super) fn search_input_is_composing(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.input.as_ref().is_some_and(|input| {
+            input.update(cx, |input, cx| {
+                gpui_kit::EntityInputHandler::marked_text_range(input, window, cx).is_some()
+            })
+        })
+    }
+
+    pub(super) fn content_input(&self) -> &Entity<TextareaState> {
+        self.content_input
+            .as_ref()
+            .expect("captured content editor requires the main window")
+    }
+
+    pub(super) fn focus_launcher_input(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.input_mode == InputMode::Content {
+            self.content_input()
+                .update(cx, |input, cx| input.focus(window, cx));
+        } else if let Some(input) = &self.input {
+            input.update(cx, |input, cx| input.focus(window, cx));
+        }
+    }
+
+    pub fn refocus_active_editor(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus_active_editor(window, cx);
+        tracing::debug!(
+            focused = self.active_editor_focused(window, cx),
+            "launcher_active_editor_refocused"
+        );
+    }
+}
+
+impl LauncherView {
+    pub(super) fn any_editor_focused(&self, window: &Window, cx: &Context<Self>) -> bool {
+        self.object_panel
+            .as_ref()
+            .is_some_and(|panel| panel.input.read(cx).focus_handle(cx).is_focused(window))
+            || self
+                .input
+                .as_ref()
+                .is_some_and(|input| input.read(cx).focus_handle(cx).is_focused(window))
+            || self
+                .content_input
+                .as_ref()
+                .is_some_and(|input| input.read(cx).focus_handle(cx).is_focused(window))
+            || self.clipboard.has_focus(window, cx)
+            || self.app_history.has_focus(window, cx)
+            || self.browser.has_focus(window, cx)
+            || self.web_list.has_focus(window, cx)
+            || self.tasks.has_focus(window, cx)
+    }
+
+    pub(super) fn active_editor_input(&self) -> Option<&Entity<InputState>> {
+        if let Some(panel) = self
+            .object_panel
+            .as_ref()
+            .filter(|_| self.model.object_actions_active)
+        {
+            return Some(&panel.input);
+        }
+        match self.screen {
+            Screen::FileSearch | Screen::Launcher => self.input.as_ref(),
+            Screen::Clipboard | Screen::ClipboardShelf => self.clipboard.editor(),
+            Screen::ApplicationHistory => self.app_history.editor(),
+            Screen::BrowserWorkbench => self.browser.editor(),
+            Screen::WebList => self.web_list.editor(),
+            _ => None,
+        }
+    }
+
+    pub(super) fn has_page_editor(&self) -> bool {
+        self.active_editor_input().is_some()
+            || (self.screen == Screen::Tasks && self.tasks.editor().is_some())
+    }
+
+    pub(super) fn focus_page_editor(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.screen == Screen::Tasks {
+            self.tasks.focus_input(window, cx);
+        } else {
+            self.focus_active_editor(window, cx);
+        }
+    }
+
+    pub(super) fn focus_active_editor(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.screen == Screen::Launcher {
+            self.focus_launcher_input(window, cx);
+            return;
+        }
+        if let Some(input) = self.active_editor_input().cloned() {
+            input.update(cx, |input, cx| input.focus(window, cx));
+        }
+    }
+}

@@ -20,10 +20,10 @@
 - macOS15–25 仍用 HUD；Reduce Transparency 仍按系统偏好回退不透明表面，
   不强行绕过辅助功能设置。Regular 随高度和背后内容变化的浓度保留为系统行为。
 
-入口：[macOS 材质](../../../apps/gpui/src/platform/material/macos.rs)、
-[窗口策略](../../../apps/gpui/src/platform/mod.rs)、
-[页面背景](../../../apps/gpui/src/launcher/view/mod.rs)、
-[主题](../../../apps/gpui/src/ui/theme.rs)、
+入口：[macOS 材质](../../../crates/anywhere-gpui/src/platform/material/macos.rs)、
+[窗口策略](../../../crates/anywhere-gpui/src/platform/mod.rs)、
+[页面背景](../../../crates/anywhere-gpui/src/launcher/view/mod.rs)、
+[主题](../../../crates/anywhere-gpui/src/ui/theme.rs)、
 [token 源](../../../resources/design-tokens.json)。生成文件通过
 `python3 scripts/generate-design-tokens.py` 更新，没有直接修改生成投影。
 现行契约见 [UI 设计](../../ui-design.md#材质与可读性)。

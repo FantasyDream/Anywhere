@@ -6,7 +6,7 @@ import plistlib
 import subprocess
 
 ROOT = Path(__file__).resolve().parent.parent
-INFO = ROOT / 'apps/gpui/macos/Info.plist'
+INFO = ROOT / 'crates/anywhere-gpui/macos/Info.plist'
 
 
 def check_workspace_versions(metadata, release: str) -> None:

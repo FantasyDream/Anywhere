@@ -8,7 +8,7 @@ macOS 15+ 已发布 GPUI 开发构建。Windows 11 x64 源码提供共用 GPUI �
 | 层 | 共享内容 | 系统边界 |
 | --- | --- | --- |
 | GPUI product | 页面、导航、输入、Scope、选择、设置与工具状态 | macOS 对接 AppKit / Quick Look / WebKit，Windows 对接 Win32、通知区域和 WebView2 |
-| Product host | 数据路径、运行时、偏好、热键、目录授权和登录项 | `apps/gpui/src/host/`、`apps/gpui/src/platform/` |
+| Product host | 数据路径、运行时、偏好、热键、目录授权和登录项 | `crates/anywhere-gpui/src/host/`、`crates/anywhere-gpui/src/platform/` |
 | Rust Core | Context Graph、Action、候选、搜索、Ranking、Execution | 通过窄能力接口使用 OS |
 | Platform services | 应用、Context、剪贴板、文件搜索、资源、菜单与 Git | 不把应用 ID、Finder 或 shell 规则散布到 Core |
 | Protocol | Context、Candidate、Launcher、执行与 Web Manifest | 不包含 NSView 或其他 UI 对象 |
@@ -19,9 +19,9 @@ GPUI 页面不是 AppKit 控件。系统能力缺失时返回明确禁用状态�
 
 ## 启动与路径
 
-`apps/gpui/src/main.rs` 验证产品系统版本并启动 GPUI application。
-`apps/gpui/src/app.rs` 建立主窗口、状态栏、热键和运行时。
-`apps/gpui/src/host/mod.rs` 解析：
+`crates/anywhere-gpui/src/main.rs` 验证产品系统版本并启动 GPUI application。
+`crates/anywhere-gpui/src/app.rs` 建立主窗口、状态栏、热键和运行时。
+`crates/anywhere-gpui/src/host/mod.rs` 解析：
 
 - 数据目录：macOS 为 `~/Library/Application Support/Anywhere`，Windows 为 `%LOCALAPPDATA%\Anywhere`；
 - 用户已批准 Web 包、应用历史自定义适配与模块存储：位于数据目录下的对应子目录；
@@ -58,14 +58,14 @@ Control=1、Alt=2、Shift=4、Meta=8。未知版本不执行其中绑定，也�
 - 标准页面命令使用平台惯例的 Command / Ctrl。
 - 注册失败恢复旧绑定；冲突时显示状态并要求重新选择。
 
-控制器位于 `apps/gpui/src/host/hotkeys.rs`，由 GPUI 事件线程拥有。
+控制器位于 `crates/anywhere-gpui/src/host/hotkeys.rs`，由 GPUI 事件线程拥有。
 Windows 的物理热键注册、布局和冲突矩阵尚待实机验收。
 
 ## 状态栏、窗口与预览
 
-macOS 在 `apps/gpui/src/platform/macos/status_item.rs` 使用 `NSStatusItem` 提供恢复入口。
+macOS 在 `crates/anywhere-gpui/src/platform/macos/status_item.rs` 使用 `NSStatusItem` 提供恢复入口。
 主窗口关闭执行 Quick Look / Web / 待执行资格清理后隐藏。Clipboard Shelf（floating）与 Running Tasks（normal）使用各自独立的 GPUI 窗口；Quick Look 在
-`apps/gpui/src/platform/macos/preview.rs` 使用 `QLPreviewPanel`。
+`crates/anywhere-gpui/src/platform/macos/preview.rs` 使用 `QLPreviewPanel`。
 
 文件与剪贴板资源由 Rust 校验，GPUI 只管理当前选择和 preview generation。关闭
 回调绑定资源与 generation，旧预览不能影响新目标。Windows 的预览请求

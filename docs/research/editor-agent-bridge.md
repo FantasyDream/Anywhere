@@ -1,6 +1,6 @@
 # 编辑器与 Agent 项目目录探索
 
-> 说明：本文中的调研观测基于原调研日期（2026-10-08）；V0.16 开发增量已在源码落地 `editor_bridge` 与 [Anywhere Editor Companion](../../packages/editor-companion/README.md)（面向 VS Code / VS Code Insiders / Cursor / Windsurf / VSCodium 本地编辑器窗口），Cursor 独立 Agents 窗口与 ChatGPT / Codex 仍未接入。实际接口以 [开发动作](../developer-actions.md) 与当前源码为准。
+> 说明：本文中的调研观测基于原调研日期（2026-10-08）；V0.16 开发增量已在源码落地 `editor_bridge` 与 [Anywhere Editor Companion](../../plugins/editor-companion/README.md)（面向 VS Code / VS Code Insiders / Cursor / Windsurf / VSCodium 本地编辑器窗口），Cursor 独立 Agents 窗口与 ChatGPT / Codex 仍未接入。实际接口以 [开发动作](../developer-actions.md) 与当前源码为准。
 
 日期：2026-10-08。开发版本：0.6.0+22。
 

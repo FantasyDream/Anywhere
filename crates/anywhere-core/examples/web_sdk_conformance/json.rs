@@ -12,18 +12,18 @@ async fn query(
     revision: u32,
     text: &str,
     mode: InputMode,
-) -> Result<LauncherState> {
+) -> Result<std::sync::Arc<LauncherState>> {
     let mut state = app
         .update_context_input(id, text.into(), revision, None, mode)
         .await?
         .context("query did not publish")?;
     tokio::time::timeout(Duration::from_secs(5), async {
         while !state.context_complete {
-            let cursor = (u64::from(state.revision) << 32) | u64::from(state.snapshot_seq);
+            let cursor = state.cursor();
             let SnapshotWait::Updated(next) = app.wait_for_snapshot(id, cursor).await else {
                 anyhow::bail!("query ended before Context completed")
             };
-            state = *next;
+            state = next;
         }
         Ok::<_, anyhow::Error>(state)
     })

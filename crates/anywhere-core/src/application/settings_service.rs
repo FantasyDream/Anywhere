@@ -1,7 +1,7 @@
 //! Settings coordination: native policy and typed data refresh.
 //! Contributions are captured once at startup; changes never construct a feature again.
 use super::{
-    native_features::{BuiltinCatalog, FeatureSettings},
+    catalog::native::{BuiltinCatalog, FeatureSettings},
     Application,
 };
 use crate::{
@@ -374,7 +374,7 @@ impl SettingsService {
             !hidden.contains(&action.id) && !hidden_browser.contains(&action.id)
         });
         app.publish_selected_catalog(
-            super::feature_catalog::CatalogSelection {
+            crate::application::catalog::features::CatalogSelection {
                 registry,
                 providers: self.catalog.providers.clone(),
                 sources: self.catalog.sources.clone(),

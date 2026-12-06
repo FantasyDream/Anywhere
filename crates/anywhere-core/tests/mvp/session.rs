@@ -160,13 +160,10 @@ async fn a_slow_candidate_source_does_not_hold_the_session_lock() {
     let application = Arc::new(application);
     let state = application.activate().await.unwrap().unwrap();
     application.catalog_ready().await;
+    let session_id = state.session_id;
     let query = tokio::spawn({
         let application = application.clone();
-        async move {
-            application
-                .update_input(state.session_id, "hold".into(), 1)
-                .await
-        }
+        async move { application.update_input(session_id, "hold".into(), 1).await }
     });
     started.notified().await;
     assert!(
@@ -632,11 +629,9 @@ async fn old_async_results_are_discarded_after_revision_session_and_hide() {
         let app = Arc::new(app);
         let state = app.activate().await.unwrap().unwrap();
         let worker = app.clone();
-        let pending = tokio::spawn(async move {
-            worker
-                .update_input(state.session_id, "slow".into(), 1)
-                .await
-        });
+        let session_id = state.session_id;
+        let pending =
+            tokio::spawn(async move { worker.update_input(session_id, "slow".into(), 1).await });
         started.notified().await;
         match transition {
             "revision" => {
@@ -1283,7 +1278,7 @@ async fn every_named_performance_metric_is_emitted_for_one_activation() {
         // hotkey_to_visible is the native host's, not the core's.
         if metric == metrics::HOTKEY_TO_VISIBLE {
             assert!(
-                include_str!("../../../../apps/gpui/src/app.rs").contains(metric),
+                include_str!("../../../anywhere-gpui/src/app/events.rs").contains(metric),
                 "the GPUI host must still emit {metric}"
             );
             continue;

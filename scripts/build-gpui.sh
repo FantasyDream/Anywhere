@@ -18,7 +18,7 @@ SIGN_IDENTITY="${ANYWHERE_CODESIGN_IDENTITY:-Anywhere Local Code Signing}"
 python3 scripts/generate-design-tokens.py --check
 python3 scripts/generate-gpui-localizations.py --check
 python3 -m unittest discover -s scripts/tests -p test_gpui_localizations.py
-plutil -lint apps/gpui/macos/Info.plist apps/gpui/macos/Release.entitlements
+plutil -lint crates/anywhere-gpui/macos/Info.plist crates/anywhere-gpui/macos/Release.entitlements
 
 cargo build --locked --release -p anywhere-gpui
 
@@ -33,7 +33,7 @@ rm -rf "$DSYM_DEST"
 if [[ -d "$DSYM_SOURCE" ]]; then
   ditto "$DSYM_SOURCE" "$DSYM_DEST"
 fi
-cp apps/gpui/macos/Info.plist "$APP/Contents/Info.plist"
+cp crates/anywhere-gpui/macos/Info.plist "$APP/Contents/Info.plist"
 cp resources/icon/Anywhere.icns "$APP/Contents/Resources/Anywhere.icns"
 ditto resources/native-localizations "$APP/Contents/Resources"
 cp LICENSE "$APP/Contents/Resources/Licenses/Anywhere.txt"
@@ -52,7 +52,7 @@ if [[ "$SIGN_IDENTITY" == "-" ]] ||
   exit 1
 fi
 
-sign_options=(--force --sign "$SIGN_IDENTITY" --entitlements apps/gpui/macos/Release.entitlements)
+sign_options=(--force --sign "$SIGN_IDENTITY" --entitlements crates/anywhere-gpui/macos/Release.entitlements)
 if [[ "${ANYWHERE_MACOS_DISTRIBUTION:-}" == developer-id ]]; then
   sign_options+=(--options runtime --timestamp)
 fi

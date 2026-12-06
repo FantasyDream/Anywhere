@@ -457,7 +457,7 @@ async fn capture_state(
     revision: Revision,
     source: ContextSource,
     type_id: &str,
-) -> LauncherState {
+) -> Arc<LauncherState> {
     for _ in 0..200 {
         if let Some(state) = app.latest_state(session_id) {
             if state.revision == revision

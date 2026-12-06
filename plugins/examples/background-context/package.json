@@ -8,7 +8,7 @@
     "check": "tsc --noEmit"
   },
   "dependencies": {
-    "@anywhere/sdk": "file:../../../packages/plugin-sdk"
+    "@anywhere/sdk": "file:../../plugin-sdk"
   },
   "devDependencies": {
     "esbuild": "0.28.2",

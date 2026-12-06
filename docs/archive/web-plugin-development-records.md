@@ -35,7 +35,7 @@ P2 验证（2026-10-18）：新增 10 个 Rust 目录 / 调用集成用例及 1 
 
 #### P3 已实现的 SDK / Rust 代理
 
-- [SDK](../../packages/plugin-sdk/README.md) 是浏览器 ESM，运行时无 npm 依赖；只有具体方法，没有通用 Host invoke。请求类型、输入 DTO、错误码与配额从 Rust 生成 [协议 schema](../../resources/web-plugin-bridge.schema.json) 和 TypeScript contract，生成物漂移纳入完整检查。SDK 有 8 / 16 请求调度、AbortSignal 与 dispose，不自动重试复制或写入。
+- [SDK](../../plugins/plugin-sdk/README.md) 是浏览器 ESM，运行时无 npm 依赖；只有具体方法，没有通用 Host invoke。请求类型、输入 DTO、错误码与配额从 Rust 生成 [协议 schema](../../resources/web-plugin-bridge.schema.json) 和 TypeScript contract，生成物漂移纳入完整检查。SDK 有 8 / 16 请求调度、AbortSignal 与 dispose，不自动重试复制或写入。
 - `anywhere-plugin::web::wire` 只解析有界控制帧；Envelope 和方法参数严格检查未知 / 重复字段、嵌套与条目数，不信任 `pluginId`、`approved`、`userGesture`。Rust 从 Host 另行提供的文档身份判定权限；每文档最多 4,096 个请求 ID，防重放集合不无限增长。
 - Application 的 `broker.rs` 规划明确能力，`rpc_dispatch.rs` 管理 blocking worker / 取消 / Host 确认，`rpc_state.rs` 和 `transfer.rs` 管理请求与一个有界文本缓冲。排队任务在执行前复验资格，读结果在交付前再次复验；隐藏 / 返回 / 重载 / 撤销取消旧文档请求。已开始的 OS I/O 不承诺可以撤回，错误也不承诺可安全重试。
 - 剪贴板读取 / 写入分别检查声明与批准；请求只产生原生 `WebConfirmation`，不能序列化给页面当授权令牌。Host 决定是否批准，Rust 一次性消费已捕获的操作与正文；重复确认、取消或失效后确认均不能再次执行。测试宿主的确认仅作用于合成剪贴板，正式确认 UI 仍在 P4。

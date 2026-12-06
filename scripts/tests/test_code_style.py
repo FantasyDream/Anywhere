@@ -52,12 +52,13 @@ class CodeStyleSourcesTests(unittest.TestCase):
     def test_px_literal_budget_allows_reduction_and_rejects_growth(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            file_path = root / 'apps/gpui/src/launcher/view/example.rs'
+            file_path = root / 'crates/anywhere-gpui/src/launcher/view/example.rs'
             file_path.parent.mkdir(parents=True, exist_ok=True)
             budget_path = root / 'scripts/px-literal-budget.json'
             budget_path.parent.mkdir(parents=True, exist_ok=True)
             budget_path.write_text(
-                '{"files": {"apps/gpui/src/launcher/view/example.rs": 1}}\n')
+                '{"files": {"crates/anywhere-gpui/src/launcher/view/example.rs": 1}}\n'
+            )
 
             file_path.write_text(
                 'fn render() { let _ = px(12.); }\n#[cfg(test)]\nmod tests { fn t() { let _ = px(99.); } }\n'
@@ -77,7 +78,7 @@ class CodeStyleSourcesTests(unittest.TestCase):
             self.assertEqual(len(errors), 1)
             self.assertIn('exceeds budget 1', errors[0])
 
-            unlisted = root / 'apps/gpui/src/launcher/view/new_file.rs'
+            unlisted = root / 'crates/anywhere-gpui/src/launcher/view/new_file.rs'
             unlisted.write_text('fn render() { let _ = px(8.); }\n')
             errors = module.check_px_literal_budget(root=root,
                                                     budget_path=budget_path)

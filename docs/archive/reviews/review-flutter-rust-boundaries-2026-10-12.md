@@ -70,7 +70,7 @@ ActivationPrefill（历史源码 `apps/flutter/lib/launcher/activation_prefill.d
 
 ### 3.4 通用 Source 协调尚有文件领域耦合
 
-请求构建（历史源码 `crates/anywhere-core/src/application/search_sources.rs:190`） 对所有异步来源发同一个 FileSearchRequest payload；来源选择、配置版本与提交有 files 分支。`Any` 是内部运行时类型容器，不能被称为外部插件协议。
+请求构建（历史源码 `crates/anywhere-core/src/application/session/sources.rs:190`） 对所有异步来源发同一个 FileSearchRequest payload；来源选择、配置版本与提交有 files 分支。`Any` 是内部运行时类型容器，不能被称为外部插件协议。
 
 来源注册（历史源码 `crates/anywhere-core/src/application/launcher_service.rs:352`） 直接 push，没有拒绝重复 SourceId；提交的 source_candidates 以该 ID 为所有权 key。新增来源应先校验标识唯一，声明自己接受的查询模式、构建自己的请求。文件冻结/进度/加载追加交给文件工作区协调器，通用协调只管凭证、批次和来源生命周期。
 
@@ -92,7 +92,7 @@ Bridge 的 api.rs 当前 958 行，不是生成文件膨胀导致的手写问题
 
 上一轮已移除每次 more 全量读取 matches 和每行生成二级动作；本轮不重复报告它们未修复。
 
-仍存在累计列表复制：锁内拷贝（历史源码 `crates/anywhere-core/src/application/session_runtime.rs:447`）、snapshot 准备（历史源码 `crates/anywhere-core/src/application/snapshot.rs:94`）、全量执行表（历史源码 `crates/anywhere-core/src/application/session_runtime.rs:599`）。扫描进度更新也重建累计候选；Bridge/Flutter 接收整份列表。磁盘遍历和排序批次有界不等于整条展示链路恒定内存。
+仍存在累计列表复制：锁内拷贝（历史源码 `crates/anywhere-core/src/application/session/resolver.rs:447`）、snapshot 准备（历史源码 `crates/anywhere-core/src/application/session/snapshot.rs:94`）、全量执行表（历史源码 `crates/anywhere-core/src/application/session/resolver.rs:599`）。扫描进度更新也重建累计候选；Bridge/Flutter 接收整份列表。磁盘遍历和排序批次有界不等于整条展示链路恒定内存。
 
 建议先测 1k / 10k 已加载行下的 commit / bridge / Dart 分配与进度更新延迟，再把进度更新从候选更新中分离、追加批次增量传输。保留连续列表、稳定选择和早期行可执行，不恢复用户分页。没有新的 App RSS 或帧率测量，因此这里只报告代码成本，不能宣称当前用户界面已经卡顿。
 

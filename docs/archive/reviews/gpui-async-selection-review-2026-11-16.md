@@ -20,11 +20,11 @@
 
 实现位置：
 
-- [view/mod.rs](../../../apps/gpui/src/launcher/view/mod.rs)：请求收包、预览资格、
+- [view/mod.rs](../../../crates/anywhere-gpui/src/launcher/view/mod.rs)：请求收包、预览资格、
   选择同步、应用历史收尾和菜单开关。
-- [input.rs](../../../apps/gpui/src/launcher/view/input.rs)：Shelf 首尾 / 数字快捷键。
-- [navigation.rs](../../../apps/gpui/src/launcher/view/navigation.rs)：隐藏与恢复查询。
-- [async_regressions.rs](../../../apps/gpui/src/launcher/view/tests/async_regressions.rs)：
+- [input.rs](../../../crates/anywhere-gpui/src/launcher/view/input.rs)：Shelf 首尾 / 数字快捷键。
+- [navigation.rs](../../../crates/anywhere-gpui/src/launcher/view/navigation.rs)：隐藏与恢复查询。
+- [async_regressions.rs](../../../crates/anywhere-gpui/src/launcher/view/tests/async_regressions.rs)：
   独立回归模块。
 
 G02 在修改生产逻辑前已通过定向回归复现失败：旧回包使新操作的

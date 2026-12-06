@@ -64,6 +64,7 @@ flowchart TD
     App --> Core[Core：Context / Action / Search / Ranking]
     App --> Features[静态内置功能模块]
     Features --> Core
+    Core --> Search[anywhere-search：文字匹配、拼音与评分]
     App --> Persistence[SQLite / 配置存储]
     App --> Platform[系统能力适配器]
     Features --> Platform

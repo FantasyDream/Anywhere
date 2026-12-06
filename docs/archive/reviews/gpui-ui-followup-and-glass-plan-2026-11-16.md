@@ -13,8 +13,8 @@
 ### R1 · P2 · 正常模式的全窗遮罩使玻璃接近实色
 
 位置：[design-tokens.json](../../../resources/design-tokens.json) 的 `contentScrim`，
-[theme.rs](../../../apps/gpui/src/ui/theme.rs) 的 `content_scrim`，以及
-[LauncherView](../../../apps/gpui/src/launcher/view/mod.rs) 根容器背景。
+[theme.rs](../../../crates/anywhere-gpui/src/ui/theme.rs) 的 `content_scrim`，以及
+[LauncherView](../../../crates/anywhere-gpui/src/launcher/view/mod.rs) 根容器背景。
 
 默认值从 `#a0303438` 改为 `#ed303438`。Root token 仍透明，原生 Glass 仍为
 Regular / nil tint；退化来自覆盖原生材质的内容层，且影响全部产品页面。
@@ -35,9 +35,9 @@ Glass 自身还有采样、着色、折射和高光。
 ### R2 · P2 · 原生 Esc 绕过新增的模态取消与焦点恢复
 
 位置：`view/mod.rs::handle_settings_escape`、
-[navigation.rs](../../../apps/gpui/src/launcher/view/navigation.rs) 的
+[navigation.rs](../../../crates/anywhere-gpui/src/launcher/view/navigation.rs) 的
 `handle_settings_escape_from_platform`，以及
-[platform/mod.rs](../../../apps/gpui/src/platform/mod.rs) 的 Settings Esc 监视器。
+[platform/mod.rs](../../../crates/anywhere-gpui/src/platform/mod.rs) 的 Settings Esc 监视器。
 
 GPUI 新拦截器知道如何取消 Clipboard 确认；原生本地监视器先吞掉设置窗口的 Esc，
 再经 `PlatformEvent::SettingsEscape` 调用旧的 `handle_key` 路径。旧处理器没有

@@ -71,11 +71,11 @@ Windows Combined 先尝试 Everything，通过本地 IPC 查询冻结根目录�
 | `features/filesystem/scan/record.rs` / `traversal.rs` / `storage.rs` | 有界原始路径记录格式；磁盘 FIFO 遍历、队列完成即回收与 512 MiB 查询级写入预算 |
 | `features/filesystem/scan/progress.rs` / `pagination.rs` | 有界诊断、已提交边界；首批读取与连续批次交付 |
 | `features/filesystem/result_store.rs` | 有界外部排序、未读尾部归并、失败重建 |
-| `application/source_runtime.rs` | 通用异步来源 admission、取消、批次与版本校验 |
-| `application/file_workspace.rs` | 文件配置、进度、冻结、页面替换和 query-bound cursor 校验 |
-| `application/object_actions.rs` | 按选中对象生成二级动作和凭证复验 |
+| `application/session/source_runtime.rs` | 通用异步来源 admission、取消、批次与版本校验 |
+| `application/files/workspace.rs` | 文件配置、进度、冻结、页面替换和 query-bound cursor 校验 |
+| `application/execution/objects.rs` | 按选中对象生成二级动作和凭证复验 |
 | Platform `search_storage` / macOS `file_search` | 原始路径编码、私有临时目录与租约、多范围 MDQuery |
-| GPUI `launcher/view/controllers/file_search.rs` | 分页与 follow 共用快照顺序，维护加载状态与键盘选择 |
+| GPUI `launcher/view/file_search/controller.rs` | 分页与 follow 共用快照顺序，维护加载状态与键盘选择 |
 
 ## 资源与生命周期
 

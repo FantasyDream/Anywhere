@@ -14,13 +14,10 @@ on:
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'crates/**'
-      - 'apps/gpui/**'
       - 'plugins/**'
-      - 'packages/plugin-sdk/**'
       - 'resources/**'
       - 'LICENSE'
       - 'scripts/**'
-      - 'tools/code-style/**'
       - '.editorconfig'
       - '.clang-format'
       - '.style.yapf'
@@ -56,7 +53,7 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: .tools/code-style/swift-format
-          key: code-style-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift-toolchain.outputs.hash }}-${{ hashFiles('scripts/setup-code-style.sh', 'tools/code-style/swift-package.resolved') }}
+          key: code-style-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift-toolchain.outputs.hash }}-${{ hashFiles('scripts/setup-code-style.sh', 'scripts/code-style/swift-package.resolved') }}
       - name: Install isolated code style tools
         run: scripts/setup-code-style.sh
       - uses: dtolnay/rust-toolchain@master
@@ -122,11 +119,12 @@ jobs:
           ANYWHERE_NOTARY_KEY_ID: ${{ secrets.ANYWHERE_NOTARY_KEY_ID }}
           ANYWHERE_NOTARY_ISSUER: ${{ secrets.ANYWHERE_NOTARY_ISSUER }}
         run: bash scripts/notarize-macos.sh build/Anywhere.app build/notarization.json
-      - name: Archive app and verify the extracted bundle
+      - name: Build installers, archive app and verify extracted content
         env:
           RELEASE_CANDIDATE: ${{ inputs.release_candidate }}
         run: |
           scripts/package-macos.sh build/Anywhere.app
+          scripts/package-macos-installer.sh build/Anywhere.app
           provenance_args=()
           if [[ "$RELEASE_CANDIDATE" == true ]]; then
             provenance_args+=(--notarization build/notarization.json)
@@ -143,12 +141,21 @@ jobs:
             xcrun stapler validate "$extracted/Anywhere.app"
             spctl --assess --type execute --verbose "$extracted/Anywhere.app"
           fi
+          shasum -a 256 -c "Anywhere-macos-$(uname -m).pkg.sha256"
+          shasum -a 256 -c "Anywhere-macos-$(uname -m).dmg.sha256"
+          pkgutil --payload-files "Anywhere-macos-$(uname -m).pkg" |
+            grep -Fxq './Anywhere.app/Contents/MacOS/Anywhere'
+          hdiutil verify "Anywhere-macos-$(uname -m).dmg"
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ inputs.release_candidate && 'Anywhere-RC-macOS' || 'Anywhere-macOS' }}-${{ runner.arch }}-${{ github.sha }}
           path: |
             build/Anywhere-macos-*.zip
             build/Anywhere-macos-*.zip.sha256
+            build/Anywhere-macos-*.pkg
+            build/Anywhere-macos-*.pkg.sha256
+            build/Anywhere-macos-*.dmg
+            build/Anywhere-macos-*.dmg.sha256
             build/package-provenance-macos-*.json
             build/Anywhere.app.dSYM
           if-no-files-found: error

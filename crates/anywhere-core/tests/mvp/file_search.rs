@@ -174,7 +174,7 @@ async fn streaming_completion_and_failure_preserve_the_frozen_selection_and_repo
         app.deactivate(id).unwrap();
     }
 }
-async fn files_ready(app: &Application, id: SessionId, revision: Revision) -> LauncherState {
+async fn files_ready(app: &Application, id: SessionId, revision: Revision) -> Arc<LauncherState> {
     tokio::time::timeout(Duration::from_secs(3), async {
         loop {
             if let Some(state) = app.latest_state(id) {

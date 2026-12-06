@@ -1,6 +1,23 @@
 //! Preparing a private local data file is an OS concern, independent of SQLite.
-use anyhow::{ensure, Result};
-use std::{fs::OpenOptions, path::Path};
+use anyhow::{ensure, Context, Result};
+use std::{fs::OpenOptions, io::Write as _, path::Path};
+
+/// Replace a private data file with a synced temporary file in its own directory.
+///
+/// # Errors
+/// Returns an error if the temporary file cannot be written, synced or persisted.
+pub fn replace_file(path: &Path, bytes: &[u8]) -> Result<()> {
+    let parent = path.parent().context("private file needs a directory")?;
+    let mut file = tempfile::NamedTempFile::new_in(parent)?;
+    file.write_all(bytes)?;
+    file.as_file().sync_all()?;
+    file.persist(path).map_err(|error| error.error)?;
+    #[cfg(unix)]
+    if let Ok(directory) = std::fs::File::open(parent) {
+        let _ = directory.sync_all();
+    }
+    Ok(())
+}
 
 pub fn prepare_file(path: &Path) -> Result<()> {
     if let Ok(metadata) = std::fs::symlink_metadata(path) {
@@ -29,10 +46,13 @@ pub fn prepare_file(path: &Path) -> Result<()> {
     Ok(())
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use std::os::unix::fs::{symlink, PermissionsExt};
+
+    #[cfg(unix)]
     #[test]
     fn existing_and_new_files_are_private_and_symlinks_are_rejected() {
         let directory = tempfile::tempdir().unwrap();
@@ -51,5 +71,48 @@ mod tests {
         let alias = directory.path().join("alias");
         symlink(&file, &alias).unwrap();
         assert!(prepare_file(&alias).is_err());
+    }
+
+    #[test]
+    fn failed_replacement_cleans_up_only_its_temporary_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("occupied");
+        std::fs::create_dir(&target).unwrap();
+        let sentinel = target.join("keep");
+        std::fs::write(&sentinel, b"existing").unwrap();
+
+        assert!(replace_file(&target, b"replacement").is_err());
+        assert_eq!(std::fs::read(sentinel).unwrap(), b"existing");
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn concurrent_replacements_only_publish_complete_private_files() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("settings");
+        let original = vec![b'o'; 4096];
+        let left = vec![b'l'; 4096];
+        let right = vec![b'r'; 8192];
+        replace_file(&path, &original).unwrap();
+
+        std::thread::scope(|scope| {
+            let first = scope.spawn(|| replace_file(&path, &left));
+            let second = scope.spawn(|| replace_file(&path, &right));
+            #[cfg(unix)]
+            for _ in 0..16 {
+                let current = std::fs::read(&path).unwrap();
+                assert!(current == original || current == left || current == right);
+            }
+            first.join().unwrap().unwrap();
+            second.join().unwrap().unwrap();
+        });
+        let result = std::fs::read(&path).unwrap();
+        assert!(result == left || result == right);
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
+        #[cfg(unix)]
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
     }
 }

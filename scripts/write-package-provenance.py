@@ -50,6 +50,13 @@ result = {
     'workflow':
         f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}",
 }
+for key, filename in [
+    ('installer', f'{app.stem}-macos-{architecture}.pkg'),
+    ('disk_image', f'{app.stem}-macos-{architecture}.dmg'),
+]:
+    packaged = app.parent / filename
+    if packaged.is_file():
+        result[f'{key}_sha256'] = sha256(packaged)
 if args.notarization:
     submission = json.loads(args.notarization.read_text(encoding='utf-8'))
     if submission.get('status') != 'Accepted' or not submission.get('id'):
@@ -67,6 +74,6 @@ with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
     summary.write(
         f"Source: `{commit}`\n\nArchitecture: `{result['architecture']}`\n\n")
     summary.write(
-        'ZIP, SHA-256 and source metadata are available in this run’s artifact.\n\n'
-    )
+        'ZIP, installer, disk image, SHA-256 and source metadata are available '
+        'in this run’s artifact.\n\n')
     summary.write(f"Signing: {result['signing']}\n")

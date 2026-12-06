@@ -27,7 +27,7 @@ Rust Core 负责 Context、匹配、排序、授权和执行。自动化、构�
 | 文档 | 用途 |
 |---|---|
 | [仓库阅读入口](../AGENTS.md) | AI / 开发者的代码地图、稳定边界与验证入口 |
-| [架构](architecture.md) | Rust Core / GPUI / macOS 与 Windows 系统适配的分工、静态模块、快照、取消与执行 |
+| [架构](architecture.md) | 依赖边界、运行时所有权、按功能组织的页面，以及下一阶段迁移顺序 |
 | [GPUI 交付范围与验收状态](mvp-gpui.md) | 当前源码、已发布开发预览、工程证据与实机状态 |
 | [Context 模型](context-model.md) | 类型、来源、Provider 图、等价与身份 |
 | [默认输入](context-input-navigation.md) | 选中文本、15 秒剪贴板、InputMode 和 Esc |

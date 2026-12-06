@@ -6,7 +6,7 @@
 不能承载原生 Liquid Glass。透明页面、非 opaque 的 NSWindow / CAMetalLayer
 均不足以证明没有绘制纯色背景。Root 仍可画一个覆盖整个窗口的不透明 quad。
 
-修复位于 `apps/gpui/src/app.rs` 的 `configure_component_theme()`：同时设置
+修复位于 `crates/anywhere-gpui/src/app.rs` 的 `configure_component_theme()`：同时设置
 `theme.colors.background` 和 `theme.tokens.background` 为透明。真正影响当前
 Root 绘制的是 token 的 `background`，只改代表色或 LauncherView 均不够。
 

@@ -24,11 +24,14 @@ def check_lock(path):
 
 
 def main():
-    names = subprocess.check_output(
-        ['git', 'ls-files', '-z', '*package-lock.json'], cwd=ROOT).split(b'\0')
+    names = subprocess.check_output([
+        'git', 'ls-files', '--cached', '--others', '--exclude-standard', '-z',
+        '*package-lock.json'
+    ],
+                                    cwd=ROOT).split(b'\0')
     count = 0
     failures = []
-    for name in names:
+    for name in sorted(set(names)):
         if not name:
             continue
         path = ROOT / name.decode()

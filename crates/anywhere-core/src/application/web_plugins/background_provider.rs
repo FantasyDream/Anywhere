@@ -29,7 +29,7 @@ struct BackgroundProvider {
     file: crate::persistence::web_packages::WebResourceFile,
     permissions: Vec<WebPermission>,
     active: Arc<AtomicBool>,
-    session: Arc<crate::application::session_coordinator::SessionCoordinator>,
+    session: Arc<crate::application::session::coordinator::SessionCoordinator>,
     platform: Arc<dyn Platform>,
 }
 #[derive(Deserialize)]
@@ -43,7 +43,7 @@ impl WebPluginCatalog {
     pub(super) fn append_providers(
         &self,
         base: &ContextProviderRegistry,
-        session: Arc<crate::application::session_coordinator::SessionCoordinator>,
+        session: Arc<crate::application::session::coordinator::SessionCoordinator>,
         platform: Arc<dyn Platform>,
         diagnostics: &Diagnostics,
     ) -> Result<ContextProviderRegistry> {

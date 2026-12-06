@@ -95,7 +95,7 @@ Build 8 实机验证 Settings → Clipboard 显示采集开关、自动填入及
 
 | 重构目标 | 当前实现与直接证据 |
 |---|---|
-| 第一方静态模块，移除热加载 | `features/clipboard/registration.rs` 参与 Cargo 编译期目录；`features/catalog.rs` 与 `application/native_features.rs` 保持启动装配，未加入加载 / 重载生命周期 |
+| 第一方静态模块，移除热加载 | `features/clipboard/registration.rs` 参与 Cargo 编译期目录；`features/catalog.rs` 与 `application/catalog/native.rs` 保持启动装配，未加入加载 / 重载生命周期 |
 | 服务与数据适配分离 | `features/clipboard/history.rs` 定义 repository，`service.rs` 管理资格和用例，`content.rs` 生成预览；`persistence/clipboard.rs` 仅执行存储 / 查询，移除重复的 `detail` 预览入口 |
 | Flutter 只管理交互和展示 | 页面 / 会话 / 预览 / 悬浮窗移至 `lib/features/clipboard/`；原始格式恢复、匹配、配额和图片生成留在 Rust |
 | 领域局部注册，Launcher 保持通用 | Flutter 功能目录的 `registration.dart` 提交页面和窗口工厂，`tools/builtin_tool_pages.dart` 只组合；Controller 使用通用 `ToolPageRegistry`，没有新增剪贴板业务分支 |

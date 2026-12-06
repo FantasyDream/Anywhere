@@ -1,6 +1,6 @@
 //! Launcher facade: activation capture, request lifecycle, execution, subscription.
 use crate::{
-    application::session_runtime::Resolver, core::action::descriptor::ActionRegistry,
+    application::session::resolver::Resolver, core::action::descriptor::ActionRegistry,
     core::context::engine::ContextGraphRun, core::ranking::usage::UsageRepository,
 };
 use anyhow::Result;
@@ -46,7 +46,7 @@ pub struct Application {
     pub(super) file_search_source: Arc<crate::features::filesystem::search::FileSearchSource>,
     pub(super) isolated_file_search: bool,
     pub(super) preview_worker: Arc<tokio::sync::Semaphore>,
-    pub(super) context_capture: super::context_capture::ContextCaptureService,
+    pub(super) context_capture: crate::application::session::capture::ContextCaptureService,
 }
 
 impl Application {
@@ -78,8 +78,10 @@ impl Application {
     ) -> Self {
         platform.start_clipboard_tracking();
         let resolver = Resolver::new(registry, history);
-        let (source, sources) =
-            super::composition::builtin_sources(platform.clone(), resolver.base_registry());
+        let (source, sources) = crate::application::catalog::composition::builtin_sources(
+            platform.clone(),
+            resolver.base_registry(),
+        );
         let file_search_policy = source.policy.clone();
         for source in sources {
             resolver
@@ -87,8 +89,10 @@ impl Application {
                 .register_async_source(source)
                 .expect("invalid built-in source");
         }
-        let context_capture =
-            super::context_capture::ContextCaptureService::new(platform.clone(), resolver.clone());
+        let context_capture = crate::application::session::capture::ContextCaptureService::new(
+            platform.clone(),
+            resolver.clone(),
+        );
         Self {
             tool_windows: Default::default(),
             object_selection_order: Default::default(),
@@ -162,32 +166,31 @@ impl Application {
 
     /// Revoke interaction and execution eligibility without waiting on I/O.
     ///
-    /// The retained snapshot expires asynchronously after the shared launcher
-    /// retention interval. Calling this repeatedly for the same suspension does
-    /// not extend that interval because resume advances the execution epoch.
+    /// The first hide sets the deadline. Resume clears it, and a later hide sets
+    /// a new one. Execution policy may change independently of retention.
     pub fn suspend_session_now(&self, session_id: SessionId) -> Result<()> {
-        let epoch = {
+        let deadline = {
             let mut session = self.session()?;
-            if session.state.session_id != session_id || self.resolver.is_abandoned() {
+            if session.state.session_id != session_id
+                || session.is_suspended()
+                || self.resolver.is_abandoned()
+            {
                 return Ok(());
             }
-            session.suspended = true;
             self.web_plugins.suspend()?;
-            self.resolver.session.advance_execution() + 1
+            self.resolver.session.advance_execution();
+            let deadline = tokio::time::Instant::now()
+                + Duration::from_millis(anywhere_protocol::policy::LAUNCHER_RETENTION_MS);
+            session.suspended_until = Some(deadline);
+            deadline
         };
         let resolver = self.resolver.clone();
         let files = self.file_search_source.clone();
         let web_plugins = self.web_plugins.clone();
         tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(
-                anywhere_protocol::policy::LAUNCHER_RETENTION_MS,
-            ))
-            .await;
+            tokio::time::sleep_until(deadline).await;
             let mut session = resolver.session.access_for_revoke();
-            if session.state.session_id == session_id
-                && session.suspended
-                && resolver.session.execution_epoch() == epoch
-            {
+            if session.state.session_id == session_id && session.suspended_until == Some(deadline) {
                 session.invalidate_execution();
                 web_plugins.revoke();
                 resolver.abandon_session();
@@ -197,16 +200,18 @@ impl Application {
         Ok(())
     }
 
-    pub fn resume_session(&self, session_id: SessionId) -> Result<Option<LauncherState>> {
+    pub fn resume_session(&self, session_id: SessionId) -> Result<Option<Arc<LauncherState>>> {
         {
             let mut session = self.session()?;
             if session.state.session_id != session_id
-                || !session.suspended
+                || session
+                    .suspended_until
+                    .is_none_or(|deadline| deadline <= tokio::time::Instant::now())
                 || self.resolver.is_abandoned()
             {
                 return Ok(None);
             }
-            session.suspended = false;
+            session.suspended_until = None;
             self.resolver.session.advance_execution();
         }
         self.resolver.recompute_current(session_id);
@@ -217,26 +222,27 @@ impl Application {
         // input so the Host can resume/reissue it without displaying stale rows.
         let session = self.session()?;
         if session.state.session_id != session_id
-            || session.suspended
+            || session.is_suspended()
             || self.resolver.is_abandoned()
         {
             return Ok(None);
         }
-        let mut state = session.state.clone();
-        state.candidates = Arc::new(Vec::new());
-        state.result_actions = Arc::default();
-        state.context_candidates = Arc::default();
-        Ok(Some(state))
+        Ok(Some(Arc::new(LauncherState {
+            candidates: Arc::default(),
+            result_actions: Arc::default(),
+            context_candidates: Arc::default(),
+            ..(*session.state).clone()
+        })))
     }
 
     /// Latest committed snapshot for a session, whatever task published it.
     ///
     /// Late context is published by a background task, so this is the only way a
     /// bridge can observe an enrichment that happened after `activate` returned.
-    pub fn latest_state(&self, session_id: SessionId) -> Option<LauncherState> {
+    pub fn latest_state(&self, session_id: SessionId) -> Option<Arc<LauncherState>> {
         let state = self.resolver.latest_tx.borrow().clone()?;
         (state.session_id == session_id && self.resolver.is_current(session_id, state.revision))
-            .then(|| (*state).clone())
+            .then_some(state)
     }
 
     /// Commit policy persistence before atomically publishing the new catalog.
@@ -251,7 +257,7 @@ impl Application {
         persist: impl FnOnce() -> Result<()>,
     ) -> Result<()> {
         self.publish_selected_catalog(
-            super::feature_catalog::CatalogSelection {
+            crate::application::catalog::features::CatalogSelection {
                 registry,
                 providers,
                 sources,
@@ -331,7 +337,7 @@ impl Application {
             return SnapshotWait::Superseded;
         }
         if let Some(state) = self.beyond(session_id, after) {
-            return SnapshotWait::Updated(Box::new(state));
+            return SnapshotWait::Updated(state);
         }
         let mut updates = self.state_updates();
         let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
@@ -340,7 +346,7 @@ impl Application {
                 return SnapshotWait::Superseded;
             }
             if let Some(state) = self.beyond(session_id, after) {
-                return SnapshotWait::Updated(Box::new(state));
+                return SnapshotWait::Updated(state);
             }
             let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
             if remaining.is_zero() {
@@ -354,9 +360,9 @@ impl Application {
         }
     }
 
-    fn beyond(&self, session_id: SessionId, after: u64) -> Option<LauncherState> {
+    fn beyond(&self, session_id: SessionId, after: u64) -> Option<Arc<LauncherState>> {
         self.latest_state(session_id)
-            .filter(|state| snapshot_cursor(state) > after)
+            .filter(|state| state.cursor() > after)
     }
 
     pub fn is_session_active(&self, session_id: SessionId) -> bool {
@@ -410,7 +416,8 @@ impl Application {
 
     pub(super) fn session(
         &self,
-    ) -> Result<std::sync::MutexGuard<'_, crate::application::session_model::LauncherSession>> {
+    ) -> Result<std::sync::MutexGuard<'_, crate::application::session::model::LauncherSession>>
+    {
         self.resolver
             .session
             .access()
@@ -524,7 +531,7 @@ impl Application {
         run: crate::core::context::engine::ContextGraphRun,
         start: Instant,
         mut diagnostics: Vec<String>,
-    ) -> Result<Option<LauncherState>> {
+    ) -> Result<Option<Arc<LauncherState>>> {
         let Some(resolution) = self
             .resolver
             .resolve_until_with_grace(session_id, run, self.budget, self.content_grace, start)
@@ -594,19 +601,19 @@ impl Application {
 
 impl Application {
     /// See `activate.rs`.
-    pub async fn activate(&self) -> Result<Option<LauncherState>> {
+    pub async fn activate(&self) -> Result<Option<Arc<LauncherState>>> {
         let session_id = self.begin_activation()?;
         self.activate_session(session_id).await
     }
 
-    /// See `update_query.rs`.
+    /// Update the input in the captured environment.
     pub async fn update_input(
         &self,
         session_id: SessionId,
         input: String,
         revision: Revision,
-    ) -> Result<Option<LauncherState>> {
-        self.update_query_use_case(session_id, input, revision, None)
+    ) -> Result<Option<Arc<LauncherState>>> {
+        self.update_scoped_input(session_id, input, revision, None)
             .await
     }
 
@@ -665,12 +672,8 @@ impl Application {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum SnapshotWait {
-    Updated(Box<LauncherState>),
+    Updated(Arc<LauncherState>),
     TimedOut,
     Closed,
     Superseded,
-}
-
-fn snapshot_cursor(state: &LauncherState) -> u64 {
-    (u64::from(state.revision) << 32) | u64::from(state.snapshot_seq)
 }

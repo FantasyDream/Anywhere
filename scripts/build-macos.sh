@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 ROOT="$PWD"
 APP="$(python3 scripts/macos_app_path.py "${ANYWHERE_APP_OUTPUT:-$ROOT/build/Anywhere.app}")"
 ANYWHERE_OUTPUT="$APP" \
-  ANYWHERE_BUILD="${ANYWHERE_BUILD:-$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' apps/gpui/macos/Info.plist)}" \
+  ANYWHERE_BUILD="${ANYWHERE_BUILD:-$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' crates/anywhere-gpui/macos/Info.plist)}" \
   scripts/build-gpui.sh
 # Re-register with LaunchServices. macOS caches an app's icon and metadata by
 # bundle path and identifier, so a freshly built or renamed bundle otherwise

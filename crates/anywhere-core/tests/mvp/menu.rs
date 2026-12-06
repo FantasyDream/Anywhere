@@ -15,7 +15,7 @@ fn with_menus(platform: &TestPlatform, items: Vec<DiscoveredMenuItem>) {
     *platform.menu_items.lock().unwrap() = items;
 }
 
-async fn wait_for_title(app: &Application, session: SessionId, title: &str) -> LauncherState {
+async fn wait_for_title(app: &Application, session: SessionId, title: &str) -> Arc<LauncherState> {
     for _ in 0..200 {
         if let Some(state) = app.latest_state(session) {
             if state

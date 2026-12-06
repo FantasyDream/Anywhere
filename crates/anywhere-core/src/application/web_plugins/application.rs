@@ -44,7 +44,7 @@ impl Application {
 
     pub(in crate::application) fn publish_selected_catalog(
         &self,
-        mut selection: crate::application::feature_catalog::CatalogSelection,
+        mut selection: crate::application::catalog::features::CatalogSelection,
         persist: impl FnOnce() -> Result<()>,
     ) -> Result<()> {
         let mut session = self.session()?;
@@ -216,7 +216,7 @@ impl Application {
                     input.clone(),
                     selected_scope,
                     input_mode,
-                    crate::application::session_runtime::seeds_from(&session, &input),
+                    crate::application::session::resolver::seeds_from(&session, &input),
                 ))
             } else {
                 None
@@ -284,7 +284,7 @@ impl Application {
             tokio::runtime::Handle::try_current().context("Web Host runtime unavailable")?;
         let session = self.session()?;
         anyhow::ensure!(
-            !session.suspended && !self.resolver.is_abandoned(),
+            !session.is_suspended() && !self.resolver.is_abandoned(),
             "Launcher is not interactive"
         );
         let binding = {

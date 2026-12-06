@@ -38,8 +38,8 @@ flowchart TD
 | `anywhere-plugin` | 包结构、路径、资源与 schema 校验 | 页面批准、业务执行 |
 | Persistence | 包记录、摘要、偏好与私有 KV | 运行 WebView 或决定权限 |
 | Rust Application | 安装审查、批准、撤销、调用、预算与 document 生命周期 | 像素布局 |
-| `packages/plugin-sdk` | 类型、主题、消息和后台 adapter | 直接文件 / 进程权限 |
-| `apps/gpui/src/web_tool.rs` | HTML 策略、origin、bootstrap 和 IPC framing | 复制业务权限判断 |
+| `plugins/plugin-sdk` | 类型、主题、消息和后台 adapter | 直接文件 / 进程权限 |
+| `crates/anywhere-gpui/src/web_tool.rs` | HTML 策略、origin、bootstrap 和 IPC framing | 复制业务权限判断 |
 | GPUI surface | 加载、错误、焦点、返回与 teardown 展示 | 解析插件业务 |
 
 ## 包与安装
@@ -89,7 +89,7 @@ session revision；只有后者能区分“启动输入”和“启动后的新�
 - 宿主窗口意图：从验证过的请求构建类型化回退或关闭操作，应用前核对当前绑定。
 - 宿主交互：同一窗口内只进行一个确认或预览受理，等待时释放数据 worker。外链确认显示规范化 origin 与目标，确认后用该目标调用系统。
 
-字符串帧传输和 HTML bootstrap 由 `apps/gpui/src/web_tool.rs` 生成并验证（文档侧同时保留 `ArrayBuffer` 解码兼容）。消息大小、
+字符串帧传输和 HTML bootstrap 由 `crates/anywhere-gpui/src/web_tool.rs` 生成并验证（文档侧同时保留 `ArrayBuffer` 解码兼容）。消息大小、
 并发、等待时间和输出都有上限。JS 不直接访问 Rust API 或文件系统。
 
 请求在 worker admission 时等待取消；已经开始的实际 I/O 保持自己的许可至结束。

@@ -5,7 +5,7 @@ ROOT="$PWD"
 OUT="$ROOT/build/plugin-sdk"
 mkdir -p "$OUT"
 (
-  cd packages/plugin-sdk
+  cd plugins/plugin-sdk
   npm pack --json --pack-destination "$OUT"
 ) >"$OUT/pack.json"
 node --input-type=module - "$OUT" <<'JS'

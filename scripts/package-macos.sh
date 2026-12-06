@@ -19,7 +19,7 @@ except (ValueError, OSError, RuntimeError) as error:
     sys.exit(str(error))
 if app.suffix != '.app' or not app.is_dir():
     sys.exit('The selected app does not exist.')
-source = plistlib.loads((root / 'apps/gpui/macos/Info.plist').read_bytes())
+source = plistlib.loads((root / 'crates/anywhere-gpui/macos/Info.plist').read_bytes())
 bundle = plistlib.loads((app / 'Contents/Info.plist').read_bytes())
 for key in ['CFBundleIdentifier', 'CFBundleShortVersionString']:
     if bundle.get(key) != source.get(key):

@@ -7,11 +7,11 @@
 | 过时或不准确的说明 | 核对依据 | 文档处理 |
 |---|---|---|
 | JSON 仍被写成整体延期、旧 json.document 像现役能力 | [Web 输入测试](../../../crates/anywhere-core/src/application/web_plugins/input_tests.rs)、[JSON 页面](../../../plugins/examples/json-workspace/src/main.jsx) | 路线图改为 Web 工具已接入；旧类型 / 动作身份明确为兼容保留 |
-| 自动填入仅允许非 Text Context，遗漏 Web 命令识别 | [输入策略](../../../crates/anywhere-core/src/application/input_policy.rs)、Web 输入测试 | 使用指南、Context 与架构统一包含已批准 / 启用命令的 inputMatchers |
+| 自动填入仅允许非 Text Context，遗漏 Web 命令识别 | [输入策略](../../../crates/anywhere-core/src/application/session/input.rs)、Web 输入测试 | 使用指南、Context 与架构统一包含已批准 / 启用命令的 inputMatchers |
 | 文件页仍禁止裸 Tab、Web 页脚仍写本地处理 | [Launcher 交互](../../launcher-interaction.md)、`lib/web_plugins/web_tool_surface.dart` | 统一分类切换规则；区分搜索页无通用页脚与 Web 宿主工具选项 |
 | 菜单快捷键仍称会显示，历史 IDEA 读数像当前限制 | `lib/launcher/widgets/candidate_row.dart`、[菜单契约](../../current-app-actions.md) | 区分保留搜索 / 执行数据与隐藏键帽；将现场读数明确标成历史排障 |
 | 架构目录仍指向 plugins/web、persistence/web_plugins，遗漏剪贴板与新工具注册 | `lib/tools/builtin_tool_pages.dart`、[包持久化](../../../crates/anywhere-core/src/persistence/web_packages.rs) | 更新路径、职责表和静态页面组合，保留 Rust / Flutter / Host 边界 |
-| SDK 示例使用 theme.subscribe / lifecycle.subscribe，声称支持 navigation.back / actions.set | [公开入口](../../../packages/plugin-sdk/src/index.ts)、[客户端](../../../packages/plugin-sdk/src/client.ts)、[生命周期](../../../packages/plugin-sdk/src/lifecycle.ts) | 使用 definePlugin 示例；明确实际 API、Host 自动主题与宿主操作范围 |
+| SDK 示例使用 theme.subscribe / lifecycle.subscribe，声称支持 navigation.back / actions.set | [公开入口](../../../plugins/plugin-sdk/src/index.ts)、[客户端](../../../plugins/plugin-sdk/src/client.ts)、[生命周期](../../../plugins/plugin-sdk/src/lifecycle.ts) | 使用 definePlugin 示例；明确实际 API、Host 自动主题与宿主操作范围 |
 | 更新等待退出编辑、卸载默认保留 KV、存在安装 journal | [包管理用例](../../../crates/anywhere-core/src/application/web_plugins/packages.rs)、[持久化适配器](../../../crates/anywhere-core/src/persistence/web_packages.rs) | 改为目录发布立即撤销旧调用、卸载清理 KV、原子替换收据与失败恢复尝试 |
 | 相同 ID 的不同来源更新已能识别发布者并隔离 Usage / 快捷键 | 包管理用例、[Web ActionId](../../../crates/anywhere-core/src/core/action/web_command.rs) | 明确本地安装来源不等于发布者认证；ActionId 仅由包 / 命令 ID 组成，跨发布者隔离未实现 |
 | 首次 ready 记 Usage 仍写为建议，HMR / 内存压力回收 / 自动篡改隔离像现成功能 | [调用生命周期](../../../crates/anywhere-core/src/application/web_plugins/invocation.rs)、包持久化与 Web 页面 | 首次 ready 记录写为现有行为；HMR 等单独标未实现，资源摘要拒绝不夸大成持续监控 |

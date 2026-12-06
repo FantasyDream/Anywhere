@@ -18,7 +18,7 @@ macOS 从 Accessibility 菜单栏读取动作，Windows 从激活时捕获的标
 
 - Platform 返回菜单元数据和可重建的 locator，不向 Rust 保存 AX Element。
 - `features/app_actions` 负责元数据缓存、标准 Action 转换和普通 `ActionHandler` 实现；不增加菜单专用 Core executor。
-- `application/app_actions.rs` 负责 Discovery 生命周期和异步发布。
+- `application/catalog/app_actions.rs` 负责 Discovery 生命周期和异步发布。
 - 每个 Session 持有统一的 `ActionRegistry` 不可变快照。内建、插件、菜单动作通过相同注册校验和 Matcher / Search / Ranking / Execution 链路。
 - 首屏可复用当前应用实例和版本对应的缓存。每次打开后台刷新；显示窗口后的授权检查不会重复启动已授权的 Discovery。
 - 每次发现分配单调递增 generation。缓存写入和 Session 发布均拒绝旧任务；执行失败失效旧 generation，且不能抹掉新 Session 的结果。
