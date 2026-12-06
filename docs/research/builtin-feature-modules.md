@@ -159,7 +159,7 @@ anywhere-core/src/
 │   └── applications / app_actions / text
 └── persistence/       数据适配
 
-apps/gpui/src/
+crates/anywhere-gpui/src/
 ├── launcher/          主窗口和导航
 ├── tools/             typed tool route
 ├── launcher/          各工具页面与展示状态

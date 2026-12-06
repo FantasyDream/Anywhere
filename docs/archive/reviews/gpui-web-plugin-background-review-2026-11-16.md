@@ -18,11 +18,11 @@ IME 和完整生命周期矩阵仍需继续验收。
 
 ## 1. 白底浅字：原生透明功能未编入当前依赖
 
-入口：[Cargo.toml](../../../apps/gpui/Cargo.toml) 的 `wry` 依赖，以及
-[ensure_web_view](../../../apps/gpui/src/launcher/view/mod.rs) 的 WebView builder。
+入口：[Cargo.toml](../../../crates/anywhere-gpui/Cargo.toml) 的 `wry` 依赖，以及
+[ensure_web_view](../../../crates/anywhere-gpui/src/launcher/view/mod.rs) 的 WebView builder。
 
 代码已经调用 `.with_transparent(true)`；网页也由
-[canvas_script](../../../apps/gpui/src/web_tool.rs) 将背景切为 transparent。
+[canvas_script](../../../crates/anywhere-gpui/src/web_tool.rs) 将背景切为 transparent。
 但锁定的 `lb-wry 0.53.3` 在 macOS 中只有启用 Cargo feature `transparent`
 时，才会执行关闭 WKWebView 背景绘制的 `drawsBackground` 配置。该 feature 不在
 默认集合中，GPUI 和 `gpui-webview 0.9.1` 当前均未启用它。
@@ -44,7 +44,7 @@ cargo tree -p anywhere-gpui --locked --offline --target aarch64-apple-darwin \
 按钮 / 标签。CSS transparent 和 builder 参数存在，均不能单独证明原生透明。
 该缺陷影响使用同一宿主的 Web 插件，不限于 JSON Workspace。
 
-推荐在 `apps/gpui/Cargo.toml` 为现有依赖启用 feature：
+推荐在 `crates/anywhere-gpui/Cargo.toml` 为现有依赖启用 feature：
 
 ```toml
 wry = { package = "lb-wry", version = "=0.53.3", features = ["transparent"] }
@@ -64,7 +64,7 @@ wry = { package = "lb-wry", version = "=0.53.3", features = ["transparent"] }
 
 1. [EntrySource](../../../crates/anywhere-core/src/features/tools.rs) 为名称搜索创建
    空的 Launcher Entry Context，`ResolvedContext::new` 的 revision 默认为 0。
-2. [执行 worker](../../../crates/anywhere-core/src/application/execution_request/worker.rs)
+2. [执行 worker](../../../crates/anywhere-core/src/application/execution/request/worker.rs)
    用该 Context 启动 Web invocation；
    [invocation.rs](../../../crates/anywhere-core/src/application/web_plugins/invocation.rs)
    把 `context.revision` 保存为 `launch_revision`。

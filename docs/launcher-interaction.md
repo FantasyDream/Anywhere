@@ -81,7 +81,7 @@ Tasks 独立窗口不响应此入口。用户配置的 Action 快捷键独立于
 
 1. 输入法组合优先（`prefer_character_input` 为真时直接交由输入法，不截获普通字符、Esc、方向键与 Space；内容页无修饰键的候选导航与 Enter / Return 例外）；
 2. 预处理拦截层（`intercept_window_keystroke`）：重复按键过滤（`filter_repeated_key`）→ 快捷键录制（`handle_shortcut_recording_key`）→ 弹层路由（`handle_overlay_keys`）→ 用户自定义快捷键（`handle_user_shortcut_key`）→ 预览覆盖层（`handle_preview_key_overlay`）；
-3. GPUI `actions!` 与 `key_context` 派发（`apps/gpui/src/launcher/view/actions.rs`）：全局上下文 `Anywhere`（`⌘,` 打开设置、`⌘Q` 退出）及页面上下文 `Launcher` / `FileSearch` / `Clipboard` / `ClipboardShelf` / `Tasks` / `Settings`（如 `⌘Y`、`⌘L`、`⌘K`、`⌘R`、`⌘F`、`⌘S`、`⌘↵`、`⌘⇧⌫`、`⌘.`、`⌘⌥↑↓`）；非输入页（如 Tasks 无筛选框时）通过 `surface_focus_handle` 保持对应页面 `key_context` 留在派发路径中；
+3. GPUI `actions!` 与 `key_context` 派发（`crates/anywhere-gpui/src/launcher/view/actions.rs`）：全局上下文 `Anywhere`（`⌘,` 打开设置、`⌘Q` 退出）及页面上下文 `Launcher` / `FileSearch` / `Clipboard` / `ClipboardShelf` / `Tasks` / `Settings`（如 `⌘Y`、`⌘L`、`⌘K`、`⌘R`、`⌘F`、`⌘S`、`⌘↵`、`⌘⇧⌫`、`⌘.`、`⌘⌥↑↓`）；非输入页（如 Tasks 无筛选框时）通过 `surface_focus_handle` 保持对应页面 `key_context` 留在派发路径中；
 4. 导航与输入编辑层：Shelf `⌘1…9` / `⌘↑↓` 导航快捷键、Application History 局部快捷键，以及各页 `↑` / `↓` / `←` / `→` / `Enter` / `Tab` / `Esc` 导航；其余普通字符交由聚焦的编辑器处理。
 
 Launcher 候选在首尾回绕；工具列表的 `↑` / `↓` 在首尾保持当前项。
@@ -191,7 +191,8 @@ Action 再次打开已最小化的 Settings / Tasks / Shelf 时先恢复窗口�
 | 空白 Global / Current App 首页 | 隐藏时即释放会话，唤醒后按本次入口采集前台应用 |
 | 明确 Global Action 快捷键、来源 / 扩展设置变化 | 原会话失效，重新捕获所需 Context |
 
-恢复取消旧期限，再次隐藏重新计时。空白首页隐藏时、有内容的会话保留满 15 秒时，
+同一次隐藏的多条通知沿用首次截止时间，执行权限变更不会取消到期清理。
+恢复清除该截止时间，再次隐藏重新计时。空白首页隐藏时、有内容的会话保留满 15 秒时，
 释放临时查询、Context、结果、图标缓存和工具页数据，并清空会话编辑器的内容与撤销记录。
 GPUI 与 Rust 分别校验会话身份，防止旧期限清理后来唤起的会话。设置草稿由设置页单独持有。
 

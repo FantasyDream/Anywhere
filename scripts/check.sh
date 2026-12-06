@@ -15,7 +15,7 @@ python3 scripts/generate-design-tokens.py --check
 python3 -m unittest discover -s scripts/tests -p test_design_tokens.py
 python3 scripts/generate-gpui-localizations.py --check
 python3 -m unittest discover -s scripts/tests -p test_gpui_localizations.py
-plutil -lint apps/gpui/macos/Info.plist apps/gpui/macos/Release.entitlements
+plutil -lint crates/anywhere-gpui/macos/Info.plist crates/anywhere-gpui/macos/Release.entitlements
 python3 scripts/generate-file-types.py --check
 python3 scripts/generate-runtime-policies.py --check
 cargo run -p anywhere-core --example generate_feature_catalog --locked -- --check

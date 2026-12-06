@@ -19,7 +19,7 @@
 证据：
 
 - `crates/anywhere-core/src/application/launcher_service.rs:151` 的 `replace_registry` 替换基础/会话 Registry，并触发菜单刷新；没有改变当前 Session/Revision。
-- `crates/anywhere-core/src/application/execute.rs:67` 先捕获 Registry 与 Candidate，随后将它们交给 blocking worker。
+- `crates/anywhere-core/src/application/execution/execute.rs:67` 先捕获 Registry 与 Candidate，随后将它们交给 blocking worker。
 - 同文件 `:104` 复验 Session/Revision，`:107` 的 Registry 目标复验只适用于具有 `execution_token` 的动作。声明式动作没有该 token，见 `core/action/descriptor.rs:25`。
 
 受控复现：限制 blocking pool 为一个线程，先占住线程；调用 `execute` 并明确 poll 到 Pending；随后把 Registry 换成不含 `example.search` 的内建 Registry。确认当前快照已无此动作，再释放线程。旧请求返回成功，TestPlatform 收到一次打开 URL 的调用。
@@ -92,7 +92,7 @@
 
 ## 5. [P3 / V0.8 演进] Feature 装配还没有统一贡献接口
 
-`features/mod.rs:33` 汇总 Bundle，`:53` 汇总 Provider；`application/composition.rs:17` 另外注册 DeveloperActions 工厂；Group 常量与内建展示构造仍在 `core/action/group.rs:20`；额外 CandidateSource 由 Application 单独注册。
+`features/mod.rs:33` 汇总 Bundle，`:53` 汇总 Provider；`application/catalog/composition.rs:17` 另外注册 DeveloperActions 工厂；Group 常量与内建展示构造仍在 `core/action/group.rs:20`；额外 CandidateSource 由 Application 单独注册。
 
 当前集中装配是合理的规模选择。但一个完整 Feature 的注册仍散落在几个地方；新增带 Provider、静态/动态动作、候选来源的功能需要记住多个入口。ContextActionFactory 也没有可用于诊断的模块 ID。
 

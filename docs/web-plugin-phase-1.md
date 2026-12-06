@@ -80,7 +80,7 @@ scripts/check-web-examples.sh
 3. Rust 仅直反序列化强类型 `deny_unknown_fields` DTO（禁止先转 `serde_json::Value`），为 `localizedTitles` 等 `BTreeMap` 接入自定义 `unique_map` 拒绝重复 JSON 键。命令元数据加入 `localizedTitles`（Phase 1 渲染 `en`/`zh`，允许合法短 BCP-47 标签保留兼容，≤ 200 字节无控制字符，回退 `title`）、`subtitle`（≤ 200 字节，回退 `manifest.name`）与协议层第三方图标白名单 `icon`（`catalog.rs` 对未知图标显式回退 `"code"`，不落入 `presentation.rs` 的默认命令图标）。
 4. 同步更新 GPUI 中英文权限说明与生成物；移除 SDK 历史别名 `plugin.host` 与 `context.getCurrentApp`；把仓内三个示例包（`json-workspace`、`web-text`、`background-context`）一步迁至 API 2 / protocol 2。完成条件：生成检查通过，API 2 夹具双端互通且标题翻译不改变 Action ID。
 
-入口见[Manifest DTO](../crates/anywhere-protocol/src/web_plugin.rs)、[桥协议](../crates/anywhere-protocol/src/web_bridge.rs)、[语义校验](../crates/anywhere-plugin/src/web/manifest.rs)、[目录注册](../crates/anywhere-core/src/application/web_plugins/catalog.rs)、[图标映射](../apps/gpui/src/launcher/presentation.rs#L416)、[生成说明](development.md#生成物)及[权限文案映射](../apps/gpui/src/host/runtime_support.rs)。
+入口见[Manifest DTO](../crates/anywhere-protocol/src/web_plugin.rs)、[桥协议](../crates/anywhere-protocol/src/web_bridge.rs)、[语义校验](../crates/anywhere-plugin/src/web/manifest.rs)、[目录注册](../crates/anywhere-core/src/application/web_plugins/catalog.rs)、[图标映射](../crates/anywhere-gpui/src/launcher/presentation.rs#L416)、[生成说明](development.md#生成物)及[权限文案映射](../crates/anywhere-gpui/src/host/runtime_support.rs)。
 
 ```sh
 cargo run -p anywhere-protocol --features web-schema --example generate_web_plugin_schema --locked
@@ -93,12 +93,12 @@ cargo test -p anywhere-core --lib --locked application::web_plugins
 
 ## 03 交付零依赖 Node 22 CLI
 
-1. 将 SDK 的 `bin` 指向统一 Node 22 CLI `anywhere-plugin`：`init [--ts | --background | --hybrid]`、`validate [dir] [--built]`、`pack [dir] --output <file.awplugin>`、`test [dir]`。**正式退役 `packages/plugin-sdk/tools/package.py`**，更新仓内构建脚本改用 `anywhere-plugin pack`。
+1. 将 SDK 的 `bin` 指向统一 Node 22 CLI `anywhere-plugin`：`init [--ts | --background | --hybrid]`、`validate [dir] [--built]`、`pack [dir] --output <file.awplugin>`、`test [dir]`。**正式退役 `plugins/plugin-sdk/tools/package.py`**，更新仓内构建脚本改用 `anywhere-plugin pack`。
 2. `validate` 源码阶段内置零依赖 JSON 重复键扫描器（与 Rust 共用重复键夹具），检查字段位置、类型、权限组合、未知图标告警及 `{ message, closeWindow: true }` 告警；`--built` 额外校验构建产物入口、图标与资源预算。`pack` 先执行构建校验，剥离 `$schema` 并以 UTF-8 + LF + 末尾换行写出归档 Manifest，落盘临时文件成功后再原子替换目标 `.awplugin`。
 3. ZIP 写入器仅依赖 `node:zlib`（`deflateRawSync` + `crc32`），零第三方依赖：固定 UTF-8 路径与标志 `0x0800`、**禁止设置 Bit 3 Data Descriptor**（对齐 `archive.rs` 头一致性校验）、**禁止写扩展字段**（避免 `preflight.rs` 拒绝 `0x7075`）、固定字节排序、固定时间戳 `(2026,1,1,0,0,0)` 与模式 `0o100644`，压缩比超 200 倍自动回落 Stored，严守 entry 数、单资源、压缩与解压上限，拒绝符号链接、Unicode / 大小写冲突与 Windows 保留名。
 4. 用同一批合法 / 非法夹具对照 Node CLI 与 Rust 检查器，验证固定输入跨平台 ZIP 哈希一致、未构建提示、缺资源报错与二次打包重试。完成条件：仓库外仅用 Node 22 即可生成、构建并打出 Rust 可导入的确定性 `.awplugin`。
 
-入口见[SDK 包清单](../packages/plugin-sdk/package.json)、[Node CLI](../packages/plugin-sdk/tools/anywhere-plugin.mjs)、[ZIP 边界](../crates/anywhere-plugin/src/web/preflight.rs)、[归档校验](../crates/anywhere-plugin/src/web/archive.rs)和[仓库外测试脚本](../scripts/check-plugin-starter.sh)。
+入口见[SDK 包清单](../plugins/plugin-sdk/package.json)、[Node CLI](../plugins/plugin-sdk/tools/anywhere-plugin.mjs)、[ZIP 边界](../crates/anywhere-plugin/src/web/preflight.rs)、[归档校验](../crates/anywhere-plugin/src/web/archive.rs)和[仓库外测试脚本](../scripts/check-plugin-starter.sh)。
 
 ```sh
 scripts/check-web-sdk.sh
@@ -112,7 +112,7 @@ scripts/check-plugin-starter.sh
 3. SDK 拆出三套无历史别名的清晰门面：`definePlugin`（WebView）、`anywhere-background`（显式后台 Action，不含 `window`/`preview`）与只读 `defineResolver`（编译期仅暴露只读方法，Rust 运行时继续仲裁）。提供 Web、`--ts`、`--background`、`--hybrid` 四种 API 2 模板及 `npm run dev`。
 4. 精简 `vendor/plugin-sdk/`（仅包含 `dist/`、`styles/`、`schemas/`、`tools/`、`package.json`、`README.md`、`LICENSE`，不复制 `templates/`）；单源维护插件开发 Skill 并在 `init` 时投影至 `.agents/skills/anywhere-plugin-dev/`。完成条件：四种模板均可在仓库外独立运行 `dev`、`test`、`validate`、`pack` 并通过 Rust 导入检查。
 
-入口见[SDK transport](../packages/plugin-sdk/src/client.ts)、[SDK 测试](../packages/plugin-sdk/test/client.test.mjs)、[QuickJS 入口](../packages/plugin-sdk/src/background.ts)、[旧模板](../packages/plugin-sdk/templates/minimal)和[混合示例](../plugins/examples/json-workspace)。
+入口见[SDK transport](../plugins/plugin-sdk/src/client.ts)、[SDK 测试](../plugins/plugin-sdk/test/client.test.mjs)、[QuickJS 入口](../plugins/plugin-sdk/src/background.ts)、[旧模板](../plugins/plugin-sdk/templates/minimal)和[混合示例](../plugins/examples/json-workspace)。
 
 ```sh
 scripts/check-web-sdk.sh
@@ -125,7 +125,7 @@ scripts/check-plugin-starter.sh
 2. 匹配规则统一：`Mod` 在 macOS 映射 Meta、在 Windows 映射 Ctrl，显式支持 Ctrl / Alt / Shift；校验精确修饰键集合，忽略 IME 组词、AltGr、已阻止与长按重复事件；保留 `json-workspace` 的 Ctrl+Tab、中文组词与原生复制粘贴。
 3. 迁移 `json-workspace` 的键帽、帮助文案、监听与中英文 `localizedTitles`，同步仓内三个示例包归档。完成条件：双平台同源规格测试通过，切换语言后命令 ID、快捷键与 Usage 延续；物理 IME 与焦点列为两端桌验项。
 
-入口见[平台键盘辅助](../apps/gpui/src/platform/keyboard.rs)、[Web 引导脚本](../apps/gpui/src/web_tool.rs)、[SDK 环境](../packages/plugin-sdk/src/environment.ts)、[JSON Workspace 监听](../plugins/examples/json-workspace/src/main.jsx#L266)和[帮助文案](../plugins/examples/json-workspace/src/i18n.mjs)。
+入口见[平台键盘辅助](../crates/anywhere-gpui/src/platform/keyboard.rs)、[Web 引导脚本](../crates/anywhere-gpui/src/web_tool.rs)、[SDK 环境](../plugins/plugin-sdk/src/environment.ts)、[JSON Workspace 监听](../plugins/examples/json-workspace/src/main.jsx#L266)和[帮助文案](../plugins/examples/json-workspace/src/i18n.mjs)。
 
 ```sh
 scripts/check-web-sdk.sh
@@ -141,7 +141,7 @@ scripts/check-web-examples.sh
 3. **结构化诊断与环缓冲**：在 `background_runtime.rs` 通过 `ctx.catch()` 与中断原因原子标志细分 `MISSING_EXPORT`、`SCRIPT_EXCEPTION`、`CANCELLED`、`CPU_BUDGET_EXCEEDED`、`MEMORY_LIMIT`、`OUTPUT_TOO_LARGE`、`INVALID_RETURN`。增加内存有界（每包最近 10 条）、**零用户正文内容**的诊断环缓冲，同时记录后台 Action 与静默 `background_provider.rs` resolver 失败并在设置 → Web 工具页展示；仅在开发 / `ANYWHERE_DATA_DIR` / debug 模式下附加 ≤ 1 KiB 脱敏堆栈。
 4. 完成条件：从真实 Launcher Action 入口跑通成功留页提示、成功关闭、缺失导出、脚本异常、超预算、取消与 Usage 写失败；失败与解析错误不记 Usage，陈旧页面不接收反馈。
 
-入口见[后台命令](../crates/anywhere-core/src/application/web_plugins/background_action.rs)、[后台解析器](../crates/anywhere-core/src/application/web_plugins/background_provider.rs)、[QuickJS](../crates/anywhere-core/src/application/web_plugins/background_runtime.rs)、[调用生命周期](../crates/anywhere-core/src/application/web_plugins/invocation.rs)、[执行用例](../crates/anywhere-core/src/application/execute.rs)和[GPUI 结果](../apps/gpui/src/launcher/view/mod.rs#L2056)。
+入口见[后台命令](../crates/anywhere-core/src/application/web_plugins/background_action.rs)、[后台解析器](../crates/anywhere-core/src/application/web_plugins/background_provider.rs)、[QuickJS](../crates/anywhere-core/src/application/web_plugins/background_runtime.rs)、[调用生命周期](../crates/anywhere-core/src/application/web_plugins/invocation.rs)、[执行用例](../crates/anywhere-core/src/application/execution/execute.rs)和[GPUI 结果](../crates/anywhere-gpui/src/launcher/view/dispatch.rs)。
 
 ```sh
 cargo test -p anywhere-core --lib --locked application::web_plugins
@@ -160,7 +160,7 @@ scripts/check-gpui.sh
 3. **后台外链交接尾声（Handoff Drain）**：系统受理外链后将后台 invocation 标为 `HandoffCompleted`；默认浏览器抢焦触发 `suspend()` 时不硬杀 QuickJS 剩余 250ms CPU 尾声，仅拒绝新宿主调用（返 `INACTIVE`），让脚本正常返回并记录一次 Usage；显式取消、停用、卸载或目录发布仍立即硬取消。
 4. 完成条件：可控迟到回复测试覆盖 A 切 B 后 A 的 `back`/`close`/确认全部失效；覆盖主窗/独立窗、并发 `BUSY`、越界站点、用户取消、后台交接失焦及 resolver 拒绝。
 
-入口见[broker](../crates/anywhere-core/src/application/web_plugins/broker.rs)、[RPC 状态](../crates/anywhere-core/src/application/web_plugins/rpc_state.rs)、[RPC 调度](../crates/anywhere-core/src/application/web_plugins/rpc_dispatch.rs)、[frontend runtime](../crates/anywhere-core/src/application/frontend_runtime/mod.rs#L408)、[GPUI Web 事件](../apps/gpui/src/host/runtime/web.rs#L95)、[回复控制器](../apps/gpui/src/launcher/view/controllers/web.rs#L331)、[前端挂起](../resources/web-bootstrap.js#L142)和[平台打开接口](../crates/anywhere-platform/src/traits.rs#L279)。
+入口见[broker](../crates/anywhere-core/src/application/web_plugins/broker.rs)、[RPC 状态](../crates/anywhere-core/src/application/web_plugins/rpc_state.rs)、[RPC 调度](../crates/anywhere-core/src/application/web_plugins/rpc_dispatch.rs)、[frontend runtime](../crates/anywhere-core/src/application/frontend_runtime/mod.rs#L408)、[GPUI Web 事件](../crates/anywhere-gpui/src/host/runtime/web.rs#L95)、[回复控制器](../crates/anywhere-gpui/src/launcher/view/web/controller.rs#L331)、[前端挂起](../resources/web-bootstrap.js#L142)和[平台打开接口](../crates/anywhere-platform/src/traits.rs#L279)。
 
 ```sh
 cargo test -p anywhere-core --lib --locked application::web_plugins::broker_tests
@@ -177,7 +177,7 @@ scripts/check-gpui.sh
 3. **句柄寿命与分块读取**：15 秒内同 WebView `resume` **保持原句柄字符串稳定**（由新 `document_epoch` 与每次调用的原生身份复验把关，避免已启动前端持有失效句柄）；仅新建 `tool_window` 重签新句柄（新 WebView 重新执行 `onLaunch`）。实现 `resources.stat` 与 `resources.readText`（1 字节至 1 MiB，上限 +1 字节判超限，允许空文件，拒绝非法 UTF-8、NUL 字节与 JSON 转义后超桥上限），取消或撤销时释放传输与 FD。
 4. 完成条件：覆盖单文件、多选展开拒绝、同路径替换、伪造/旧 `epoch` 句柄、目录、链接、OneDrive/iCloud 占位、空文件、含 NUL、非法 UTF-8、上限/+1 字节与卡住 I/O 取消；任一平台未验证身份前只暴露元数据并保持该平台 Pending。
 
-入口见[选区采集](../crates/anywhere-core/src/application/context_capture.rs#L271)、[对象投影](../crates/anywhere-core/src/application/web_plugins/projection.rs)、[文档绑定](../crates/anywhere-core/src/application/web_plugins/invocation.rs)、[分块](../crates/anywhere-core/src/application/web_plugins/transfer.rs)及[平台 traits](../crates/anywhere-platform/src/traits.rs)。
+入口见[选区采集](../crates/anywhere-core/src/application/session/capture.rs#L271)、[对象投影](../crates/anywhere-core/src/application/web_plugins/projection.rs)、[文档绑定](../crates/anywhere-core/src/application/web_plugins/invocation.rs)、[分块](../crates/anywhere-core/src/application/web_plugins/transfer.rs)及[平台 traits](../crates/anywhere-platform/src/traits.rs)。
 
 ```sh
 cargo test -p anywhere-platform --locked
@@ -192,7 +192,7 @@ scripts/check-web-sdk.sh
 3. **预览目标与焦点归还**：扩展 `controllers/preview.rs` 新增 `PreviewTarget::WebDocument` 与动态 `owner_title`（区分主 Launcher、独立 Web 工具窗与 Shelf）；关闭原生预览后立即释放快照并把焦点归还原 WebView。未安装预览程序或受理失败返回可区分错误。
 4. 完成条件：覆盖主窗/独立窗预览、超 16 MiB 拒绝、选区变化、快速切换、旧回调迟到、关闭与卸载清理；两端留存 macOS Quick Look / Windows QuickLook 实物桌验记录。
 
-入口见[PreviewStore](../crates/anywhere-core/src/features/preview.rs)、[独立工具窗](../crates/anywhere-core/src/application/tool_window.rs#L44)、[文件预览用例](../crates/anywhere-core/src/application/file_preview.rs)、[GPUI 预览](../apps/gpui/src/launcher/view/controllers/preview.rs)、[Windows 预览](../apps/gpui/src/platform/windows/preview.rs)和[原生预览契约](native-preview.md)。
+入口见[PreviewStore](../crates/anywhere-core/src/features/preview.rs)、[独立工具窗](../crates/anywhere-core/src/application/session/tool_window.rs#L44)、[文件预览用例](../crates/anywhere-core/src/application/files/preview.rs)、[GPUI 预览](../crates/anywhere-gpui/src/launcher/view/preview.rs)、[Windows 预览](../crates/anywhere-gpui/src/platform/windows/preview.rs)和[原生预览契约](native-preview.md)。
 
 ```sh
 cargo test -p anywhere-core --lib --locked application::web_plugins
@@ -208,7 +208,7 @@ scripts/check-gpui.sh
    - **Windows**：便携 ZIP 通过系统“打开方式”关联 EXE；启动入口在单实例检查前解析本地路径，复用 `windows/preview.rs` 的 `current_user_sid()` 建立当前用户 DACL 命名管道 `\\.\pipe\dev.anywhere.launcher.handoff.<SID>` 交接给主实例，仅接受单一本地包、拒绝 URL 与多余参数，并尊重 `--background` 与 `ANYWHERE_DATA_DIR`。
 4. 完成条件：覆盖四入口取消/拒绝/成功、旧 token、审查中再打开、隐藏自动清锁、损坏包及中文/空格路径，以及双平台冷/热启动；批准前零插件 Action 发布。
 
-入口见[审查 UI](../apps/gpui/src/launcher/view/pages/web_packages.rs)、[Window 导航](../apps/gpui/src/launcher/view/controllers/navigation.rs)、[包审查存储](../crates/anywhere-core/src/application/web_plugins/packages.rs)、[对象动作](../crates/anywhere-core/src/application/object_actions.rs)、[App 入口](../apps/gpui/src/main.rs)、[macOS Info.plist](../apps/gpui/macos/Info.plist)和 [Windows 单实例](../apps/gpui/src/platform/windows.rs#L60)。
+入口见[审查 UI](../crates/anywhere-gpui/src/launcher/view/web/packages.rs)、[Window 导航](../crates/anywhere-gpui/src/launcher/view/screen_routes.rs)、[包审查存储](../crates/anywhere-core/src/application/web_plugins/packages.rs)、[对象动作](../crates/anywhere-core/src/application/execution/objects.rs)、[App 入口](../crates/anywhere-gpui/src/main.rs)、[macOS Info.plist](../crates/anywhere-gpui/macos/Info.plist)和 [Windows 单实例](../crates/anywhere-gpui/src/platform/windows.rs#L60)。
 
 ```sh
 cargo test -p anywhere-core --lib --locked application::web_plugins::package_tests

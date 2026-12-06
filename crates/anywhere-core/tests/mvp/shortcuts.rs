@@ -196,10 +196,11 @@ async fn global_binding_waits_for_new_capture_and_can_be_cancelled() {
     let app = Arc::new(app(platform.clone()));
     let first = app.activate().await.unwrap().unwrap();
     platform.clipboard_started.notified().await;
+    let session_id = first.session_id;
     let pending = tokio::spawn({
         let app = app.clone();
         async move {
-            app.wait_action_binding(first.session_id, 0, "core.directory.copy")
+            app.wait_action_binding(session_id, 0, "core.directory.copy")
                 .await
         }
     });

@@ -24,7 +24,7 @@ const SNIPPETS = [
   },
   {
     id: 'rg-todo',
-    title: 'rg -n "TODO|FIXME" crates apps',
+    title: 'rg -n "TODO|FIXME" crates',
     subtitle: 'Scan Rust sources for open follow-ups',
     badge: 'Search',
     keywords: ['ripgrep', 'todo', 'fixme'],

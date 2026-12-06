@@ -102,7 +102,7 @@ impl Application {
         let binding = {
             let session = self.session()?;
             ensure!(
-                !session.suspended
+                !session.is_suspended()
                     && session.state.session_id == session_id
                     && session.state.revision == revision,
                 "plugin execution expired"

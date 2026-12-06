@@ -15,6 +15,6 @@ if ! cmp -s build/web-examples/dev.anywhere.json-workspace.awplugin crates/anywh
   exit 1
 fi
 cargo run -p anywhere-core --example web_sdk_conformance --locked -- --background build/web-examples/dev.example.json-summary.awplugin
-node packages/plugin-sdk/test/quickjs_text.mjs
+node plugins/plugin-sdk/test/quickjs_text.mjs
 cargo run -p anywhere-core --example web_sdk_conformance --locked -- --json build/web-examples/dev.anywhere.json-workspace.awplugin
 scripts/check-plugin-starter.sh

@@ -10,7 +10,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parent.parent
 LOCALES = ('en', 'zh')
-OUTPUT = ROOT / 'apps/gpui/src/l10n/generated.rs'
+OUTPUT = ROOT / 'crates/anywhere-gpui/src/l10n/generated.rs'
 SOURCE_DIRECTORY = ROOT / 'resources/localization'
 
 RUST_KEYWORDS = {

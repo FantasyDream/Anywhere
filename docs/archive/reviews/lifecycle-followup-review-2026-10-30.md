@@ -18,7 +18,7 @@
 
 ### R2 / P2：后台 SDK 的输入写入已成功，却因附带读回失败改报写入失败
 
-位置：`packages/plugin-sdk/src/background.ts:63–68`；预算入口为 `crates/anywhere-core/src/application/web_plugins/background_runtime.rs:48–65`。
+位置：`plugins/plugin-sdk/src/background.ts:63–68`；预算入口为 `crates/anywhere-core/src/application/web_plugins/background_runtime.rs:48–65`。
 
 后台 `input.set` 在宿主确认写入后，清空 snapshot 并 `await state()`。这使可选的状态同步失败成为整个写入 Promise 的失败；与 Web SDK 及当前开发指南中“读回失败不会把已经成功的写入改报为失败”的契约不同。
 

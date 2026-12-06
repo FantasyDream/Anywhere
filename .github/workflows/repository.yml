@@ -8,7 +8,7 @@ on:
     paths:
       - '**/*.md'
       - 'LICENSE'
-      - 'packages/plugin-sdk/LICENSE'
+      - 'plugins/plugin-sdk/LICENSE'
       - 'scripts/check-docs.py'
       - 'scripts/tests/test_docs.py'
       - '**/package-lock.json'

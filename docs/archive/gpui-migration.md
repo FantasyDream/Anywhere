@@ -17,14 +17,14 @@ macOS Bundle；Rust Core 继续拥有识别、匹配、排序、授权与执行�
 
 | 层 | 责任 | 入口 |
 | --- | --- | --- |
-| GPUI 产品壳 | 主窗口、独立 Clipboard Shelf、状态栏恢复、全局热键、页面与焦点 | `apps/gpui/src/app.rs` |
-| Launcher 展示 | Scope、菜单浏览、选择、文件与历史结果、设置、任务和插件页 | `apps/gpui/src/launcher/` |
+| GPUI 产品壳 | 主窗口、独立 Clipboard Shelf、状态栏恢复、全局热键、页面与焦点 | `crates/anywhere-gpui/src/app.rs` |
+| Launcher 展示 | Scope、菜单浏览、选择、文件与历史结果、设置、任务和插件页 | `crates/anywhere-gpui/src/launcher/` |
 | Shared frontend runtime | Application、设置、Usage、剪贴板与 Web document 所有权 | `crates/anywhere-core/src/application/frontend_runtime/` |
 | Rust Application | 激活、查询、快照、取消、执行资格与服务装配 | `crates/anywhere-core/src/application/` |
 | Rust Core | Context Graph、Action、匹配、排序、会话与执行契约 | `crates/anywhere-core/src/core/` |
 | Features / Persistence | 第一方能力、数据库与有界配置读取 | `crates/anywhere-core/src/features/`、`persistence/` |
-| Platform / macOS bridge | AppKit、Quick Look、WebKit、热键、登录项和目录书签的薄适配 | `crates/anywhere-platform/`、`apps/gpui/src/platform/`、`apps/gpui/src/host/` |
-| Web plugins | WebView UI、按需 QuickJS 后台任务与统一能力代理 | `packages/plugin-sdk/`、`plugins/examples/` |
+| Platform / macOS bridge | AppKit、Quick Look、WebKit、热键、登录项和目录书签的薄适配 | `crates/anywhere-platform/`、`crates/anywhere-gpui/src/platform/`、`crates/anywhere-gpui/src/host/` |
+| Web plugins | WebView UI、按需 QuickJS 后台任务与统一能力代理 | `plugins/plugin-sdk/`、`plugins/examples/` |
 
 ```mermaid
 flowchart TD
@@ -92,7 +92,7 @@ AppKit 适配器接收明确的显示、隐藏、保存、预览与文档操作�
 5. 已提交状态继续等待迟到 Context，直到查询代次、窗口代次或会话失效。
 6. 执行请求携带当前已显示 revision；结果只作用于当前窗口代次。
 
-实现位于 `apps/gpui/src/launcher/snapshot_gate.rs`。相关回归：
+实现位于 `crates/anywhere-gpui/src/launcher/snapshot_gate.rs`。相关回归：
 
 - `accepts_only_monotonic_snapshots_for_the_reserved_session`
 - `a_new_request_rejects_snapshots_before_its_revision`
@@ -153,10 +153,10 @@ Action ID 不单独构成执行授权。
 
 以下文件只能由生成器写入：
 
-- `apps/gpui/src/l10n/generated.rs`
+- `crates/anywhere-gpui/src/l10n/generated.rs`
   - 来源：`resources/localization/`
   - 生成：`python3 scripts/generate-gpui-localizations.py`
-- `apps/gpui/src/ui/design_tokens.rs`
+- `crates/anywhere-gpui/src/ui/design_tokens.rs`
   - 来源：`resources/design-tokens.json`
   - 生成：`python3 scripts/generate-design-tokens.py`
 - `resources/file-types.json` 及各运行时策略的既有生成输出

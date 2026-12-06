@@ -34,7 +34,7 @@ profiling 和桌面实测；所有性能项都以“先测量、再决定”为�
 ## 实施顺序与 PR 划分
 
 1. **PR-0（R0）**：提交现有 UI 修改，独立验收，避免与后续重构混在一起。
-2. **PR-1（R1）**：锁策略。只动 Core 与 `apps/gpui/src/host/`，不碰 UI。
+2. **PR-1（R1）**：锁策略。只动 Core 与 `crates/anywhere-gpui/src/host/`，不碰 UI。
 3. **PR-2（R2 + R3）**：Token schema v3 与 Web 主题生成。第一步要求渲染值逐角色
    等价，视觉调整另起提交。
 4. **PR-3（R4 阶段一）**：键盘分层，行为不变。先补特征测试再重构。
@@ -97,7 +97,7 @@ hover 与选中区分、边框不跳动、标题与搜索框对齐等修改，`c
    capture → session → web 锁顺序（`set_capture_sources` 注释已有约束）。
 3. `replace_registry` 在 Web 锁不可用时：不替换 registry，但通过
    `lock_for_revoke` 执行 `invalidate`，并返回 / 记录错误，而不是静默返回。
-4. `apps/gpui/src/host/` 同样适用（如 `hotkeys.lock().ok()`、偏好读取）。
+4. `crates/anywhere-gpui/src/host/` 同样适用（如 `hotkeys.lock().ok()`、偏好读取）。
 5. `scripts/architecture_rules.py` 新增 `check_lock_usage`：Core 生产代码禁止
    `.lock().unwrap()`、`.lock().expect(`、`.read()/.write()` 的同类写法；在
    `scripts/tests/test_architecture_rules.py` 增加正反 fixture，并由
@@ -180,7 +180,7 @@ hover 与选中区分、边框不跳动、标题与搜索框对齐等修改，`c
 
 ### 现状
 
-`apps/gpui/src/web_tool.rs` 的 `web_theme_script(light_surface)` 为浅 / 深色各手写
+`crates/anywhere-gpui/src/web_tool.rs` 的 `web_theme_script(light_surface)` 为浅 / 深色各手写
 约 40 行变量映射；只接受一个布尔值，因此增强对比度和减少透明度下 Web 页面与
 GPUI 页面不一致，新增 token 时也容易漏改。
 
@@ -204,7 +204,7 @@ GPUI 页面不一致，新增 token 时也容易漏改。
 
 ### 现状
 
-`apps/gpui/src/launcher/view/input.rs:39` 的 `handle_key_with_repeat` 763 行、
+`crates/anywhere-gpui/src/launcher/view/input.rs:39` 的 `handle_key_with_repeat` 763 行、
 认知复杂度 107，由约 30 个顺序 `if`（重复键过滤、快捷键录制、各类弹层、用户快捷键、
 预览、根导航、`⌘K` / `⌘R` / `⌘F` / `⌘S` / `⌘Q` / `⌘↵`、Shelf `⌘⇧⌫`、应用历史专属键、
 修饰键过滤）和最后的 `match (screen, key)` 组成。仓库没有使用 GPUI 的 `actions!`、
@@ -303,7 +303,7 @@ R0 中“统一透明边框防跳动、边框补偿内边距、标题与图标�
    `rowHeightCompact`（48）、`rowInsetYRegular` / `Comfortable` / `Compact`
    （2 / 3 / 1）、`rowIconSlot`（32）、`rowIconSize`（24）、`rowIconGap`（16）、
    `rowPaddingX`（10）。初始值等于现状，本步不改变行高。
-2. 新增 `apps/gpui/src/launcher/components/list_row.rs`：
+2. 新增 `crates/anywhere-gpui/src/launcher/components/list_row.rs`：
    `ListRow::new(id).density(..).leading(..).title(..).subtitle(..).trailing(..)`
    `.selected(..).enabled(..)`，统一处理 `ListBoxOption` 角色与 aria、固定高度、
    `result_surface`、边框补偿、标题 / 副标题字号与截断、tooltip、尾部不可收缩；
@@ -330,7 +330,7 @@ R0 中“统一透明边框防跳动、边框补偿内边距、标题与图标�
 `settings/application_history.rs:4`（337）、`pages/application_history.rs:4`（326）、
 `view/mod.rs:2420`（325）、`pages/file_search.rs:4`（275）、
 `view/candidate_row.rs:4`（254）、`pages/clipboard.rs:4`（202），以及 Core 的
-`filesystem/scan/traversal.rs:16`（216）、`application/snapshot.rs:49`（204）。
+`filesystem/scan/traversal.rs:16`（216）、`application/session/snapshot.rs:49`（204）。
 
 步骤：按页面区块（页头、工具栏、列表、空态、弹层、页脚）拆为私有函数；`app.rs`
 的 `run` 拆为主题 / 窗口 / 状态栏 / 热键 / 独立窗口注册五段。完成后新增
@@ -379,7 +379,7 @@ R0 中“统一透明边框防跳动、边框补偿内边距、标题与图标�
 
 步骤：`LauncherRow` 的 `id`、`title`、`subtitle`、`shortcut`、`source_label` 改为
 `SharedString`；首页改为按下标渲染；Web 包列表先提取渲染所需字段再遍历。用
-`apps/gpui/examples/projection_measure.rs` 对比改前改后的分配次数与字节数，结果
+`crates/anywhere-gpui/examples/projection_measure.rs` 对比改前改后的分配次数与字节数，结果
 写入 [performance.md](../../performance.md)。
 
 ## R10 拼音匹配预计算（测量门槛）
@@ -397,7 +397,7 @@ R0 中“统一透明边框防跳动、边框补偿内边距、标题与图标�
 ## R11 缩短锁持有时间（测量门槛）
 
 现状：扫描报出 64 处可提前释放的守卫，集中在 `features/clipboard/service.rs`（9）、
-`application/feature_catalog.rs`（6）、`core/execution/mod.rs`（5）。剪贴板服务
+`application/catalog/features.rs`（6）、`core/execution/mod.rs`（5）。剪贴板服务
 在同一把状态锁内执行 SQLite 读写（`record_payload`、`search`、`usage`）。
 
 门槛：用 tracing span 记录持锁超过 5 ms 的次数，在大剪贴板库（数千条、含图片）
@@ -433,27 +433,27 @@ Clippy 提示逐处缩短作用域，不改变语义。
 
 - `application/launcher_service.rs:206`：保留期到期的 Web 失效
 - `application/launcher_service.rs:353`：`set_capture_sources` 闭包中的 Web 失效
-- `application/context_capture.rs:112`：来源开关更新与撤销闭包
+- `application/session/capture.rs:112`：来源开关更新与撤销闭包
 - `application/launcher_service.rs:263`：`replace_registry`（见 R1 步骤 3）
 - `application/web_plugins/background_action.rs:40`：`Drop` 关闭文档
 - `features/clipboard/service.rs:271`：维护任务停止
 
 **纯缓存，改为 `lock_cache`：**
 
-- `application/session_runtime.rs:79`、`:86`：目录 memo、offer 缓存
-- `application/snapshot/cache.rs:39`、`:82`
-- `application/feature_catalog.rs:64`
-- `application/session_runtime/publication.rs:120`：快捷键目录
+- `application/session/resolver.rs:79`、`:86`：目录 memo、offer 缓存
+- `application/session/snapshot/cache.rs:39`、`:82`
+- `application/catalog/features.rs:64`
+- `application/session/resolver/publication.rs:120`：快捷键目录
 - `features/app_actions/catalog.rs:49`、`:57`、`:83`、`:102`
 - `features/filesystem/search.rs:345`、`:350`：投影缓存
 
 **授权 / 发布，保持拒绝并补日志：**
 
-- `application/context_capture.rs:119`、`:333`
-- `application/context_capture/clipboard.rs:109`
-- `application/file_workspace.rs:220`、`:411`
+- `application/session/capture.rs:119`、`:333`
+- `application/session/capture/clipboard.rs:109`
+- `application/files/workspace.rs:220`、`:411`
 - `application/web_plugins/rpc_dispatch.rs:98`、`:275`（已返回 `HostFailure`）
-- `application/application_index.rs:167`
+- `application/catalog/applications.rs:167`
 - `features/filesystem/search.rs:166`、`features/policy.rs:56`（`is_ok_and` 即拒绝）
 
 **服务状态，`unwrap` / `expect` 改为 `lock_state`：**
@@ -463,8 +463,8 @@ Clippy 提示逐处缩短作用域，不改变语义。
 - `features/application_history/service/execution.rs:32`
 - `features/filesystem/search.rs:120`、`:142`、`:228`
 - `features/filesystem/scan/pagination.rs:50`、`features/filesystem/scan/traversal.rs:208`
-- `application/application_index.rs:127`、`:150`
-- `application/feature_catalog.rs:120`、`application/native_features.rs:126`
+- `application/catalog/applications.rs:127`、`:150`
+- `application/catalog/features.rs:120`、`application/catalog/native.rs:126`
 
 其余 77 处已转为错误返回，10 处已恢复守卫，保持不变；实施时以
 `check_lock_usage` 规则与本清单交叉核对。
@@ -475,7 +475,7 @@ Clippy 提示逐处缩短作用域，不改变语义。
 
 - **R0 / R1**：完成候选行与选中态 UI 对齐；新增 `crates/anywhere-core/src/core/sync.rs` 统一 `lock_or_deny` / `lock_for_revoke` / `lock_cache` / `lock_state`，补齐各撤销与中毒回归测试，并在 `scripts/architecture_rules.py` 启用 `check_lock_usage` 门禁。
 - **R2 / R3**：完成 Token schema v3（`OPAQUE_DARK`、`GLASS_DARK`、`GLASS_LIGHT` 及其 `_CONTRAST` 与 `fixed`）与 `Palette::web_variables()` 生成，移除旧 `variants`、`GLASS_LIGHT_*` 与 `with_contrast`，辅助功能外观变化同步刷新 Web 主题且不重载文档。
-- **R4（阶段一 + 阶段二）**：`apps/gpui/src/launcher/view/input.rs` 分层重构并补齐优先级特征测试；`apps/gpui/src/launcher/view/actions.rs` 使用 `gpui_kit::actions!`、`KeyBinding` 与 `key_context`（`Anywhere` / `Launcher` / `FileSearch` / `Clipboard` / `ClipboardShelf` / `Tasks` / `Settings`）承接全部固定命令，`surface_focus_handle` 保证非输入页派发路径完整，动态快捷键、方向导航、Preview Space 与录制留在手写预处理层。
-- **R5 / R6 / R7 / R9**：`LauncherView` 拆分为 `SettingsEditor`、`ShortcutEditor`、`PreviewState`、`WindowPresence`、`ScrollHandles`、`IconLoader`（`apps/gpui/src/launcher/view/state.rs`）及 `TasksPageModel`，移除滚动别名字段；提取通用 `ListRow`（`apps/gpui/src/launcher/components/list_row.rs`）并落地 `scripts/px-literal-budget.json` 像素字面量棘轮；全工作区超 200 行函数全部拆分，启用 `clippy.toml` `too-many-lines-threshold = 200` 与 `-W clippy::too_many_lines`；`LauncherRow` 改用 `SharedString` 并按可见下标渲染。
+- **R4（阶段一 + 阶段二）**：`crates/anywhere-gpui/src/launcher/view/input.rs` 分层重构并补齐优先级特征测试；`crates/anywhere-gpui/src/launcher/view/actions.rs` 使用 `gpui_kit::actions!`、`KeyBinding` 与 `key_context`（`Anywhere` / `Launcher` / `FileSearch` / `Clipboard` / `ClipboardShelf` / `Tasks` / `Settings`）承接全部固定命令，`surface_focus_handle` 保证非输入页派发路径完整，动态快捷键、方向导航、Preview Space 与录制留在手写预处理层。
+- **R5 / R6 / R7 / R9**：`LauncherView` 拆分为 `SettingsEditor`、`ShortcutEditor`、`PreviewState`、`WindowPresence`、`ScrollHandles`、`IconLoader`（`crates/anywhere-gpui/src/launcher/view/state.rs`）及 `TasksPageModel`，移除滚动别名字段；提取通用 `ListRow`（`crates/anywhere-gpui/src/launcher/components/list_row.rs`）并落地 `scripts/px-literal-budget.json` 像素字面量棘轮；全工作区超 200 行函数全部拆分，启用 `clippy.toml` `too-many-lines-threshold = 200` 与 `-W clippy::too_many_lines`；`LauncherRow` 改用 `SharedString` 并按可见下标渲染。
 - **R8 / R10 / R11 / R12**：完成 Release Profile A–D 对照实验，在 `Cargo.toml` 采用方案 C（`lto = "thin"`, `codegen-units = 1`, `strip = "symbols"`, `debug = "line-tables-only"`, `split-debuginfo = "packed"`, `panic = "unwind"`），主二进制体积由 43.91 MiB 降至 29.49 MiB，`scripts/build-gpui.sh` 与 CI 保留 `.app.dSYM` 并验证 `atos` 符号化通过；R10 2,000 条中文名拼音测量 p95 均 `< 1.0 ms`，按门槛不触发预计算；R11 测量剪贴板 2 MiB 连续写入竞争超过 5 ms 门槛，已完成 `state` / `repository` 双锁拆分并将并发 `status()` 降至亚微秒级（0/22 > 5 ms）；R12 修复 `core/search/scope.rs` 位置映射查找，并完成全仓 `redundant_clone` 零警告及安全 `needless_pass_by_value` 清理。
 - **自动化门禁与物理验收边界**：`cargo fmt --all`、`scripts/check-gpui.sh`、`scripts/check.sh`、`python3 scripts/check-docs.py` 与 `git diff --check` 全部通过（仅反映自动化验证）；外观对比度、真实中文 IME、Quick Look 硬件 Space、WebView 跨主题与窗口交互仍按 `docs/mvp-gpui.md` 物理桌验矩阵保留独立实机验收步骤。

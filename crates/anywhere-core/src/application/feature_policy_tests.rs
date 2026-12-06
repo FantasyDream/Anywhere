@@ -168,7 +168,7 @@ async fn atomic_policy_publication_filters_all_contributions_and_revokes_retaine
     app.suspend_session(initial.session_id).await.unwrap();
     let old_policy = app.resolver.catalog.policy();
     let ticket = app.resolver.execution(initial.session_id, 1);
-    let (registry, providers) = super::composition::configured_builtins();
+    let (registry, providers) = crate::application::catalog::composition::configured_builtins();
     let mut sources = SourceSet {
         synchronous: vec![Arc::new(Empty("node.sync"))],
         asynchronous: vec![Arc::new(SlowSource)],
@@ -374,7 +374,7 @@ async fn policy_currency_cancels_pending_stream_and_closes_late_batch_channel() 
     let published = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let mut ticket = ExecutionContext::detached(1, 0);
     ticket.guard = Some(app.resolver.catalog.request_guard());
-    super::source_runtime::spawn_source(
+    crate::application::session::source_runtime::spawn_source(
         source.clone(),
         AsyncSearchRequest {
             text: "q".into(),

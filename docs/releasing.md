@@ -1,7 +1,7 @@
 # 桌面开发包与发布检查
 
-当前发布覆盖 macOS 15+ Apple Silicon / Intel 与 Windows 11 x64。macOS 脚本提供本机架构 App、持久本机签名、ZIP 与
-SHA-256 校验。正式候选包已有 macOS Developer ID / 公证和 Windows Authenticode /
+当前发布覆盖 macOS 15+ Apple Silicon / Intel 与 Windows 11 x64。macOS 脚本提供本机架构 App、持久本机签名、ZIP、
+安装到 `/Applications` 的 `.pkg`、拖放式 `.dmg` 与 SHA-256 校验。正式候选包已有 macOS Developer ID / 公证和 Windows Authenticode /
 MSI 的构建入口，待配置发布凭据并完成候选包验收。Windows x64 的 ZIP 构建和运行状态见
 [Windows 指南](windows.md#构建与打包)和 [Windows 功能进度](windows-progress.md)。
 
@@ -10,7 +10,7 @@ MSI 的构建入口，待配置发布凭据并完成候选包验收。Windows x6
 - 核对 PR / commit、工作树和目标分支；不要混入未审查的本机修改。
 - 更新 [CHANGELOG](../CHANGELOG.md) 以及[当前验收](mvp-gpui.md)中的范围、证据
   和未验证项。
-- Cargo workspace 版本与 `apps/gpui/macos/Info.plist` 的
+- Cargo workspace 版本与 `crates/anywhere-gpui/macos/Info.plist` 的
   `CFBundleShortVersionString` 必须一致；构建号必须是十进制字符串。
 - 产品身份固定为：
 
@@ -35,6 +35,7 @@ Quick Look、WebView 或性能验收。
 ```bash
 ANYWHERE_APP_OUTPUT="$PWD/build/Anywhere-preview.app" scripts/build-macos.sh
 scripts/package-macos.sh build/Anywhere-preview.app
+scripts/package-macos-installer.sh build/Anywhere-preview.app
 ```
 
 构建默认使用 `Anywhere Local Code Signing`，也可通过
@@ -49,11 +50,15 @@ scripts/package-macos.sh build/Anywhere-preview.app
 4. 写入版本和构建号，签名并执行 deep strict 验证。macOS Release 的 `.app.dSYM` 放在 App 旁边；用 `dwarfdump --uuid` 核对它与主程序的 UUID。用户 ZIP 只包含 App。
 
 打包流程复查 Bundle 与 Info.plist、要求持久签名身份、读取主程序架构、生成
-ZIP，并比较归档内 Info.plist、主程序和图标摘要。示例：
+ZIP、`.pkg` 和 `.dmg`。安装包固定安装到 `/Applications/Anywhere.app`，DMG
+提供“应用程序”快捷方式。生成过程会检查包元数据、payload、DMG 内容、App
+签名和校验和。示例：
 
 ```bash
 cd build
 shasum -a 256 -c Anywhere-preview-macos-arm64.zip.sha256
+shasum -a 256 -c Anywhere-macos-arm64.pkg.sha256
+shasum -a 256 -c Anywhere-macos-arm64.dmg.sha256
 ```
 
 Intel 机器使用实际生成的文件名。当前脚本构建本机架构，不保证 universal binary。
@@ -111,7 +116,7 @@ gh workflow run macos.yml --ref main
 ```
 
 PR / push 只执行 macOS 检查。手动运行在完整检查通过后分别构建 Apple Silicon 与 Intel App，
-解压并核验签名，上传 ZIP、SHA-256、`package-provenance-macos-<arch>.json`
+核验 ZIP、`.pkg`、`.dmg`、SHA-256、`package-provenance-macos-<arch>.json`
 和独立 `.app.dSYM`，保留 30 天。Windows ZIP 和 SHA-256 由 **Cross-platform compilation**
 工作流生成。
 
@@ -119,6 +124,10 @@ PR / push 只执行 macOS 检查。手动运行在完整检查通过后分别构
 `ANYWHERE_CI_SIGNING_PASSWORD`。工作流使用临时 keychain 中的独立
 **Anywhere CI Development** 自签身份，运行后清理。CI 开发签名不是
 Developer ID / 公证。
+
+Pkg 会在配置 `ANYWHERE_INSTALLER_SIGN_IDENTITY` 时使用
+`productsign` 签名。本地仅安装了 Application 签名身份，因此本地开发安装包
+包含已签名 App，但外层 `.pkg` 仍为未签名开发产物。
 
 ## 正式候选包
 
@@ -227,10 +236,12 @@ cd /tmp/anywhere-release
 shasum -a 256 -c Anywhere-macos-arm64.zip.sha256
 ditto -x -k Anywhere-macos-arm64.zip app
 codesign --verify --deep --strict app/Anywhere.app
+shasum -a 256 -c Anywhere-macos-arm64.pkg.sha256
+shasum -a 256 -c Anywhere-macos-arm64.dmg.sha256
 ```
 
-`package-provenance-macos-<arch>.json` 的 `archive_sha256` 与 `executable_sha256` 必须分别
-匹配 ZIP 和解压后的主程序。
+`package-provenance-macos-<arch>.json` 的 `archive_sha256`、`installer_sha256`、
+`disk_image_sha256` 与 `executable_sha256` 必须分别匹配 ZIP、PKG、DMG 和解压后的主程序。
 
 ### 正式版草稿与资产
 

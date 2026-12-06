@@ -1,0 +1,9 @@
+[package]
+name = "anywhere-search"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anywhere-protocol.workspace = true
+pinyin = { version = "=0.11.0", default-features = false, features = ["plain", "heteronym"] }

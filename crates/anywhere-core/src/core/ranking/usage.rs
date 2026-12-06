@@ -8,12 +8,7 @@ use std::{
     hash::{Hash, Hasher},
 };
 
-/// What the ranking engine reads about past use.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct UsageStats {
-    pub execute_count: u32,
-    pub last_executed_at: i64,
-}
+pub use anywhere_search::score::UsageStats;
 
 /// Key of an action usage row: `(action_id, canonical context_type)`.
 ///

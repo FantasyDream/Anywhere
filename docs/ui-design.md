@@ -1,7 +1,7 @@
 # GPUI UI 设计与原生材质
 
 当前 GPUI 产品视觉契约。页面行为见 [Launcher 交互](launcher-interaction.md)，
-源码入口是 `apps/gpui/src/`。最后整理于 2026-12-02。
+源码入口是 `crates/anywhere-gpui/src/`。最后整理于 2026-12-02。
 
 原版 Liquid Glass、文字度量、插件透明画布及逐页布局的目标与实施状态见
 [界面对齐方案](archive/gpui-ui-alignment-plan.md#2-界面目标与基线)。当前代码已经接入
@@ -51,7 +51,7 @@ macOS 和 Windows 均待实机验证。使用隔离数据，在默认宽度和�
 [设计参数](../resources/design-tokens.json) 是颜色、字号、间距、圆角、页头高度
 和控件尺寸的唯一来源。Rust 投影由
 `python3 scripts/generate-design-tokens.py` 生成到
-`apps/gpui/src/ui/design_tokens.rs`。
+`crates/anywhere-gpui/src/ui/design_tokens.rs`。
 
 - 页面使用 GPUI 普通组件和 `ui/theme.rs`，不另建平行 UI framework。
 - Launcher 输入区、Scope 行和结果行共享相同焦点边框、行高和文字层级。
@@ -125,11 +125,11 @@ macOS 和 Windows 均待实机验证。使用隔离数据，在默认宽度和�
 | 层 | 责任 | 入口 |
 | --- | --- | --- |
 | 参数 | 颜色、尺寸、字体的唯一源与生成投影 | `resources/design-tokens.json` |
-| 语义样式 | `body_text`、`caption_text`、`label_text`、`result_surface` | `apps/gpui/src/ui/styles.rs` |
-| 公共组件 | Keycap、Notice、EmptyState、SectionHeading、StatusBadge | `apps/gpui/src/launcher/components/mod.rs` |
-| 页面容器 | 统一搜索头、返回、提示与内容区域 | `apps/gpui/src/launcher/view/page_shell.rs` |
-| 页面 | 数据、事件、业务状态和不同内容的布局组合 | `apps/gpui/src/launcher/view/pages/` |
-| 原生背景 | 系统玻璃、辅助功能降级、窗口轮廓 | `apps/gpui/src/platform/material.rs`、`platform/material/macos.rs` |
+| 语义样式 | `body_text`、`caption_text`、`label_text`、`result_surface` | `crates/anywhere-gpui/src/ui/styles.rs` |
+| 公共组件 | Keycap、Notice、EmptyState、SectionHeading、StatusBadge | `crates/anywhere-gpui/src/launcher/components/mod.rs` |
+| 页面容器 | 统一搜索头、返回、提示与内容区域 | `crates/anywhere-gpui/src/launcher/view/page_shell.rs` |
+| 页面 | 数据、事件、业务状态和不同内容的布局组合 | `crates/anywhere-gpui/src/launcher/view/` |
+| 原生背景 | 系统玻璃、辅助功能降级、窗口轮廓 | `crates/anywhere-gpui/src/platform/material.rs`、`platform/material/macos.rs` |
 
 本轮合并 43 处重复文字 / 选中态定义及 6 处结果行圆角 / hover 逻辑。
 样式在 render 时读取当前主题，不能缓存旧主题颜色。统一样式不增加窗口背景、
@@ -214,7 +214,7 @@ GPUI 与 Web 工具使用同一套 Noto Sans SC 和 Fira Mono 字体，缺字由
 
 Web 工具的默认控件和第三方框架适配由同一份 SDK 样式提供，随宿主外观和阅读字号刷新。
 组件库的布局层使用透明表面，弹层使用宿主菜单色，选中项使用共享的中性底色、前景色和左侧标记。
-支持范围和插件接入方式见 [SDK 统一样式](../packages/plugin-sdk/README.md#统一样式)。
+支持范围和插件接入方式见 [SDK 统一样式](../plugins/plugin-sdk/README.md#统一样式)。
 
 自动回归覆盖透明画布、可读前景和边界计算、Windows 材质选择、权限确认布局和 Web 主题。
 实机素材、焦点和 IME 复验见 [macOS 桌面验收](test-acceptance-macos.md#623-ui布局材质本地化与可访问性)

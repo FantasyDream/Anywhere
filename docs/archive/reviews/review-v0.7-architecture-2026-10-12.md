@@ -33,7 +33,7 @@
 
 ## 2. [P2 / 已复现] 关闭 Launcher 并未释放完整的会话结果
 
-位置：deactivate（历史源码 `crates/anywhere-core/src/application/launcher_service.rs:554`）、invalidate_execution（历史源码 `crates/anywhere-core/src/application/session_model.rs:108`）。
+位置：deactivate（历史源码 `crates/anywhere-core/src/application/launcher_service.rs:554`）、invalidate_execution（历史源码 `crates/anywhere-core/src/application/session/model.rs:108`）。
 
 关闭会话会撤销执行资格、清空部分容器和临时搜索工作区；但 `session.state.candidates`、`state.result_actions`、输入、已提交 Context 和 activation captures 仍留在应用长期持有的 Session 中。被 clear 的 Vec / HashMap 还保留容量。下一次 `begin_activation` 才整体替换 Session。
 
@@ -62,10 +62,10 @@ Completer 控制的测试确认：4 个未完成请求 → clear → 新会话 4
 位置：
 
 - ScanStore.more（历史源码 `crates/anywhere-core/src/features/filesystem/scan.rs:584`）：每追加最多 64 项，重新读取完整 matches 文件，并重新排名未展示项。
-- snapshot 输入复制（历史源码 `crates/anywhere-core/src/application/session_runtime.rs:442`）：复制所有已加载候选。
-- snapshot 构造（历史源码 `crates/anywhere-core/src/application/snapshot.rs:125`）：文件列表继续 clone。
+- snapshot 输入复制（历史源码 `crates/anywhere-core/src/application/session/resolver.rs:442`）：复制所有已加载候选。
+- snapshot 构造（历史源码 `crates/anywhere-core/src/application/session/snapshot.rs:125`）：文件列表继续 clone。
 - 次级动作构造（历史源码 `crates/anywhere-core/src/features/filesystem/search.rs:420`）：对每个已加载文件重新进行动作搜索，而非仅对当前选中项构造。
-- 执行表构造（历史源码 `crates/anywhere-core/src/application/session_runtime.rs:578`）：每次重新复制候选与次级动作。
+- 执行表构造（历史源码 `crates/anywhere-core/src/application/session/resolver.rs:578`）：每次重新复制候选与次级动作。
 
 扫描结束后，取完 N 个命中的 matches 读取量约为 `N × ceil(N/64)`；整个连续加载过程趋于平方增长。快照构造及传输又反复处理增长中的已加载列表。遍历器本身的有界 RAM 不等于整条 UI / 执行链路内存有界。
 
@@ -102,7 +102,7 @@ LauncherController（历史源码 `apps/flutter/lib/launcher/launcher_controller
 
 ### B. 通用异步搜索接口已经携带文件领域协议
 
-AsyncSearchRequest / AsyncCandidateBatch（历史源码 `crates/anywhere-core/src/core/search/candidate_source.rs:44`） 直接包含 FileSearchFilter 与 FileSearchProgress；Application 协调（历史源码 `crates/anywhere-core/src/application/search_sources.rs:186`） 顺序跑来源，并以 `source.id() == "files"` 分支处理。
+AsyncSearchRequest / AsyncCandidateBatch（历史源码 `crates/anywhere-core/src/core/search/candidate_source.rs:44`） 直接包含 FileSearchFilter 与 FileSearchProgress；Application 协调（历史源码 `crates/anywhere-core/src/application/session/sources.rs:186`） 顺序跑来源，并以 `source.id() == "files"` 分支处理。
 
 当前产品仅文件来源使用该慢查询路径，因此不能判定当前多来源 UI 已经阻塞。但新 Browser History / Clipboard / 插件来源会要求继续增加领域字段；一个长期来源也会阻止后续来源启动。
 
@@ -110,7 +110,7 @@ V0.8 应将通用查询凭证、SourceId、批次语义、取消/超时与领域
 
 ### C. 第一方功能注册尚未形成统一贡献边界
 
-features/mod.rs（历史源码 `crates/anywhere-core/src/features/mod.rs:25`） 注册 Bundle / Provider，composition（历史源码 `crates/anywhere-core/src/application/composition.rs:8`） 另外注册动态工厂，Application 构造器（历史源码 `crates/anywhere-core/src/application/launcher_service.rs:101`） 另外装配文件来源，而 Core group（历史源码 `crates/anywhere-core/src/core/action/group.rs:21`） 仍维护 Git/Maven/Node 等产品目录。
+features/mod.rs（历史源码 `crates/anywhere-core/src/features/mod.rs:25`） 注册 Bundle / Provider，composition（历史源码 `crates/anywhere-core/src/application/catalog/composition.rs:8`） 另外注册动态工厂，Application 构造器（历史源码 `crates/anywhere-core/src/application/launcher_service.rs:101`） 另外装配文件来源，而 Core group（历史源码 `crates/anywhere-core/src/core/action/group.rs:21`） 仍维护 Git/Maven/Node 等产品目录。
 
 当前集中装配容易理解，五个 crate 不需要再分裂；但一个完整功能的贡献跨越多个入口。建议 V0.8 用 Git / Node 等已验证功能提供统一 FeatureContribution（Provider、Bundle、Factory、Group、Source）。Core 管注册验证；业务模块持有自己的展示/能力声明。内部静态注册与外部 Extension v2 的版本、能力授权、宿主 API 是不同契约，不能把 Rust trait 直接当 ABI。
 

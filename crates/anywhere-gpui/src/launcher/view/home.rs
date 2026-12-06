@@ -1,0 +1,785 @@
+//! Launcher home, search header, and scope bar.
+use super::*;
+
+impl LauncherView {
+    pub(super) fn render_launcher(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let has_scope_bar = self.has_scope_bar();
+        let has_panel = self.launcher_has_panel();
+        let scope_controls = has_scope_bar.then(|| self.render_launcher_scope_bar(cx));
+        let result_heading = self.result_heading();
+        let rows = self.render_launcher_rows(cx);
+        let search_header = self.render_launcher_search_header(cx);
+
+        let mut root = div()
+            .id("launcher-surface")
+            .key_context("Launcher")
+            .track_focus(&self.surface_focus_handle)
+            .on_action(cx.listener(Self::on_action_toggle_preview))
+            .on_action(cx.listener(Self::on_action_close_preview_to_editor))
+            .on_action(cx.listener(Self::on_action_toggle_object_actions))
+            .on_action(cx.listener(Self::on_action_toggle_root_navigation))
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(search_header);
+        if has_panel || self.root_navigation_open {
+            root = root.child(div().h(px(metrics::DIVIDER_WIDTH)).bg(theme::divider()));
+        }
+        if self.root_navigation_open {
+            return root
+                .child(self.render_root_navigation(cx))
+                .into_any_element();
+        }
+        if let Some(controls) = scope_controls {
+            root = root.child(controls);
+        }
+        if let Some(title) = result_heading {
+            root = root.child(
+                div()
+                    .id("launcher-result-heading")
+                    .test_support()
+                    .h(px(24.))
+                    .px(px(22.))
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .truncate()
+                            .text_size(px(11.))
+                            .line_height(px(11. * metrics::CAPTION_LINE_HEIGHT))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(theme::secondary())
+                            .child(title),
+                    ),
+            );
+        }
+        if let Some(notice) = self.notice.clone() {
+            let notice_height = self.launcher_notice_height();
+            root = root.child(
+                div()
+                    .id("launcher-notice")
+                    .test_support()
+                    .h(px(notice_height))
+                    .flex_shrink_0()
+                    .px(px(metrics::SPACE_XL))
+                    .py(px(4.))
+                    .flex()
+                    .items_center()
+                    .child(
+                        div()
+                            .id("launcher-notice-scroll")
+                            .test_support()
+                            .size_full()
+                            .track_scroll(&self.scrolls.notice)
+                            .overflow_y_scroll()
+                            .child(components::notice_at_scale(
+                                notice,
+                                self.notice_kind,
+                                self.reading_scale(),
+                            ))
+                            .vertical_scrollbar(&self.scrolls.notice),
+                    ),
+            );
+        }
+        if has_panel {
+            root = root.child(rows);
+        }
+        root.into_any_element()
+    }
+
+    pub(super) fn render_launcher_scope_bar(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let selected_scope = self.model.selected_scope.as_deref();
+        div()
+            .id("launcher-scope-scroll")
+            .h(px(metrics::PAGE_TOOLBAR_HEIGHT))
+            .flex_shrink_0()
+            .px(px(metrics::SPACE_LG))
+            .flex()
+            .items_center()
+            .overflow_x_scroll()
+            .track_scroll(&self.scrolls.scope)
+            // Empty flexible gutters center a short group but collapse
+            // to zero when the scope buttons overflow. Keeping the
+            // buttons as direct scroll children also makes
+            // `scroll_to_item` able to reveal a late selection.
+            .child(div().min_w(px(0.)).flex_1())
+            .children(self.model.scopes.iter().map(|scope| {
+                self.scope_button(
+                    Some(scope.id.clone()),
+                    selected_scope == Some(scope.id.as_str()),
+                    cx,
+                )
+            }))
+            .child(div().min_w(px(0.)).flex_1())
+            .into_any_element()
+    }
+
+    pub(super) fn can_route_launcher_query(&self) -> bool {
+        self.screen == Screen::Launcher
+            && self.input_mode == InputMode::Search
+            && !self.model.query.trim().is_empty()
+            && self.model.menu_path().is_none()
+            && !self.model.object_actions_active
+            && !self.root_navigation_open
+            && !self.model.loading
+    }
+
+    pub(super) fn can_search_launcher_query_in_files(&self) -> bool {
+        self.can_route_launcher_query()
+            && self.model.selected_scope.is_none()
+            && self.preferences.file_search_enabled
+            && self.live.is_some()
+    }
+
+    pub(super) fn search_files_from_launcher(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.can_search_launcher_query_in_files() || self.search_input_is_composing(window, cx)
+        {
+            return false;
+        }
+        self.open_screen(Screen::FileSearch, window, cx);
+        true
+    }
+
+    pub(super) fn launcher_empty_action(&self) -> Option<LauncherEmptyAction> {
+        if !self.can_route_launcher_query()
+            || self.model.query_differs_from_snapshot()
+            || !self.model.rows.is_empty()
+        {
+            return None;
+        }
+        if self.model.selected_scope.is_some() {
+            Some(LauncherEmptyAction::SearchAllScopes)
+        } else if self.can_search_launcher_query_in_files() {
+            Some(LauncherEmptyAction::SearchFiles)
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn use_launcher_empty_action(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match self.launcher_empty_action() {
+            Some(LauncherEmptyAction::SearchFiles) => {
+                self.search_files_from_launcher(window, cx);
+            }
+            Some(LauncherEmptyAction::SearchAllScopes) => {
+                self.mark_scope_user_controlled();
+                self.model.select_scope(None);
+                self.reveal_selected_scope();
+                self.request_live_update(cx);
+                self.clear_notice();
+                self.resize_current_window(cx);
+            }
+            None => return,
+        }
+        cx.notify();
+    }
+
+    pub(super) fn render_search_files_shortcut(
+        &self,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let scale = self.reading_scale();
+        let label = l10n::search_files_for(self.locale, self.model.query.trim());
+        let shortcut = l10n::shift_enter(self.locale);
+        let hint = l10n::shortcut_hint(self.locale, &label, &shortcut);
+        let button = Button::new("launcher-search-files")
+            .ghost()
+            .small()
+            .accessibility_label(label)
+            .tooltip(hint)
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.search_files_from_launcher(window, cx);
+            }));
+        if compact {
+            button.icon(IconName::Files)
+        } else {
+            button
+                .text_size(px(metrics::CONTROL_FONT_SIZE * scale))
+                .label(l10n::files(self.locale))
+                .child(components::keycap_scaled(shortcut, scale))
+        }
+    }
+
+    pub(super) fn render_launcher_rows(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        if self.model.loading {
+            div()
+                .h(px(metrics::PAGE_HEADER_HEIGHT))
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(px(metrics::SPACE_SM))
+                .text_size(px(metrics::BODY_SIZE * self.reading_scale()))
+                .text_color(theme::secondary())
+                .child(Spinner::new().xsmall().color(theme::accent()))
+                .child(l10n::searching(self.locale))
+                .into_any_element()
+        } else if self.model.rows.is_empty() {
+            div()
+                .h(px(metrics::PAGE_HEADER_HEIGHT))
+                .flex_col()
+                .gap(px(metrics::SPACE_XS))
+                .flex()
+                .items_center()
+                .justify_center()
+                .px(px(metrics::SPACE_XL))
+                .child(
+                    div()
+                        .body_text_scaled(self.reading_scale())
+                        .text_color(theme::secondary())
+                        .truncate()
+                        .child(self.launcher_empty_message()),
+                )
+                .when_some(self.launcher_empty_action(), |row, action| {
+                    row.child(
+                        Button::new("launcher-empty-recovery")
+                            .ghost()
+                            .label(if action == LauncherEmptyAction::SearchFiles {
+                                l10n::search_files_for(self.locale, self.model.query.trim())
+                            } else {
+                                l10n::search_all_scopes(self.locale)
+                            })
+                            .child(components::keycap_scaled(
+                                if action == LauncherEmptyAction::SearchFiles {
+                                    "↵"
+                                } else {
+                                    "Tab"
+                                },
+                                self.reading_scale(),
+                            ))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.use_launcher_empty_action(window, cx);
+                            })),
+                    )
+                })
+                .into_any_element()
+        } else {
+            div()
+                .flex_1()
+                .min_h(px(0.))
+                .relative()
+                .child(
+                    gpui_kit::uniform_list(
+                        "launcher-results",
+                        self.model.rows.len(),
+                        cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
+                            range
+                                .map(|index| {
+                                    this.render_row(index, this.model.selected == index, cx)
+                                })
+                                .collect::<Vec<_>>()
+                        }),
+                    )
+                    .size_full()
+                    .px(px(metrics::LIST_PADDING_X))
+                    .py(px(metrics::SPACE_XS))
+                    .track_scroll(&self.scrolls.tool_lists.launcher),
+                )
+                .vertical_scrollbar(&self.scrolls.launcher_base())
+                .into_any_element()
+        }
+    }
+
+    pub(super) fn launcher_header_leading_control(
+        &self,
+        browsing: bool,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let back_label = if browsing {
+            Some(l10n::back_to_results(self.locale))
+        } else if self.input_mode == InputMode::Content {
+            Some(l10n::back_esc(self.locale))
+        } else if self.input_mode == InputMode::Environment
+            && self.model.query.is_empty()
+            && !self.root_navigation_open
+        {
+            Some(l10n::back_to_search(self.locale))
+        } else {
+            None
+        };
+        if let Some(label) = back_label {
+            div()
+                .id("launcher-back")
+                .test_support()
+                .role(gpui_kit::Role::Button)
+                .aria_label(label.clone())
+                .cursor_pointer()
+                .size(px(metrics::SEARCH_LEADING_SLOT))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(metrics::CONTROL_RADIUS))
+                .hover(|style| style.bg(theme::hover()))
+                .tooltip(components::text_tooltip(label))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if browsing {
+                        this.go_back(window, cx);
+                    } else {
+                        this.escape_launcher_root(window, cx);
+                    }
+                }))
+                .child(
+                    Icon::new(IconName::ArrowLeft)
+                        .size(px(metrics::SEARCH_LEADING_ICON_SIZE))
+                        .text_color(theme::primary()),
+                )
+                .into_any_element()
+        } else {
+            div()
+                .size(px(metrics::SEARCH_LEADING_SLOT))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    Icon::new(IconName::Search)
+                        .size(px(metrics::SEARCH_LEADING_ICON_SIZE))
+                        .text_color(theme::primary()),
+                )
+                .into_any_element()
+        }
+    }
+
+    pub(super) fn render_launcher_search_header(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let scale = self.reading_scale();
+        let mode_label = self.header_mode_label();
+        let browsing = self.model.object_actions_active || self.model.menu_path().is_some();
+        let leading_control = self.launcher_header_leading_control(browsing, cx);
+        let mode_control = (!browsing && self.input_mode != InputMode::Content).then(|| {
+            div()
+                .id("launcher-mode-toggle")
+                .test_support()
+                .role(gpui_kit::Role::Button)
+                .tab_index(0)
+                .border(px(metrics::FOCUS_BORDER_WIDTH))
+                .border_color(theme::transparent())
+                .focus_visible(|style| style.border_color(theme::selected_border()))
+                .aria_label(l10n::navigation_modes(self.locale))
+                .aria_expanded(self.root_navigation_open)
+                .min_h(px(metrics::CONTROL_HEIGHT))
+                .px(px(metrics::SPACE_SM))
+                .text_size(px(metrics::LABEL_SIZE * scale))
+                .line_height(px(metrics::LABEL_SIZE
+                    * metrics::CAPTION_LINE_HEIGHT
+                    * scale))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(theme::primary())
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(px(metrics::SPACE_XS))
+                .rounded(px(metrics::CONTROL_RADIUS))
+                .tooltip(components::text_tooltip(l10n::shortcut_hint(
+                    self.locale,
+                    &l10n::navigation_modes(self.locale),
+                    &crate::platform::primary_shortcut_label("Enter"),
+                )))
+                .when(!self.model.loading, |element| {
+                    element
+                        .cursor_pointer()
+                        .hover(|style| style.bg(theme::hover()))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.toggle_root_navigation(cx);
+                            this.focus_launcher_input(window, cx);
+                        }))
+                })
+                .when(self.model.loading, |element| element.opacity(0.45))
+                .child(match self.input_mode {
+                    InputMode::Search => l10n::global_search(self.locale),
+                    _ => l10n::current_app(self.locale),
+                })
+                .child(
+                    Icon::new(IconName::ChevronDown)
+                        .size(px(metrics::ROW_KEYCAP_ICON_SIZE * scale)),
+                )
+                .into_any_element()
+        });
+        let launcher_editor = self.render_launcher_editor(scale);
+
+        let compact_files = self.search_header_layout == SearchHeaderLayout::CompactButton;
+        let wrapped = self.search_header_layout == SearchHeaderLayout::Wrapped;
+        let controls = div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(metrics::SPACE_XS))
+            .when(
+                self.can_search_launcher_query_in_files() && !self.model.rows.is_empty(),
+                |controls| controls.child(self.render_search_files_shortcut(compact_files, cx)),
+            )
+            .children(mode_control)
+            .into_any_element();
+        let (inline, below) = if wrapped {
+            (None, Some(controls))
+        } else {
+            (Some(controls), None)
+        };
+        let input_row = div()
+            .h(px(self.launcher_input_height()
+                - metrics::SPACE_MD
+                - if wrapped {
+                    metrics::PAGE_TOOLBAR_HEIGHT
+                } else {
+                    0.
+                }))
+            .flex_shrink_0()
+            .px(px(metrics::SPACE_XL - metrics::SPACE_SM))
+            .flex()
+            .items_center()
+            .child(leading_control)
+            .child(div().w(px(metrics::ROW_ICON_GAP)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .flex()
+                    .flex_col()
+                    .justify_center()
+                    .min_h(px(0.))
+                    .gap(px(if self.input_mode == InputMode::Content {
+                        6.
+                    } else {
+                        2.
+                    }))
+                    .when_some(mode_label, |element, label| {
+                        element.child(
+                            div()
+                                .id(if self.input_mode == InputMode::Environment {
+                                    "launcher-current-app-label"
+                                } else {
+                                    "launcher-mode-label"
+                                })
+                                .test_support()
+                                .truncate()
+                                .text_size(px(metrics::PAGE_MODE_SIZE))
+                                .line_height(px(
+                                    metrics::PAGE_MODE_SIZE * metrics::CAPTION_LINE_HEIGHT
+                                ))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(theme::primary())
+                                .child(label),
+                        )
+                    })
+                    .child(
+                        div()
+                            .id("launcher-search-input-slot")
+                            .test_support()
+                            .min_w(px(0.))
+                            .min_h(px(0.))
+                            .w_full()
+                            .child(launcher_editor),
+                    ),
+            )
+            .children(inline);
+        div()
+            .id("launcher-search-header")
+            .test_support()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .mx(px(metrics::SPACE_SM))
+            .my(px(metrics::SPACE_MD / 2.))
+            .child(input_row)
+            .when_some(below, |header, controls| {
+                header.child(
+                    div()
+                        .h(px(metrics::PAGE_TOOLBAR_HEIGHT))
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .px(px(metrics::SPACE_LG))
+                        .child(controls),
+                )
+            })
+            .into_any_element()
+    }
+
+    pub(super) fn render_launcher_editor(&self, scale: f32) -> AnyElement {
+        if self.input_mode == InputMode::Content {
+            Textarea::new(self.content_input())
+                .accessibility_id("launcher-search-input")
+                .aria_label(self.desired_search_placeholder())
+                .appearance(false)
+                .bordered(false)
+                .text_size(px(metrics::CONTENT_INPUT_SIZE * scale))
+                .p(px(0.))
+                .w_full()
+                .max_h(px(metrics::CONTENT_INPUT_MAX_HEIGHT))
+                .into_any_element()
+        } else if let Some(input) = &self.input {
+            Input::new(input)
+                .id("launcher-search-input")
+                .aria_label(self.desired_search_placeholder())
+                .appearance(false)
+                .bordered(false)
+                .focus_bordered(false)
+                .cleanable(true)
+                .text_size(px(metrics::PAGE_HEADING_SIZE * scale))
+                .font_weight(FontWeight::MEDIUM)
+                .line_height(px(metrics::PAGE_HEADING_LINE_HEIGHT * scale))
+                .p(px(0.))
+                .w_full()
+                .into_any_element()
+        } else {
+            div().into_any_element()
+        }
+    }
+
+    pub(super) fn keycap(&self, value: impl Into<SharedString>) -> impl IntoElement {
+        components::keycap_scaled(value, self.reading_scale())
+    }
+}
+
+impl LauncherView {
+    pub(super) fn reading_scale(&self) -> f32 {
+        self.preferences.ui_text_scale.factor()
+    }
+
+    pub(super) fn search_header_min_text_width(&self) -> gpui_kit::Pixels {
+        px(12. * metrics::PAGE_HEADING_SIZE * self.reading_scale())
+    }
+
+    pub(super) fn should_wrap_search_header(&self, width: gpui_kit::Pixels) -> bool {
+        width < px(metrics::LAUNCHER_REFLOW_WIDTH)
+            || width - px(metrics::SEARCH_REFLOW_TEXT_RESERVE) < self.search_header_min_text_width()
+    }
+
+    pub(super) fn resolve_search_header_layout(
+        &self,
+        width: gpui_kit::Pixels,
+    ) -> SearchHeaderLayout {
+        if self.input_mode == InputMode::Content
+            || self.model.object_actions_active
+            || self.model.menu_path().is_some()
+        {
+            return SearchHeaderLayout::Full;
+        }
+        let min_text = self.search_header_min_text_width();
+        if width >= px(metrics::LAUNCHER_REFLOW_WIDTH)
+            && width - px(metrics::SEARCH_REFLOW_TEXT_RESERVE) >= min_text
+        {
+            SearchHeaderLayout::Full
+        } else if width >= px(metrics::LAUNCHER_REFLOW_WIDTH)
+            && width - px(metrics::SEARCH_COMPACT_TEXT_RESERVE) >= min_text
+            && self.can_search_launcher_query_in_files()
+            && !self.model.rows.is_empty()
+        {
+            SearchHeaderLayout::CompactButton
+        } else {
+            SearchHeaderLayout::Wrapped
+        }
+    }
+
+    pub(super) fn launcher_input_height(&self) -> f32 {
+        metrics::PAGE_HEADER_HEIGHT
+            + (self.reading_scale() - 1.) * metrics::PAGE_HEADING_LINE_HEIGHT
+            + if self.search_header_layout == SearchHeaderLayout::Wrapped {
+                metrics::PAGE_TOOLBAR_HEIGHT
+            } else {
+                0.
+            }
+            + if self.input_mode == InputMode::Content {
+                2. * metrics::SPACE_MD
+            } else {
+                0.0
+            }
+    }
+
+    pub(super) fn file_range_label(&self) -> String {
+        let roots = self
+            .model
+            .file_search_progress()
+            .map(|progress| progress.roots.as_slice())
+            .unwrap_or_default();
+        if roots.is_empty() {
+            return l10n::file_search(self.locale);
+        }
+        if roots.len() > 1 {
+            return l10n::file_locations(self.locale, roots.len() as i64);
+        }
+        let root = roots.first().map(String::as_str).unwrap_or_default();
+        let name = root
+            .split(['/', '\\'])
+            .rfind(|part| !part.is_empty())
+            .unwrap_or(root);
+        l10n::file_range(self.locale, name)
+    }
+
+    pub(super) fn header_mode_label(&self) -> Option<String> {
+        match self.screen {
+            Screen::FileSearch => Some(self.file_range_label()),
+            Screen::Launcher if self.input_mode == InputMode::Content => {
+                let source = self
+                    .model
+                    .context_summary()
+                    .iter()
+                    .find_map(|context| match context.source {
+                        ContextSource::SelectedText => Some(l10n::selected_text(self.locale)),
+                        ContextSource::Clipboard => Some(l10n::clipboard_text(self.locale)),
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| l10n::clipboard_text(self.locale));
+                Some(source)
+            }
+            Screen::Launcher
+                if self.input_mode == InputMode::Environment && !self.has_scope_bar() =>
+            {
+                self.model
+                    .scopes
+                    .iter()
+                    .find(|scope| scope.is_current_app)
+                    .map(|scope| scope.label.clone())
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn result_heading(&self) -> Option<String> {
+        if self.screen != Screen::Launcher {
+            return None;
+        }
+        if self.model.object_actions_active {
+            return Some(l10n::actions(self.locale));
+        }
+        if let Some(path) = self.model.menu_path() {
+            let path = if path.is_empty() {
+                l10n::menus(self.locale)
+            } else {
+                format!("{} › {}", l10n::menus(self.locale), path.join(" › "))
+            };
+            return Some(path);
+        }
+        if self.input_mode == InputMode::Content {
+            return Some(l10n::content_actions(self.locale));
+        }
+        None
+    }
+
+    pub(super) fn launcher_empty_message(&self) -> String {
+        if self.input_mode == InputMode::Content {
+            return l10n::no_content_actions(self.locale);
+        }
+        if self.model.selected_scope.is_some() {
+            return if self.model.query.trim().is_empty() {
+                l10n::no_actions_available(self.locale)
+            } else {
+                l10n::no_matching_actions(self.locale)
+            };
+        }
+        if !self.model.query.trim().is_empty() {
+            l10n::no_matching_actions(self.locale)
+        } else {
+            l10n::no_results(self.locale)
+        }
+    }
+}
+
+impl LauncherView {
+    pub(super) fn has_scope_bar(&self) -> bool {
+        if self.screen != Screen::Launcher || self.model.scopes.is_empty() {
+            return false;
+        }
+        if self.input_mode == InputMode::Search
+            && self.model.selected_scope.is_none()
+            && self.model.query.trim().is_empty()
+        {
+            return false;
+        }
+        self.model.scopes.len() > 1 || !self.model.scopes[0].is_current_app
+    }
+}
+
+impl LauncherView {
+    pub(super) fn launcher_has_panel(&self) -> bool {
+        self.model.loading
+            || !self.model.rows.is_empty()
+            || !self.model.query.trim().is_empty()
+            || self.model.selected_scope.is_some()
+            || self.input_mode == InputMode::Content
+            || self.model.object_actions_active
+            || self.model.menu_path().is_some()
+            || self.notice.is_some()
+            || self.result_heading().is_some()
+    }
+
+    pub(super) fn selected_scope_item_index(&self) -> usize {
+        self.model
+            .selected_scope
+            .as_deref()
+            .and_then(|selected| {
+                self.model
+                    .scopes
+                    .iter()
+                    .position(|scope| scope.id == selected)
+            })
+            .unwrap_or(0)
+    }
+
+    pub(super) fn reveal_selected_scope(&self) {
+        if self.has_scope_bar() {
+            // The leading flexible gutter is the scroll container's first
+            // child; scope buttons begin at index one.
+            self.scrolls
+                .scope
+                .scroll_to_item(self.selected_scope_item_index() + 1);
+        }
+    }
+
+    pub(super) fn reveal_result_row(&self, index: usize) {
+        if let Some(panel) = self
+            .object_panel
+            .as_ref()
+            .filter(|_| self.model.object_actions_active)
+        {
+            panel.scroll.scroll_to_item(index);
+            return;
+        }
+        let tool_scroll = match self.screen {
+            Screen::Launcher => Some(&self.scrolls.tool_lists.launcher),
+            Screen::FileSearch => Some(&self.scrolls.tool_lists.file_search),
+            Screen::Clipboard => Some(&self.clipboard.scroll),
+            Screen::ClipboardShelf => Some(&self.clipboard.controls.shelf_scroll),
+            Screen::ApplicationHistory => Some(&self.app_history.scroll),
+            Screen::BrowserWorkbench => Some(&self.browser.scroll),
+            Screen::WebList => Some(&self.web_list.scroll),
+            Screen::Tasks => Some(&self.tasks.scroll),
+            _ => None,
+        };
+        if let Some(scroll) = tool_scroll {
+            let index = if self.screen == Screen::Tasks {
+                let Some(position) = self
+                    .tasks
+                    .model
+                    .visible_indices()
+                    .iter()
+                    .position(|item| *item == index)
+                else {
+                    return;
+                };
+                position
+            } else {
+                index
+            };
+            scroll.scroll_to_item(index, gpui_kit::ScrollStrategy::Nearest);
+        } else {
+            let scroll = match self.screen {
+                Screen::WebPackages => &self.scrolls.web_packages,
+                _ => return,
+            };
+            scroll.scroll_to_item(index);
+        }
+    }
+}

@@ -1,0 +1,171 @@
+//! Window-level composition of the active launcher page.
+use super::*;
+
+impl Render for LauncherView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_search_placeholder(window, cx);
+        self.search_header_layout = self.resolve_search_header_layout(window.viewport_size().width);
+        self.measure_launcher_notice(window);
+        self.sync_launcher_window_after_render(window, cx);
+        let opaque_canvas = self.uses_opaque_canvas(window);
+        if self.web_surface.opaque_canvas != opaque_canvas {
+            self.web_surface.opaque_canvas = opaque_canvas;
+            cx.defer_in(window, |this, _, cx| this.platform_appearance_changed(cx));
+        }
+        if matches!(
+            self.screen,
+            Screen::Clipboard
+                | Screen::ApplicationHistory
+                | Screen::BrowserWorkbench
+                | Screen::WebList
+        ) && self.page_actions_visible()
+            && self.active_editor_focused(window, cx)
+        {
+            cx.defer_in(window, |this, window, cx| {
+                if matches!(
+                    this.screen,
+                    Screen::Clipboard
+                        | Screen::ApplicationHistory
+                        | Screen::BrowserWorkbench
+                        | Screen::WebList
+                ) && this.page_actions_visible()
+                {
+                    this.surface_focus_handle.focus(window, cx);
+                }
+            });
+        }
+        if self.screen != Screen::Clipboard || !self.presence.presented {
+            self.clipboard.controls.inspector = None;
+        }
+        if self.screen != Screen::WebPackages {
+            self.web_surface.uninstall_target = None;
+        }
+        if !self.model.object_actions_active && self.object_panel.is_some() {
+            cx.defer_in(window, |this, window, cx| {
+                this.restore_object_panel_state(window, cx);
+            });
+        }
+        let content = if let Some(panel) = self.render_object_panel(window, cx) {
+            panel
+        } else {
+            match self.screen {
+                Screen::Launcher => self.render_launcher(cx),
+                Screen::FileSearch => self.render_file_search(window, cx),
+                Screen::Clipboard => self.render_clipboard(window, cx),
+                Screen::ClipboardShelf => self.render_clipboard_shelf(window, cx),
+                Screen::ApplicationHistory => self.render_app_history(cx),
+                Screen::BrowserWorkbench => self.render_browser_workbench(cx),
+                Screen::Tasks => self.render_tasks(window, cx),
+                Screen::WebPackages => self.render_web_packages(cx),
+                Screen::WebTool => self.render_web_tool(window, cx),
+                Screen::WebList => self.render_web_list(cx),
+                Screen::UnsupportedTool => self.render_unsupported_tool(cx),
+                Screen::Settings => self.render_settings(window, cx),
+            }
+        };
+        div()
+            .id("launcher-root")
+            .size_full()
+            .relative()
+            .flex()
+            .flex_col()
+            .key_context("Anywhere")
+            .on_action(cx.listener(Self::on_action_open_settings))
+            .on_action(cx.listener(Self::on_action_quit_app))
+            .when(!crate::platform::is_window_maximized(window), |root| {
+                root.rounded(crate::platform::window_content_corner_radius())
+            })
+            .overflow_hidden()
+            .bg(theme::window_background(opaque_canvas))
+            .text_color(theme::primary())
+            .font_family(fonts::FONT_UI)
+            .font_weight(FontWeight::NORMAL)
+            .on_key_down(
+                cx.listener(|this, event: &gpui_kit::KeyDownEvent, window, cx| {
+                    if this.shortcuts.recording.is_some()
+                        || (this.screen == Screen::Settings
+                            && !this.preview.open
+                            && event.keystroke.key.eq_ignore_ascii_case("escape"))
+                        || (this.screen == Screen::Settings
+                            && event.keystroke.key.eq_ignore_ascii_case("tab"))
+                        || (this.preview.open && event.keystroke.key.eq_ignore_ascii_case("escape"))
+                    {
+                        return;
+                    }
+                    if event.prefer_character_input && this.shortcuts.recording.is_none() {
+                        return;
+                    }
+                    if is_scope_tab_shortcut(event.keystroke.key.as_str(), key_modifiers(event)) {
+                        return;
+                    }
+                    this.handle_key_with_repeat(
+                        event.keystroke.key.as_str(),
+                        key_modifiers(event),
+                        event.is_held,
+                        window,
+                        cx,
+                    );
+                }),
+            )
+            .child(content)
+            .when(
+                self.is_settings_surface() && !self.settings_modal_active(),
+                |root| {
+                    root.on_drop(cx.listener(
+                        |this, paths: &gpui_kit::ExternalPaths, window, cx| {
+                            if let [path] = paths.paths() {
+                                if crate::plugin_open::is_local_package(path) {
+                                    this.open_package_review(path.clone(), window, cx);
+                                }
+                            }
+                        },
+                    ))
+                },
+            )
+            .children(self.render_web_host_interaction(cx))
+            .when(
+                self.is_settings_surface() && self.settings_editor.close_pending,
+                |root| root.child(self.render_settings_close_prompt(cx)),
+            )
+            .when_some(self.hud_toast.message.clone(), |element, message| {
+                let icon = self.hud_toast.icon.unwrap_or(IconName::Check);
+                let tint = match self.hud_toast.kind {
+                    components::NoticeKind::Success => theme::success(),
+                    components::NoticeKind::Warning => theme::warning(),
+                    components::NoticeKind::Error => theme::danger(),
+                    components::NoticeKind::Info => theme::accent(),
+                };
+                element.child(
+                    div()
+                        .absolute()
+                        .bottom(px(metrics::SPACE_XL))
+                        .left_0()
+                        .right_0()
+                        .flex()
+                        .justify_center()
+                        .child(components::hud_toast(message, icon, tint)),
+                )
+            })
+            // The native material owns the window rim and shadow. The GPUI
+            // canvas supplies content only; no window-wide stroke or veil.
+            .when(self.screen == Screen::Launcher, |element| {
+                element.max_h(px(520.))
+            })
+            .when(
+                matches!(
+                    self.screen,
+                    Screen::FileSearch
+                        | Screen::Clipboard
+                        | Screen::ClipboardShelf
+                        | Screen::ApplicationHistory
+                        | Screen::BrowserWorkbench
+                        | Screen::Tasks
+                        | Screen::WebPackages
+                        | Screen::WebTool
+                        | Screen::WebList
+                        | Screen::UnsupportedTool
+                ),
+                |element| element.h_full(),
+            )
+    }
+}

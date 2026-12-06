@@ -453,7 +453,7 @@ async fn web_launch_baseline_uses_the_committed_revision_for_entry_search() {
 
     {
         let mut session = app.session().unwrap();
-        session.state.snapshot_seq = session.state.snapshot_seq.saturating_add(1);
+        session.state_mut().snapshot_seq = session.state.snapshot_seq.saturating_add(1);
         session.resolution.snapshot_seq = session.state.snapshot_seq;
     }
     assert_eq!(

@@ -22,17 +22,17 @@ impl Application {
             tracing::debug!(
                 %authorize_error,
                 session_id = session.state.session_id,
-                suspended = session.suspended,
+                suspended = session.is_suspended(),
                 document_epoch = binding.document_epoch(),
                 "web_state_snapshot_authorization_failed"
             );
             error(WebErrorCode::Inactive)
         })?;
-        if session.state.session_id != invocation.session_id || session.suspended {
+        if session.state.session_id != invocation.session_id || session.is_suspended() {
             tracing::debug!(
                 session_id = session.state.session_id,
                 invocation_session_id = invocation.session_id,
-                suspended = session.suspended,
+                suspended = session.is_suspended(),
                 "web_state_snapshot_session_inactive"
             );
             return Err(error(WebErrorCode::Inactive));
@@ -126,7 +126,7 @@ impl Application {
             let session = self
                 .session()
                 .map_err(|_| error(WebErrorCode::HostFailure))?;
-            if session.suspended {
+            if session.is_suspended() {
                 return Err(error(WebErrorCode::Inactive));
             }
             (
@@ -155,7 +155,7 @@ impl Application {
             id,
             text,
             revision,
-            crate::application::update_query::QueryOptions {
+            crate::application::session::query::QueryOptions {
                 scope,
                 mode,
                 filter: anywhere_protocol::FileSearchFilter::All,

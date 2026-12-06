@@ -257,7 +257,7 @@ impl WebPluginService {
     pub(crate) fn restore_providers(
         &self,
         providers: &crate::core::context::registry::ContextProviderRegistry,
-        session: std::sync::Arc<crate::application::session_coordinator::SessionCoordinator>,
+        session: std::sync::Arc<crate::application::session::coordinator::SessionCoordinator>,
         platform: std::sync::Arc<dyn anywhere_platform::Platform>,
     ) -> Result<crate::core::context::registry::ContextProviderRegistry> {
         self.catalog

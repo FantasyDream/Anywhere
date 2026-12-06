@@ -131,7 +131,7 @@ Source 构造默认 SessionFacts、空 Usage 查询和时间 0，再将候选 sc
 
 ExtensionRuntime（历史源码 `crates/anywhere-core/src/extensions/mod.rs:25`） 只提供同步 Sources；FeatureContribution（历史源码 `crates/anywhere-core/src/features/contribution.rs:7`） 另有异步 SourceFactory。
 
-builtin_sources（历史源码 `crates/anywhere-core/src/application/composition.rs:47`） 在 Application 构建时装配异步来源；replace_extension_runtime（历史源码 `crates/anywhere-core/src/application/launcher_service.rs:256`） 只替换 Registry、Provider 和同步 Sources。当前收藏目录是同步来源，所以这不是已经发生的异步模块关闭缺陷；但今后浏览器、历史或网络扩展无法直接复用现有热重载契约。
+builtin_sources（历史源码 `crates/anywhere-core/src/application/catalog/composition.rs:47`） 在 Application 构建时装配异步来源；replace_extension_runtime（历史源码 `crates/anywhere-core/src/application/launcher_service.rs:256`） 只替换 Registry、Provider 和同步 Sources。当前收藏目录是同步来源，所以这不是已经发生的异步模块关闭缺陷；但今后浏览器、历史或网络扩展无法直接复用现有热重载契约。
 
 建议一份 ModuleContribution 描述 Actions、Providers、同步/异步 Sources；宿主统一验证所有权、安装新配置、取消旧任务，并限制并发和资源。文件搜索服务的专用能力仍可以保留，不要求所有领域硬塞进同一种数据结构。
 

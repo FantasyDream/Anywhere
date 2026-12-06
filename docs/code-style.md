@@ -7,7 +7,7 @@
 | 语言 | 规范与工具 | 项目配置 |
 |---|---|---|
 | Rust | [Google Rust](https://google.github.io/styleguide/rustguide.html)、锁定工具链的 rustfmt / Clippy | `rustfmt.toml`；100 列，保留现有资源与并发模型，不套用 Chromium 专属限制 |
-| TypeScript / JavaScript | [Google GTS](https://github.com/google/gts) 的 ESLint / Prettier 配置 | `tools/code-style/eslint.config.mjs`；SDK 类型感知检查，浏览器与构建 / 测试环境分开 |
+| TypeScript / JavaScript | [Google GTS](https://github.com/google/gts) 的 ESLint / Prettier 配置 | `scripts/code-style/eslint.config.mjs`；SDK 类型感知检查，浏览器与构建 / 测试环境分开 |
 | JSX | GTS 的 Prettier 样式，类型 / 业务由构建与测试验证 | `.prettierrc.cjs`；当前 JSX 仅检查排版，不声称覆盖 GTS 的全部语义规则 |
 | Python | [Google Python](https://google.github.io/styleguide/pyguide.html)、[YAPF](https://github.com/google/yapf) Google preset | `.style.yapf`；4 空格 |
 | Objective-C / C / C++ | [Google Objective-C](https://google.github.io/styleguide/objcguide.html) / [C++](https://google.github.io/styleguide/cppguide.html)、clang-format Google preset | `.clang-format`；2 空格 |
@@ -25,7 +25,7 @@ scripts/setup-code-style.sh
 python3 scripts/check-code-style.py
 ```
 
-开发工具与依赖固定在 `tools/code-style/`，实际安装到被忽略的 `node_modules` / `.tools`，不修改全局包或 Git hooks，也不随 App / SDK 发行。macOS CI 安装同一套工具并检查所有语言；Swift 的完整格式检查在 macOS 执行。
+开发工具与依赖固定在 `scripts/code-style/`，实际安装到被忽略的 `node_modules` / `.tools`，不修改全局包或 Git hooks，也不随 App / SDK 发行。macOS CI 安装同一套工具并检查所有语言；Swift 的完整格式检查在 macOS 执行。
 
 插件 SDK 和后台模板使用 TypeScript 7 构建；GTS / ESLint 所在的隔离工具目录使用其支持的 TypeScript 6.0 编程接口依赖，两处版本独立。SDK 交付通过模板解包、类型检查和打包回归验证。
 

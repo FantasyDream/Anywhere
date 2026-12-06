@@ -60,7 +60,7 @@ jobs:
           from pathlib import Path
           import plistlib
 
-          info = plistlib.loads(Path('apps/gpui/macos/Info.plist').read_bytes())
+          info = plistlib.loads(Path('crates/anywhere-gpui/macos/Info.plist').read_bytes())
           print(info['CFBundleShortVersionString'])
           PY
           )
@@ -125,15 +125,24 @@ jobs:
               arch=${target#*:}
               gh run download "$MACOS_RUN" --name "$prefix-$runner_arch-$SOURCE_SHA" --dir "$arch"
               archive="Anywhere-macos-$arch.zip"
+              installer="Anywhere-macos-$arch.pkg"
+              disk_image="Anywhere-macos-$arch.dmg"
               provenance="package-provenance-macos-$arch.json"
               copy_checked "$arch" "$archive"
+              copy_checked "$arch" "$installer"
+              copy_checked "$arch" "$disk_image"
               archive_hash=$(sha256sum "assets/$archive" | cut -d ' ' -f 1)
+              installer_hash=$(sha256sum "assets/$installer" | cut -d ' ' -f 1)
+              disk_image_hash=$(sha256sum "assets/$disk_image" | cut -d ' ' -f 1)
               executable_hash=$(unzip -p "assets/$archive" Anywhere.app/Contents/MacOS/Anywhere | sha256sum | cut -d ' ' -f 1)
               jq -e --arg sha "$SOURCE_SHA" --arg version "${TAG#v}" --arg arch "$arch" \
                 --arg archive_hash "$archive_hash" --arg executable_hash "$executable_hash" \
+                --arg installer_hash "$installer_hash" --arg disk_image_hash "$disk_image_hash" \
                 --arg kind "$RELEASE_KIND" \
                 '.commit == $sha and .version == $version and .architecture == $arch
                   and .archive_sha256 == $archive_hash and .executable_sha256 == $executable_hash
+                  and .installer_sha256 == $installer_hash
+                  and .disk_image_sha256 == $disk_image_hash
                   and ($kind == "preview" or (
                     .signing == "Developer ID Application (notarized and stapled)"
                     and (.notarization_id | type == "string" and length > 0)))' \

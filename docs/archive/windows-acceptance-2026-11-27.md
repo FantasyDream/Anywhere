@@ -66,7 +66,7 @@ WebView `RefCell already borrowed`。
 
 | 编号 | 等级 | 当前状态 | 问题或限制 | 影响与后续动作 |
 | --- | --- | --- | --- | --- |
-| WIN-OPEN-01 | P2 | 已确认，未修复 | 第三方 `third_party/gpui-fast-windows/src/fast/composition.rs` 保留 `Foundation::HWND` 未使用导入，Release 构建还报告一个未使用函数 | 第一方 Clippy 已通过，但依赖源码仍有告警。依赖升级或下一轮维护时清理，并重新构建验证 |
+| WIN-OPEN-01 | P2 | 已确认，未修复 | 第三方 `crates/vendor/gpui-fast-windows/src/fast/composition.rs` 保留 `Foundation::HWND` 未使用导入，Release 构建还报告一个未使用函数 | 第一方 Clippy 已通过，但依赖源码仍有告警。依赖升级或下一轮维护时清理，并重新构建验证 |
 | WIN-OPEN-02 | P1 风险 | 未复现于 r16 | 隔离重复实例曾在 WebView 初始化期间出现 `RefCell already borrowed`。最终源码包含 gpui-fast 0.1.19 队列语义的窄回退和 AccessKit 销毁期保护 | r16 主实例完整日志未复现。仍需在正式默认单实例、独立 Web 窗口连续开关和插件授信流程中回归 |
 | WIN-OPEN-03 | P1 覆盖缺口 | 未验证 | 默认数据目录的单实例 Mutex 没有执行。`ANYWHERE_DATA_DIR` 隔离路径会绕过该路径 | 需要专用默认目录用户从 Explorer 二次启动，确认原 PID 复用且热键只有一套 |
 | WIN-OPEN-04 | P1 覆盖缺口 | 未验证 | 托盘 Exit 尚未用可点击的原生菜单完成。CUA 能看到菜单五项，但不能跨进程绑定 `#32768` 弹出菜单 | 必须人工点击 Exit，核对 PID 结束、热键释放、同目录重启和配置恢复 |
@@ -80,7 +80,7 @@ WebView `RefCell already borrowed`。
 | WIN-OPEN-12 | P1 环境限制 | Blocked | 实体微软拼音、真实键鼠、双屏混合 DPI 和读屏没有覆盖 | 需要真实硬件、系统候选窗和辅助技术观察，代理注入不能替代 |
 | WIN-OPEN-13 | P1 环境限制 | Blocked | 登录项跨注销、Explorer 重启和缺 VC++/WebView2 Runtime 的干净 VM 没有覆盖 | 需要专用用户或可回滚 VM，记录启动失败、依赖安装和恢复 |
 | WIN-OPEN-14 | P2 工具限制 | Blocked | r16 GPUI 窗口能由热键唤醒，产品日志也显示进入前台，但 CUA 窗口清单没有暴露主窗口 | 导致首字符、逐层 Esc、托盘左右击和部分对象操作无法继续。这是自动化定位限制，尚无证据判定为产品缺陷 |
-| WIN-OPEN-15 | P2 工具链限制 | 未通过 | `python scripts/check-code-style.py` 缺少 `tools/code-style/node_modules/eslint/bin/eslint.js` | 不能把代码风格脚本报为通过。补装锁定依赖后重跑 |
+| WIN-OPEN-15 | P2 工具链限制 | 未通过 | `python scripts/check-code-style.py` 缺少 `scripts/code-style/node_modules/eslint/bin/eslint.js` | 不能把代码风格脚本报为通过。补装锁定依赖后重跑 |
 | WIN-OPEN-16 | 发布缺口 | 未实现 | 当前只有未签名 x64 ZIP，没有 Authenticode、安装程序、自动更新或运行库随包部署 | 公开分发前完成签名、安装升级和干净系统验证 |
 
 `WIN-OPEN-14`、`WIN-OPEN-15` 和 `WIN-OPEN-16` 分别属于测试工具、验证环境和

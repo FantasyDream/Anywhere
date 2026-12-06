@@ -72,6 +72,11 @@ pub struct LauncherState {
 }
 
 impl LauncherState {
+    /// Order snapshots from the same session by revision, then by publication.
+    pub fn cursor(&self) -> u64 {
+        (u64::from(self.revision) << 32) | u64::from(self.snapshot_seq)
+    }
+
     pub fn candidate(&self, id: &str) -> Option<&CandidatePresentation> {
         self.candidates
             .iter()

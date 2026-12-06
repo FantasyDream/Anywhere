@@ -259,7 +259,7 @@ GPUI `Task` drop 会取消未完成任务，和 Tokio JoinHandle drop 的语义�
 下面是目标职责，不要求一次创建所有文件或先搭抽象框架。
 
 ```text
-apps/gpui/src/
+crates/anywhere-gpui/src/
   app.rs                      装配入口
   shell/                      主窗口 / Shelf / Tasks 窗口与应用级事件
   host/runtime/

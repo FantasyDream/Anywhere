@@ -58,7 +58,7 @@ flowchart TD
 
 ## macOS 实现
 
-`apps/gpui/src/platform/macos/preview.rs` 在 AppKit 主线程共享一个 `quicklook::QuickLookPanel`。主窗口和剪贴板架各持有自己的资源身份，任一窗口成功展示时接管面板。
+`crates/anywhere-gpui/src/platform/macos/preview.rs` 在 AppKit 主线程共享一个 `quicklook::QuickLookPanel`。主窗口和剪贴板架各持有自己的资源身份，任一窗口成功展示时接管面板。
 
 - `show` 要求主线程、应用 active、Launcher 可见和有效资源数量；
 - `poll` 检测归属变更、面板隐藏或应用失活，并返回资源 ID 供释放。被替换的窗口跳过焦点恢复。
@@ -74,7 +74,7 @@ Esc 共用同一清理路径。
 
 ## Windows 实现
 
-`apps/gpui/src/platform/windows/preview.rs` 将通过校验的首个路径发送到当前用户
+`crates/anywhere-gpui/src/platform/windows/preview.rs` 将通过校验的首个路径发送到当前用户
 的 QuickLook 命名管道。未安装、未运行或管道不可用时返回错误。格式支持取决于
 QuickLook 及其渲染组件。由 Anywhere 请求关闭时释放宿主跟踪的资源；外部
 宿主按管道服务进程和可识别的预览窗口跟踪外部关闭。已有且未归属 Anywhere 的
@@ -88,11 +88,11 @@ QuickLook 窗口会保留，打开请求会提示稍后重试。Launcher 与 She
 
 | 区域 | 路径 |
 | --- | --- |
-| Rust 文件与剪贴板资格 | `crates/anywhere-core/src/application/file_preview.rs`、`features/preview.rs`、Clipboard service |
+| Rust 文件与剪贴板资格 | `crates/anywhere-core/src/application/files/preview.rs`、`features/preview.rs`、Clipboard service |
 | Shared runtime 请求 | `crates/anywhere-core/src/application/frontend_runtime/` |
-| GPUI 页面状态与键盘 | `apps/gpui/src/launcher/view/` |
-| 预览接口与平台宿主 | `apps/gpui/src/platform/preview.rs`、`platform/macos/preview.rs`、`platform/windows/preview.rs` |
-| 窗口恢复与主循环 | `apps/gpui/src/app.rs`、`apps/gpui/src/platform/macos/` |
+| GPUI 页面状态与键盘 | `crates/anywhere-gpui/src/launcher/view/` |
+| 预览接口与平台宿主 | `crates/anywhere-gpui/src/platform/preview.rs`、`platform/macos/preview.rs`、`platform/windows/preview.rs` |
+| 窗口恢复与主循环 | `crates/anywhere-gpui/src/app.rs`、`crates/anywhere-gpui/src/platform/macos/` |
 
 ## 验证边界
 

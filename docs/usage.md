@@ -7,15 +7,15 @@ Windows 操作见 [Windows 指南](windows.md)。实际版本与验收状态见[
 ## 1. 安装、启动与授权
 
 从 [`v0.15.0` Release](https://github.com/FantasyDream/Anywhere/releases/tag/v0.15.0)
-下载本机架构对应的 ZIP 和同名 `.sha256`。Apple Silicon 选择
-`Anywhere-macos-arm64.zip`，Intel 选择 `Anywhere-macos-x86_64.zip`。
+下载本机架构对应的 `.pkg` 和同名 `.sha256`。Apple Silicon 选择
+`Anywhere-macos-arm64.pkg`，Intel 选择 `Anywhere-macos-x86_64.pkg`。需要拖放安装时
+可下载同名 `.dmg`。ZIP 保留给便携测试与自动化。
 以下以 Apple Silicon 为例。
 
 ```bash
 cd ~/Downloads
-shasum -a 256 -c Anywhere-macos-arm64.zip.sha256
-unzip Anywhere-macos-arm64.zip
-mv Anywhere.app /Applications/
+shasum -a 256 -c Anywhere-macos-arm64.pkg.sha256
+open Anywhere-macos-arm64.pkg
 open /Applications/Anywhere.app
 ```
 
@@ -215,7 +215,7 @@ Maven、Gradle 优先使用项目 wrapper。识别阶段只读取项目标记及
 **扩展：** Settings → Features 管理第一方内置模块开关，并通过 **Manage…** 进入 Web 工具管理页面导入、启停、更新、回滚或卸载 `.awplugin` 包。
 
 - 内置模块包括 URL、Git、Maven、Gradle、Node、Rust、Spring Boot、收藏目录、剪贴板历史与应用历史；关闭模块后相关识别、候选与快捷键资格立即撤销，绑定配置保留以便重新启用。
-- 第三方插件统一采用 WebView + 按需后台 QuickJS 架构，本地包安装入口与 [SDK](../packages/plugin-sdk/README.md) 已进入桌面开发预览；按 [开发指南](plugin-development.md) 开始，平台与发行边界见 [方案与进度](web-plugin-design.md)。早期外部 TOML 声明式插件协议已退役。
+- 第三方插件统一采用 WebView + 按需后台 QuickJS 架构，本地包安装入口与 [SDK](../plugins/plugin-sdk/README.md) 已进入桌面开发预览；按 [开发指南](plugin-development.md) 开始，平台与发行边界见 [方案与进度](web-plugin-design.md)。早期外部 TOML 声明式插件协议已退役。
 
 ## 10. 本地数据
 

@@ -565,7 +565,7 @@ scripts/build-macos.sh
 2. `launcher/view/mod.rs` 构造主页面时，即使窗口隐藏，也调用
    `live.activate(Environment)`。
 3. 菜单栏和热键都进入 `activate_from_hotkey`，再次调用 `live.activate(input_mode)`。
-4. `application/activate.rs::activate_session_in_mode` 拒绝已经
+4. `application/session/activate.rs::activate_session_in_mode` 拒绝已经
    `activation_started` 的会话，也要求当前 revision 为 0；Host 将拒绝映射成
    `Launcher session was superseded`。
 
@@ -1269,7 +1269,7 @@ T07 已建立原生材质和字体基线；此阶段验证各页面与实际辅�
 模块拆分随 T07—T12 完成，不另起纯搬家阶段：
 
 ```text
-apps/gpui/src/
+crates/anywhere-gpui/src/
   app.rs                        # 窗口所有权与入口编排
   host/runtime/                 # Core facade 与按领域拆分的请求方法
   platform/                     # AppKit、材质、通知、Quick Look
@@ -1431,7 +1431,7 @@ scripts/check-gpui.sh
 ## 6. 实现前必须固定的行为与数据契约
 
 本节给出 T02—T13 的具体语义；类型名称是建议，不要求先建立框架。
-当前页面模型仍在 `launcher/pages.rs`，不是 `pages/tasks.rs` 等独立文件。
+当前页面模型仍在 `launcher/view/`，不是 `pages/tasks.rs` 等独立文件。
 实施中先用 `rg` 找实际定义与调用者，再按页面拆分，避免按未来目录猜文件位置。
 
 ### 6.1 所有权与窗口状态转换

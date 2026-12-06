@@ -22,11 +22,11 @@ L02、L03、L04 和 L05 的首批 5 个 GPUI 回归均在修改前失败：revis
 
 实现入口：
 
-- [object_actions.rs](../../../crates/anywhere-core/src/application/object_actions.rs)：请求冻结、匹配与发布前复验，以及可控顺序测试。
-- [view/mod.rs](../../../apps/gpui/src/launcher/view/mod.rs) 与 [model.rs](../../../apps/gpui/src/launcher/model.rs)：对象动作门禁和父对象身份、通用回包隔离。
-- [settings/controller.rs](../../../apps/gpui/src/launcher/view/settings/controller.rs)：设置操作代次、失败回滚和退出前复验。
-- [web_surface.rs](../../../apps/gpui/src/launcher/view/web_surface.rs) 与 [navigation.rs](../../../apps/gpui/src/launcher/view/navigation.rs)：Web 打开 / 恢复请求和隐藏生命周期。
-- [lifecycle_regressions.rs](../../../apps/gpui/src/launcher/view/tests/lifecycle_regressions.rs)：16 项 GPUI 回归。
+- [object_actions.rs](../../../crates/anywhere-core/src/application/execution/objects.rs)：请求冻结、匹配与发布前复验，以及可控顺序测试。
+- [view/mod.rs](../../../crates/anywhere-gpui/src/launcher/view/mod.rs) 与 [model.rs](../../../crates/anywhere-gpui/src/launcher/model.rs)：对象动作门禁和父对象身份、通用回包隔离。
+- [settings/controller.rs](../../../crates/anywhere-gpui/src/launcher/view/settings/controller.rs)：设置操作代次、失败回滚和退出前复验。
+- [web_surface.rs](../../../crates/anywhere-gpui/src/launcher/view/web/surface.rs) 与 [navigation.rs](../../../crates/anywhere-gpui/src/launcher/view/navigation.rs)：Web 打开 / 恢复请求和隐藏生命周期。
+- [lifecycle_regressions.rs](../../../crates/anywhere-gpui/src/launcher/view/tests/lifecycle_regressions.rs)：16 项 GPUI 回归。
 
 ## 自动化证据
 

@@ -1,5 +1,6 @@
 """Exercise repository-wide docs discovery and moved / ignored link failures."""
 import importlib.util
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -16,6 +17,10 @@ spec.loader.exec_module(docs)
 class DocumentationTests(unittest.TestCase):
 
     def setUp(self):
+        # Trace consumers can create files in the fixture after Git exits.
+        trace = patch.dict(os.environ, {'GIT_TRACE2_EVENT': '0'})
+        trace.start()
+        self.addCleanup(trace.stop)
         self.work = tempfile.TemporaryDirectory()
         self.addCleanup(self.work.cleanup)
         self.root = Path(self.work.name).resolve()
@@ -31,7 +36,7 @@ class DocumentationTests(unittest.TestCase):
     def test_discovers_root_github_sdk_and_examples_without_build_cache(self):
         names = [
             'README.md', 'CONTRIBUTING.md', '.github/PULL_REQUEST_TEMPLATE.md',
-            'packages/plugin-sdk/README.md', 'plugins/examples/tool/README.md'
+            'plugins/plugin-sdk/README.md', 'plugins/examples/tool/README.md'
         ]
         for name in [*names, 'build/README.md']:
             self.write(name, '# Guide\n')

@@ -15,6 +15,13 @@ metadata = json.loads(
         ['cargo', 'metadata', '--locked', '--format-version=1']))
 packages = {package['id']: package for package in metadata['packages']}
 nodes = {node['id']: node for node in metadata['resolve']['nodes']}
+for member in metadata['workspace_members']:
+    package = packages[member]
+    expected = Path('crates', package['name'], 'Cargo.toml').resolve()
+    assert Path(package['manifest_path']) == expected, (package['name'],
+                                                        expected)
+print('Workspace layout OK: all product crates are under crates/<package>')
+
 core = next(package['id']
             for package in packages.values()
             if package['name'] == 'anywhere-core')
@@ -35,6 +42,29 @@ def walk(package_id):
 
 walk(core)
 print(f'Architecture OK: {len(visited)} core dependencies, no UI dependency')
+
+# The matching/scoring library can be built independently of the product.
+# Check resolved package ids so renaming an import cannot bypass the boundary.
+search = next(package['id']
+              for package in packages.values()
+              if package['name'] == 'anywhere-search')
+pending = [search]
+seen = set()
+while pending:
+    current = pending.pop()
+    if current in seen:
+        continue
+    seen.add(current)
+    for edge in nodes[current]['deps']:
+        if all(kind['kind'] == 'dev' for kind in edge['dep_kinds']):
+            continue
+        dependency = packages[edge['pkg']]['name']
+        if edge['pkg'] in metadata['workspace_members']:
+            assert dependency == 'anywhere-protocol', (current, dependency)
+        assert dependency not in ('tokio', 'rusqlite', 'rquickjs'), (current,
+                                                                     dependency)
+        pending.append(edge['pkg'])
+print('Search dependencies OK: standalone matching and scoring')
 
 # Production modules must not import product composition or feature implementations.
 # The existing Rust convention keeps each inline test module at the end of its file.

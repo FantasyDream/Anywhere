@@ -1,3 +1,3 @@
 //! Ordering matched candidates, and the usage history that informs it.
-pub mod score;
+pub use anywhere_search::score;
 pub mod usage;

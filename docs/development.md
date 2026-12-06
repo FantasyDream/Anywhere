@@ -3,6 +3,10 @@
 首次定位代码先读 [AGENTS.md](../AGENTS.md)；它给出模块入口和稳定边界。详细
 契约从[文档导航](README.md)进入。
 
+根目录是 Cargo workspace，应用和共享库都在 `crates/`。桌面打包元数据随
+`crates/anywhere-gpui/` 维护，插件 SDK 在 `plugins/plugin-sdk/`，开发工具配置在
+`scripts/code-style/`。按功能查找代码见[仓库结构](architecture.md#仓库结构)。
+
 ## 环境
 
 - macOS 15 或以上，以及 Apple Command Line Tools。
@@ -16,7 +20,7 @@
 CocoaPods 或其他 UI SDK。Quick Look、WebKit 与 AppKit 依赖只在 macOS 构建。
 Windows 的 GPUI 构建、ZIP 打包和本地门禁见 [Windows 指南](windows.md)。
 
-当前产品 UI 只有 GPUI 一套实现；构建使用原生 GPUI。界面外观由 GPUI theme、设计 tokens 和 `apps/gpui/src/platform/material/`
+当前产品 UI 只有 GPUI 一套实现；构建使用原生 GPUI。界面外观由 GPUI theme、设计 tokens 和 `crates/anywhere-gpui/src/platform/material/`
 的 macOS 原生材质适配组成。
 
 文件结果执行索引的隔离分配测量：
@@ -126,8 +130,24 @@ scripts/check-web-examples.sh
 - 物理桌面：IME、焦点、材质、状态栏、热键、Quick Look、WebView、登录项、
   Accessibility 和 VoiceOver。
 
-自动化通过不证明物理桌面行为。物理矩阵与当前状态见
-[macOS 桌面验收](test-acceptance-macos.md#3-环境执行矩阵)和 [Windows 桌面验收](test-acceptance-windows.md)。
+Launcher 交互回归通过 GPUI 测试窗口派发键盘和鼠标事件，覆盖旧帧候选行、
+延迟预填和 IME 组字冲突，以及紧凑和宽屏设置、字号及中英文切换。独立 Tasks
+窗口关闭时，测试在模拟关闭回调之后主动交付任务详情，并检查主窗口的设置
+草稿仍可继续编辑。
+快照顺序测试穷举请求修订、当前会话快照和旧会话快照的交付顺序。
+
+```bash
+cargo test -p anywhere-gpui --lib --locked interaction_matrix
+cargo test -p anywhere-gpui --lib --locked closing_tasks_with_an_inflight_reply
+cargo test -p anywhere-gpui --lib --locked snapshot_gate
+```
+
+新增桌面缺陷时，先记录操作顺序和可见症状，再把复现放到能观察该症状的入口。
+事件涉及异步状态时，用通道控制交付先后，同时验证当前事件生效、旧事件被丢弃，
+并检查选中项、焦点、文本或实际可点击区域等用户可见结果。系统输入法候选、
+跨显示器 DPI、辅助技术、系统窗口焦点和 Quick Look 继续在交互桌面验收。
+物理矩阵见 [macOS 桌面验收](test-acceptance-macos.md#3-环境执行矩阵)
+和 [Windows 桌面验收](test-acceptance-windows.md)。
 
 ## 独立验收数据
 
@@ -178,8 +198,8 @@ otool -L build/Anywhere.app/Contents/MacOS/Anywhere
 | `crates/anywhere-core/src/persistence/` | SQLite 与有界配置读取 |
 | `crates/anywhere-platform/` | 系统能力接口与原生适配 |
 | `crates/anywhere-plugin/` | 插件发现、验证与文档模型 |
-| `apps/gpui/src/` | 产品壳、页面、输入、设置、系统适配与 WebView |
-| `packages/plugin-sdk/`、`plugins/examples/` | TypeScript SDK、模板与示例 |
+| `crates/anywhere-gpui/src/` | 产品壳、页面、输入、设置、系统适配与 WebView |
+| `plugins/plugin-sdk/`、`plugins/examples/` | TypeScript SDK、模板与示例 |
 | `resources/` | 本地化、设计参数、Web theme、图标与运行策略来源 |
 
 依赖与并发细节见[架构](architecture.md)。提交约定见

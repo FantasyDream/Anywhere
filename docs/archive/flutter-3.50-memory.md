@@ -111,8 +111,8 @@ flowchart TD
 
 | 层 | 主要内容与生命周期 | 入口与现有限额 | 待量化部分 |
 |---|---|---|---|
-| Rust 常驻 | Application、Feature / Action 注册表、应用目录、Usage 快照、Tokio 及线程栈 | `application/application_index.rs`、`session_model.rs`；空排除集共享 full / visible 的同一 Arc | 开启排除后目录副本、旧扫描快照共存、线程实际驻留 |
-| Rust 会话 | Context、匹配候选、执行校验表、菜单、文件结果 | `application/snapshot.rs`、`file_workspace.rs`；异步发布与执行前校验版本 | 多套集合的浅拷贝 / 深拷贝、全量 DTO 构造峰值 |
+| Rust 常驻 | Application、Feature / Action 注册表、应用目录、Usage 快照、Tokio 及线程栈 | `application/catalog/applications.rs`、`session_model.rs`；空排除集共享 full / visible 的同一 Arc | 开启排除后目录副本、旧扫描快照共存、线程实际驻留 |
+| Rust 会话 | Context、匹配候选、执行校验表、菜单、文件结果 | `application/session/snapshot.rs`、`file_workspace.rs`；异步发布与执行前校验版本 | 多套集合的浅拷贝 / 深拷贝、全量 DTO 构造峰值 |
 | 持久化 | SQLite 页、语句、BLOB 转换、读入源文件 | `persistence/clipboard.rs` 页缓存 512 KiB；`module_storage.rs` 256 KiB；历史 SQLite 2 MiB | SQLite C 堆、同时存活连接和临时表，不由 Rust 分配器完全统计 |
 | Dart | DTO、StableList、ViewState、Controller、监听器、编辑文本 | `launcher_session_coordinator.dart`、`launcher_view_state.dart`；旧版本响应被丢弃 | 有效结果总量、保留路径、GC 后 live heap 与 heap capacity 的差异 |
 | 图标 | 原始编码字节、解码图像、GPU 纹理 | 编码 128 项 / 2 MiB；每引擎 ImageCache 128 项 / 8 MiB，单项编码 256 KiB，4 个加载并发 | live image、解码在途和 GPU 纹理不属于 8 MiB 硬上限 |

@@ -7,7 +7,7 @@ const require = createRequire(
 );
 const {build} = require('esbuild');
 const sdk = fileURLToPath(
-  new URL('../../../packages/plugin-sdk/dist/background.js', import.meta.url),
+  new URL('../../plugin-sdk/dist/background.js', import.meta.url),
 );
 await build({
   entryPoints: ['background.mjs'],

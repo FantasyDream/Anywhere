@@ -64,7 +64,7 @@
    - **信号门槛**：至少 4/5 试用者独立完成路径复制、工作区恢复、JSON 处理或关键词搜文件等核心任务，且至少 3/5 在不同天主动复用；发现同名错选、拼音别名缺失或排序摩擦优先修复。
 2. **补齐既有高频工作流缺口**：
    - **应用历史多实例与 Windows 18 来源核验**：已完成同一应用**多安装实例选择器**的源码实现与 Core/GPUI 单元回归（设置页按真实检测路径列出多安装候选、未选/失效仍拒绝猜测，尚待双端桌面实测与 Windows 18 个内置来源默认路径检测及原应用打开实测；独立 Profile 多配置文件聚合不在此项范围）。[应用历史来源指南](application-history-sources.md)
-   - **编辑器工作区目录采集**：已完成基于本地私有会话桥接的 **Editor Context Bridge** 与 [Anywhere Editor Companion](../packages/editor-companion/README.md)（支持 VS Code / Insiders / Cursor / Windsurf / VSCodium，含进程归属校验、焦点过渡保护、多根目录歧义拦截与远端剔除）以及 Windows IDEA 窗口标题识别源码接入，并已通过平台层、Node 扩展及 Core MVP 集成测试；尚待在 macOS / Windows 实机侧加载 VS Code / Cursor 扩展完成桌面验收，独立 `Cursor Agents` 聊天窗及 ChatGPT / Codex 仍未接入。[开发动作](developer-actions.md)
+   - **编辑器工作区目录采集**：已完成基于本地私有会话桥接的 **Editor Context Bridge** 与 [Anywhere Editor Companion](../plugins/editor-companion/README.md)（支持 VS Code / Insiders / Cursor / Windsurf / VSCodium，含进程归属校验、焦点过渡保护、多根目录歧义拦截与远端剔除）以及 Windows IDEA 窗口标题识别源码接入，并已通过平台层、Node 扩展及 Core MVP 集成测试；尚待在 macOS / Windows 实机侧加载 VS Code / Cursor 扩展完成桌面验收，独立 `Cursor Agents` 聊天窗及 ChatGPT / Codex 仍未接入。[开发动作](developer-actions.md)
 3. **两项非阻塞并行预研（已完成工程决策文档与原型落地）**：
    - **首页受控文件命中**：已完成设计评估并按 opt-in 开关落地到 Stage 3 主线 A（默认关闭，仅快批命中的授权文件以 `[620.0, 940.0]` 分段排在应用与动作下方）。
    - **浏览器工作台 B0 可行性**：已产出 Chrome / Edge 跨 macOS 与 Windows 的能力、安全与降级矩阵。[B0 可行性矩阵](research/browser-workbench-b0.md)

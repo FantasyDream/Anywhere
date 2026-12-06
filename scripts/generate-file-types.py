@@ -68,7 +68,7 @@ for item in icons:
         ) + ' => Some(FileIconKind::' + item['kind'] + '),\n'
 icon_rust += '_ => None, } }\n'
 with tempfile.TemporaryDirectory() as scratch:
-    outputs = [('apps/gpui/src/launcher/file_icons.rs', icon_rust,
+    outputs = [('crates/anywhere-gpui/src/launcher/file_icons.rs', icon_rust,
                 ['rustfmt', '--edition', '2021']),
                ('crates/anywhere-protocol/src/file_filter.rs', protocol,
                 ['rustfmt', '--edition', '2021']),

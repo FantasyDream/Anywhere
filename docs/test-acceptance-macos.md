@@ -126,9 +126,9 @@ JSON-008、REL-005/006。此子集通过只表示冒烟通过，不代表 346 �
 ### 1.4 功能入口核对
 
 以 [编译内注册目录](../crates/anywhere-core/src/features/catalog_generated.rs)、
-[原生功能入口](../crates/anywhere-core/src/application/native_features.rs)、
-[页面状态](../apps/gpui/src/launcher/pages.rs) 和
-[快捷键派发](../apps/gpui/src/launcher/view/actions.rs) 为核对入口。新增注册、
+[原生功能入口](../crates/anywhere-core/src/application/catalog/native.rs)、
+[页面状态](../crates/anywhere-gpui/src/launcher/view/) 和
+[快捷键派发](../crates/anywhere-gpui/src/launcher/view/actions.rs) 为核对入口。新增注册、
 来源、页面、设置项、快捷键或插件示例时，同次更新对应的验收组。
 
 | 现行入口 | 用例 |
@@ -177,7 +177,7 @@ ANYWHERE_DATA_DIR="$qa_root/data" \
 系统相关项目在专用测试用户或测试机器上执行；测试全局键先配置不冲突的键位。
 有关路径约束见[独立验收数据](development.md#独立验收数据)。
 
-当前[偏好保存实现](../apps/gpui/src/host/runtime/settings.rs)在显式数据目录下跳过
+当前[偏好保存实现](../crates/anywhere-gpui/src/host/runtime/settings.rs)在显式数据目录下跳过
 `login_item::apply`。SET-015 仍需对照 macOS 登录项验证实际行为。需要触发系统注册、
 审批或失败后重试的用例使用专用测试用户的默认数据目录。测试插件从
 `build/web-examples/` 的本轮输出导入，记录包版本与 SHA-256。F0 证据目录同步
@@ -263,9 +263,9 @@ Obsidian 使用 `vaults` 下 16 位十六进制 ID 和测试路径。测试文�
 
 | 项目 | 本次验收使用的依据 |
 | --- | --- |
-| 正常启动 | [app.rs](../apps/gpui/src/app.rs)的普通 Accessory 路径与无 Core 的 Preview 壳分开验；不凭旧“首次自动显示”文字认定当前正常进程已进入 Ready |
-| 默认设置 | [HostPreferences](../apps/gpui/src/host/preferences.rs)默认关闭文件搜索与历史录制，隐藏文件默认排除；快批默认 System Index，Context 来源默认开启、外观默认跟随系统 |
-| 剪贴板删除 | [input.rs](../apps/gpui/src/launcher/view/input.rs)当前 Shelf 使用 `⌘⇧Backspace` 或对象菜单 / 删除按钮；裸 Backspace / Delete 不应作为列表删除快捷键，编辑器内仍是文本编辑 |
+| 正常启动 | [app.rs](../crates/anywhere-gpui/src/app.rs)的普通 Accessory 路径与无 Core 的 Preview 壳分开验；不凭旧“首次自动显示”文字认定当前正常进程已进入 Ready |
+| 默认设置 | [HostPreferences](../crates/anywhere-gpui/src/host/preferences.rs)默认关闭文件搜索与历史录制，隐藏文件默认排除；快批默认 System Index，Context 来源默认开启、外观默认跟随系统 |
+| 剪贴板删除 | [input.rs](../crates/anywhere-gpui/src/launcher/view/input.rs)当前 Shelf 使用 `⌘⇧Backspace` 或对象菜单 / 删除按钮；裸 Backspace / Delete 不应作为列表删除快捷键，编辑器内仍是文本编辑 |
 | 应用历史键位 | 行内更多 / 右键打开对象菜单；不假定 `⌘K` 是历史行快捷键；PageUp / PageDown 按可见页移动 |
 | 快捷键导入导出 | 当前使用指南和 GPUI 设置都不承诺导入 / 导出；只验现有绑定编辑、持久化与旧配置兼容，不虚构入口 |
 | JSON 示例 | 当前 0.7.4 包通过后台 resolver 产生一个 `.json` Context，三个复制 Action 在后台执行；没有单独 Unescape Action；旧 Host `inputMatchers` 兼容能力与此包实现分别验 |
@@ -348,7 +348,7 @@ Obsidian 使用 `vaults` 下 16 位十六进制 ID 和测试路径。测试文�
 | CTX-009 | P1 / H | 输入绝对路径、`~/`、全角 `～/`、带空格 / 波浪号文件名 | 仅规范支持的主目录语义；真实对象类型保留 | Pending |
 | CTX-010 | P0 / H | 输入 `~其他用户`、变量、shell 表达式、裸域名、不存在路径 | 不执行 shell / 环境展开，不猜测路径或 URL | Pending |
 | CTX-011 | P0 / H | file、directory、workspace、多根 workspace、remote URI 逐类派生动作 | workspace 仍是文件，不任选第一个根；remote 不变成本地路径 | Pending |
-| CTX-012 | P1 / M | IDEA 有明确项目路径和 `.idea`（另测标题缺路径 / 窗口切换 / 不可读）；并从本地加载了 [Editor Companion](../packages/editor-companion/README.md) 的 VS Code / Cursor 分别验证单根、双窗口切换、多根 `.code-workspace`（有/无匹配活动文件）与 SSH/WSL 远端窗口 | IDEA 仅明确且匹配冻结窗口时识别；Companion 仅返回当前焦点所属且绑定运行中主进程的本地根目录，多根未定位时不猜 `roots[0]`，远端与超时/失焦窗口不产生本机目录 | Pending |
+| CTX-012 | P1 / M | IDEA 有明确项目路径和 `.idea`（另测标题缺路径 / 窗口切换 / 不可读）；并从本地加载了 [Editor Companion](../plugins/editor-companion/README.md) 的 VS Code / Cursor 分别验证单根、双窗口切换、多根 `.code-workspace`（有/无匹配活动文件）与 SSH/WSL 远端窗口 | IDEA 仅明确且匹配冻结窗口时识别；Companion 仅返回当前焦点所属且绑定运行中主进程的本地根目录，多根未定位时不猜 `roots[0]`，远端与超时/失焦窗口不产生本机目录 | Pending |
 | CTX-013 | P1 / H | 分别关闭 Finder / 选区 / 浏览器 / 剪贴板来源后保存再唤醒 | 相应来源停止参与；其他来源继续；旧采集不发布 | Pending |
 | CTX-014 | P0 / A | 查看 Settings 快照、Usage、偏好和日志中的合成敏感标记 | 正文不被复制到设置、Usage、快捷键配置或诊断日志 | Pending |
 | CTX-015 | P0 / A | 用受控回包在旧识别在途时更新 capture；分别在用户切 Scope / 打字 / 隐藏 / 新激活及剪贴板到期后释放旧回包 | 以新来源重新判定；迟到结果不能切到内容页、覆盖用户输入或使用过期剪贴板 | Pending |
@@ -465,6 +465,7 @@ Obsidian 使用 `vaults` 下 16 位十六进制 ID 和测试路径。测试文�
 | CLIP-015 | P1 / H | 历史库关闭、写失败 / 锁定、复制失败后恢复再刷新 | loading 收尾，数据不被清空冒充空结果；恢复后可继续 | Pending |
 | CLIP-016 | P0 / H | 退出重启、查本地 DB / 日志 / Usage 中合成标记 | 历史按配置本机持久化；明文边界明确；正文不外溢到 Usage / 日志 | Pending |
 | CLIP-017 | P1 / A | 用临时库刷新、复制、删除与清空交错执行，用受控同步点延迟查询读取及剪贴板写入；另测派生缓存失败后的刷新 | 读取、执行和缓存发布按当前存储状态完成；已删除对象无法开始新复制；失败后用最新数据重建缓存 | Pending |
+| CLIP-018 | P1 / M | 准备交错出现的文本和图片。历史页筛选图片后反复按 PageDown / PageUp，再清空筛选。在 Shelf 双击搜索结果后粘贴到空白文档，再右击另一条 | 翻页停在筛选结果首尾；Shelf 只复制双击的条目，右键菜单作用于点中的条目 | Pending |
 
 ### 6.11 SHELF：独立悬浮窗
 
@@ -725,7 +726,7 @@ UI-005 的玻璃对照覆盖纯白、纯黑、明暗交界、高饱和色块和�
 记录深浅模式、显示缩放、截图和取样位置。
 
 UI-012 的框架对照使用默认配置的 Ant Design 6.7.2、Element Plus 2.14.9 和标准 HTML，按
-[SDK 统一样式](../packages/plugin-sdk/README.md#统一样式)构建测试插件。在宿主及 SDK Mock 中
+[SDK 统一样式](../plugins/plugin-sdk/README.md#统一样式)构建测试插件。在宿主及 SDK Mock 中
 并排检查主按钮、普通按钮、输入、下拉、复选、单选和开关。用鼠标和键盘打开、选择和关闭下拉，
 检查选中标记、触发器文字、焦点轮廓与弹层边界。打开卡片、表格和对话框，核对页面材质连续、
 弹层内文字清晰。输入合成文本后，依次切换深浅主题和 100%、125%、150% 阅读字号，
@@ -825,23 +826,23 @@ UI-012 的框架对照使用默认配置的 Ant Design 6.7.2、Element Plus 2.14
 
 | 用例组 | 当前行为 / 实现 | 可复用自动化入口 |
 | --- | --- | --- |
-| ENV、LCH、KEY | [app](../apps/gpui/src/app.rs)、[Launcher input](../apps/gpui/src/launcher/view/input.rs)、[导航](../apps/gpui/src/launcher/view/navigation.rs)、[交互契约](launcher-interaction.md) | [GPUI view tests](../apps/gpui/src/launcher/view/tests/mod.rs)、[session](../crates/anywhere-core/tests/mvp/session.rs) |
-| CTX | [默认输入契约](context-input-navigation.md)、[context_capture](../crates/anywhere-core/src/application/context_capture.rs) | [context sources](../crates/anywhere-core/tests/mvp/context_sources.rs)、[capture tests](../crates/anywhere-core/src/application/context_capture/tests.rs) |
-| APP、MENU | [应用索引](../crates/anywhere-core/src/application/application_index.rs)、[菜单契约](current-app-actions.md) | [menu](../crates/anywhere-core/tests/mvp/menu.rs)、[图标cache](../apps/gpui/src/launcher/icon_cache.rs)、`scripts/check-macos-menu.sh` |
+| ENV、LCH、KEY | [app](../crates/anywhere-gpui/src/app.rs)、[Launcher input](../crates/anywhere-gpui/src/launcher/view/input.rs)、[导航](../crates/anywhere-gpui/src/launcher/view/navigation.rs)、[交互契约](launcher-interaction.md) | [GPUI view tests](../crates/anywhere-gpui/src/launcher/view/tests/mod.rs)、[session](../crates/anywhere-core/tests/mvp/session.rs) |
+| CTX | [默认输入契约](context-input-navigation.md)、[context_capture](../crates/anywhere-core/src/application/session/capture.rs) | [context sources](../crates/anywhere-core/tests/mvp/context_sources.rs)、[capture tests](../crates/anywhere-core/src/application/session/capture/tests.rs) |
+| APP、MENU | [应用索引](../crates/anywhere-core/src/application/catalog/applications.rs)、[菜单契约](current-app-actions.md) | [menu](../crates/anywhere-core/tests/mvp/menu.rs)、[图标cache](../crates/anywhere-gpui/src/launcher/icon_cache.rs)、`scripts/check-macos-menu.sh` |
 | ACT | [URL动作](../crates/anywhere-core/src/features/url/actions.rs)、[原生文件动作](../crates/anywhere-core/src/features/filesystem/actions_file.rs)、[Usage契约](launcher-interaction.md) | [search](../crates/anywhere-core/tests/mvp/search.rs)、[Usage独立性](../crates/anywhere-core/tests/mvp/usage_independence.rs)、[review regressions](../crates/anywhere-core/tests/mvp/review_regressions.rs) |
-| FILE、PRE | [文件搜索](file-search.md)、[预览](native-preview.md)、[对象动作](../crates/anywhere-core/src/application/object_actions.rs) | [file search](../crates/anywhere-core/tests/mvp/file_search.rs)、[scan](../crates/anywhere-core/src/features/filesystem/scan/tests.rs)、[异步回归](../apps/gpui/src/launcher/view/tests/async_regressions.rs) |
-| CLIP、SHELF | [Clipboard service](../crates/anywhere-core/src/features/clipboard/service.rs)、[page model](../apps/gpui/src/launcher/pages.rs) | [service tests](../crates/anywhere-core/src/features/clipboard/service_tests.rs)、[persistence](../crates/anywhere-core/src/persistence/clipboard.rs)、[异步回归](../apps/gpui/src/launcher/view/tests/async_regressions.rs) |
-| SET、HOT | [偏好](../apps/gpui/src/host/preferences.rs)、[settings controller](../apps/gpui/src/launcher/view/settings/controller.rs)、[hotkeys](../apps/gpui/src/host/hotkeys.rs) | [shortcut facade](../crates/anywhere-core/tests/mvp/shortcuts.rs)、[生命周期回归](../apps/gpui/src/launcher/view/tests/lifecycle_regressions.rs) |
+| FILE、PRE | [文件搜索](file-search.md)、[预览](native-preview.md)、[对象动作](../crates/anywhere-core/src/application/execution/objects.rs) | [file search](../crates/anywhere-core/tests/mvp/file_search.rs)、[scan](../crates/anywhere-core/src/features/filesystem/scan/tests.rs)、[异步回归](../crates/anywhere-gpui/src/launcher/view/tests/async_regressions.rs) |
+| CLIP、SHELF | [Clipboard service](../crates/anywhere-core/src/features/clipboard/service.rs)、[page model](../crates/anywhere-gpui/src/launcher/view/) | [service tests](../crates/anywhere-core/src/features/clipboard/service_tests.rs)、[persistence](../crates/anywhere-core/src/persistence/clipboard.rs)、[异步回归](../crates/anywhere-gpui/src/launcher/view/tests/async_regressions.rs) |
+| SET、HOT | [偏好](../crates/anywhere-gpui/src/host/preferences.rs)、[settings controller](../crates/anywhere-gpui/src/launcher/view/settings/controller.rs)、[hotkeys](../crates/anywhere-gpui/src/host/hotkeys.rs) | [shortcut facade](../crates/anywhere-core/tests/mvp/shortcuts.rs)、[生命周期回归](../crates/anywhere-gpui/src/launcher/view/tests/lifecycle_regressions.rs) |
 | HIST、SRC | [历史契约](application-history.md)、[来源指南](application-history-sources.md) | [MVP history](../crates/anywhere-core/tests/mvp/application_history.rs)、[adapter tests](../crates/anywhere-core/src/application/application_history/adapters_tests.rs)、[读取/脚本tests](../crates/anywhere-core/src/application/application_history/tests.rs) |
-| GIT、DEV、TASK | [开发动作](developer-actions.md)、[进程manager](../crates/anywhere-core/src/core/execution/mod.rs) | [git](../crates/anywhere-core/tests/mvp/git.rs)、[developer](../crates/anywhere-core/tests/mvp/developer.rs)、[execution sessions](../crates/anywhere-core/tests/execution_sessions.rs)、[优化回归](../apps/gpui/src/launcher/view/tests/optimization_regressions.rs) |
-| PKG、WEB、BG | [插件设计](web-plugin-design.md)、[SDK指南](plugin-development.md)、[Web surface](../apps/gpui/src/launcher/view/web_surface.rs) | [package tests](../crates/anywhere-core/src/application/web_plugins/package_tests.rs)、[broker](../crates/anywhere-core/src/application/web_plugins/broker_tests.rs)、[input](../crates/anywhere-core/src/application/web_plugins/input_tests.rs)、[background](../crates/anywhere-core/src/application/web_plugins/background_tests.rs)、生命周期回归 |
+| GIT、DEV、TASK | [开发动作](developer-actions.md)、[进程manager](../crates/anywhere-core/src/core/execution/mod.rs) | [git](../crates/anywhere-core/tests/mvp/git.rs)、[developer](../crates/anywhere-core/tests/mvp/developer.rs)、[execution sessions](../crates/anywhere-core/tests/execution_sessions.rs)、[优化回归](../crates/anywhere-gpui/src/launcher/view/tests/optimization_regressions.rs) |
+| PKG、WEB、BG | [插件设计](web-plugin-design.md)、[SDK指南](plugin-development.md)、[Web surface](../crates/anywhere-gpui/src/launcher/view/web/surface.rs) | [package tests](../crates/anywhere-core/src/application/web_plugins/package_tests.rs)、[broker](../crates/anywhere-core/src/application/web_plugins/broker_tests.rs)、[input](../crates/anywhere-core/src/application/web_plugins/input_tests.rs)、[background](../crates/anywhere-core/src/application/web_plugins/background_tests.rs)、生命周期回归 |
 | JSON | [JSON示例说明](../plugins/examples/json-workspace/README.md)、[示例源码](../plugins/examples/json-workspace/src) | JSON包的 `npm test`、`scripts/check-web-examples.sh` 的真实Host/SDK合成链路 |
 | DSL | [架构](architecture.md)、[模块贡献](../crates/anywhere-core/src/features/contribution.rs) | [plugin](../crates/anywhere-core/tests/mvp/plugin.rs)、[extension lifecycle](../crates/anywhere-core/tests/mvp/extension_lifecycle.rs) |
 | UI、PERF、REL | [UI规范](ui-design.md)、[性能](performance.md)、[发行](releasing.md) | `scripts/check-gpui.sh`、`scripts/check.sh`、[scripts tests](../scripts/tests)、[portable CI](../.github/workflows/portable.yml) |
-| RACE | Session / revision / Catalog / 请求代次门禁 | async / lifecycle / optimization回归、[执行门禁](../crates/anywhere-core/src/application/execution_request.rs)、[Core对象动作测试](../crates/anywhere-core/src/application/object_actions.rs) |
+| RACE | Session / revision / Catalog / 请求代次门禁 | async / lifecycle / optimization回归、[执行门禁](../crates/anywhere-core/src/application/execution/request.rs)、[Core对象动作测试](../crates/anywhere-core/src/application/execution/objects.rs) |
 
 新验收使用当前命令及其断言。内容输入与激活资格另见
-[GPUI 激活回归](../apps/gpui/src/launcher/view/tests/activation_prefill_regressions.rs)，
+[GPUI 激活回归](../crates/anywhere-gpui/src/launcher/view/tests/activation_prefill_regressions.rs)，
 JSON 高亮另见
 [高亮回归](../plugins/examples/json-workspace/test/highlight.test.mjs)。
 执行时记录命令、退出码、源码差异和 App 摘要，实机项目另附操作证据。

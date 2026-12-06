@@ -19,13 +19,13 @@ O01、O02 和 O03 均在修改生产逻辑前由回归复现失败；O03 测试�
 
 实现入口：
 
-- [icon_cache.rs](../../../apps/gpui/src/launcher/icon_cache.rs)：有界失败缓存及无等待 TTL 测试。
-- [pages.rs](../../../apps/gpui/src/launcher/pages.rs)：可见选择与统一筛选。
-- [view/mod.rs](../../../apps/gpui/src/launcher/view/mod.rs)：图标调度、侧栏位置与 pending 选择。
-- [tasks.rs](../../../apps/gpui/src/launcher/view/pages/tasks.rs)、
-  [dto.rs](../../../apps/gpui/src/host/dto.rs)、
-  [runtime_support.rs](../../../apps/gpui/src/host/runtime_support.rs)：共享输出投影。
-- [optimization_regressions.rs](../../../apps/gpui/src/launcher/view/tests/optimization_regressions.rs)：确定性状态与布局回归。
+- [icon_cache.rs](../../../crates/anywhere-gpui/src/launcher/icon_cache.rs)：有界失败缓存及无等待 TTL 测试。
+- [pages.rs](../../../crates/anywhere-gpui/src/launcher/view/)：可见选择与统一筛选。
+- [view/mod.rs](../../../crates/anywhere-gpui/src/launcher/view/mod.rs)：图标调度、侧栏位置与 pending 选择。
+- [tasks.rs](../../../crates/anywhere-gpui/src/launcher/view/tasks/render.rs)、
+  [dto.rs](../../../crates/anywhere-gpui/src/host/dto.rs)、
+  [runtime_support.rs](../../../crates/anywhere-gpui/src/host/runtime_support.rs)：共享输出投影。
+- [optimization_regressions.rs](../../../crates/anywhere-gpui/src/launcher/view/tests/optimization_regressions.rs)：确定性状态与布局回归。
 
 ## 测量与自动化
 

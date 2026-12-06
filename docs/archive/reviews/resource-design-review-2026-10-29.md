@@ -8,7 +8,7 @@
 
 ### R1 / P2：大状态传输期间丢失更新后，SDK 可能永久停在旧版本
 
-位置：`packages/plugin-sdk/src/client.ts:159`。
+位置：`plugins/plugin-sdk/src/client.ts:159`。
 
 大状态通知不含正文，客户端每条通知分别启动 `state.get`。Rust 每文档只允许一份分块缓冲区；前一次状态正在下载时，后一次读取会返回 `BUSY`。这里直接吞掉失败，没有保留“已知最新版本”或合并后续读取。旧传输完成后只接收旧数据，最后一条新通知已经消耗，后续 `input.get` / `context.get` 都继续命中旧缓存，直到出现另一条通知。
 
@@ -18,7 +18,7 @@
 
 ### R2 / P2：等待 input.set 成功后，input.get 仍能返回旧内容
 
-位置：`packages/plugin-sdk/src/client.ts:345–352`。
+位置：`plugins/plugin-sdk/src/client.ts:345–352`。
 
 `input.get` 直接使用状态缓存；`input.set` 只转发请求，没有更新或失效该缓存。宿主已成功提交输入，而状态事件尚在路上时，`await input.set('new'); await input.get()` 返回 `old`。状态推送与 RPC 响应是两条异步路径，没有保证推送先于 Promise 完成。后台 SDK 已在自身写入后刷新快照，前台语义不一致。
 

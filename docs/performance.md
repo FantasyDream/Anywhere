@@ -34,7 +34,8 @@ cargo run -p anywhere-core --example memory_measure --release --locked
 
 GPUI 的剪贴板结果页和 Shelf 一次读取录制状态与匹配条目。设置页单独读取已存条数
 和字节数。Tasks 合并选中任务在途期间的详情更新，减少重复拷贝 stdout 和 stderr。
-整 App footprint 仍待实测。
+应用图标缓存按访问顺序淘汰，满容量插入直接移除表头，空闲时按同一顺序从 96 项裁到
+32 项。整 App footprint 仍待实测。
 
 ## GPUI 桌面测量
 

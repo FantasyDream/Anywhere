@@ -27,7 +27,7 @@ class NpmSourceTests(unittest.TestCase):
                         'https://registry.npmjs.org/example/-/example-1.0.0.tgz'
                 },
                 'node_modules/sdk': {
-                    'resolved': '../../../packages/plugin-sdk',
+                    'resolved': '../../../plugins/plugin-sdk',
                     'link': True
                 },
                 'vendor/sdk': {

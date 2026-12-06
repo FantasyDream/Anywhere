@@ -5,8 +5,8 @@ cd "$(dirname "$0")/.."
 
 python3 -m venv .tools/code-style/python
 .tools/code-style/python/bin/python -m pip install --disable-pip-version-check \
-  --index-url https://pypi.org/simple -r tools/code-style/requirements.txt
-npm --prefix tools/code-style ci --registry=https://registry.npmjs.org \
+  --index-url https://pypi.org/simple -r scripts/code-style/requirements.txt
+npm --prefix scripts/code-style ci --registry=https://registry.npmjs.org \
   --ignore-scripts --no-audit --no-fund
 
 if [[ "$(uname -s)" == Darwin ]]; then
@@ -21,7 +21,7 @@ if [[ "$(uname -s)" == Darwin ]]; then
     echo 'Unexpected swift-format source revision; remove its local tool cache and retry.' >&2
     exit 1
   fi
-  cp tools/code-style/swift-package.resolved "$swift_format_source/Package.resolved"
+  cp scripts/code-style/swift-package.resolved "$swift_format_source/Package.resolved"
   swift build --package-path "$swift_format_source" --configuration release --force-resolved-versions \
     --product swift-format --jobs 2
 fi

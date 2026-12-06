@@ -51,7 +51,7 @@ my-tool/
 └─ output/             可导入的 .awplugin
 ```
 
-宿主与 SDK Mock 自动加载统一的控件样式和字体。React、Vue、Svelte 可以直接渲染标准 HTML 控件，也可以使用已适配的 Ant Design 6 或 Element Plus 2 常用组件。按钮、输入、下拉、复选、单选和开关使用宿主当前主题与阅读字号。卡片、对话框和提示继承宿主的表面颜色。按组件库的常规方式打包组件及其基础样式即可，使用默认类名前缀时无需单独配置主题或弹层容器。所有网页依赖应构建进包内，从本地加载。详见 [SDK 统一样式](../packages/plugin-sdk/README.md#统一样式)。
+宿主与 SDK Mock 自动加载统一的控件样式和字体。React、Vue、Svelte 可以直接渲染标准 HTML 控件，也可以使用已适配的 Ant Design 6 或 Element Plus 2 常用组件。按钮、输入、下拉、复选、单选和开关使用宿主当前主题与阅读字号。卡片、对话框和提示继承宿主的表面颜色。按组件库的常规方式打包组件及其基础样式即可，使用默认类名前缀时无需单独配置主题或弹层容器。所有网页依赖应构建进包内，从本地加载。详见 [SDK 统一样式](../plugins/plugin-sdk/README.md#统一样式)。
 
 ### Manifest 常用字段
 
@@ -68,7 +68,7 @@ my-tool/
 
 同一个插件在匹配和使用记录分数相同时，按 Manifest 的命令顺序排列，建议把默认入口放在第一项。
 
-模板声明 `schemaVersion: 1`、`apiVersion: "2"` 和 `platforms: ["macos"]`。面向 Windows 时将 `windows` 加入实际支持的平台列表，并使用 WebView2 复验包。内置 JSON Workspace、Text Pad 与 JSON Summary 声明两个平台。见 [最小模板](../packages/plugin-sdk/templates/minimal/manifest.json)和 [Windows 桌面验收](test-acceptance-windows.md#webview2-与插件)。
+模板声明 `schemaVersion: 1`、`apiVersion: "2"` 和 `platforms: ["macos"]`。面向 Windows 时将 `windows` 加入实际支持的平台列表，并使用 WebView2 复验包。内置 JSON Workspace、Text Pad 与 JSON Summary 声明两个平台。见 [最小模板](../plugins/plugin-sdk/templates/minimal/manifest.json)和 [Windows 桌面验收](test-acceptance-windows.md#webview2-与插件)。
 
 ## 4. 接收输入与调用宿主
 
@@ -195,7 +195,7 @@ QuickJS 每次按需创建，32 MiB 内存、256 KiB 栈、250 ms JS 执行预�
 
 - **背景自动适配**：无需权限、API 或背景 CSS。不要给根节点设置不透明背景或覆盖 Host 的 `color-scheme`。普通控件和操作菜单会继承当前 scheme；若自建固定深色 dialog / tooltip，局部声明 `color-scheme: dark`，并把 `--aw-text`、Primary / Secondary / Muted、边界和交互表面映射到 `--aw-on-dark-*`。
 - **窗口由 Host 提供**：不用再画标题栏、关闭按钮、搜索框或返回按钮。
-- **默认控件样式**：普通 HTML 自动继承 Host 的字体、颜色和控件外观，无需样式导入或 `aw-ui` 包装。模板的 `aw-tool` 提供页面留白；组合输入和分栏复用 [SDK 公共类](../packages/plugin-sdk/README.md#统一样式)，局部 CSS 只负责业务布局或例外。
+- **默认控件样式**：普通 HTML 自动继承 Host 的字体、颜色和控件外观，无需样式导入或 `aw-ui` 包装。模板的 `aw-tool` 提供页面留白；组合输入和分栏复用 [SDK 公共类](../plugins/plugin-sdk/README.md#统一样式)，局部 CSS 只负责业务布局或例外。
 - 编辑器 / 查询工具可用 `aw-workspace`、`aw-workspace-toolbar`、`aw-workspace-panes`、`aw-pane` 和 `aw-editor`；分栏与代码区域跟随 File Search 的共享设计，不用再画两张独立大卡片。完整类名见 SDK README。
 - 自定义局部组件时使用 `--aw-text`、`--aw-secondary`、`--aw-surface`、`--aw-border`、`--aw-accent` 等 CSS 变量。
 - 常用图标也由 Host 提供，例如 `<button><span class="aw-icon aw-icon--copy" aria-hidden="true"></span>复制</button>`。无需图标依赖或样式代码；保留文字标签，仅图标按钮须提供 `aria-label`。完整列表见 SDK README。
@@ -243,17 +243,17 @@ Storage 合计最多 1 MiB / 256 个键，单值最多 64 KiB，实际请求还�
 以下命令仅用于在 Anywhere 仓库中导出 SDK，插件作者不需要安装整个仓库：
 
 ```sh
-npm --prefix packages/plugin-sdk ci --ignore-scripts
+npm --prefix plugins/plugin-sdk ci --ignore-scripts
 scripts/package-plugin-sdk.sh
 ```
 
 插件和宿主都不显示固定页脚。主要操作放到工具栏或对应内容区标题，成功 / 失败反馈就近显示；宿主负责页头返回、Esc 和工具选项，插件不用重复实现。
 
-SDK 包含编译接口、公共 CSS、编辑器与归档 schema、Mock、模板、Node CLI 和开发 Skill。校验和随 SDK 写入 `build/plugin-sdk/`。更多信息：[SDK 说明](../packages/plugin-sdk/README.md)、[JSON 示例](../plugins/examples/json-workspace/README.md)、[平台设计](web-plugin-design.md)。
+SDK 包含编译接口、公共 CSS、编辑器与归档 schema、Mock、模板、Node CLI 和开发 Skill。校验和随 SDK 写入 `build/plugin-sdk/`。更多信息：[SDK 说明](../plugins/plugin-sdk/README.md)、[JSON 示例](../plugins/examples/json-workspace/README.md)、[平台设计](web-plugin-design.md)。
 
 ## 7. 进阶用法
 
-保留原始 `host` / `createHost` / `lifecycle` API，供已有集成或需要自主管理生命周期的框架使用；普通插件优先用 `definePlugin`，不要混用两套连接。完整 API 与共享布局类见 [SDK 说明](../packages/plugin-sdk/README.md)。这些是普通 Web API 与 CSS 工具类，不是插件 UI DSL。
+保留原始 `host` / `createHost` / `lifecycle` API，供已有集成或需要自主管理生命周期的框架使用；普通插件优先用 `definePlugin`，不要混用两套连接。完整 API 与共享布局类见 [SDK 说明](../plugins/plugin-sdk/README.md)。这些是普通 Web API 与 CSS 工具类，不是插件 UI DSL。
 
 
 ## 跟随宿主语言

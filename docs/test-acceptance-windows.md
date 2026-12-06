@@ -133,6 +133,7 @@ Explorer 双击产物启动并记录该开关。默认托盘式样式和登录�
 | W-CLIP-02 | P1 | 从 Explorer 复制中文文件和目录，在历史中恢复该条，粘贴到另一夹具目录；移走一个源文件后再次恢复 | 文件与目录完整回贴并保留源文件；缺一项时整条恢复失败，未写入不完整列表 |
 | W-CLIP-03 | P1 | 用画图复制小图片，用支持富文本的编辑器或浏览器复制加粗的合成文本；各自在历史恢复后粘贴回可观察对应格式的应用 | PNG/DIB 图像可回贴，实际生产程序提供的 HTML/RTF 格式可恢复。记录生产端提供的格式，缺失的变体单独标记 Blocked |
 | W-CLIP-04 | P0 | 使用能设置排除监控标记的测试夹具复制唯一标记，随后用正常应用 Ctrl+C 复制对照项；再测暂停、恢复和过期策略 | 隐私标记和暂停期间内容不入历史；普通对照项记录，恢复后不补录旧数据，过期条目不能复用 |
+| W-CLIP-05 | P1 | 准备交错出现的文本和图片。在历史页按类型筛选后反复按 PageDown / PageUp，再清空筛选。在历史页和 Shelf 分别双击可见条目后粘贴；右击另一条 | 翻页停在筛选结果首尾；双击只复制点中的条目，右键作用于点击的条目 |
 | W-SHELF-01 | P1 | 从记事本唤醒并打开独立 Shelf，搜索、预览或删除测试条目；选中另一条按 Enter 执行“复制并返回应用”，在记事本粘贴。同时开关 Launcher / Settings | Shelf 独立置顶且自身可关闭；复制后可回到正确应用，Launcher 的显示状态不误关 Shelf |
 
 ## 预览
@@ -148,7 +149,7 @@ Explorer 双击产物启动并记录该开关。默认托盘式样式和登录�
 | --- | --- | --- | --- |
 | W-HIST-01 | P1 | 用 VS Code 和另一款已映射 IDE 打开测试目录/工作区，再从目标应用按 Current App；核对设置检测路径、历史列表和原应用打开。再测自定义来源、停用、缺失以及两份安装/快捷方式：先未选、再在设置指定目标 `.exe` 并移除复测 | 真实来源归属于正确应用，打开匹配类型；远端 URI 只走可用的复制动作。停用/不可用时不复用旧行；多实例未选时不猜目标，显式选择后打开指定 `.exe`，卸载后拒绝回退 |
 | W-HIST-02 | P1 | 在 `projects\Team A\2026\workspaces\` 与 `projects\Team B\2026\workspaces\` 下各打开一个 `Shared.code-workspace` 进入 VS Code 最近记录；从 VS Code 唤醒 Current App 搜索「最近项目」，分别用 Enter 与双击打开两行，再输入新查询并尝试操作旧行 | 两行以目录片段区分、悬停可见完整路径；Enter 与双击打开对应工作区；查询刷新期间旧行不可操作，更新后旧条目点击被丢弃 |
-| W-GIT-01 | P1 | 在 Explorer 打开含本地提交、暂存和未暂存变更的测试仓库，用 Current App 分别查看 Status、Diff、Staged Diff、Log，复制分支名；再在有明确 `[路径]` 的 IDEA 及加载了 [Editor Companion](../packages/editor-companion/README.md) 的 VS Code / Cursor 窗口复验，最后换到非仓库、多根无活动文件或远端窗口 | 输出和分支值对应当前仓库，索引和工作树保持测试前状态；IDEA 仅按真实标题匹配，VS Code/Cursor 仅按匹配主进程的活跃窗口本地根解析，无仓库/歧义/远端时不沿用或猜测目录 |
+| W-GIT-01 | P1 | 在 Explorer 打开含本地提交、暂存和未暂存变更的测试仓库，用 Current App 分别查看 Status、Diff、Staged Diff、Log，复制分支名；再在有明确 `[路径]` 的 IDEA 及加载了 [Editor Companion](../plugins/editor-companion/README.md) 的 VS Code / Cursor 窗口复验，最后换到非仓库、多根无活动文件或远端窗口 | 输出和分支值对应当前仓库，索引和工作树保持测试前状态；IDEA 仅按真实标题匹配，VS Code/Cursor 仅按匹配主进程的活跃窗口本地根解析，无仓库/歧义/远端时不沿用或猜测目录 |
 | W-TASK-01 | P1 | 分别用 Cargo、Maven、Gradle、Node、Spring Boot 的合成项目唤醒，执行适用的构建/运行入口。对成功和失败任务分别打开 Running Tasks，并检查输出、工作目录和结束状态 | 工具检测、工作目录与运行结果匹配；缺工具时记录对应参数，包装器或可执行文件行为单独核对 |
 | W-TASK-02 | P0 | 从 Launcher 启动一个会写标记并产生子进程的合成长期任务。记下进程树，隐藏 Launcher，打开 Running Tasks 后点 Stop，再核对本轮进程 | 关闭 Launcher 任务仍在运行；Stop 后父子进程退出，其他进程保持；失败项记录 PID 和退出状态 |
 
