@@ -144,7 +144,7 @@ def main() -> int:
     if args.count < 0 or args.count > 10_000:
         parser.error('--count must be between 0 and 10000')
     manifest = generate(args.destination.resolve(), args.count, args.add)
-    print(json.dumps(manifest, ensure_ascii=False, indent=2))
+    print(json.dumps(manifest, indent=2))
     return 0
 
 

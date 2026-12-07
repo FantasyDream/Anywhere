@@ -119,6 +119,7 @@ class WindowsPackagingTests(unittest.TestCase):
         result = subprocess.run(
             [sys.executable, str(qa / 'self_test.py')],
             cwd=self.root,
+            env=dict(os.environ, PYTHONIOENCODING='cp1252'),
             text=True,
             capture_output=True,
             check=True)

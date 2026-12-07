@@ -1,9 +1,11 @@
 import importlib.util
 import json
+import os
 from pathlib import Path
 import platform
 import plistlib
 import subprocess
+import sys
 import tempfile
 import unittest
 import xml.etree.ElementTree as ElementTree
@@ -18,6 +20,27 @@ spec.loader.exec_module(fixtures)
 
 
 class MacosPackagingTests(unittest.TestCase):
+
+    def test_fixture_cli_keeps_unicode_paths_in_legacy_console_encodings(self):
+        for encoding in ('cp1252', 'gbk', 'ascii'):
+            with self.subTest(encoding=encoding), tempfile.TemporaryDirectory(
+            ) as directory:
+                destination = Path(directory) / '用户 fixtures'
+                result = subprocess.run([
+                    sys.executable,
+                    str(ROOT / 'scripts/test-package/fixtures.py'),
+                    str(destination), '--count', '0'
+                ],
+                                        env=dict(os.environ,
+                                                 PYTHONIOENCODING=encoding),
+                                        capture_output=True,
+                                        text=True,
+                                        check=True)
+                manifest = json.loads(result.stdout)
+                self.assertEqual(manifest['root'], str(destination.resolve()))
+                self.assertTrue(
+                    any('unicode-中文-é.txt' in entry['path']
+                        for entry in manifest['files']))
 
     @unittest.skipUnless(platform.system() == 'Darwin', 'macOS packaging tools')
     def test_formal_entry_rejects_test_apps_before_signing(self):
