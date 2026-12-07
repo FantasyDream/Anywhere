@@ -1,0 +1,25 @@
+scripts/tests/test_macos_packaging.py
+  s_5dfa82da4b31c4::t_b6c7f514c2b700 26-27,29-38,41-43
+  s_5dfa82da4b31c4::t_9c100b0a52733d 3,8,24-25,28,39-40
+  s_5dfa82da4b31c4::t_cc10fab76bda3e 44
+scripts/test-package/fixtures.py
+  s_5dfa82da4b31c4::t_9c100b0a52733d 147
+scripts/tests/test_windows_packaging.py
+  s_5dfa82da4b31c4::t_9c100b0a52733d 122
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "68c9fd2c2acca73c3d5e000ed8424c1371b54b88",
+  "prompts": {},
+  "sessions": {
+    "s_5dfa82da4b31c4": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24337-5054-79c0-bda3-9af50abc84a0",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "diwen.zhang <diwen.zhang@lkcoffee.com>"
+    }
+  }
+}
