@@ -5,6 +5,8 @@
 用例初始为 Pending，每轮结果只归属该轮 EXE、测试环境和输入方式。
 macOS 另见 [macOS 桌面验收指南](test-acceptance-macos.md)。
 
+当前 54 条基础用例可通过 `python3 scripts/desktop-acceptance/run.py list --platform windows` 列出。Windows 桌面驱动待接入，现按下列步骤执行并记录逐项结果。
+
 ## 代理执行规则
 
 界面变更还需执行[二级菜单桌面验收](ui-design.md#二级菜单桌面验收)，记录所用平台、主题和窗口宽度。
@@ -36,11 +38,13 @@ macOS 另见 [macOS 桌面验收指南](test-acceptance-macos.md)。
   再切换到桌面执行用例。登录项和默认单实例用专用用户的默认数据目录。
 
 ```powershell
-$zip = Resolve-Path .\build\windows\Anywhere-windows-x64.zip
+$zip = Resolve-Path .\build\windows\Anywhere-test-windows-x64.zip
 Get-FileHash -Algorithm SHA256 -LiteralPath $zip
 $qaRoot = Join-Path (Resolve-Path .\build) ("windows-qa-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 Expand-Archive -LiteralPath $zip -DestinationPath $qaRoot
 $exe = Join-Path $qaRoot 'Anywhere\Anywhere.exe'
+python (Join-Path $qaRoot 'Anywhere\QA\desktop-acceptance\run.py') list --platform windows
+python (Join-Path $qaRoot 'Anywhere\QA\fixtures.py') (Join-Path $qaRoot 'fixtures')
 Get-FileHash -Algorithm SHA256 -LiteralPath $exe
 Get-AuthenticodeSignature -LiteralPath $exe | Select-Object Status
 $qaPreviousDataDir = $env:ANYWHERE_DATA_DIR

@@ -57,6 +57,9 @@ Windows 已有 2026-11-26 单机抽测。其后 Windows 修复工作区的构建
 
 - Linux 当前验证共享 Rust crates。
 - Developer ID 签名、公证与 Windows Authenticode / MSI 候选流程已接入工作树，实际候选包及干净机器升级待验收。自动更新仍属后续范围。[候选包流程](releasing.md#正式候选包)
+- 正式包和测试包入口已拆分：正式包为 macOS PKG / DMG 与 Windows MSI；测试包
+  保留 ZIP，附带验收清单、夹具、测量工具、独立数据启动器与包自检。Windows
+  原生桌面驱动待接入，macOS 的脚本子集不代表完整桌面矩阵通过。
 - Web 后台使用进程内 QuickJS。第三方进程隔离、插件市场、定域 HTTP 运行时、
   Obsidian 最近笔记与交互式 PTY 属于后续范围。
 - 测量按[性能指南](performance.md)记录构建和资源归属。

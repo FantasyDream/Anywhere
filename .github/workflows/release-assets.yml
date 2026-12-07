@@ -118,59 +118,86 @@ jobs:
           printf 'SDK_ARCHIVE_NAME=%s\n' "$sdk_archive" >> "$GITHUB_ENV"
 
           if [[ "$PLATFORMS" != windows ]]; then
-            prefix=Anywhere-macOS
-            if [[ "$RELEASE_KIND" == stable ]]; then prefix=Anywhere-RC-macOS; fi
             for target in ARM64:arm64 X64:x86_64; do
               runner_arch=${target%:*}
               arch=${target#*:}
-              gh run download "$MACOS_RUN" --name "$prefix-$runner_arch-$SOURCE_SHA" --dir "$arch"
-              archive="Anywhere-macos-$arch.zip"
-              installer="Anywhere-macos-$arch.pkg"
-              disk_image="Anywhere-macos-$arch.dmg"
               provenance="package-provenance-macos-$arch.json"
-              copy_checked "$arch" "$archive"
-              copy_checked "$arch" "$installer"
-              copy_checked "$arch" "$disk_image"
-              archive_hash=$(sha256sum "assets/$archive" | cut -d ' ' -f 1)
-              installer_hash=$(sha256sum "assets/$installer" | cut -d ' ' -f 1)
-              disk_image_hash=$(sha256sum "assets/$disk_image" | cut -d ' ' -f 1)
-              executable_hash=$(unzip -p "assets/$archive" Anywhere.app/Contents/MacOS/Anywhere | sha256sum | cut -d ' ' -f 1)
-              jq -e --arg sha "$SOURCE_SHA" --arg version "${TAG#v}" --arg arch "$arch" \
-                --arg archive_hash "$archive_hash" --arg executable_hash "$executable_hash" \
-                --arg installer_hash "$installer_hash" --arg disk_image_hash "$disk_image_hash" \
-                --arg kind "$RELEASE_KIND" \
-                '.commit == $sha and .version == $version and .architecture == $arch
-                  and .archive_sha256 == $archive_hash and .executable_sha256 == $executable_hash
-                  and .installer_sha256 == $installer_hash
-                  and .disk_image_sha256 == $disk_image_hash
-                  and ($kind == "preview" or (
-                    .signing == "Developer ID Application (notarized and stapled)"
-                    and (.notarization_id | type == "string" and length > 0)))' \
-                "$arch/$provenance"
+              if [[ "$RELEASE_KIND" == stable ]]; then
+                gh run download "$MACOS_RUN" \
+                  --name "Anywhere-RC-macOS-$runner_arch-$SOURCE_SHA" --dir "$arch"
+                installer="Anywhere-macos-$arch.pkg"
+                disk_image="Anywhere-macos-$arch.dmg"
+                copy_checked "$arch" "$installer"
+                copy_checked "$arch" "$disk_image"
+                installer_hash=$(sha256sum "assets/$installer" | cut -d ' ' -f 1)
+                disk_image_hash=$(sha256sum "assets/$disk_image" | cut -d ' ' -f 1)
+                jq -e --arg sha "$SOURCE_SHA" --arg version "${TAG#v}" \
+                  --arg arch "$arch" --arg installer_hash "$installer_hash" \
+                  --arg disk_image_hash "$disk_image_hash" \
+                  '.channel == "release" and .commit == $sha and .version == $version
+                    and .architecture == $arch
+                    and .installer_sha256 == $installer_hash
+                    and .disk_image_sha256 == $disk_image_hash
+                    and .signing == "Developer ID Application and Installer (notarized and stapled)"
+                    and (.installer_notarization_id | type == "string" and length > 0)
+                    and (.disk_image_notarization_id | type == "string" and length > 0)' \
+                  "$arch/$provenance"
+              else
+                gh run download "$MACOS_RUN" \
+                  --name "Anywhere-Test-macOS-$runner_arch-$SOURCE_SHA" --dir "$arch"
+                archive="Anywhere-test-macos-$arch.zip"
+                copy_checked "$arch" "$archive"
+                archive_hash=$(sha256sum "assets/$archive" | cut -d ' ' -f 1)
+                executable_hash=$(
+                  unzip -p "assets/$archive" Anywhere-test.app/Contents/MacOS/Anywhere |
+                    sha256sum | cut -d ' ' -f 1
+                )
+                unzip -p "assets/$archive" Anywhere-test.app/Contents/Resources/QA/manifest.json |
+                  jq -e --arg sha "$SOURCE_SHA" --arg version "${TAG#v}" --arg arch "$arch" \
+                    '.channel == "test" and .commit == $sha and .version == $version
+                      and .architecture == $arch and .source_dirty == false
+                      and ((.features | index("desktop-acceptance")) != null)' >/dev/null
+                jq -e --arg sha "$SOURCE_SHA" --arg version "${TAG#v}" --arg arch "$arch" \
+                  --arg archive_hash "$archive_hash" --arg executable_hash "$executable_hash" \
+                  '.channel == "test" and .commit == $sha and .version == $version
+                    and .architecture == $arch and .archive_sha256 == $archive_hash
+                    and .executable_sha256 == $executable_hash
+                    and .signing == "Anywhere CI Development (self-signed; not notarized)"' \
+                  "$arch/$provenance"
+              fi
               cp -- "$arch/$provenance" assets/
             done
           fi
 
           if [[ "$PLATFORMS" != macos ]]; then
-            prefix=Anywhere-Windows-x64
-            if [[ "$RELEASE_KIND" == stable ]]; then prefix=Anywhere-RC-Windows-x64; fi
-            gh run download "$PORTABLE_RUN" --name "$prefix-$SOURCE_SHA" --dir windows
-            archive=Anywhere-windows-x64.zip
-            copy_checked windows "$archive"
-            unzip -tq "assets/$archive"
             if [[ "$RELEASE_KIND" == stable ]]; then
+              gh run download "$PORTABLE_RUN" \
+                --name "Anywhere-RC-Windows-x64-$SOURCE_SHA" --dir windows
               installer=Anywhere-windows-x64.msi
               provenance=package-provenance-windows-x64.json
               copy_checked windows "$installer"
-              archive_hash=$(sha256sum "assets/$archive" | cut -d ' ' -f 1)
               installer_hash=$(sha256sum "assets/$installer" | cut -d ' ' -f 1)
-              executable_hash=$(unzip -p "assets/$archive" Anywhere/Anywhere.exe | sha256sum | cut -d ' ' -f 1)
-              jq -e --arg sha "$SOURCE_SHA" --arg archive_hash "$archive_hash" \
-                --arg installer_hash "$installer_hash" --arg executable_hash "$executable_hash" \
-                '.commit == $sha and .architecture == "x64" and .signing == "Authenticode (timestamped)"
-                  and .archive_sha256 == $archive_hash and .installer_sha256 == $installer_hash
-                  and .executable_sha256 == $executable_hash' "windows/$provenance"
+              jq -e --arg sha "$SOURCE_SHA" --arg installer_hash "$installer_hash" --arg version "${TAG#v}" \
+                '.channel == "release" and .commit == $sha and .version == $version and .architecture == "x64"
+                  and .signing == "Authenticode (timestamped)"
+                  and .installer_sha256 == $installer_hash
+                  and (.executable_sha256 | type == "string" and length == 64)' \
+                "windows/$provenance"
               cp -- "windows/$provenance" assets/
+            else
+              gh run download "$PORTABLE_RUN" \
+                --name "Anywhere-Test-Windows-x64-$SOURCE_SHA" --dir windows
+              archive=Anywhere-test-windows-x64.zip
+              copy_checked windows "$archive"
+              unzip -tq "assets/$archive"
+              executable_hash=$(unzip -p "assets/$archive" Anywhere/Anywhere.exe | sha256sum | cut -d ' ' -f 1)
+              unzip -p "assets/$archive" Anywhere/QA/manifest.json |
+                jq -e --arg sha "$SOURCE_SHA" --arg version "${TAG#v}" --arg executable_hash "$executable_hash" \
+                  '.channel == "test" and .commit == $sha and .architecture == "x64"
+                    and .source_dirty == false and .version == $version
+                    and .executable_sha256 == $executable_hash
+                    and ((.features | index("desktop-acceptance-inventory")) != null)' \
+                  >/dev/null
             fi
           fi
       - name: Upload and compare draft assets
@@ -185,7 +212,7 @@ jobs:
           if [[ "$RELEASE_KIND" == stable ]]; then
             while IFS= read -r name; do
               case "$name" in
-                Anywhere-macos-*|Anywhere-windows-*|package-provenance-macos-*|package-provenance-windows-*|anywhere-sdk-*)
+                Anywhere-macos-*|Anywhere-windows-*|Anywhere-test-*|package-provenance-macos-*|package-provenance-windows-*|anywhere-sdk-*)
                   if [[ ! -f "$work/assets/$name" ]]; then
                     echo "Draft contains an asset outside the selected release scope: $name" >&2
                     exit 1

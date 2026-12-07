@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       release_candidate:
-        description: Build a signed Windows MSI and portable ZIP
+        description: Build the signed Windows MSI in addition to test ZIP checks
         type: boolean
         default: false
   pull_request:
@@ -97,12 +97,37 @@ jobs:
         run: cargo test -p anywhere-core --test mvp --locked -- --test-threads=1
       - name: Build Windows executable
         run: cargo build -p anywhere-gpui --release --target x86_64-pc-windows-msvc --locked
-      - name: Package and checksum Windows executable
-        run: python scripts/package-windows.py target/x86_64-pc-windows-msvc/release/anywhere-gpui.exe
+      - name: Build packaged test tools
+        run: >-
+          cargo build
+          -p anywhere-core
+          -p anywhere-gpui
+          -p anywhere-plugin
+          -p anywhere-platform
+          --release
+          --target x86_64-pc-windows-msvc
+          --examples
+          --locked
+      - name: Package and checksum Windows test ZIP
+        run: >-
+          python scripts/package-windows-test.py
+          target/x86_64-pc-windows-msvc/release/anywhere-gpui.exe
+      - name: Check packaging regressions and the unpacked test ZIP
+        run: |
+          python -m unittest discover -s scripts/tests -p test_windows_packaging.py
+          Expand-Archive build/windows/Anywhere-test-windows-x64.zip -DestinationPath build/windows-test
+          python build/windows-test/Anywhere/QA/self_test.py
+      - name: Build MSI with the formal packaging entry point
+        run: |
+          dotnet tool install wix --version 6.0.2 --tool-path build/wix
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & ./build/wix/wix.exe extension add -g WixToolset.UI.wixext/6.0.2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/package-windows-release.py target/x86_64-pc-windows-msvc/release/anywhere-gpui.exe --wix build/wix/wix.exe
       - uses: actions/upload-artifact@v7
         with:
-          name: Anywhere-Windows-x64-${{ github.sha }}
-          path: build/windows/Anywhere-windows-x64.zip*
+          name: Anywhere-Test-Windows-x64-${{ github.sha }}
+          path: build/windows/Anywhere-test-windows-x64.zip*
           if-no-files-found: error
 
   windows-release-candidate:
@@ -123,16 +148,17 @@ jobs:
           python-version: '3.12'
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: Anywhere-Windows-x64-${{ github.sha }}
+          name: Anywhere-Test-Windows-x64-${{ github.sha }}
           path: build/windows-input
       - name: Verify and extract the build from this run
         run: |
-          $zip = 'build/windows-input/Anywhere-windows-x64.zip'
+          $zip = 'build/windows-input/Anywhere-test-windows-x64.zip'
           $expected = (Get-Content "$zip.sha256" -Raw).Split(' ')[0]
           if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $expected) {
             throw 'Windows build archive checksum mismatch.'
           }
           Expand-Archive -LiteralPath $zip -DestinationPath build/windows-input
+          python build/windows-input/Anywhere/QA/self_test.py
       - name: Install WiX and its UI extension
         run: |
           dotnet tool install wix --version 6.0.2 --tool-path build/wix
@@ -153,7 +179,7 @@ jobs:
           timestamp-rfc3161: http://timestamp.acs.microsoft.com
       - name: Package the signed executable
         run: >-
-          python scripts/package-windows.py build/windows-input/Anywhere/Anywhere.exe
+          python scripts/package-windows-release.py build/windows-input/Anywhere/Anywhere.exe
           --wix build/wix/wix.exe
       - name: Sign the MSI
         uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2
@@ -169,7 +195,6 @@ jobs:
         with:
           name: Anywhere-RC-Windows-x64-${{ github.sha }}
           path: |
-            build/windows-release/Anywhere-windows-x64.zip*
             build/windows-release/Anywhere-windows-x64.msi*
             build/windows-release/package-provenance-windows-x64.json
           if-no-files-found: error

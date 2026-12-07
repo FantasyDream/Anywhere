@@ -1,10 +1,11 @@
 #!/bin/bash
+# Package the formal release as signed PKG and DMG installers.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
 
 if [[ "$(uname -s)" != Darwin || $# -ne 1 ]]; then
-  echo 'Usage: scripts/package-macos-installer.sh build/Anywhere.app (macOS only)' >&2
+  echo 'Usage: scripts/package-macos-release.sh build/Anywhere.app (macOS only)' >&2
   exit 2
 fi
 
@@ -16,22 +17,36 @@ import plistlib
 import sys
 
 app = pathlib.Path(sys.argv[1])
-source_path = pathlib.Path(sys.argv[2])
-if not app.is_dir():
-    sys.exit('The selected app does not exist.')
-source = plistlib.loads(source_path.read_bytes())
+source = plistlib.loads(pathlib.Path(sys.argv[2]).read_bytes())
 bundle_path = app / 'Contents/Info.plist'
-if not bundle_path.is_file():
-    sys.exit('The selected app has no Info.plist.')
+if not app.is_dir() or not bundle_path.is_file():
+    sys.exit('The selected app does not exist or has no Info.plist.')
 bundle = plistlib.loads(bundle_path.read_bytes())
 for key in ['CFBundleIdentifier', 'CFBundleShortVersionString']:
     if bundle.get(key) != source.get(key):
         sys.exit(f'The selected app has a stale {key}; rebuild it before packaging.')
+if (bundle.get('AnywhereBuildChannel') == 'test'
+        or bundle.get('AnywhereTestPackage')
+        or (app / 'Contents/Resources/QA').exists()):
+    sys.exit('Formal installers cannot contain a test app or QA resources.')
 PY
 
 codesign --verify --deep --strict "$APP"
-if codesign -dr - "$APP" 2>&1 | grep -q 'designated => cdhash'; then
-  echo 'Use the persistent signing identity before packaging.' >&2
+signature="$(codesign -dv --verbose=4 "$APP" 2>&1)"
+if ! grep -q '^Authority=Developer ID Application: ' <<<"$signature"; then
+  echo 'Formal packages require a Developer ID Application signed app.' >&2
+  exit 1
+fi
+if ! grep -Eq '^CodeDirectory .*flags=0x[0-9a-f]+\([^)]*runtime' <<<"$signature" ||
+  ! grep -q '^Timestamp=' <<<"$signature"; then
+  echo 'Formal packages require Hardened Runtime and a secure timestamp.' >&2
+  exit 1
+fi
+
+: "${ANYWHERE_INSTALLER_SIGN_IDENTITY:?Configure the Developer ID Installer identity}"
+: "${ANYWHERE_CODESIGN_IDENTITY:?Configure the Developer ID Application identity}"
+if ! security find-identity -p basic | grep -Fq "$ANYWHERE_INSTALLER_SIGN_IDENTITY"; then
+  echo "Installer signing identity '$ANYWHERE_INSTALLER_SIGN_IDENTITY' was not found." >&2
   exit 1
 fi
 
@@ -40,14 +55,13 @@ ARCH="$(lipo -archs "$EXECUTABLE")"
 if [[ "$ARCH" == *' '* ]]; then
   ARCH=universal
 fi
-
 BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist")"
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
 BUILD="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Contents/Info.plist")"
 PKG="$ROOT/build/Anywhere-macos-$ARCH.pkg"
 DMG="$ROOT/build/Anywhere-macos-$ARCH.dmg"
 
-SCRATCH="$(mktemp -d "$ROOT/build/.package-installer.XXXXXX")"
+SCRATCH="$(mktemp -d "$ROOT/build/.package-release.XXXXXX")"
 MOUNTED=""
 cleanup() {
   if [[ -n "$MOUNTED" ]]; then
@@ -61,24 +75,18 @@ mkdir -p "$SCRATCH/pkg-root" "$SCRATCH/dmg-root" "$SCRATCH/mount"
 ditto "$APP" "$SCRATCH/pkg-root/Anywhere.app"
 pkgbuild \
   --root "$SCRATCH/pkg-root" \
+  --component-plist "$ROOT/crates/anywhere-gpui/macos/InstallerComponents.plist" \
   --identifier "$BUNDLE_ID" \
   --version "$VERSION" \
   --install-location /Applications \
   --ownership recommended \
+  "$SCRATCH/unsigned.pkg"
+productsign \
+  --sign "$ANYWHERE_INSTALLER_SIGN_IDENTITY" \
+  "$SCRATCH/unsigned.pkg" \
   "$SCRATCH/Anywhere.pkg"
-
-if [[ -n "${ANYWHERE_INSTALLER_SIGN_IDENTITY:-}" ]]; then
-  if ! security find-identity -p basic | grep -Fq "$ANYWHERE_INSTALLER_SIGN_IDENTITY"; then
-    echo "Installer signing identity '$ANYWHERE_INSTALLER_SIGN_IDENTITY' was not found." >&2
-    exit 1
-  fi
-  productsign \
-    --sign "$ANYWHERE_INSTALLER_SIGN_IDENTITY" \
-    "$SCRATCH/Anywhere.pkg" \
-    "$SCRATCH/Anywhere-signed.pkg"
-  mv "$SCRATCH/Anywhere-signed.pkg" "$SCRATCH/Anywhere.pkg"
-  pkgutil --check-signature "$SCRATCH/Anywhere.pkg"
-fi
+signature="$(pkgutil --check-signature "$SCRATCH/Anywhere.pkg")"
+grep -q 'Developer ID Installer' <<<"$signature"
 
 pkgutil --expand "$SCRATCH/Anywhere.pkg" "$SCRATCH/expanded"
 python3 - "$SCRATCH/expanded/PackageInfo" "$BUNDLE_ID" "$VERSION" <<'PY'
@@ -107,16 +115,12 @@ hdiutil create \
   -srcfolder "$SCRATCH/dmg-root" \
   "$SCRATCH/Anywhere.dmg"
 hdiutil verify "$SCRATCH/Anywhere.dmg" >/dev/null
-
-if [[ -n "${ANYWHERE_CODESIGN_IDENTITY:-Anywhere Local Code Signing}" ]] &&
-  security find-identity -p codesigning |
-  grep -Fq "${ANYWHERE_CODESIGN_IDENTITY:-Anywhere Local Code Signing}"; then
-  codesign \
-    --force \
-    --sign "${ANYWHERE_CODESIGN_IDENTITY:-Anywhere Local Code Signing}" \
-    "$SCRATCH/Anywhere.dmg"
-  codesign --verify --strict "$SCRATCH/Anywhere.dmg"
-fi
+codesign \
+  --force \
+  --sign "$ANYWHERE_CODESIGN_IDENTITY" \
+  --timestamp \
+  "$SCRATCH/Anywhere.dmg"
+codesign --verify --strict "$SCRATCH/Anywhere.dmg"
 
 hdiutil attach \
   -readonly \

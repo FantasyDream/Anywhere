@@ -53,11 +53,18 @@ scripts/run-macos.sh
 
 ```bash
 ANYWHERE_APP_OUTPUT="$PWD/build/Anywhere-dev.app" scripts/build-macos.sh
-scripts/package-macos.sh build/Anywhere-dev.app
+scripts/package-plugin-sdk.sh
+ANYWHERE_TEST_PLUGIN_SDK_DIR="$PWD/build/plugin-sdk" \
+  scripts/package-macos-test.sh build/Anywhere-dev.app
 ```
 
 输出路径必须位于当前 checkout 的 `build/` 内。路径工具拒绝 `..` 越界、父目录
 链接逃逸和作为目标的符号链接；构建与清理旧 Bundle 前会复验。
+测试包输出为 `build/Anywhere-test.app` 与
+`build/Anywhere-test-macos-<arch>.zip`。其 `Contents/Resources/QA/` 包含桌面
+验收执行器、验收手册、夹具生成器、隔离启动器、测量工具和匹配插件 SDK。
+正式安装包使用 `scripts/package-macos-release.sh`，要求 Developer ID
+Application 与 Installer 身份，并只生成 PKG / DMG。
 
 ## 检查
 

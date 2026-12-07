@@ -1,14 +1,18 @@
 # Anywhere Windows 开发预览
 
-适用环境为 Windows 11 x64。从 GitHub Release 下载 Windows ZIP 和同名校验文件。
+适用环境为 Windows 11 x64。现有 V0.15.0 资产保留原 ZIP；后续正式版使用 MSI 和同名校验文件。新的开发测试包使用
+`Anywhere-test-windows-x64.zip`，其中包含桌面验收清单、测试夹具和测量工具。
 [V0.15.0 Release](https://github.com/FantasyDream/Anywhere/releases/tag/v0.15.0) ·
 [仓库文档导航](https://github.com/FantasyDream/Anywhere/tree/main/docs)
 
 ## 运行
 
-1. 在 PowerShell 运行 `Get-FileHash .\Anywhere-windows-x64.zip -Algorithm SHA256`，
-   与同名 `.sha256` 文件核对。
-2. 解压后把 `Anywhere` 文件夹放在固定位置，打开 `Anywhere.exe`。缺少
+1. 开发测试包在 PowerShell 运行
+   `Get-FileHash .\Anywhere-test-windows-x64.zip -Algorithm SHA256`，与同名
+   `.sha256` 文件核对。正式 MSI 同样先核对
+   `Anywhere-windows-x64.msi.sha256`。
+2. 测试 ZIP 解压后把 `Anywhere` 文件夹放在固定位置，打开 `Anywhere.exe`。
+   正式 MSI 按当前用户安装。缺少
    `VCRUNTIME140.dll` 或 `VCRUNTIME140_1.dll` 时安装
    [Visual C++ Redistributable x64](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/)。
    Web 工具还需要系统上的
@@ -84,18 +88,27 @@ cargo clippy -p anywhere-gpui -p anywhere-platform --all-targets --locked -- -D 
 cargo test -p anywhere-core -p anywhere-gpui -p anywhere-platform --lib --locked -- --test-threads=1
 cargo test -p anywhere-core --test mvp --locked -- --test-threads=1
 cargo build -p anywhere-gpui --release --target x86_64-pc-windows-msvc --locked
-python scripts/package-windows.py target/x86_64-pc-windows-msvc/release/anywhere-gpui.exe
+cargo build -p anywhere-core -p anywhere-gpui -p anywhere-plugin -p anywhere-platform `
+  --release --target x86_64-pc-windows-msvc --examples --locked
+python scripts/package-windows-test.py target/x86_64-pc-windows-msvc/release/anywhere-gpui.exe
 ```
 
-产物位于 `build/windows/`，包含 ZIP 和 `.sha256` 文件。GitHub Actions 的
-Cross-platform compilation 工作流从 Windows job 上传对应提交的 x64 ZIP 和校验文件。
+测试产物位于 `build/windows/`，包含 `Anywhere-test-windows-x64.zip` 和校验文件。
+解压后运行 `python Anywhere/QA/self_test.py` 检查内容，使用
+`python Anywhere/QA/run-app.py` 启动隔离数据、插件目录和日志的测试实例；
+这些 QA 脚本需要 Python 3.10+ 和 Git。
+正式安装程序使用 `scripts/package-windows-release.py ... --wix <wix.exe>`，只生成
+`build/windows-release/Anywhere-windows-x64.msi`。GitHub Actions 的
+Cross-platform compilation 工作流分别上传测试 ZIP 或正式 MSI。
+PR 阶段也使用正式入口执行未签名 MSI 构建检查；签名和发布仍走正式候选任务。
 
 在 macOS 可使用 `cargo-xwin`、LLVM 和 LLD 交叉构建。以下配置让两个 GPUI DirectX
 依赖在运行时编译着色器；原生 Windows 构建默认使用 SDK 的 FXC 预编译。
 
 ```bash
-cargo xwin build -p anywhere-gpui --release --target x86_64-pc-windows-msvc --locked \
+cargo xwin build -p anywhere-core -p anywhere-gpui -p anywhere-plugin -p anywhere-platform \
+  --release --target x86_64-pc-windows-msvc --examples --locked \
   --config 'profile.release.package.gpui-pre-windows.debug-assertions=true' \
   --config 'profile.release.package.gpui-fast-windows.debug-assertions=true'
-python3 scripts/package-windows.py target/x86_64-pc-windows-msvc/release/anywhere-gpui.exe
+python3 scripts/package-windows-test.py target/x86_64-pc-windows-msvc/release/anywhere-gpui.exe
 ```

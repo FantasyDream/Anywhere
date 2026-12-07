@@ -14,8 +14,8 @@ Rust Core 负责 Context、匹配、排序、授权和执行。自动化、构�
 | [开发与构建](development.md) | 环境、App / SDK 构建、测试、生成物和代码入口 |
 | [Windows 开发预览](windows.md) | x64 运行、依赖、构建和打包 |
 | [Windows 功能实现进度](windows-progress.md) | 已实现 / 未实现 / 待修复，附桌面证据范围与复验入口 |
-| [macOS 桌面验收](test-acceptance-macos.md) | 代理操作步骤、346 条用例、26 个模块和 18 来源矩阵 |
-| [Windows 桌面验收](test-acceptance-windows.md) | 代理操作步骤、51 条用例、Win32 / WebView2 场景、环境要求与证据模板 |
+| [macOS 桌面验收](test-acceptance-macos.md) | 本地验收脚本、348 条用例、26 个模块和 18 来源矩阵 |
+| [Windows 桌面验收](test-acceptance-windows.md) | 代理操作步骤、54 条用例、Win32 / WebView2 场景、环境要求与证据模板 |
 | [代码规范](code-style.md) | Google / 官方语言规范、隔离工具、自动检查与生成文件边界 |
 | [桌面发布检查](releasing.md) | 开发包、版本、签名 / 归档、验收与 GitHub 发布边界 |
 | [贡献指南](../CONTRIBUTING.md) | 改动约定、提交与 PR 验证 |
