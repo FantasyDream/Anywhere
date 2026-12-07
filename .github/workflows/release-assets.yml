@@ -164,6 +164,23 @@ jobs:
                     and .executable_sha256 == $executable_hash
                     and .signing == "Anywhere CI Development (self-signed; not notarized)"' \
                   "$arch/$provenance"
+                preview_provenance="package-provenance-preview-macos-$arch.json"
+                base_executable_hash=$(unzip -p "assets/$archive" Anywhere-test.app/Contents/Resources/QA/manifest.json | jq -r '.source_executable_sha256')
+                installer="Anywhere-preview-macos-$arch.pkg"
+                disk_image="Anywhere-preview-macos-$arch.dmg"
+                copy_checked "$arch" "$installer"
+                copy_checked "$arch" "$disk_image"
+                installer_hash=$(sha256sum "assets/$installer" | cut -d ' ' -f 1)
+                disk_image_hash=$(sha256sum "assets/$disk_image" | cut -d ' ' -f 1)
+                jq -e --arg sha "$SOURCE_SHA" --arg version "${TAG#v}" --arg arch "$arch" \
+                  --arg installer_hash "$installer_hash" --arg disk_image_hash "$disk_image_hash" \
+                  --arg executable_hash "$base_executable_hash" \
+                  '.channel == "preview" and .commit == $sha and .version == $version
+                    and .architecture == $arch and .installer_signing == "unsigned"
+                    and .signing == "Anywhere CI Development (self-signed; not notarized)"
+                    and .installer_sha256 == $installer_hash and .disk_image_sha256 == $disk_image_hash
+                    and .executable_sha256 == $executable_hash' "$arch/$preview_provenance"
+                cp -- "$arch/$preview_provenance" assets/
               fi
               cp -- "$arch/$provenance" assets/
             done
@@ -198,6 +215,19 @@ jobs:
                     and .executable_sha256 == $executable_hash
                     and ((.features | index("desktop-acceptance-inventory")) != null)' \
                   >/dev/null
+              gh run download "$PORTABLE_RUN" \
+                --name "Anywhere-Preview-Windows-x64-$SOURCE_SHA" --dir windows-preview
+              installer=Anywhere-preview-windows-x64.msi
+              provenance=package-provenance-preview-windows-x64.json
+              copy_checked windows-preview "$installer"
+              installer_hash=$(sha256sum "assets/$installer" | cut -d ' ' -f 1)
+              jq -e --arg sha "$SOURCE_SHA" --arg version "${TAG#v}" \
+                --arg installer_hash "$installer_hash" --arg executable_hash "$executable_hash" \
+                '.channel == "preview" and .commit == $sha and .version == $version
+                  and .architecture == "x64" and .signing == "unsigned (development preview)"
+                  and .installer_sha256 == $installer_hash and .executable_sha256 == $executable_hash' \
+                "windows-preview/$provenance"
+              cp -- "windows-preview/$provenance" assets/
             fi
           fi
       - name: Upload and compare draft assets
@@ -212,7 +242,7 @@ jobs:
           if [[ "$RELEASE_KIND" == stable ]]; then
             while IFS= read -r name; do
               case "$name" in
-                Anywhere-macos-*|Anywhere-windows-*|Anywhere-test-*|package-provenance-macos-*|package-provenance-windows-*|anywhere-sdk-*)
+                Anywhere-macos-*|Anywhere-windows-*|Anywhere-test-*|Anywhere-preview-*|package-provenance-*|anywhere-sdk-*)
                   if [[ ! -f "$work/assets/$name" ]]; then
                     echo "Draft contains an asset outside the selected release scope: $name" >&2
                     exit 1

@@ -1,6 +1,6 @@
-# V0.15.0 GPUI 交付范围与验收状态
+# V0.15.1 GPUI 交付范围与验收状态
 
-[`v0.15.0`](https://github.com/FantasyDream/Anywhere/releases/tag/v0.15.0) 提供
+[`v0.15.1`](https://github.com/FantasyDream/Anywhere/releases/tag/v0.15.1) 提供
 macOS 15+ Apple Silicon / Intel、Windows 11 x64 开发预览与 API 2 插件 SDK。
 Windows 功能和已知缺陷维护于
 [Windows 功能进度](windows-progress.md)。复验时记录实际被测 App / EXE、
@@ -23,7 +23,7 @@ Windows 功能和已知缺陷维护于
 
 ## 自动化证据
 
-V0.15.0 的 Release 说明链接到相同源码提交的工程检查与打包记录。
+V0.15.1 的 Release 说明链接到相同源码提交的工程检查与打包记录。
 macOS 在两种架构的 runner 上分别构建、解压和核对签名，Windows x64 通过回归和 Release 打包。
 
 2026-11-24 在 macOS `v0.14.1` 发布基线（`9188f58`）执行 `scripts/check-gpui.sh` 和 `scripts/check.sh`，

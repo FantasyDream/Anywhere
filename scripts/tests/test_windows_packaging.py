@@ -229,6 +229,40 @@ class WindowsPackagingTests(unittest.TestCase):
         self.assertEqual(installer.read_bytes(), b'previous MSI')
         self.assertEqual(list(output.iterdir()), [installer])
 
+    def test_preview_msi_is_separate_and_records_unsigned_status_and_hashes(
+            self):
+        wix = self.root / 'wix.exe'
+        wix.touch()
+        commit = self.git('rev-parse', 'HEAD')
+
+        def build(arguments, **kwargs):
+            Path(arguments[arguments.index('-o') +
+                           1]).write_bytes(b'Preview MSI')
+
+        with patch.object(common.subprocess, 'run',
+                          side_effect=build), patch.object(
+                              release_package.subprocess,
+                              'check_output',
+                              return_value=commit + '\n'):
+            installer = release_package.package(self.executable, wix, True)
+        self.assertEqual(installer.name, 'Anywhere-preview-windows-x64.msi')
+        self.assertEqual(installer.parent.name, 'windows-preview')
+        provenance = json.loads(
+            (installer.parent /
+             'package-provenance-preview-windows-x64.json').read_text())
+        self.assertEqual(provenance['channel'], 'preview')
+        self.assertEqual(provenance['commit'], commit)
+        self.assertEqual(provenance['signing'],
+                         'unsigned (development preview)')
+        self.assertEqual(provenance['installer_sha256'],
+                         common.sha256(installer))
+        self.assertEqual(provenance['executable_sha256'],
+                         common.sha256(self.executable))
+        self.assertEqual(
+            installer.with_name(installer.name + '.sha256').read_text(),
+            f"{common.sha256(installer)}  {installer.name}\n")
+        self.assertFalse((self.root / 'build/windows-release').exists())
+
     def test_msi_version_limits(self):
         info = self.root / 'crates/anywhere-gpui/macos/Info.plist'
         for version in ('0.15.0', '255.255.65535'):

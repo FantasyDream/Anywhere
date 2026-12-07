@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import platform
 import plistlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -20,6 +21,34 @@ spec.loader.exec_module(fixtures)
 
 
 class MacosPackagingTests(unittest.TestCase):
+
+    @unittest.skipUnless(platform.system() == 'Darwin', 'macOS packaging tools')
+    def test_preview_flag_does_not_allow_adhoc_signing_or_weaken_formal_checks(
+            self):
+        (ROOT / 'build').mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=ROOT / 'build') as directory:
+            app = Path(directory) / 'Candidate.app'
+            contents = app / 'Contents'
+            (contents / 'MacOS').mkdir(parents=True)
+            (contents / 'Info.plist').write_bytes(
+                (ROOT / 'crates/anywhere-gpui/macos/Info.plist').read_bytes())
+            shutil.copy('/usr/bin/true', contents / 'MacOS/Anywhere')
+            subprocess.run(['codesign', '--force', '--sign', '-',
+                            str(app)],
+                           check=True,
+                           capture_output=True)
+            for options, message in (([], 'Developer ID Application'), ([
+                    '--development-preview'
+            ], 'persistent development signing identity')):
+                result = subprocess.run([
+                    'bash', 'scripts/package-macos-release.sh',
+                    str(app), *options
+                ],
+                                        cwd=ROOT,
+                                        capture_output=True,
+                                        text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
 
     def test_fixture_cli_keeps_unicode_paths_in_legacy_console_encodings(self):
         for encoding in ('cp1252', 'gbk', 'ascii'):

@@ -6,6 +6,11 @@
 插件 SDK、隔离启动器和来源清单。Windows x64 的构建和运行状态见
 [Windows 指南](windows.md#构建与打包)和 [Windows 功能进度](windows-progress.md)。
 
+没有公信签名凭据时，只发布标明签名状态的安装程序开发预览。两个安装程序入口
+均通过显式 `--development-preview` 生成独立的 `Anywhere-preview-*` 产物，
+不改变正式入口的默认签名要求。macOS App / DMG 使用持久开发签名，PKG 未签名，
+均未公证；Windows MSI 未做 Authenticode 签名。测试 ZIP 继续独立提供。
+
 ## 1. 确认范围与版本
 
 - 核对 PR / commit、工作树和目标分支；不要混入未审查的本机修改。
@@ -84,6 +89,17 @@ Intel 机器使用实际生成的文件名。当前脚本构建本机架构，�
 PKG 固定安装到 `/Applications/Anywhere.app` 并整体替换旧 Bundle，不查找或更新其他
 目录中的测试副本。正式入口拒绝带测试标记或 QA 资源的 App。
 
+安装程序开发预览使用同一普通 App，不包含 QA 资源：
+
+```bash
+scripts/build-macos.sh
+scripts/package-macos-release.sh build/Anywhere.app --development-preview
+```
+
+输出为 `Anywhere-preview-macos-<arch>.pkg` / `.dmg` 与对应校验和。
+Windows 在原 MSI 命令后加 `--development-preview`，输出到 `build/windows-preview/`。
+这两种预览只允许作为 GitHub pre-release 发布。
+
 ## 3. 包结构检查
 
 ```bash
@@ -138,7 +154,8 @@ gh workflow run macos.yml --ref main
 
 PR / push 只执行 macOS 检查。手动运行在完整检查通过后分别构建 Apple Silicon 与
 Intel 测试包，默认上传 `Anywhere-Test-macOS-*`、ZIP、SHA-256、QA 内容和独立
-`.app.dSYM`。设置 `release_candidate=true` 后上传 `Anywhere-RC-macOS-*`、
+`.app.dSYM`，同时包含独立命名的安装程序开发预览和 `channel=preview` provenance。
+设置 `release_candidate=true` 后上传 `Anywhere-RC-macOS-*`、
 Developer ID 签名并公证的 PKG / DMG、SHA-256 和 provenance。Windows ZIP 与
 SHA-256 由 **Cross-platform compilation** 工作流生成。
 
@@ -147,7 +164,7 @@ SHA-256 由 **Cross-platform compilation** 工作流生成。
 **Anywhere CI Development** 自签身份，运行后清理。CI 开发签名不是
 Developer ID / 公证。
 
-测试包使用 `Anywhere CI Development` 签名，不会生成安装程序。正式包必须同时
+测试 ZIP 使用 `Anywhere CI Development` 签名；安装程序开发预览另行生成。正式包必须同时
 具有 Developer ID Application 与 Developer ID Installer 身份，不允许退化为
 未签名 PKG。
 
@@ -208,7 +225,8 @@ python scripts/package-windows-release.py target/x86_64-pc-windows-msvc/release/
 
 | 版本 | 日期 | 状态 | 资产 |
 |---|---|---|---|
-| [`v0.15.0`](https://github.com/FantasyDream/Anywhere/releases/tag/v0.15.0) | 2026-11-29 | Pre-release；macOS 15+ 与 Windows 11 x64 | 三个桌面 ZIP、SHA-256、macOS provenance、API 2 SDK |
+| [`v0.15.1`](https://github.com/FantasyDream/Anywhere/releases/tag/v0.15.1) | 2026-12-07 | 安装程序开发预览；macOS 15+ 与 Windows 11 x64 | PKG / DMG / MSI、独立测试 ZIP、SHA-256、来源清单、API 2 SDK |
+| [`v0.15.0`](https://github.com/FantasyDream/Anywhere/releases/tag/v0.15.0) | 2026-11-29 | GitHub 草稿，保留原标签 | 原草稿资产保持不变 |
 | [`v0.14.1`](https://github.com/FantasyDream/Anywhere/releases/tag/v0.14.1) | 2026-11-24 | Pre-release；macOS 15+ arm64 | `Anywhere-macos-arm64.zip`、SHA-256、`package-provenance.json` |
 | [`v0.14.0`](https://github.com/FantasyDream/Anywhere/releases/tag/v0.14.0) | 2026-11-18 | Pre-release；macOS 15+ arm64 | `Anywhere-macos-arm64.zip`、SHA-256、`package-provenance.json` |
 
@@ -230,13 +248,18 @@ python scripts/package-windows-release.py target/x86_64-pc-windows-msvc/release/
 或完整 Context。公开正式分发仍需 Developer ID 签名、公证、安装升级、权限身份
 和发布安全矩阵；`SECURITY.md` 的私密报告与分支保护也需在 GitHub 设置中启用。
 
-使用最终 `main` 提交上通过的 macOS 手动打包和跨平台检查运行。创建 annotated tag 和
+使用已合并到 `main`、且与 `main` 源码树一致的受测提交，以及该提交上通过的 macOS
+手动打包和跨平台检查运行。标签可以指向保留在主分支历史中的受测 PR 提交，
+不必为只有提交元数据变化的合并提交重复构建。创建 annotated tag 和
 pre-release 草稿，然后用两个 Actions run ID 暂存资产：
 
 ```bash
 VERSION=vX.Y.Z
-FINAL_MAIN_COMMIT=<final-main-commit>
-git tag -a "$VERSION" "$FINAL_MAIN_COMMIT" \
+RELEASE_COMMIT=<tested-commit-merged-into-main>
+git fetch origin main
+git merge-base --is-ancestor "$RELEASE_COMMIT" origin/main
+git diff --exit-code "$RELEASE_COMMIT" origin/main
+git tag -a "$VERSION" "$RELEASE_COMMIT" \
   -m "Anywhere $VERSION development preview"
 git push origin "$VERSION"
 gh release create "$VERSION" --verify-tag --draft \
@@ -247,7 +270,7 @@ gh workflow run release-assets.yml --ref "$VERSION" \
   -f macos_run="$MACOS_RUN_ID" -f portable_run="$PORTABLE_RUN_ID"
 ```
 
-预览暂存流程校验测试 ZIP、QA manifest、来源提交和 SDK 哈希，重新下载草稿资产
+预览暂存流程校验安装程序预览、测试 ZIP、QA manifest、来源提交和 SDK 哈希，重新下载草稿资产
 逐字节核对，再用下载的 SDK
 运行仓库外模板检查。需要用更新后的暂存流程重试已有草稿时，使用 `--ref main` 和
 `-f release_tag="$VERSION"`；资产和模板仍按发布标签对应的源码核对。流程通过后发布草稿：
@@ -268,7 +291,8 @@ python3 app/Anywhere-test.app/Contents/Resources/QA/self_test.py
 ```
 
 测试 provenance 使用 `channel=test`，核对 `archive_sha256`、
-`executable_sha256` 和 QA manifest。稳定 provenance 使用 `channel=release`，
+`executable_sha256` 和 QA manifest。安装程序开发预览使用 `channel=preview`，
+独立记录安装程序摘要、未签名状态与匹配普通 EXE 的摘要。稳定 provenance 使用 `channel=release`，
 核对 `installer_sha256`、`disk_image_sha256`、Developer ID 签名以及 PKG / DMG
 两个公证 ID。
 
