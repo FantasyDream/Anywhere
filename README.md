@@ -18,8 +18,10 @@ V0.14 已接入[应用历史与动作排序](docs/mvp-gpui.md)：通用文件读
 
 本地开发包使用持久本机签名，手动 GitHub 打包使用独立 CI 开发签名；公开分发所需的签名、公证、安装升级和完整辅助功能矩阵仍需验收。当前进度见 [GPUI 技术方案与验收](docs/mvp-gpui.md)，更早的界面阶段记录只作为[历史证据](docs/archive/README.md)。
 
-从 [`v0.15.0` 开发预览](https://github.com/FantasyDream/Anywhere/releases/tag/v0.15.0)
-下载适合本机的 ZIP、SHA-256 与 API 2 插件 SDK。macOS 包使用 CI 开发签名，尚未公证。
+当前 [`v0.15.0` 开发预览](https://github.com/FantasyDream/Anywhere/releases/tag/v0.15.0)
+保留已发布的 ZIP。后续正式版使用适合本机的 PKG / DMG（macOS）或 MSI（Windows）与 SHA-256。新的开发测试包使用独立的
+`Anywhere-test-macos-<arch>.zip`，内置桌面验收、测试夹具、性能工具与 API 2
+插件 SDK。当前公开预览仍使用 CI 开发签名，正式候选包要求 Developer ID 和公证。
 下载、校验及启动步骤见 [macOS 指南](docs/usage.md#1-安装启动与授权)和 [Windows 指南](docs/windows.md)。
 [`latest`](https://github.com/FantasyDream/Anywhere/releases/tag/latest) 保留 V0.3 历史预览。
 

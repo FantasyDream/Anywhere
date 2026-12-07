@@ -11,7 +11,8 @@ import sys
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('app', type=Path)
-parser.add_argument('--notarization', type=Path)
+parser.add_argument('--installer-notarization', type=Path)
+parser.add_argument('--disk-image-notarization', type=Path)
 args = parser.parse_args()
 app = args.app.resolve()
 info = plistlib.loads((app / 'Contents/Info.plist').read_bytes())
@@ -24,12 +25,25 @@ architecture = subprocess.check_output(['lipo', '-archs', executable],
                                        text=True).strip()
 if architecture != subprocess.check_output(['uname', '-m'], text=True).strip():
     sys.exit('The macOS binary does not match the runner architecture.')
-archive = app.with_name(f'{app.stem}-macos-{architecture}.zip')
+test_archive = app.with_name(f'{app.stem}-macos-{architecture}.zip')
+installer = app.with_name(f'Anywhere-macos-{architecture}.pkg')
+disk_image = app.with_name(f'Anywhere-macos-{architecture}.dmg')
 
 
 def sha256(path):
+    digest = hashlib.sha256()
     with path.open('rb') as source:
-        return hashlib.file_digest(source, 'sha256').hexdigest()
+        for block in iter(lambda: source.read(1024 * 1024), b''):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def signature(path):
+    return subprocess.check_output(
+        ['codesign', '-dv', '--verbose=4', path],
+        text=True,
+        stderr=subprocess.STDOUT,
+    )
 
 
 result = {
@@ -41,29 +55,58 @@ result = {
         commit,
     'architecture':
         architecture,
-    'archive_sha256':
-        sha256(archive),
     'executable_sha256':
         sha256(executable),
-    'signing':
-        'Anywhere CI Development (self-signed; not notarized)',
     'workflow':
         f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}",
 }
-for key, filename in [
-    ('installer', f'{app.stem}-macos-{architecture}.pkg'),
-    ('disk_image', f'{app.stem}-macos-{architecture}.dmg'),
-]:
-    packaged = app.parent / filename
-    if packaged.is_file():
-        result[f'{key}_sha256'] = sha256(packaged)
-if args.notarization:
-    submission = json.loads(args.notarization.read_text(encoding='utf-8'))
-    if submission.get('status') != 'Accepted' or not submission.get('id'):
-        sys.exit('Expected an accepted Apple notarization submission.')
-    subprocess.run(['xcrun', 'stapler', 'validate', app], check=True)
-    result['signing'] = 'Developer ID Application (notarized and stapled)'
-    result['notarization_id'] = submission['id']
+app_signature = signature(app)
+if app.stem == 'Anywhere':
+    if not installer.is_file() or not disk_image.is_file():
+        sys.exit('A release package must contain both PKG and DMG.')
+    result.update(
+        channel='release',
+        installer_sha256=sha256(installer),
+        disk_image_sha256=sha256(disk_image),
+    )
+    if 'Authority=Developer ID Application: ' not in app_signature:
+        sys.exit('The release app is not signed with Developer ID Application.')
+    if not args.installer_notarization or not args.disk_image_notarization:
+        sys.exit(
+            'Release provenance requires PKG and DMG notarization records.')
+    installer_submission = json.loads(
+        args.installer_notarization.read_text(encoding='utf-8'))
+    disk_image_submission = json.loads(
+        args.disk_image_notarization.read_text(encoding='utf-8'))
+    for submission in (installer_submission, disk_image_submission):
+        if submission.get('status') != 'Accepted' or not submission.get('id'):
+            sys.exit('Expected accepted Apple notarization submissions.')
+    subprocess.run(['xcrun', 'stapler', 'validate', installer], check=True)
+    subprocess.run(['xcrun', 'stapler', 'validate', disk_image], check=True)
+    result.update(
+        signing='Developer ID Application and Installer '
+        '(notarized and stapled)',
+        installer_notarization_id=installer_submission['id'],
+        disk_image_notarization_id=disk_image_submission['id'],
+    )
+else:
+    if app.stem != 'Anywhere-test':
+        sys.exit('Expected Anywhere.app or Anywhere-test.app.')
+    if not test_archive.is_file():
+        sys.exit('The test package archive is missing.')
+    authority = next(
+        (line.removeprefix('Authority=')
+         for line in app_signature.splitlines()
+         if line.startswith('Authority=')),
+        'unknown signer',
+    )
+    result.update(
+        channel='test',
+        archive_sha256=sha256(test_archive),
+        signing='Anywhere CI Development (self-signed; not notarized)'
+        if authority == 'Anywhere CI Development' else
+        f'Development test package ({authority}; not notarized)',
+    )
 
 (app.parent / f'package-provenance-macos-{architecture}.json').write_text(
     json.dumps(result, indent=2) + '\n', encoding='utf-8')
@@ -74,6 +117,6 @@ with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
     summary.write(
         f"Source: `{commit}`\n\nArchitecture: `{result['architecture']}`\n\n")
     summary.write(
-        'ZIP, installer, disk image, SHA-256 and source metadata are available '
+        'The selected package, SHA-256 and source metadata are available '
         'in this run’s artifact.\n\n')
     summary.write(f"Signing: {result['signing']}\n")

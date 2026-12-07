@@ -2,6 +2,13 @@
 
 记录用户可感知的变化。开发里程碑不是正式发行日期，逐构建测试与限制见[文档索引](docs/README.md)。
 
+## 未发布
+
+- 正式包与测试包改用独立入口：macOS 正式包为签名 PKG / DMG，Windows 为 MSI；
+  测试包保留 ZIP，加入验收清单、合成夹具、测量工具、隔离启动和包自检。
+- 正式发布核对安装包签名、公证、来源与校验和；macOS 安装目标固定到
+  `/Applications/Anywhere.app`。安装、保留数据升级、卸载和物理桌面验收仍需独立执行。
+
 ## V0.15.0 多平台开发预览
 
 提供 macOS 15+ Apple Silicon / Intel 与 Windows 11 x64 构建，以及 API 2 / 协议 2 插件 SDK。

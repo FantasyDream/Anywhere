@@ -86,7 +86,8 @@ cargo check \
 
 Linux 还运行相同共享 crates 的测试。Windows 桌面 job 对 GPUI 和 Platform 运行
 严格 Clippy，串行执行 Core、GPUI 和 Platform 库测试及 MVP 集成测试，并构建 x64 ZIP。macOS
-workflow 运行完整 `scripts/check.sh` 和 macOS 打包。
+workflow 运行完整 `scripts/check.sh`。macOS 手动开发打包生成带 QA 工具的测试
+ZIP，发布候选生成 Developer ID 签名并公证的 PKG / DMG 安装程序。
 
 ## 后续桌面平台
 

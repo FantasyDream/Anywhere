@@ -1,8 +1,9 @@
 # 桌面开发包与发布检查
 
-当前发布覆盖 macOS 15+ Apple Silicon / Intel 与 Windows 11 x64。macOS 脚本提供本机架构 App、持久本机签名、ZIP、
-安装到 `/Applications` 的 `.pkg`、拖放式 `.dmg` 与 SHA-256 校验。正式候选包已有 macOS Developer ID / 公证和 Windows Authenticode /
-MSI 的构建入口，待配置发布凭据并完成候选包验收。Windows x64 的 ZIP 构建和运行状态见
+当前发布覆盖 macOS 15+ Apple Silicon / Intel 与 Windows 11 x64。macOS 正式包和
+测试包使用两个独立入口。正式包只生成安装到 `/Applications` 的签名 `.pkg` 和
+拖放式 `.dmg`。测试包保留 ZIP，并内置桌面验收工具、数据生成器、测量程序、
+插件 SDK、隔离启动器和来源清单。Windows x64 的构建和运行状态见
 [Windows 指南](windows.md#构建与打包)和 [Windows 功能进度](windows-progress.md)。
 
 ## 1. 确认范围与版本
@@ -33,9 +34,10 @@ Quick Look、WebView 或性能验收。
 ## 2. 构建、签名与打包
 
 ```bash
-ANYWHERE_APP_OUTPUT="$PWD/build/Anywhere-preview.app" scripts/build-macos.sh
-scripts/package-macos.sh build/Anywhere-preview.app
-scripts/package-macos-installer.sh build/Anywhere-preview.app
+ANYWHERE_APP_OUTPUT="$PWD/build/Anywhere-dev.app" scripts/build-macos.sh
+scripts/package-plugin-sdk.sh
+ANYWHERE_TEST_PLUGIN_SDK_DIR="$PWD/build/plugin-sdk" \
+  scripts/package-macos-test.sh build/Anywhere-dev.app
 ```
 
 构建默认使用 `Anywhere Local Code Signing`，也可通过
@@ -47,21 +49,40 @@ scripts/package-macos-installer.sh build/Anywhere-preview.app
 1. 检查本地化、设计 tokens、entitlements 和 Info.plist。
 2. 编译 workspace 版本 `anywhere-gpui` release 二进制。
 3. 复制二进制、图标、原生文案与许可证。
-4. 写入版本和构建号，签名并执行 deep strict 验证。macOS Release 的 `.app.dSYM` 放在 App 旁边；用 `dwarfdump --uuid` 核对它与主程序的 UUID。用户 ZIP 只包含 App。
+4. 写入版本和构建号，签名并执行 deep strict 验证。macOS Release 的 `.app.dSYM`
+   放在 App 旁边；用 `dwarfdump --uuid` 核对它与主程序的 UUID。
 
-打包流程复查 Bundle 与 Info.plist、要求持久签名身份、读取主程序架构、生成
-ZIP、`.pkg` 和 `.dmg`。安装包固定安装到 `/Applications/Anywhere.app`，DMG
-提供“应用程序”快捷方式。生成过程会检查包元数据、payload、DMG 内容、App
-签名和校验和。示例：
+`scripts/package-macos-test.sh` 生成 `Anywhere-test.app` 和
+`Anywhere-test-macos-<arch>.zip`。它在签名前加入 `QA/`，记录测试包标记、源码
+来源和嵌入资源。`QA/run-app.sh` 使用独立数据与插件目录启动，`QA/self_test.py`
+检查签名、manifest、验收脚本和夹具生成器。示例：
 
 ```bash
 cd build
-shasum -a 256 -c Anywhere-preview-macos-arm64.zip.sha256
+shasum -a 256 -c Anywhere-test-macos-arm64.zip.sha256
+python3 Anywhere-test.app/Contents/Resources/QA/self_test.py
+```
+
+`scripts/package-macos-release.sh` 只接受 Developer ID Application 签名、启用
+Hardened Runtime 并带安全时间戳的 App，并要求
+`ANYWHERE_INSTALLER_SIGN_IDENTITY`。它生成 Developer ID Installer 签名的
+`.pkg` 和签名的 `.dmg`。正式候选流程随后分别公证 PKG 和 DMG，再装订票据并
+生成 provenance 与校验和。示例：
+
+```bash
+export ANYWHERE_CODESIGN_IDENTITY='Developer ID Application: <name> (<team>)'
+export ANYWHERE_INSTALLER_SIGN_IDENTITY='Developer ID Installer: <name> (<team>)'
+ANYWHERE_MACOS_DISTRIBUTION=developer-id scripts/build-macos.sh
+scripts/package-macos-release.sh build/Anywhere.app
+# 公证后重新生成校验和；发布时使用下文的正式候选工作流。
+cd build
 shasum -a 256 -c Anywhere-macos-arm64.pkg.sha256
 shasum -a 256 -c Anywhere-macos-arm64.dmg.sha256
 ```
 
 Intel 机器使用实际生成的文件名。当前脚本构建本机架构，不保证 universal binary。
+PKG 固定安装到 `/Applications/Anywhere.app` 并整体替换旧 Bundle，不查找或更新其他
+目录中的测试副本。正式入口拒绝带测试标记或 QA 资源的 App。
 
 ## 3. 包结构检查
 
@@ -115,19 +136,20 @@ Actions 中手动运行 **macOS checks**，或：
 gh workflow run macos.yml --ref main
 ```
 
-PR / push 只执行 macOS 检查。手动运行在完整检查通过后分别构建 Apple Silicon 与 Intel App，
-核验 ZIP、`.pkg`、`.dmg`、SHA-256、`package-provenance-macos-<arch>.json`
-和独立 `.app.dSYM`，保留 30 天。Windows ZIP 和 SHA-256 由 **Cross-platform compilation**
-工作流生成。
+PR / push 只执行 macOS 检查。手动运行在完整检查通过后分别构建 Apple Silicon 与
+Intel 测试包，默认上传 `Anywhere-Test-macOS-*`、ZIP、SHA-256、QA 内容和独立
+`.app.dSYM`。设置 `release_candidate=true` 后上传 `Anywhere-RC-macOS-*`、
+Developer ID 签名并公证的 PKG / DMG、SHA-256 和 provenance。Windows ZIP 与
+SHA-256 由 **Cross-platform compilation** 工作流生成。
 
 仓库 Secrets 需要 `ANYWHERE_CI_SIGNING_P12` 与
 `ANYWHERE_CI_SIGNING_PASSWORD`。工作流使用临时 keychain 中的独立
 **Anywhere CI Development** 自签身份，运行后清理。CI 开发签名不是
 Developer ID / 公证。
 
-Pkg 会在配置 `ANYWHERE_INSTALLER_SIGN_IDENTITY` 时使用
-`productsign` 签名。本地仅安装了 Application 签名身份，因此本地开发安装包
-包含已签名 App，但外层 `.pkg` 仍为未签名开发产物。
+测试包使用 `Anywhere CI Development` 签名，不会生成安装程序。正式包必须同时
+具有 Developer ID Application 与 Developer ID Installer 身份，不允许退化为
+未签名 PKG。
 
 ## 正式候选包
 
@@ -138,13 +160,17 @@ Pkg 会在配置 `ANYWHERE_INSTALLER_SIGN_IDENTITY` 时使用
 
 ### macOS Developer ID 与公证
 
-- `macos-release` 的 Secrets 为 `ANYWHERE_DEVELOPER_ID_P12`（base64 编码的 Developer ID
-  Application 证书、私钥和所需证书链）、`ANYWHERE_DEVELOPER_ID_PASSWORD`、
+- `macos-release` 的 Secrets 为 `ANYWHERE_DEVELOPER_ID_P12`（base64 编码的
+  Developer ID Application 证书、私钥和所需证书链）、
+  `ANYWHERE_DEVELOPER_ID_PASSWORD`、`ANYWHERE_DEVELOPER_ID_INSTALLER_P12`
+  （Developer ID Installer 证书、私钥和证书链）、
+  `ANYWHERE_DEVELOPER_ID_INSTALLER_PASSWORD`、
   `ANYWHERE_NOTARY_KEY`（base64 编码的 App Store Connect 团队 API 私钥 .p8）、
   `ANYWHERE_NOTARY_KEY_ID` 和 `ANYWHERE_NOTARY_ISSUER`。
 - 手动运行 **macOS checks**，将 `release_candidate` 设为 `true`。工作流在两种架构
-  的 runner 上启用 Hardened Runtime 和安全时间戳，向 Apple 提交公证，
-  装订票据后再生成 ZIP。解压后校验签名、票据和 Gatekeeper 评估，provenance 记录公证提交 ID。
+  的 runner 上启用 Hardened Runtime 和安全时间戳，生成并签名 PKG / DMG，
+  分别提交 Apple 公证并装订票据。provenance 记录两个公证提交 ID。安装
+  provenance 中的 PKG 前先核对 SHA-256 和 Gatekeeper 评估。
   [Apple 公证流程](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow/)
 
 ### Windows Authenticode 与 MSI
@@ -157,18 +183,19 @@ Pkg 会在配置 `ANYWHERE_INSTALLER_SIGN_IDENTITY` 时使用
   `repo:FantasyDream/Anywhere:environment:windows-release`。
   [Artifact Signing OIDC](https://github.com/Azure/artifact-signing-action/blob/main/docs/OIDC.md)
 - 手动运行 **Cross-platform compilation**，将 `release_candidate` 设为 `true`。
-  产物包括使用同一份已签名 EXE 的 MSI 和便携 ZIP、SHA-256 及 provenance。
+  正式产物只包含使用已签名 EXE 的 MSI、SHA-256 与 provenance。默认开发模式
+  单独上传带 QA 工具的测试 ZIP。
   MSI 使用 WiX 6.0.2，支持当前用户安装和 Windows Installer 的升级失败回退。
 - 使用其他 Authenticode 签名服务时，可在 Windows 构建机上先签署 Release EXE，再生成
-  MSI 和 ZIP。签署 MSI 后运行验证脚本。签名时为 EXE 和 MSI 都提供 RFC 3161 时间戳。
+  MSI。签署 MSI 后运行验证脚本。签名时为 EXE 和 MSI 都提供 RFC 3161 时间戳。
   [SignTool 指南](https://learn.microsoft.com/en-us/windows/win32/seccrypto/using-signtool-to-sign-a-file)
 
 ```powershell
 dotnet tool install wix --version 6.0.2 --tool-path build/wix
 ./build/wix/wix.exe extension add -g WixToolset.UI.wixext/6.0.2
-python scripts/package-windows.py target/x86_64-pc-windows-msvc/release/anywhere-gpui.exe --wix build/wix/wix.exe
+python scripts/package-windows-release.py target/x86_64-pc-windows-msvc/release/anywhere-gpui.exe --wix build/wix/wix.exe
 # 签署 build/windows-release/Anywhere-windows-x64.msi 后执行
-./scripts/verify-windows-release.ps1
+./scripts/verify-windows-release.ps1 -Executable target/x86_64-pc-windows-msvc/release/anywhere-gpui.exe
 ```
 
 正式发行前，先在 Actions 候选包上完成对应平台的干净机器安装、保留数据升级、
@@ -194,7 +221,7 @@ python scripts/package-windows.py target/x86_64-pc-windows-msvc/release/anywhere
 
 - 对应源码 commit；
 - 本机架构；
-- App ZIP；
+- 开发预览的测试 ZIP，或正式版的 PKG / DMG；
 - SHA-256；
 - 已知限制和物理桌验结果；
 - Developer ID / 公证状态的明确说明。
@@ -220,7 +247,8 @@ gh workflow run release-assets.yml --ref "$VERSION" \
   -f macos_run="$MACOS_RUN_ID" -f portable_run="$PORTABLE_RUN_ID"
 ```
 
-暂存流程校验来源提交、ZIP 和 SDK 哈希，重新下载草稿资产逐字节核对，再用下载的 SDK
+预览暂存流程校验测试 ZIP、QA manifest、来源提交和 SDK 哈希，重新下载草稿资产
+逐字节核对，再用下载的 SDK
 运行仓库外模板检查。需要用更新后的暂存流程重试已有草稿时，使用 `--ref main` 和
 `-f release_tag="$VERSION"`；资产和模板仍按发布标签对应的源码核对。流程通过后发布草稿：
 
@@ -233,15 +261,16 @@ gh release edit "$VERSION" --draft=false --prerelease --latest=false
 ```bash
 gh release download "$VERSION" --dir /tmp/anywhere-release
 cd /tmp/anywhere-release
-shasum -a 256 -c Anywhere-macos-arm64.zip.sha256
-ditto -x -k Anywhere-macos-arm64.zip app
-codesign --verify --deep --strict app/Anywhere.app
-shasum -a 256 -c Anywhere-macos-arm64.pkg.sha256
-shasum -a 256 -c Anywhere-macos-arm64.dmg.sha256
+shasum -a 256 -c Anywhere-test-macos-arm64.zip.sha256
+ditto -x -k Anywhere-test-macos-arm64.zip app
+codesign --verify --deep --strict app/Anywhere-test.app
+python3 app/Anywhere-test.app/Contents/Resources/QA/self_test.py
 ```
 
-`package-provenance-macos-<arch>.json` 的 `archive_sha256`、`installer_sha256`、
-`disk_image_sha256` 与 `executable_sha256` 必须分别匹配 ZIP、PKG、DMG 和解压后的主程序。
+测试 provenance 使用 `channel=test`，核对 `archive_sha256`、
+`executable_sha256` 和 QA manifest。稳定 provenance 使用 `channel=release`，
+核对 `installer_sha256`、`disk_image_sha256`、Developer ID 签名以及 PKG / DMG
+两个公证 ID。
 
 ### 正式版草稿与资产
 

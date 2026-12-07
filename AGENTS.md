@@ -157,10 +157,14 @@ Follow [code-style.md](docs/code-style.md) and
 token, runtime-policy, file-type or feature-catalog outputs; update their
 sources and run the documented generator. Generated Rust must stay in sync.
 
-Package with `scripts/build-macos.sh`; it writes `build/Anywhere.app` through
-`scripts/build-gpui.sh`. Physical IME, material, Quick Look, status-item,
-hotkey, login-item and WebView evidence stays separate from build and unit-test
-success.
+Build with `scripts/build-macos.sh`; it writes `build/Anywhere.app` through
+`scripts/build-gpui.sh`. Test packages use `scripts/package-macos-test.sh` and
+retain the QA-enabled ZIP. Formal releases use
+`scripts/package-macos-release.sh` and produce signed PKG / DMG installers.
+Windows mirrors that split with `scripts/package-windows-test.py` for the QA ZIP
+and `scripts/package-windows-release.py` for the formal MSI.
+Physical IME, material, Quick Look, status-item, hotkey, login-item and WebView
+evidence stays separate from build and unit-test success.
 
 Maintain one current explanation in the relevant topic guide. Keep
 implementation maps in [architecture.md](docs/architecture.md), release
