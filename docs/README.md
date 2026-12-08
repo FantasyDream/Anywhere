@@ -9,7 +9,7 @@ Rust Core 负责 Context、匹配、排序、授权和执行。自动化、构�
 
 | 文档 | 用途 |
 |---|---|
-| [V0.15.1 开发预览](https://github.com/FantasyDream/Anywhere/releases/tag/v0.15.1) | macOS Apple Silicon / Intel、Windows x64、插件 SDK 和校验文件 |
+| [V0.15.1 开发预览](https://github.com/FantasyDream/Anywhere/releases/tag/v0.15.1) | macOS Apple Silicon / Intel 与 Windows x64 安装程序、校验和及 provenance |
 | [macOS 使用指南](usage.md) | 唤醒、权限、Scope、快捷键、搜索、剪贴板、项目工具和本地数据 |
 | [开发与构建](development.md) | 环境、App / SDK 构建、测试、生成物和代码入口 |
 | [Windows 开发预览](windows.md) | x64 运行、依赖、构建和打包 |

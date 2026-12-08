@@ -7,7 +7,7 @@ on:
         description: Existing release tag when retrying a draft from main
         type: string
       macos_run:
-        description: Successful macOS workflow run ID for the SDK and any macOS packages
+        description: Successful macOS workflow run ID for installers and internal QA checks
         required: true
         type: string
       portable_run:
@@ -112,10 +112,13 @@ jobs:
           [[ ${#archives[@]} == 1 ]]
           sdk_archive=${archives[0]##*/}
           [[ "$sdk_archive" =~ ^anywhere-sdk-[0-9A-Za-z.+-]+\.tgz$ ]]
-          copy_checked sdk "$sdk_archive"
-          tar -tzf "assets/$sdk_archive" > sdk-contents.txt
+          (
+            cd sdk
+            sha256sum "$sdk_archive" | cmp - "$sdk_archive.sha256"
+          )
+          tar -tzf "sdk/$sdk_archive" > sdk-contents.txt
           test -s sdk-contents.txt
-          printf 'SDK_ARCHIVE_NAME=%s\n' "$sdk_archive" >> "$GITHUB_ENV"
+          printf 'SDK_ARCHIVE_PATH=%s\n' "$work/sdk/$sdk_archive" >> "$GITHUB_ENV"
 
           if [[ "$PLATFORMS" != windows ]]; then
             for target in ARM64:arm64 X64:x86_64; do
@@ -142,17 +145,21 @@ jobs:
                     and (.installer_notarization_id | type == "string" and length > 0)
                     and (.disk_image_notarization_id | type == "string" and length > 0)' \
                   "$arch/$provenance"
+                cp -- "$arch/$provenance" assets/
               else
                 gh run download "$MACOS_RUN" \
                   --name "Anywhere-Test-macOS-$runner_arch-$SOURCE_SHA" --dir "$arch"
                 archive="Anywhere-test-macos-$arch.zip"
-                copy_checked "$arch" "$archive"
-                archive_hash=$(sha256sum "assets/$archive" | cut -d ' ' -f 1)
+                (
+                  cd "$arch"
+                  sha256sum "$archive" | cmp - "$archive.sha256"
+                )
+                archive_hash=$(sha256sum "$arch/$archive" | cut -d ' ' -f 1)
                 executable_hash=$(
-                  unzip -p "assets/$archive" Anywhere-test.app/Contents/MacOS/Anywhere |
+                  unzip -p "$arch/$archive" Anywhere-test.app/Contents/MacOS/Anywhere |
                     sha256sum | cut -d ' ' -f 1
                 )
-                unzip -p "assets/$archive" Anywhere-test.app/Contents/Resources/QA/manifest.json |
+                unzip -p "$arch/$archive" Anywhere-test.app/Contents/Resources/QA/manifest.json |
                   jq -e --arg sha "$SOURCE_SHA" --arg version "${TAG#v}" --arg arch "$arch" \
                     '.channel == "test" and .commit == $sha and .version == $version
                       and .architecture == $arch and .source_dirty == false
@@ -165,7 +172,7 @@ jobs:
                     and .signing == "Anywhere CI Development (self-signed; not notarized)"' \
                   "$arch/$provenance"
                 preview_provenance="package-provenance-preview-macos-$arch.json"
-                base_executable_hash=$(unzip -p "assets/$archive" Anywhere-test.app/Contents/Resources/QA/manifest.json | jq -r '.source_executable_sha256')
+                base_executable_hash=$(unzip -p "$arch/$archive" Anywhere-test.app/Contents/Resources/QA/manifest.json | jq -r '.source_executable_sha256')
                 installer="Anywhere-preview-macos-$arch.pkg"
                 disk_image="Anywhere-preview-macos-$arch.dmg"
                 copy_checked "$arch" "$installer"
@@ -182,7 +189,6 @@ jobs:
                     and .executable_sha256 == $executable_hash' "$arch/$preview_provenance"
                 cp -- "$arch/$preview_provenance" assets/
               fi
-              cp -- "$arch/$provenance" assets/
             done
           fi
 
@@ -205,10 +211,13 @@ jobs:
               gh run download "$PORTABLE_RUN" \
                 --name "Anywhere-Test-Windows-x64-$SOURCE_SHA" --dir windows
               archive=Anywhere-test-windows-x64.zip
-              copy_checked windows "$archive"
-              unzip -tq "assets/$archive"
-              executable_hash=$(unzip -p "assets/$archive" Anywhere/Anywhere.exe | sha256sum | cut -d ' ' -f 1)
-              unzip -p "assets/$archive" Anywhere/QA/manifest.json |
+              (
+                cd windows
+                sha256sum "$archive" | cmp - "$archive.sha256"
+              )
+              unzip -tq "windows/$archive"
+              executable_hash=$(unzip -p "windows/$archive" Anywhere/Anywhere.exe | sha256sum | cut -d ' ' -f 1)
+              unzip -p "windows/$archive" Anywhere/QA/manifest.json |
                 jq -e --arg sha "$SOURCE_SHA" --arg version "${TAG#v}" --arg executable_hash "$executable_hash" \
                   '.channel == "test" and .commit == $sha and .architecture == "x64"
                     and .source_dirty == false and .version == $version
@@ -239,18 +248,20 @@ jobs:
           draft=$(gh release view "$TAG" --json isDraft,isPrerelease,assets)
           jq -e --argjson prerelease "$PRERELEASE" '.isDraft and .isPrerelease == $prerelease' <<< "$draft"
           mkdir -p "$work/draft"
-          if [[ "$RELEASE_KIND" == stable ]]; then
-            while IFS= read -r name; do
-              case "$name" in
-                Anywhere-macos-*|Anywhere-windows-*|Anywhere-test-*|Anywhere-preview-*|package-provenance-*|anywhere-sdk-*)
-                  if [[ ! -f "$work/assets/$name" ]]; then
-                    echo "Draft contains an asset outside the selected release scope: $name" >&2
-                    exit 1
-                  fi
-                  ;;
-              esac
-            done < <(jq -r '.assets[].name' <<< "$draft")
-          fi
+          while IFS= read -r name; do
+            case "$name" in
+              Anywhere-macos-*|Anywhere-windows-*|Anywhere-preview-*|package-provenance-*)
+                if [[ ! -f "$work/assets/$name" ]]; then
+                  echo "Draft contains an asset outside the selected release scope: $name" >&2
+                  exit 1
+                fi
+                ;;
+              *)
+                echo "Draft contains a non-installer release asset: $name" >&2
+                exit 1
+                ;;
+            esac
+          done < <(jq -r '.assets[].name' <<< "$draft")
           for asset in "$work/assets/"*; do
             name=${asset##*/}
             if jq -e --arg name "$name" '.assets | any(.name == $name)' <<< "$draft" >/dev/null; then
@@ -272,8 +283,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.100.0-beta.7
-      - name: Verify the downloaded SDK
+      - name: Verify the matching SDK artifact
         run: |
           set -euo pipefail
-          ANYWHERE_SDK_ARCHIVE="$RUNNER_TEMP/anywhere-release/draft/$SDK_ARCHIVE_NAME" \
+          ANYWHERE_SDK_ARCHIVE="$SDK_ARCHIVE_PATH" \
             scripts/check-plugin-starter.sh

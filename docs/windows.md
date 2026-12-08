@@ -1,8 +1,8 @@
 # Anywhere Windows 开发预览
 
 适用环境为 Windows 11 x64。V0.15.1 提供 `Anywhere-preview-windows-x64.msi` 和同名校验文件。
-该安装程序开发预览未做 Authenticode 签名，安装前核对来源和 SHA-256；正式候选才使用公信签名。独立测试包使用
-`Anywhere-test-windows-x64.zip`，其中包含桌面验收清单、测试夹具和测量工具。
+该安装程序开发预览未做 Authenticode 签名，安装前核对来源和 SHA-256；正式候选才使用公信签名。GitHub Release 只提供安装程序。独立测试包
+`Anywhere-test-windows-x64.zip` 从本地构建或对应 Actions 产物取得，其中包含桌面验收清单、测试夹具和测量工具。
 [V0.15.1 Release](https://github.com/FantasyDream/Anywhere/releases/tag/v0.15.1) ·
 [仓库文档导航](https://github.com/FantasyDream/Anywhere/tree/main/docs)
 

@@ -9,8 +9,8 @@ Windows 操作见 [Windows 指南](windows.md)。实际版本与验收状态见[
 从 [`v0.15.1` Release](https://github.com/FantasyDream/Anywhere/releases/tag/v0.15.1)
 下载本机架构对应的安装程序开发预览 `.pkg` 和同名 `.sha256`。Apple Silicon 选择
 `Anywhere-preview-macos-arm64.pkg`，Intel 选择 `Anywhere-preview-macos-x86_64.pkg`。需要拖放安装时
-可下载同名 `.dmg`。开发预览和测试使用独立的
-`Anywhere-test-macos-<arch>.zip`，其中包含完整 QA 工具。
+可下载同名 `.dmg`。GitHub Release 只提供安装程序。带 QA 工具的
+`Anywhere-test-macos-<arch>.zip` 从本地构建或对应 Actions 产物取得。
 以下以 Apple Silicon 为例。
 
 ```bash
@@ -28,7 +28,7 @@ Launcher、状态栏菜单或对应 Action 进入。升级时先退出旧实例�
 当前安装程序预览的 App / DMG 使用 `Anywhere CI Development` 开发签名，PKG 未签名，均未公证。
 只在核对来源和校验和后，使用系统设置中对应产物的“仍要打开”；不要全局关闭 Gatekeeper。
 正式候选包使用 Developer ID Application 和 Developer ID Installer 签名，并分别公证 PKG / DMG。
-开发测试包也使用 CI 开发签名，未公证。
+本地生成或从 Actions 下载的开发测试包也使用 CI 开发签名，未公证。
 测试包应在独立测试用户或独立环境运行，并通过包内 QA 验收工具记录证据。
 
 部分能力需要系统授权，可根据使用场景开启：
