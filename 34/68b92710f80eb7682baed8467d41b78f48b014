@@ -1,0 +1,21 @@
+CHANGELOG.md
+  s_5dfa82da4b31c4::t_ec5c36b2491a7b 5
+docs/releasing.md
+  s_5dfa82da4b31c4::t_ec5c36b2491a7b 231
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "3468b92710f80eb7682baed8467d41b78f48b014",
+  "prompts": {},
+  "sessions": {
+    "s_5dfa82da4b31c4": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24337-5054-79c0-bda3-9af50abc84a0",
+        "model": "opencode-go/deepseek-v4.1-flash"
+      },
+      "human_author": "diwen.zhang <diwen.zhang@lkcoffee.com>"
+    }
+  }
+}
