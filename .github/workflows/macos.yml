@@ -151,6 +151,8 @@ jobs:
           ANYWHERE_NOTARY_KEY_ID: ${{ secrets.ANYWHERE_NOTARY_KEY_ID }}
           ANYWHERE_NOTARY_ISSUER: ${{ secrets.ANYWHERE_NOTARY_ISSUER }}
         run: |
+          scripts/notarize-macos.sh \
+            build/Anywhere.app build/app-notarization.json
           scripts/package-macos-release.sh build/Anywhere.app
           arch="$(uname -m)"
           scripts/notarize-macos.sh \
@@ -163,6 +165,7 @@ jobs:
             shasum -a 256 "Anywhere-macos-$arch.dmg" >"Anywhere-macos-$arch.dmg.sha256"
           )
           python3 scripts/write-package-provenance.py build/Anywhere.app \
+            --app-notarization build/app-notarization.json \
             --installer-notarization build/installer-notarization.json \
             --disk-image-notarization build/disk-image-notarization.json
           cd build

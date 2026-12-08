@@ -40,12 +40,14 @@ case "$artifact" in
     grep -Eq '^CodeDirectory .*flags=0x[0-9a-f]+\([^)]*runtime' <<<"$signature"
     grep -q '^Timestamp=' <<<"$signature"
     submission="$scratch/submission.zip"
+    assessment=(--type execute)
     ditto -c -k --sequesterRsrc --keepParent "$artifact" "$submission"
     ;;
   *.pkg)
     signature=$(pkgutil --check-signature "$artifact")
     grep -q 'Developer ID Installer' <<<"$signature"
     submission="$artifact"
+    assessment=(--type install)
     ;;
   *.dmg)
     codesign --verify --strict "$artifact"
@@ -53,6 +55,7 @@ case "$artifact" in
     grep -q '^Authority=Developer ID Application: ' <<<"$signature"
     grep -q '^Timestamp=' <<<"$signature"
     submission="$artifact"
+    assessment=(--type open --context context:primary-signature)
     ;;
   *)
     echo 'Notarization supports .app bundles, .pkg installers and .dmg images.' >&2
@@ -74,4 +77,5 @@ if ! jq -e '.status == "Accepted" and (.id | type == "string" and length > 0)' \
 fi
 xcrun stapler staple "$artifact"
 xcrun stapler validate "$artifact"
+spctl --assess "${assessment[@]}" --verbose=4 "$artifact"
 cp "$scratch/submission.json" "$2"

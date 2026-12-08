@@ -142,6 +142,7 @@ jobs:
                     and .installer_sha256 == $installer_hash
                     and .disk_image_sha256 == $disk_image_hash
                     and .signing == "Developer ID Application and Installer (notarized and stapled)"
+                    and (.app_notarization_id | type == "string" and length > 0)
                     and (.installer_notarization_id | type == "string" and length > 0)
                     and (.disk_image_notarization_id | type == "string" and length > 0)' \
                   "$arch/$provenance"
