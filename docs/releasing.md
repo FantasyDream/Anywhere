@@ -73,14 +73,20 @@ python3 Anywhere-test.app/Contents/Resources/QA/self_test.py
 `scripts/package-macos-release.sh` 只接受 Developer ID Application 签名、启用
 Hardened Runtime 并带安全时间戳的 App，并要求
 `ANYWHERE_INSTALLER_SIGN_IDENTITY`。它生成 Developer ID Installer 签名的
-`.pkg` 和签名的 `.dmg`。正式候选流程随后分别公证 PKG 和 DMG，再装订票据并
-生成 provenance 与校验和。示例：
+`.pkg` 和签名的 `.dmg`。正式候选流程先公证并装订 App，再制作 PKG / DMG，
+分别公证两个产物并装订票据，最后用 `spctl` 验证 Gatekeeper，再生成 provenance
+与校验和。示例：
 
 ```bash
 export ANYWHERE_CODESIGN_IDENTITY='Developer ID Application: <name> (<team>)'
 export ANYWHERE_INSTALLER_SIGN_IDENTITY='Developer ID Installer: <name> (<team>)'
 ANYWHERE_MACOS_DISTRIBUTION=developer-id scripts/build-macos.sh
+scripts/notarize-macos.sh build/Anywhere.app build/app-notarization.json
 scripts/package-macos-release.sh build/Anywhere.app
+scripts/notarize-macos.sh build/Anywhere-macos-arm64.pkg \
+  build/installer-notarization.json
+scripts/notarize-macos.sh build/Anywhere-macos-arm64.dmg \
+  build/disk-image-notarization.json
 # 公证后重新生成校验和；发布时使用下文的正式候选工作流。
 cd build
 shasum -a 256 -c Anywhere-macos-arm64.pkg.sha256
@@ -189,7 +195,7 @@ Actions 中的测试 ZIP 使用 `Anywhere CI Development` 签名；安装程序�
   `ANYWHERE_NOTARY_KEY_ID` 和 `ANYWHERE_NOTARY_ISSUER`。
 - 手动运行 **macOS checks**，将 `release_candidate` 设为 `true`。工作流在两种架构
   的 runner 上启用 Hardened Runtime 和安全时间戳，生成并签名 PKG / DMG，
-  分别提交 Apple 公证并装订票据。provenance 记录两个公证提交 ID。安装
+  App、PKG、DMG 分别提交 Apple 公证并装订票据。provenance 记录三个公证提交 ID。安装
   provenance 中的 PKG 前先核对 SHA-256 和 Gatekeeper 评估。
   [Apple 公证流程](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow/)
 
@@ -295,8 +301,8 @@ codesign --verify --strict Anywhere-preview-macos-arm64.dmg
 测试 ZIP 的 QA manifest 与 `channel=test` provenance 只在 Actions 内部核对。
 安装程序开发预览使用 `channel=preview`，
 独立记录安装程序摘要、未签名状态与匹配普通 EXE 的摘要。稳定 provenance 使用 `channel=release`，
-核对 `installer_sha256`、`disk_image_sha256`、Developer ID 签名以及 PKG / DMG
-两个公证 ID。
+核对 `installer_sha256`、`disk_image_sha256`、Developer ID 签名以及
+App / PKG / DMG 三个公证 ID。
 
 ### 正式版草稿与资产
 

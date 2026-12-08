@@ -164,6 +164,97 @@ class MacosPackagingTests(unittest.TestCase):
             self.assertIn('./Anywhere.app/Contents/MacOS/Anywhere',
                           payload.splitlines())
 
+    def test_release_provenance_requires_stapled_app_pkg_and_dmg(self):
+        with tempfile.TemporaryDirectory() as directory:
+            temporary = Path(directory)
+            app = temporary / 'Anywhere.app'
+            contents = app / 'Contents'
+            (contents / 'MacOS').mkdir(parents=True)
+            (contents / 'Info.plist').write_bytes(
+                (ROOT / 'crates/anywhere-gpui/macos/Info.plist').read_bytes())
+            (contents / 'MacOS/Anywhere').write_bytes(b'executable')
+            (temporary / 'Anywhere-macos-arm64.pkg').write_bytes(b'package')
+            (temporary / 'Anywhere-macos-arm64.dmg').write_bytes(b'disk image')
+
+            tools = temporary / 'tools'
+            tools.mkdir()
+            for name, body in {
+                    'codesign':
+                        '#!/bin/sh\n'
+                        'if [ "${1:-}" = "-dv" ]; then\n'
+                        '  echo "Authority=Developer ID Application: Example"\n'
+                        'fi\n',
+                    'lipo': '#!/bin/sh\necho arm64\n',
+                    'uname': '#!/bin/sh\necho arm64\n',
+                    'xcrun': '#!/bin/sh\nexit 0\n',
+            }.items():
+                tool = tools / name
+                tool.write_text(body, encoding='utf-8')
+                tool.chmod(0o755)
+
+            records = {}
+            for kind in ('app', 'installer', 'disk-image'):
+                record = temporary / f'{kind}-notarization.json'
+                record.write_text(json.dumps({
+                    'id': f'{kind}-submission',
+                    'status': 'Accepted',
+                }),
+                                  encoding='utf-8')
+                records[kind] = record
+            summary = temporary / 'summary.md'
+            commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'],
+                                             cwd=ROOT,
+                                             text=True).strip()
+            environment = os.environ | {
+                'PATH': f"{tools}:{os.environ['PATH']}",
+                'GITHUB_SHA': commit,
+                'GITHUB_SERVER_URL': 'https://github.com',
+                'GITHUB_REPOSITORY': 'FantasyDream/Anywhere',
+                'GITHUB_RUN_ID': '1',
+                'GITHUB_STEP_SUMMARY': str(summary),
+            }
+            arguments = [
+                sys.executable,
+                str(ROOT / 'scripts/write-package-provenance.py'),
+                str(app),
+                '--app-notarization',
+                str(records['app']),
+                '--installer-notarization',
+                str(records['installer']),
+                '--disk-image-notarization',
+                str(records['disk-image']),
+            ]
+            subprocess.run(arguments,
+                           cwd=ROOT,
+                           env=environment,
+                           check=True,
+                           capture_output=True,
+                           text=True)
+            provenance = json.loads(
+                (temporary / 'package-provenance-macos-arm64.json').read_text())
+            self.assertEqual(provenance['app_notarization_id'],
+                             'app-submission')
+            self.assertEqual(provenance['installer_notarization_id'],
+                             'installer-submission')
+            self.assertEqual(provenance['disk_image_notarization_id'],
+                             'disk-image-submission')
+
+            missing = subprocess.run([
+                sys.executable,
+                str(ROOT / 'scripts/write-package-provenance.py'),
+                str(app),
+                '--installer-notarization',
+                str(records['installer']),
+                '--disk-image-notarization',
+                str(records['disk-image']),
+            ],
+                                     cwd=ROOT,
+                                     env=environment,
+                                     capture_output=True,
+                                     text=True)
+            self.assertNotEqual(missing.returncode, 0)
+            self.assertIn('requires App, PKG and DMG', missing.stderr)
+
     def test_fixture_generator_is_deterministic_and_refuses_to_merge_by_default(
             self):
         with tempfile.TemporaryDirectory(

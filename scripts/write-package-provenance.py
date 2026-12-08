@@ -11,6 +11,7 @@ import sys
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('app', type=Path)
+parser.add_argument('--app-notarization', type=Path)
 parser.add_argument('--installer-notarization', type=Path)
 parser.add_argument('--disk-image-notarization', type=Path)
 parser.add_argument('--development-preview', action='store_true')
@@ -97,21 +98,28 @@ elif app.stem == 'Anywhere':
     )
     if 'Authority=Developer ID Application: ' not in app_signature:
         sys.exit('The release app is not signed with Developer ID Application.')
-    if not args.installer_notarization or not args.disk_image_notarization:
+    if (not args.app_notarization or not args.installer_notarization or
+            not args.disk_image_notarization):
         sys.exit(
-            'Release provenance requires PKG and DMG notarization records.')
+            'Release provenance requires App, PKG and DMG notarization records.'
+        )
+    app_submission = json.loads(
+        args.app_notarization.read_text(encoding='utf-8'))
     installer_submission = json.loads(
         args.installer_notarization.read_text(encoding='utf-8'))
     disk_image_submission = json.loads(
         args.disk_image_notarization.read_text(encoding='utf-8'))
-    for submission in (installer_submission, disk_image_submission):
+    for submission in (app_submission, installer_submission,
+                       disk_image_submission):
         if submission.get('status') != 'Accepted' or not submission.get('id'):
             sys.exit('Expected accepted Apple notarization submissions.')
+    subprocess.run(['xcrun', 'stapler', 'validate', app], check=True)
     subprocess.run(['xcrun', 'stapler', 'validate', installer], check=True)
     subprocess.run(['xcrun', 'stapler', 'validate', disk_image], check=True)
     result.update(
         signing='Developer ID Application and Installer '
         '(notarized and stapled)',
+        app_notarization_id=app_submission['id'],
         installer_notarization_id=installer_submission['id'],
         disk_image_notarization_id=disk_image_submission['id'],
     )
