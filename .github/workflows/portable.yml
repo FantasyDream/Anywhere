@@ -124,10 +124,19 @@ jobs:
           & ./build/wix/wix.exe extension add -g WixToolset.UI.wixext/6.0.2
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python scripts/package-windows-release.py target/x86_64-pc-windows-msvc/release/anywhere-gpui.exe --wix build/wix/wix.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/package-windows-release.py target/x86_64-pc-windows-msvc/release/anywhere-gpui.exe --wix build/wix/wix.exe --development-preview
       - uses: actions/upload-artifact@v7
         with:
           name: Anywhere-Test-Windows-x64-${{ github.sha }}
           path: build/windows/Anywhere-test-windows-x64.zip*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Anywhere-Preview-Windows-x64-${{ github.sha }}
+          path: |
+            build/windows-preview/Anywhere-preview-windows-x64.msi*
+            build/windows-preview/package-provenance-preview-windows-x64.json
           if-no-files-found: error
 
   windows-release-candidate:

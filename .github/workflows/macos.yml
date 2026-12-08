@@ -120,8 +120,17 @@ jobs:
             export ANYWHERE_CODESIGN_IDENTITY='Anywhere CI Development'
           fi
           scripts/build-macos.sh
+      - name: Build installer development previews
+        if: '!inputs.release_candidate'
+        env:
+          ANYWHERE_CODESIGN_IDENTITY: Anywhere CI Development
+        run: |
+          scripts/package-macos-release.sh build/Anywhere.app --development-preview
+          python3 scripts/write-package-provenance.py build/Anywhere.app --development-preview
       - name: Build the dedicated test package
         if: '!inputs.release_candidate'
+        env:
+          ANYWHERE_CODESIGN_IDENTITY: Anywhere CI Development
         run: |
           ANYWHERE_TEST_PLUGIN_SDK_DIR=build/plugin-sdk \
             scripts/package-macos-test.sh build/Anywhere.app
@@ -172,12 +181,15 @@ jobs:
           path: |
             build/Anywhere-test-macos-*.zip
             build/Anywhere-test-macos-*.zip.sha256
+            build/Anywhere-preview-macos-*.pkg*
+            build/Anywhere-preview-macos-*.dmg*
             build/Anywhere-macos-*.pkg
             build/Anywhere-macos-*.pkg.sha256
             build/Anywhere-macos-*.dmg
             build/Anywhere-macos-*.dmg.sha256
             build/package-provenance-macos-*.json
-            build/*.app.dSYM
+            build/package-provenance-preview-macos-*.json
+            build/${{ inputs.release_candidate && 'Anywhere.app.dSYM' || 'Anywhere-test.app.dSYM' }}
           if-no-files-found: error
           compression-level: 0
           retention-days: 30

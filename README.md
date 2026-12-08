@@ -6,7 +6,7 @@
 
 ## 项目状态
 
-当前为 **V0.15.0 GPUI 开发预览**。macOS 15+ 和 Windows 11 x64 共用原生 GPUI 界面，Rust Core 负责 Context、Action、匹配、排序、授权和执行。Developer ID 公信、公证、自动更新和完整实机辅助技术矩阵尚未完成；开发预览不等于正式发行。
+当前为 **V0.15.1 GPUI 开发预览**。macOS 15+ 和 Windows 11 x64 共用原生 GPUI 界面，Rust Core 负责 Context、Action、匹配、排序、授权和执行。Developer ID 公信、公证、自动更新和完整实机辅助技术矩阵尚未完成；开发预览不等于正式发行。
 
 V0.14 已接入[应用历史与动作排序](docs/mvp-gpui.md)：通用文件读取器 + 官方配置 / JS 转换，共享历史页已接入 18 个来源，覆盖 JetBrains、VS Code 同类编辑器、Sublime Text 和 Obsidian 最近仓库。支持默认路径检测、自定义路径、逐来源 Action 开关与可信用户适配；Obsidian 最近笔记暂缓接入，多实例仍待验证；浏览器历史、书签与 Tab 管理调整为[后续独立功能](docs/browser-feature.md)。
 
@@ -18,10 +18,10 @@ V0.14 已接入[应用历史与动作排序](docs/mvp-gpui.md)：通用文件读
 
 本地开发包使用持久本机签名，手动 GitHub 打包使用独立 CI 开发签名；公开分发所需的签名、公证、安装升级和完整辅助功能矩阵仍需验收。当前进度见 [GPUI 技术方案与验收](docs/mvp-gpui.md)，更早的界面阶段记录只作为[历史证据](docs/archive/README.md)。
 
-当前 [`v0.15.0` 开发预览](https://github.com/FantasyDream/Anywhere/releases/tag/v0.15.0)
-保留已发布的 ZIP。后续正式版使用适合本机的 PKG / DMG（macOS）或 MSI（Windows）与 SHA-256。新的开发测试包使用独立的
+[`v0.15.1` 安装程序开发预览](https://github.com/FantasyDream/Anywhere/releases/tag/v0.15.1)
+提供 `Anywhere-preview-macos-<arch>.pkg` / `.dmg` 和 `Anywhere-preview-windows-x64.msi`，并附 SHA-256。安装程序预览未经公信签名和公证；macOS App / DMG 使用独立 CI 开发签名，PKG 与 Windows MSI 未签名。测试包使用独立的
 `Anywhere-test-macos-<arch>.zip`，内置桌面验收、测试夹具、性能工具与 API 2
-插件 SDK。当前公开预览仍使用 CI 开发签名，正式候选包要求 Developer ID 和公证。
+插件 SDK。正式候选包仍要求 Developer ID / 公证或 Windows Authenticode。
 下载、校验及启动步骤见 [macOS 指南](docs/usage.md#1-安装启动与授权)和 [Windows 指南](docs/windows.md)。
 [`latest`](https://github.com/FantasyDream/Anywhere/releases/tag/latest) 保留 V0.3 历史预览。
 

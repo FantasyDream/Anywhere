@@ -1,16 +1,17 @@
 # Anywhere Windows 开发预览
 
-适用环境为 Windows 11 x64。现有 V0.15.0 资产保留原 ZIP；后续正式版使用 MSI 和同名校验文件。新的开发测试包使用
+适用环境为 Windows 11 x64。V0.15.1 提供 `Anywhere-preview-windows-x64.msi` 和同名校验文件。
+该安装程序开发预览未做 Authenticode 签名，安装前核对来源和 SHA-256；正式候选才使用公信签名。独立测试包使用
 `Anywhere-test-windows-x64.zip`，其中包含桌面验收清单、测试夹具和测量工具。
-[V0.15.0 Release](https://github.com/FantasyDream/Anywhere/releases/tag/v0.15.0) ·
+[V0.15.1 Release](https://github.com/FantasyDream/Anywhere/releases/tag/v0.15.1) ·
 [仓库文档导航](https://github.com/FantasyDream/Anywhere/tree/main/docs)
 
 ## 运行
 
 1. 开发测试包在 PowerShell 运行
    `Get-FileHash .\Anywhere-test-windows-x64.zip -Algorithm SHA256`，与同名
-   `.sha256` 文件核对。正式 MSI 同样先核对
-   `Anywhere-windows-x64.msi.sha256`。
+   `.sha256` 文件核对。安装程序预览同样先核对
+   `Anywhere-preview-windows-x64.msi.sha256`。
 2. 测试 ZIP 解压后把 `Anywhere` 文件夹放在固定位置，打开 `Anywhere.exe`。
    正式 MSI 按当前用户安装。缺少
    `VCRUNTIME140.dll` 或 `VCRUNTIME140_1.dll` 时安装

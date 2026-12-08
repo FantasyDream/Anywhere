@@ -1,11 +1,18 @@
 #!/bin/bash
-# Package the formal release as signed PKG and DMG installers.
+# Package production or explicitly selected development-preview installers.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
 
-if [[ "$(uname -s)" != Darwin || $# -ne 1 ]]; then
-  echo 'Usage: scripts/package-macos-release.sh build/Anywhere.app (macOS only)' >&2
+CHANNEL=release
+if [[ $# -eq 2 && "$2" == --development-preview ]]; then
+  CHANNEL=preview
+elif [[ $# -ne 1 ]]; then
+  echo 'Usage: scripts/package-macos-release.sh build/Anywhere.app [--development-preview]' >&2
+  exit 2
+fi
+if [[ "$(uname -s)" != Darwin ]]; then
+  echo 'macOS packaging requires macOS.' >&2
   exit 2
 fi
 
@@ -33,21 +40,33 @@ PY
 
 codesign --verify --deep --strict "$APP"
 signature="$(codesign -dv --verbose=4 "$APP" 2>&1)"
-if ! grep -q '^Authority=Developer ID Application: ' <<<"$signature"; then
-  echo 'Formal packages require a Developer ID Application signed app.' >&2
-  exit 1
-fi
-if ! grep -Eq '^CodeDirectory .*flags=0x[0-9a-f]+\([^)]*runtime' <<<"$signature" ||
-  ! grep -q '^Timestamp=' <<<"$signature"; then
-  echo 'Formal packages require Hardened Runtime and a secure timestamp.' >&2
-  exit 1
-fi
+if [[ "$CHANNEL" == preview ]]; then
+  if codesign -dr - "$APP" 2>&1 | grep -q 'designated => cdhash'; then
+    echo 'Preview installers require a persistent development signing identity.' >&2
+    exit 1
+  fi
+  ANYWHERE_CODESIGN_IDENTITY="${ANYWHERE_CODESIGN_IDENTITY:-Anywhere Local Code Signing}"
+  if ! security find-identity -p codesigning | grep -Fq "$ANYWHERE_CODESIGN_IDENTITY"; then
+    echo 'The development code signing identity was not found.' >&2
+    exit 1
+  fi
+else
+  if ! grep -q '^Authority=Developer ID Application: ' <<<"$signature"; then
+    echo 'Formal packages require a Developer ID Application signed app.' >&2
+    exit 1
+  fi
+  if ! grep -Eq '^CodeDirectory .*flags=0x[0-9a-f]+\([^)]*runtime' <<<"$signature" ||
+    ! grep -q '^Timestamp=' <<<"$signature"; then
+    echo 'Formal packages require Hardened Runtime and a secure timestamp.' >&2
+    exit 1
+  fi
 
-: "${ANYWHERE_INSTALLER_SIGN_IDENTITY:?Configure the Developer ID Installer identity}"
-: "${ANYWHERE_CODESIGN_IDENTITY:?Configure the Developer ID Application identity}"
-if ! security find-identity -p basic | grep -Fq "$ANYWHERE_INSTALLER_SIGN_IDENTITY"; then
-  echo "Installer signing identity '$ANYWHERE_INSTALLER_SIGN_IDENTITY' was not found." >&2
-  exit 1
+  : "${ANYWHERE_INSTALLER_SIGN_IDENTITY:?Configure the Developer ID Installer identity}"
+  : "${ANYWHERE_CODESIGN_IDENTITY:?Configure the Developer ID Application identity}"
+  if ! security find-identity -p basic | grep -Fq "$ANYWHERE_INSTALLER_SIGN_IDENTITY"; then
+    echo "Installer signing identity '$ANYWHERE_INSTALLER_SIGN_IDENTITY' was not found." >&2
+    exit 1
+  fi
 fi
 
 EXECUTABLE="$APP/Contents/MacOS/Anywhere"
@@ -58,8 +77,10 @@ fi
 BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist")"
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
 BUILD="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Contents/Info.plist")"
-PKG="$ROOT/build/Anywhere-macos-$ARCH.pkg"
-DMG="$ROOT/build/Anywhere-macos-$ARCH.dmg"
+PREFIX=Anywhere-macos
+if [[ "$CHANNEL" == preview ]]; then PREFIX=Anywhere-preview-macos; fi
+PKG="$ROOT/build/$PREFIX-$ARCH.pkg"
+DMG="$ROOT/build/$PREFIX-$ARCH.dmg"
 
 SCRATCH="$(mktemp -d "$ROOT/build/.package-release.XXXXXX")"
 MOUNTED=""
@@ -81,12 +102,16 @@ pkgbuild \
   --install-location /Applications \
   --ownership recommended \
   "$SCRATCH/unsigned.pkg"
-productsign \
-  --sign "$ANYWHERE_INSTALLER_SIGN_IDENTITY" \
-  "$SCRATCH/unsigned.pkg" \
-  "$SCRATCH/Anywhere.pkg"
-signature="$(pkgutil --check-signature "$SCRATCH/Anywhere.pkg")"
-grep -q 'Developer ID Installer' <<<"$signature"
+if [[ "$CHANNEL" == release ]]; then
+  productsign \
+    --sign "$ANYWHERE_INSTALLER_SIGN_IDENTITY" \
+    "$SCRATCH/unsigned.pkg" \
+    "$SCRATCH/Anywhere.pkg"
+  signature="$(pkgutil --check-signature "$SCRATCH/Anywhere.pkg")"
+  grep -q 'Developer ID Installer' <<<"$signature"
+else
+  mv "$SCRATCH/unsigned.pkg" "$SCRATCH/Anywhere.pkg"
+fi
 
 pkgutil --expand "$SCRATCH/Anywhere.pkg" "$SCRATCH/expanded"
 python3 - "$SCRATCH/expanded/PackageInfo" "$BUNDLE_ID" "$VERSION" <<'PY'
@@ -115,11 +140,9 @@ hdiutil create \
   -srcfolder "$SCRATCH/dmg-root" \
   "$SCRATCH/Anywhere.dmg"
 hdiutil verify "$SCRATCH/Anywhere.dmg" >/dev/null
-codesign \
-  --force \
-  --sign "$ANYWHERE_CODESIGN_IDENTITY" \
-  --timestamp \
-  "$SCRATCH/Anywhere.dmg"
+sign_options=(--force --sign "$ANYWHERE_CODESIGN_IDENTITY")
+if [[ "$CHANNEL" == release ]]; then sign_options+=(--timestamp); fi
+codesign "${sign_options[@]}" "$SCRATCH/Anywhere.dmg"
 codesign --verify --strict "$SCRATCH/Anywhere.dmg"
 
 hdiutil attach \
@@ -144,3 +167,6 @@ mv -f "$SCRATCH/Anywhere.dmg" "$DMG"
 printf 'App: %s (%s+%s)\n' "$APP" "$VERSION" "$BUILD"
 printf 'Installer: %s\n' "$PKG"
 printf 'Disk image: %s\n' "$DMG"
+if [[ "$CHANNEL" == preview ]]; then
+  echo 'Development preview: unsigned PKG; development-signed app and DMG; not notarized.'
+fi
