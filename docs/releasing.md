@@ -1,15 +1,17 @@
 # 桌面开发包与发布检查
 
-当前发布覆盖 macOS 15+ Apple Silicon / Intel 与 Windows 11 x64。macOS 正式包和
-测试包使用两个独立入口。正式包只生成安装到 `/Applications` 的签名 `.pkg` 和
-拖放式 `.dmg`。测试包保留 ZIP，并内置桌面验收工具、数据生成器、测量程序、
-插件 SDK、隔离启动器和来源清单。Windows x64 的构建和运行状态见
+当前发布覆盖 macOS 15+ Apple Silicon / Intel 与 Windows 11 x64。GitHub Release
+只发布正常安装程序、对应 SHA-256 和 provenance。macOS 正式包生成安装到
+`/Applications` 的签名 `.pkg` 和拖放式 `.dmg`，Windows 生成 MSI。测试 ZIP
+内置桌面验收工具、数据生成器、测量程序、插件 SDK、隔离启动器和来源清单，
+只保留在本地构建与 Actions 产物中。Windows x64 的构建和运行状态见
 [Windows 指南](windows.md#构建与打包)和 [Windows 功能进度](windows-progress.md)。
 
 没有公信签名凭据时，只发布标明签名状态的安装程序开发预览。两个安装程序入口
 均通过显式 `--development-preview` 生成独立的 `Anywhere-preview-*` 产物，
 不改变正式入口的默认签名要求。macOS App / DMG 使用持久开发签名，PKG 未签名，
-均未公证；Windows MSI 未做 Authenticode 签名。测试 ZIP 继续独立提供。
+均未公证；Windows MSI 未做 Authenticode 签名。测试 ZIP 继续供本地验收使用，
+不进入 GitHub Release。
 
 ## 1. 确认范围与版本
 
@@ -141,8 +143,9 @@ otool -L build/Anywhere-preview.app/Contents/MacOS/Anywhere
 从同一工作树运行 `scripts/package-plugin-sdk.sh`，该命令核对 `npm pack --json`
 列出的内容并生成 SHA-256。macOS Checks 工作流上传 `Anywhere-plugin-sdk-<commit>`
 产物。发布 API 2 宿主时，从该提交的 Actions 产物下载 SDK，将 `.tgz` 与
-`.tgz.sha256` 一起附到对应 GitHub Release，说明支持 API 2 / 协议 2，并使用该
-Release 下载的归档重跑 [仓库外模板检查](../scripts/check-plugin-starter.sh)。将下载路径设置为 `ANYWHERE_SDK_ARCHIVE`。
+`.tgz.sha256` 一起提供给本地插件开发者。SDK 不附到 GitHub Release。发行流程
+仍从同一提交的 Actions 产物读取 SDK，并重跑
+[仓库外模板检查](../scripts/check-plugin-starter.sh)。将下载路径设置为 `ANYWHERE_SDK_ARCHIVE`。
 
 ## 5. GitHub 打包
 
@@ -164,7 +167,7 @@ SHA-256 由 **Cross-platform compilation** 工作流生成。
 **Anywhere CI Development** 自签身份，运行后清理。CI 开发签名不是
 Developer ID / 公证。
 
-测试 ZIP 使用 `Anywhere CI Development` 签名；安装程序开发预览另行生成。正式包必须同时
+Actions 中的测试 ZIP 使用 `Anywhere CI Development` 签名；安装程序开发预览另行生成，并在发布阶段排除测试 ZIP。正式包必须同时
 具有 Developer ID Application 与 Developer ID Installer 身份，不允许退化为
 未签名 PKG。
 
@@ -225,7 +228,7 @@ python scripts/package-windows-release.py target/x86_64-pc-windows-msvc/release/
 
 | 版本 | 日期 | 状态 | 资产 |
 |---|---|---|---|
-| [`v0.15.1`](https://github.com/FantasyDream/Anywhere/releases/tag/v0.15.1) | 2026-12-07 | 安装程序开发预览；macOS 15+ 与 Windows 11 x64 | PKG / DMG / MSI、独立测试 ZIP、SHA-256、来源清单、API 2 SDK |
+| [`v0.15.1`](https://github.com/FantasyDream/Anywhere/releases/tag/v0.15.1) | 2026-12-07 | 安装程序开发预览；macOS 15+ 与 Windows 11 x64 | PKG / DMG / MSI、SHA-256、provenance |
 | [`v0.15.0`](https://github.com/FantasyDream/Anywhere/releases/tag/v0.15.0) | 2026-11-29 | GitHub 草稿，保留原标签 | 原草稿资产保持不变 |
 | [`v0.14.1`](https://github.com/FantasyDream/Anywhere/releases/tag/v0.14.1) | 2026-11-24 | Pre-release；macOS 15+ arm64 | `Anywhere-macos-arm64.zip`、SHA-256、`package-provenance.json` |
 | [`v0.14.0`](https://github.com/FantasyDream/Anywhere/releases/tag/v0.14.0) | 2026-11-18 | Pre-release；macOS 15+ arm64 | `Anywhere-macos-arm64.zip`、SHA-256、`package-provenance.json` |
@@ -239,7 +242,7 @@ python scripts/package-windows-release.py target/x86_64-pc-windows-msvc/release/
 
 - 对应源码 commit；
 - 本机架构；
-- 开发预览的测试 ZIP，或正式版的 PKG / DMG；
+- 开发预览或正式版的 PKG / DMG / MSI；
 - SHA-256；
 - 已知限制和物理桌验结果；
 - Developer ID / 公证状态的明确说明。
@@ -270,28 +273,27 @@ gh workflow run release-assets.yml --ref "$VERSION" \
   -f macos_run="$MACOS_RUN_ID" -f portable_run="$PORTABLE_RUN_ID"
 ```
 
-预览暂存流程校验安装程序预览、测试 ZIP、QA manifest、来源提交和 SDK 哈希，重新下载草稿资产
-逐字节核对，再用下载的 SDK
-运行仓库外模板检查。需要用更新后的暂存流程重试已有草稿时，使用 `--ref main` 和
+预览暂存流程会在内部校验测试 ZIP、QA manifest、来源提交和 SDK 哈希，但只把安装程序、校验和及 provenance
+上传到草稿。流程会重新下载 Release 资产逐字节核对，再用 Actions 下载的 SDK 运行仓库外模板检查。需要用更新后的暂存流程重试已有草稿时，使用 `--ref main` 和
 `-f release_tag="$VERSION"`；资产和模板仍按发布标签对应的源码核对。流程通过后发布草稿：
 
 ```bash
 gh release edit "$VERSION" --draft=false --prerelease --latest=false
 ```
 
-可从公开发布再次核对任一 macOS 归档的签名。以下以 Apple Silicon 为例：
+可从公开发布再次核对任一 macOS 安装程序和签名。以下以 Apple Silicon 为例：
 
 ```bash
-gh release download "$VERSION" --dir /tmp/anywhere-release
+gh release download "$VERSION" --dir /tmp/anywhere-release \
+  --pattern 'Anywhere-*-macos-arm64.*'
 cd /tmp/anywhere-release
-shasum -a 256 -c Anywhere-test-macos-arm64.zip.sha256
-ditto -x -k Anywhere-test-macos-arm64.zip app
-codesign --verify --deep --strict app/Anywhere-test.app
-python3 app/Anywhere-test.app/Contents/Resources/QA/self_test.py
+shasum -a 256 -c Anywhere-preview-macos-arm64.pkg.sha256
+shasum -a 256 -c Anywhere-preview-macos-arm64.dmg.sha256
+codesign --verify --strict Anywhere-preview-macos-arm64.dmg
 ```
 
-测试 provenance 使用 `channel=test`，核对 `archive_sha256`、
-`executable_sha256` 和 QA manifest。安装程序开发预览使用 `channel=preview`，
+测试 ZIP 的 QA manifest 与 `channel=test` provenance 只在 Actions 内部核对。
+安装程序开发预览使用 `channel=preview`，
 独立记录安装程序摘要、未签名状态与匹配普通 EXE 的摘要。稳定 provenance 使用 `channel=release`，
 核对 `installer_sha256`、`disk_image_sha256`、Developer ID 签名以及 PKG / DMG
 两个公证 ID。
@@ -302,7 +304,7 @@ python3 app/Anywhere-test.app/Contents/Resources/QA/self_test.py
 中选择 `release_kind=stable` 和已通过验收的 `platforms`（`all`、`macos` 或
 `windows`）。提供同一提交的 `macos_run`，以及选择 Windows 时的
 `portable_run`。仅发布 Windows 时，`macos_run` 可以使用同一提交上只运行检查
-的 macOS 工作流，供草稿取得 SDK。仅发布 macOS 时可留空 `portable_run`。
+的 macOS 工作流，供流程内部取得并校验 SDK 模板。仅发布 macOS 时可留空 `portable_run`。
 
 ```bash
 gh workflow run release-assets.yml --ref "$VERSION" \
@@ -311,6 +313,7 @@ gh workflow run release-assets.yml --ref "$VERSION" \
 ```
 
 工作流按标签核对应用版本和源码提交，检查已选平台的签名状态记录与 SHA-256，
-逐字节比较草稿附件，并验证下载后的 SDK 模板。已有同名附件时必须内容一致，工作流会
+逐字节比较安装程序附件，并在内部验证下载后的 SDK 模板。Release 出现测试 ZIP、
+SDK 或其他非安装程序资产时流程会失败。已有同名附件时必须内容一致，工作流会
 补传缺失件。改用 `--ref main -f release_tag="$VERSION"` 可以重试已存在的草稿。
 验收结论和暂存记录齐备后，手动发布草稿并将正式版设为 GitHub 上的最新发行版。

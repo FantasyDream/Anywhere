@@ -11,6 +11,7 @@
 - 新增显式 `--development-preview` 安装程序模式：App / DMG 使用开发签名，
   PKG 和 Windows MSI 未做公信签名，产物使用独立预览名称与来源清单。正式模式继续要求公信签名。
 - 修复 Windows 非 UTF-8 控制台下含中文文件名的夹具输出失败，补充 CP1252 / GBK / ASCII 回归。
+- GitHub Release 只发布安装程序、SHA-256 和 provenance。测试 ZIP 与插件 SDK 改由本地构建或 Actions 产物提供。
 
 ## V0.15.0 多平台开发预览（GitHub 草稿）
 
