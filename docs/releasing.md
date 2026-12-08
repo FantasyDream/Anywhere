@@ -228,7 +228,7 @@ python scripts/package-windows-release.py target/x86_64-pc-windows-msvc/release/
 
 | 版本 | 日期 | 状态 | 资产 |
 |---|---|---|---|
-| [`v0.15.1`](https://github.com/FantasyDream/Anywhere/releases/tag/v0.15.1) | 2026-12-07 | 安装程序开发预览；macOS 15+ 与 Windows 11 x64 | PKG / DMG / MSI、SHA-256、provenance |
+| [`v0.15.1`](https://github.com/FantasyDream/Anywhere/releases/tag/v0.15.1) | 2026-12-08 | 安装程序开发预览；macOS 15+ 与 Windows 11 x64 | PKG / DMG / MSI、SHA-256、provenance |
 | [`v0.15.0`](https://github.com/FantasyDream/Anywhere/releases/tag/v0.15.0) | 2026-11-29 | GitHub 草稿，保留原标签 | 原草稿资产保持不变 |
 | [`v0.14.1`](https://github.com/FantasyDream/Anywhere/releases/tag/v0.14.1) | 2026-11-24 | Pre-release；macOS 15+ arm64 | `Anywhere-macos-arm64.zip`、SHA-256、`package-provenance.json` |
 | [`v0.14.0`](https://github.com/FantasyDream/Anywhere/releases/tag/v0.14.0) | 2026-11-18 | Pre-release；macOS 15+ arm64 | `Anywhere-macos-arm64.zip`、SHA-256、`package-provenance.json` |
