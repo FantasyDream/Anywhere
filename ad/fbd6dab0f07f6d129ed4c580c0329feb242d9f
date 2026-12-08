@@ -1,0 +1,35 @@
+docs/windows.md
+  s_5dfa82da4b31c4::t_54752d0d562672 4-5
+README.md
+  s_5dfa82da4b31c4::t_54752d0d562672 22
+docs/usage.md
+  s_5dfa82da4b31c4::t_54752d0d562672 12-13,31
+scripts/check.sh
+  s_5dfa82da4b31c4::t_54752d0d562672 11
+CHANGELOG.md
+  s_5dfa82da4b31c4::t_54752d0d562672 14
+docs/releasing.md
+  s_5dfa82da4b31c4::t_54752d0d562672 3-7,13-14,146-148,170,231,245,276-277,284,287-288,290-292,295-296,307,316-317
+.github/workflows/release-assets.yml
+  s_5dfa82da4b31c4::t_51300dad5a9a1c 10,115-119,121,148,153-157,159,162,175,214-220,251-264,286,289
+scripts/tests/test_release_assets.py
+  s_5dfa82da4b31c4::t_54752d0d562672 1-23
+docs/README.md
+  s_5dfa82da4b31c4::t_54752d0d562672 12
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "adfbd6dab0f07f6d129ed4c580c0329feb242d9f",
+  "prompts": {},
+  "sessions": {
+    "s_5dfa82da4b31c4": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24337-5054-79c0-bda3-9af50abc84a0",
+        "model": "opencode-go/deepseek-v4.1-flash"
+      },
+      "human_author": "diwen.zhang <diwen.zhang@lkcoffee.com>"
+    }
+  }
+}
