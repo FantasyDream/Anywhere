@@ -34,8 +34,13 @@
         "text",
         "uppercase",
         "lowercase",
+        "titlecase",
+        "reverse",
+        "clean",
         "transform",
-        "大小写"
+        "大小写",
+        "反转",
+        "空行"
       ],
       "accepts": [
         "core.text"
@@ -60,6 +65,33 @@
             "localizedTitles": {
               "en": "lowercase",
               "zh": "小写"
+            },
+            "prefix": ""
+          },
+          {
+            "id": "title",
+            "title": "Title Case",
+            "localizedTitles": {
+              "en": "Title Case",
+              "zh": "标题格式"
+            },
+            "prefix": ""
+          },
+          {
+            "id": "reverse",
+            "title": "Reverse",
+            "localizedTitles": {
+              "en": "Reverse",
+              "zh": "反转文字"
+            },
+            "prefix": ""
+          },
+          {
+            "id": "clean",
+            "title": "Clean Lines",
+            "localizedTitles": {
+              "en": "Clean Lines",
+              "zh": "清除空行"
             },
             "prefix": ""
           }

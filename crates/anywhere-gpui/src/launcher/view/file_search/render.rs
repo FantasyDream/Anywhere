@@ -166,7 +166,68 @@ impl LauncherView {
             );
         }
         root.child(div().flex_1().min_h(px(0.)).flex().flex_col().child(rows))
+            .child(self.render_file_search_footer(progress, cx))
             .into_any_element()
+    }
+
+    fn render_file_search_footer(
+        &self,
+        progress: Option<&anywhere_protocol::FileSearchProgress>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let scale = self.reading_scale();
+        let count = progress
+            .map(|p| p.confirmed_matches as usize)
+            .unwrap_or_else(|| self.model.rows.len());
+        let left = div()
+            .text_size(px(metrics::LABEL_SIZE * scale))
+            .text_color(theme::secondary())
+            .child(l10n::file_found_count(self.locale, count as i64))
+            .into_any_element();
+        let selected = self.model.selected_row();
+        let can_open = selected.as_ref().is_some_and(|row| row.enabled);
+        let can_preview = self.can_preview_selected_file();
+        let preview_desc =
+            components::ActionDescriptor::new("file-footer-preview", l10n::preview(self.locale))
+                .shortcut("␣")
+                .enabled(can_open && can_preview);
+        let open_desc =
+            components::ActionDescriptor::new("file-footer-primary", l10n::open(self.locale))
+                .shortcut("↵")
+                .enabled(can_open);
+        let actions_desc =
+            components::ActionDescriptor::new("file-footer-actions", l10n::actions(self.locale))
+                .shortcut(crate::platform::primary_shortcut_label("K"))
+                .enabled(can_open);
+        let right = div()
+            .flex()
+            .items_center()
+            .gap(px(metrics::SPACE_XS))
+            .when(can_preview, |bar| {
+                bar.child(
+                    components::footer_action_button(&preview_desc, false, false, scale).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.request_preview(cx);
+                        }),
+                    ),
+                )
+            })
+            .child(
+                components::footer_action_button(&open_desc, true, false, scale).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.activate_selection(cx);
+                    }),
+                ),
+            )
+            .child(components::footer_divider())
+            .child(
+                components::footer_action_button(&actions_desc, false, false, scale).on_click(
+                    cx.listener(|this, _, window, cx| {
+                        this.show_object_actions(window, cx);
+                    }),
+                ),
+            );
+        components::footer_bar("file-search-footer", left, right).into_any_element()
     }
 
     fn render_file_search_status(

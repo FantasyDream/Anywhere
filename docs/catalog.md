@@ -21,6 +21,7 @@
 - [developer](../crates/anywhere-core/src/features/developer/registration.rs)
 - [git](../crates/anywhere-core/src/features/git/registration.rs)
 - [saved_directories](../crates/anywhere-core/src/features/saved_directories/registration.rs)
+- [text_pad](../crates/anywhere-core/src/features/text_pad/registration.rs)
 - [url](../crates/anywhere-core/src/features/url/registration.rs)
 
 ## 应用历史来源

@@ -55,6 +55,10 @@ impl WebPluginBroker {
         Ok(())
     }
 
+    pub(in crate::application) fn set_web_ui_supported(&self, supported: bool) {
+        self.lock_for_revoke().web_ui_supported = supported;
+    }
+
     pub(in crate::application) fn tool_window(
         &self,
         binding: &WebDocumentBinding,

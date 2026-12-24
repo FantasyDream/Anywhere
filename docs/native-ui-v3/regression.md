@@ -4,6 +4,10 @@
 
 复制本表到每次验收报告，分别填写通过、失败、阻塞或不适用，并在证据栏附截图路径或问题单。无法验证的项目保留阻塞原因。Windows 不提供实时标签页，52 和 57 验证无入口。04 从“更多”进入，18 验证三态单选。84 与 85 验证原生草稿和工具选项，传统网页插件另用兼容版回归。
 
+> **当前自动化与实机边界说明**（详见 [实施进度表](../native-ui-v3-progress.md)）：
+> - 已通过（macOS 本机自动化）：`scripts/check-gpui.sh`、`scripts/check.sh`（全工作区单元与集成测试、style/px 令牌预算/生成器/架构边界、`clippy -D warnings` + `too_many_lines`、Web/Native SDK 示例与 `legacy-webview` 兼容构建）、双端 `cargo tree` 默认 WebView 零传递依赖校验与发行版性能/内存探针对比。
+> - 未执行 / 待验：macOS 真实桌面物理窗口交互（真实 IME 组字、跨页毛玻璃保持、`NSOpenPanel` / Quick Look 预览实拍）与 Windows 11 x64 编译及实机视觉回归（当前环境无 Windows 硬件及 MSVC C 交叉工具链），下表各行 `macOS 实测` 与 `Windows 实测` 保持 `待测`，不作越权勾选。
+
 | 原图 ID | 旧状态 | 共享场景与参考图 | macOS 实测 | Windows 实测 | 证据 |
 | --- | --- | --- | --- | --- | --- |
 | `01-launcher-empty` | Launcher 空态 | home [浅](home-mac-light.png) · [深](home-mac-dark.png) | 待测 | 待测 | — |

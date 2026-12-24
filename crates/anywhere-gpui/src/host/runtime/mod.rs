@@ -160,7 +160,9 @@ impl LiveLauncher {
     ) -> Result<Self> {
         let application = {
             let _entered = runtime.enter();
-            ApplicationRuntime::open(paths.clone())?
+            let application = ApplicationRuntime::open(paths.clone())?;
+            application.set_web_ui_supported(cfg!(feature = "legacy-webview"));
+            application
         };
         let preferences_path = paths.data_directory.join("settings.json");
         let preferences = HostPreferences::load(&preferences_path)?;
@@ -211,6 +213,16 @@ impl LiveLauncher {
         let (application, state, invocation) = self.application.tool_window(handle)?;
         let window = self.fork_child(application, None, state.session_id);
         Ok((window, state, invocation))
+    }
+
+    pub(crate) fn standalone_tool_window(self: &Arc<Self>) -> Result<Arc<Self>> {
+        let application = self.window_application();
+        let (child_application, session_id) = application.standalone_tool_session()?;
+        Ok(self.fork_child(
+            self.application.clone(),
+            Some(child_application),
+            session_id,
+        ))
     }
 
     pub(super) fn fork_child(

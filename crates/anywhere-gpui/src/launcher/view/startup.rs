@@ -88,6 +88,7 @@ impl LauncherView {
         self.locale = locale;
         self.model.set_locale(locale);
         self.refresh_editor_placeholders(window, cx);
+        self.home_state.sync_loaded(preferences.home.clone());
         self.preferences = preferences;
         self.input_placeholder = l10n::search_apps_actions(locale);
         self.hotkey_error = hotkey_error;
@@ -165,6 +166,7 @@ impl LauncherView {
         let browser = SearchTool::browser(kind, locale, window, cx);
         let tasks = SearchTool::tasks(kind, locale, window, cx);
         let web_list = SearchTool::web_list(kind, locale, window, cx);
+        let text_pad = text_pad::TextPadPage::new(kind, locale, window, cx);
         let editor_sync_guard = Rc::new(Cell::new(false));
         let shortcuts = ShortcutState::default();
         let settings_editor = SettingsPage::empty();
@@ -207,10 +209,16 @@ impl LauncherView {
             web_list,
             web_surface: WebSurfaceState::default(),
             plugin_workspace: Default::default(),
+            text_pad,
             icons: IconLoader::default(),
             object_action_generation: 0,
             object_panel: None,
-            preferences,
+            preferences: preferences.clone(),
+            home_state: {
+                let mut state = crate::launcher::home_tools::HomeState::default();
+                state.sync_loaded(preferences.home);
+                state
+            },
             shortcuts,
             pending_shortcut_execution: None,
             parent_workspace: None,
@@ -222,6 +230,7 @@ impl LauncherView {
             scrolls: ScrollHandles::default(),
             settings_editor,
             screen: Screen::Launcher,
+            tool_return_screen: None,
             locale,
             notice: search_access_error,
             notice_kind: components::NoticeKind::Error,
@@ -241,6 +250,8 @@ impl LauncherView {
             live_state: LiveState::default(),
             activation_prefill: ActivationPrefill::default(),
             presence: WindowPresence::default(),
+            focus_transitions: Cell::new(0),
+            suppress_composing_keydown: Cell::new(false),
             window_handle: window.window_handle(),
             surface_focus_handle: cx.focus_handle(),
             _editor_sync_guard: editor_sync_guard,

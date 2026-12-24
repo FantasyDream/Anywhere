@@ -29,7 +29,14 @@ impl LauncherView {
         if show_inspector || self.clipboard.controls.detail_overlay_open {
             self.sync_clipboard_inspector(cx);
         }
-        let body = self.render_clipboard_results(show_inspector, cx);
+        let body = div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(self.render_clipboard_results(show_inspector, cx))
+            .child(self.render_clipboard_footer(cx))
+            .into_any_element();
         let detail_overlay = (!show_inspector && self.clipboard.controls.detail_overlay_open)
             .then(|| self.clipboard.model.selected_item().cloned())
             .flatten()
@@ -83,6 +90,69 @@ impl LauncherView {
                 page.child(self.render_clipboard_delete_confirmation(id, window, cx))
             })
             .into_any_element()
+    }
+
+    fn render_clipboard_footer(&self, cx: &mut Context<Self>) -> AnyElement {
+        let scale = self.reading_scale();
+        let count = self.clipboard.model.visible_len();
+        let left = div()
+            .text_size(px(metrics::LABEL_SIZE * scale))
+            .text_color(theme::secondary())
+            .child(l10n::file_found_count(self.locale, count as i64))
+            .into_any_element();
+        let selected = self.clipboard.model.selected_item().cloned();
+        let json_item = selected
+            .as_ref()
+            .filter(|item| item_supports_json_workspace(item))
+            .map(|item| item.id);
+        let copy_desc =
+            components::ActionDescriptor::new("clipboard-footer-copy", l10n::copy(self.locale))
+                .shortcut("↵")
+                .enabled(selected.is_some());
+        let actions_desc = components::ActionDescriptor::new(
+            "clipboard-footer-actions",
+            l10n::actions(self.locale),
+        )
+        .shortcut(crate::platform::primary_shortcut_label("K"));
+        let right = div()
+            .flex()
+            .items_center()
+            .gap(px(metrics::SPACE_XS))
+            .when_some(json_item, |bar, item_id| {
+                let json_desc = components::ActionDescriptor::new(
+                    "clipboard-footer-open-json",
+                    l10n::open_in_json_workspace(self.locale),
+                );
+                bar.child(
+                    components::footer_action_button(&json_desc, false, false, scale).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            this.open_clipboard_item_in_json_workspace(item_id, cx);
+                        }),
+                    ),
+                )
+            })
+            .child(
+                components::footer_action_button(&copy_desc, true, false, scale).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.copy_selected_clipboard(cx);
+                    }),
+                ),
+            )
+            .child(components::footer_divider())
+            .child(
+                components::footer_action_button(&actions_desc, false, false, scale).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        if this.clipboard.model.actions_open {
+                            this.close_clipboard_actions(cx);
+                        } else if let Some(id) = this.clipboard.model.selected_id() {
+                            this.open_clipboard_actions(id, cx);
+                        } else {
+                            this.open_empty_clipboard_actions(cx);
+                        }
+                    }),
+                ),
+            );
+        components::footer_bar("clipboard-footer", left, right).into_any_element()
     }
 
     fn render_clipboard_results(&self, show_inspector: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -160,12 +230,14 @@ impl LauncherView {
         let label = |filter| match filter {
             ClipboardKindFilter::All => l10n::all_types(locale),
             ClipboardKindFilter::Text => l10n::text(locale),
+            ClipboardKindFilter::Link => components::clipboard_kind_label(locale, "link"),
             ClipboardKindFilter::Image => l10n::images(locale),
             ClipboardKindFilter::File => l10n::files(locale),
         };
         let filters = [
             ClipboardKindFilter::All,
             ClipboardKindFilter::Text,
+            ClipboardKindFilter::Link,
             ClipboardKindFilter::Image,
             ClipboardKindFilter::File,
         ]
@@ -284,7 +356,9 @@ impl LauncherView {
                             .whitespace_normal()
                             .text_size(px(metrics::LABEL_SIZE))
                             .line_height(px(metrics::LABEL_SIZE * metrics::BODY_LINE_HEIGHT))
-                            .when(code, |text| text.font_family(fonts::FONT_MONO))
+                            .when(code, |text| {
+                                text.font_family(crate::platform::mono_font_family())
+                            })
                             .text_color(theme::primary())
                             .children(body.split('\n').map(|line| {
                                 // Keep explicit line boundaries while wrapping each line to the inspector.
@@ -429,42 +503,52 @@ impl LauncherView {
             .unwrap_or_else(|| l10n::actions(self.locale));
         let preview_key = crate::platform::primary_shortcut_label("Y");
         let refresh_key = crate::platform::primary_shortcut_label("R");
-        let mut entries = vec![
-            (0usize, IconName::Copy, l10n::copy(self.locale)),
-            (1usize, IconName::Eye, l10n::preview(self.locale)),
-            (2usize, IconName::Trash, l10n::delete_entry(self.locale)),
-            (3usize, IconName::RefreshCw, l10n::refresh(self.locale)),
-        ];
-        if !show_inspector && target.is_some() {
-            entries.push((4usize, IconName::Info, l10n::details(self.locale)));
-        }
+        let actions = clipboard_actions_for(self.screen, target, show_inspector);
         components::action_popover_scaled("clipboard-actions", title, scale)
             .debug_selector(|| "clipboard-actions".into())
-            .children(
-                entries
-                    .into_iter()
-                    .filter(|(index, _, _)| {
-                        target.is_some() || *index == Self::clipboard_refresh_action(self.screen)
-                    })
-                    .map(|(index, icon, label)| {
-                        components::action_popover_row_scaled(
-                            format!("clipboard-action-row-{index}"),
-                            label,
-                            icon,
-                            self.clipboard.model.action_selected == index,
-                            true,
-                            match index {
-                                1 => Some(preview_key.as_str()),
-                                3 => Some(refresh_key.as_str()),
-                                _ => None,
-                            },
-                            scale,
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.execute_clipboard_action(index, cx)
-                        }))
-                    }),
-            )
+            .children(actions.into_iter().enumerate().map(|(index, kind)| {
+                let (icon, label, shortcut) = match kind {
+                    ClipboardActionKind::Copy => (IconName::Copy, l10n::copy(self.locale), None),
+                    ClipboardActionKind::CopyAndReturn => (
+                        IconName::CornerUpLeft,
+                        l10n::shelf_copy_and_return(self.locale),
+                        None,
+                    ),
+                    ClipboardActionKind::Preview => (
+                        IconName::Eye,
+                        l10n::preview(self.locale),
+                        Some(preview_key.as_str()),
+                    ),
+                    ClipboardActionKind::OpenInJsonWorkspace => (
+                        IconName::Braces,
+                        l10n::open_in_json_workspace(self.locale),
+                        None,
+                    ),
+                    ClipboardActionKind::Delete => {
+                        (IconName::Trash, l10n::delete_entry(self.locale), None)
+                    }
+                    ClipboardActionKind::Refresh => (
+                        IconName::RefreshCw,
+                        l10n::refresh(self.locale),
+                        Some(refresh_key.as_str()),
+                    ),
+                    ClipboardActionKind::Details => {
+                        (IconName::Info, l10n::details(self.locale), None)
+                    }
+                };
+                components::action_popover_row_scaled(
+                    format!("clipboard-action-row-{index}"),
+                    label,
+                    icon,
+                    self.clipboard.model.action_selected == index,
+                    true,
+                    shortcut,
+                    scale,
+                )
+                .on_click(
+                    cx.listener(move |this, _, _, cx| this.execute_clipboard_action_kind(kind, cx)),
+                )
+            }))
             .into_any_element()
     }
 }

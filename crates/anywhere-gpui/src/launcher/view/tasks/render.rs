@@ -78,13 +78,15 @@ fn directory_display(directory: &str) -> &str {
 }
 
 impl LauncherView {
-    pub(in crate::launcher::view::tasks) fn tasks_sidebar_width(&self) -> f32 {
-        metrics::TASKS_SIDEBAR_WIDTH * self.reading_scale().min(1.25)
+    pub(in crate::launcher::view::tasks) fn tasks_sidebar_width(&self, window: &Window) -> f32 {
+        let scale = self.reading_scale().min(1.25);
+        let proportional = (f32::from(window.viewport_size().width) * 0.24).clamp(220.0, 260.0);
+        proportional * scale
     }
 
     pub(in crate::launcher::view::tasks) fn tasks_is_narrow(&self, window: &Window) -> bool {
         window.viewport_size().width
-            < px(self.tasks_sidebar_width() + metrics::TASK_OUTPUT_MIN_WIDTH)
+            < px(self.tasks_sidebar_width(window) + metrics::TASK_OUTPUT_MIN_WIDTH)
     }
 
     pub(in crate::launcher::view::tasks) fn tasks_detail_visible(&self, window: &Window) -> bool {
@@ -131,7 +133,7 @@ impl LauncherView {
 
         let narrow = self.tasks_is_narrow(window);
         let sidebar = self
-            .render_tasks_sidebar(locale, visible_count, sidebar_rows)
+            .render_tasks_sidebar(window, locale, visible_count, sidebar_rows)
             .when(narrow, |sidebar| sidebar.w_full().flex_1().min_h_0());
         let detail_visible = !self.tasks.model.rows.is_empty()
             && visible_count > 0
@@ -286,13 +288,14 @@ impl LauncherView {
 
     fn render_tasks_sidebar(
         &self,
+        window: &Window,
         locale: Locale,
         visible_count: usize,
         sidebar_rows: impl IntoElement,
     ) -> Div {
         let scale = self.reading_scale();
         div()
-            .w(px(self.tasks_sidebar_width()))
+            .w(px(self.tasks_sidebar_width(window)))
             .h_full()
             .flex_none()
             .flex()
@@ -465,7 +468,7 @@ impl LauncherView {
                 element.child(
                     div()
                         .stack_vertical(metrics::SPACE_XS)
-                        .font_family(fonts::FONT_MONO)
+                        .font_family(crate::platform::mono_font_family())
                         .text_size(px(metrics::PREVIEW_CODE_SIZE * scale))
                         .line_height(px(
                             metrics::PREVIEW_CODE_SIZE * metrics::PREVIEW_CODE_LINE_HEIGHT * scale
@@ -613,7 +616,7 @@ impl LauncherView {
                                             .h(px(metrics::PREVIEW_CODE_SIZE
                                                 * metrics::PREVIEW_CODE_LINE_HEIGHT
                                                 * scale))
-                                            .font_family(fonts::FONT_MONO)
+                                            .font_family(crate::platform::mono_font_family())
                                             .text_size(px(metrics::PREVIEW_CODE_SIZE * scale))
                                             .line_height(px(metrics::PREVIEW_CODE_SIZE
                                                 * metrics::PREVIEW_CODE_LINE_HEIGHT

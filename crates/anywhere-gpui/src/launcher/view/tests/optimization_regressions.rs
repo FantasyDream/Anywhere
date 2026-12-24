@@ -657,7 +657,10 @@ fn narrow_clipboard_uses_600px_threshold_and_detail_modal(cx: &mut TestAppContex
         view.update(cx, |view, cx| {
             assert!(view.clipboard.controls.narrow_layout);
             view.clipboard.model.action_target = Some(1);
-            view.execute_clipboard_action(4, cx);
+            view.execute_clipboard_action_kind(
+                crate::launcher::view::clipboard::ClipboardActionKind::Details,
+                cx,
+            );
         });
         cx.notify(view.entity_id());
     });

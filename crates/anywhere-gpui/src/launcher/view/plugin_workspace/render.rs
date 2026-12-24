@@ -84,6 +84,7 @@ impl LauncherView {
             );
         }
 
+        let footer = self.render_plugin_workspace_footer(workspace, indentation, cx);
         let panes =
             self.render_plugin_workspace_panes(window, input_len, output_len, indentation, cx);
         let body = div()
@@ -96,6 +97,7 @@ impl LauncherView {
             .child(toolbar)
             .child(feedback)
             .child(panes)
+            .child(footer)
             .into_any_element();
 
         let page = self
@@ -124,19 +126,57 @@ impl LauncherView {
         cx: &mut Context<Self>,
     ) -> gpui_kit::Stateful<Div> {
         let locale = self.locale;
-        let mode_chips = workspace.page.modes.iter().map(|mode| {
-            let label = model::localized(&mode.localized_titles, &mode.title, locale);
-            let mode_id = mode.id.clone();
-            let selected = workspace.mode == mode.id;
-            components::filter_chip(
-                format!("plugin-workspace-mode-{}", mode.id),
-                label,
-                selected,
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.plugin_workspace_select_mode(mode_id.clone(), cx)
-            }))
-        });
+        let mode_items: Vec<_> = workspace
+            .page
+            .modes
+            .iter()
+            .map(|mode| {
+                let label = model::localized(&mode.localized_titles, &mode.title, locale);
+                let mode_id = mode.id.clone();
+                let selected = workspace.mode == mode.id;
+                div()
+                    .id(SharedString::from(format!(
+                        "plugin-workspace-mode-{}",
+                        mode.id
+                    )))
+                    .test_support()
+                    .role(gpui_kit::Role::Tab)
+                    .aria_selected(selected)
+                    .tab_index(0)
+                    .h(px(metrics::CONTROL_HEIGHT - 4.0))
+                    .px(px(metrics::CONTROL_PADDING_X))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(metrics::CONTROL_RADIUS))
+                    .cursor_pointer()
+                    .text_size(px(metrics::CONTROL_FONT_SIZE))
+                    .font_weight(if selected {
+                        FontWeight::MEDIUM
+                    } else {
+                        FontWeight::NORMAL
+                    })
+                    .bg(if selected {
+                        theme::editor_surface()
+                    } else {
+                        theme::transparent()
+                    })
+                    .text_color(if selected {
+                        theme::primary()
+                    } else {
+                        theme::secondary()
+                    })
+                    .hover(|s| if selected { s } else { s.bg(theme::hover()) })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.plugin_workspace_select_mode(mode_id.clone(), cx)
+                    }))
+                    .child(label)
+                    .test_support()
+            })
+            .collect();
+        let mode_control =
+            components::segmented_control("plugin-workspace-modes", mode_items).test_support();
 
         let prefix = self
             .plugin_workspace
@@ -145,7 +185,7 @@ impl LauncherView {
             .map(|prefix| {
                 div()
                     .flex_none()
-                    .font_family(fonts::FONT_MONO)
+                    .font_family(crate::platform::mono_font_family())
                     .text_size(px(metrics::BODY_SIZE))
                     .text_color(theme::muted())
                     .child(prefix.to_owned())
@@ -160,7 +200,7 @@ impl LauncherView {
                 .appearance(false)
                 .bordered(false)
                 .focus_bordered(false)
-                .font_family(fonts::FONT_MONO)
+                .font_family(crate::platform::mono_font_family())
                 .text_size(px(metrics::BODY_SIZE))
                 .p(px(metrics::SPACE_XS))
                 .flex_1()
@@ -201,14 +241,7 @@ impl LauncherView {
             .gap(px(metrics::SPACE_SM))
             .px(px(metrics::SPACE_XL))
             .py(px(metrics::SPACE_MD))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(px(metrics::SPACE_XS))
-                    .children(mode_chips),
-            )
+            .child(mode_control)
             .child(
                 div()
                     .flex_1()
@@ -313,7 +346,7 @@ impl LauncherView {
             .appearance(true)
             .bordered(true)
             .bg(theme::editor_surface())
-            .font_family(fonts::FONT_MONO)
+            .font_family(crate::platform::mono_font_family())
             .text_size(px(metrics::BODY_SIZE))
             .line_height(px(metrics::BODY_SIZE * metrics::BODY_LINE_HEIGHT))
             .p(px(metrics::SPACE_MD))
@@ -332,7 +365,7 @@ impl LauncherView {
             .readonly(true)
             .appearance(false)
             .bordered(false)
-            .font_family(fonts::FONT_MONO)
+            .font_family(crate::platform::mono_font_family())
             .text_size(px(metrics::BODY_SIZE))
             .line_height(px(metrics::BODY_SIZE * metrics::BODY_LINE_HEIGHT))
             .p(px(metrics::SPACE_MD))
@@ -358,12 +391,21 @@ impl LauncherView {
                     }))
             });
 
-        let pane_header = |title: String, detail: String| {
+        let pane_header = |title: String, detail: String, dot_color: gpui_kit::Hsla| {
             div()
                 .h(px(metrics::PLUGIN_WORKSPACE_HEADER_HEIGHT))
                 .flex_none()
                 .px(px(metrics::SPACE_MD))
+                .border_b(px(metrics::DIVIDER_WIDTH))
+                .border_color(theme::divider())
                 .row_centered(metrics::SPACE_SM)
+                .child(
+                    div()
+                        .size(px(metrics::DRAFT_INDICATOR_SIZE))
+                        .flex_none()
+                        .rounded(px(metrics::SELECTION_INDICATOR_WIDTH))
+                        .bg(dot_color),
+                )
                 .child(
                     div()
                         .caption_text()
@@ -378,17 +420,29 @@ impl LauncherView {
                         .child(detail),
                 )
         };
-        let input_header = pane_header(l10n::input(locale), format!("{input_len} B")).child(
+        let input_focused = source.read(cx).focus_handle(cx).is_focused(window);
+        let output_focused = output.read(cx).focus_handle(cx).is_focused(window);
+        let input_lines = source.read(cx).value().as_ref().lines().count().max(1);
+        let output_lines = output.read(cx).value().as_ref().lines().count().max(1);
+        let input_header = pane_header(
+            l10n::input(locale),
+            format!("{input_len} B · {input_lines}"),
+            theme::accent(),
+        )
+        .child(div().flex_1())
+        .child(
             div()
                 .caption_text()
                 .text_color(theme::muted())
                 .child(indentation.to_string()),
         );
-        let output_header = pane_header(l10n::output(locale), format!("{output_len} B"))
-            .border_b(px(metrics::DIVIDER_WIDTH))
-            .border_color(theme::divider())
-            .child(div().flex_1())
-            .when_some(copy_result, |row, button| row.child(button));
+        let output_header = pane_header(
+            l10n::output(locale),
+            format!("{output_len} B · {output_lines}"),
+            theme::success(),
+        )
+        .child(div().flex_1())
+        .when_some(copy_result, |row, button| row.child(button));
 
         let input_editor_frame = div()
             .flex()
@@ -396,7 +450,7 @@ impl LauncherView {
             .flex_1()
             .min_w_0()
             .min_h_0()
-            .p(px(metrics::SPACE_SM))
+            .p(px(metrics::SPACE_XS))
             .child(source_editor);
         let input_pane = div()
             .id("plugin-workspace-input-pane")
@@ -406,6 +460,18 @@ impl LauncherView {
             .flex_1()
             .min_w_0()
             .min_h_0()
+            .rounded(px(metrics::CONTROL_RADIUS))
+            .border(px(if input_focused {
+                metrics::FIELD_FOCUS_BORDER_WIDTH
+            } else {
+                metrics::CONTROL_BORDER_WIDTH
+            }))
+            .border_color(if input_focused {
+                theme::focus_ring()
+            } else {
+                theme::control_border()
+            })
+            .bg(theme::editor_surface())
             .overflow_hidden()
             .child(input_header)
             .child(input_editor_frame);
@@ -417,6 +483,18 @@ impl LauncherView {
             .flex_1()
             .min_w_0()
             .min_h_0()
+            .rounded(px(metrics::CONTROL_RADIUS))
+            .border(px(if output_focused {
+                metrics::FIELD_FOCUS_BORDER_WIDTH
+            } else {
+                metrics::CONTROL_BORDER_WIDTH
+            }))
+            .border_color(if output_focused {
+                theme::focus_ring()
+            } else {
+                theme::control_border()
+            })
+            .bg(theme::editor_surface())
             .overflow_hidden()
             .child(output_header)
             .child(output_editor);
@@ -426,33 +504,64 @@ impl LauncherView {
             .flex()
             .flex_1()
             .min_h_0()
-            .min_w_0();
+            .min_w_0()
+            .px(px(metrics::SPACE_XL))
+            .pb(px(metrics::SPACE_SM))
+            .gap(px(metrics::SPACE_MD));
         let narrow = window.viewport_size().width < px(metrics::PLUGIN_WORKSPACE_NARROW_WIDTH);
         if narrow {
-            panes
-                .flex_col()
-                .child(input_pane)
-                .child(
-                    div()
-                        .h(px(metrics::DIVIDER_WIDTH))
-                        .w_full()
-                        .flex_none()
-                        .bg(theme::divider()),
-                )
-                .child(output_pane)
+            panes.flex_col().child(input_pane).child(output_pane)
         } else {
-            panes
-                .flex_row()
-                .child(input_pane)
-                .child(
-                    div()
-                        .w(px(metrics::DIVIDER_WIDTH))
-                        .h_full()
-                        .flex_none()
-                        .bg(theme::divider()),
-                )
-                .child(output_pane)
+            panes.flex_row().child(input_pane).child(output_pane)
         }
+    }
+
+    fn render_plugin_workspace_footer(
+        &self,
+        workspace: &crate::host::PluginWorkspace,
+        indentation: u8,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let scale = self.reading_scale();
+        let mode_label = workspace
+            .page
+            .modes
+            .iter()
+            .find(|m| m.id == workspace.mode)
+            .map(|m| model::localized(&m.localized_titles, &m.title, self.locale))
+            .unwrap_or_else(|| workspace.mode.clone());
+        let left = div()
+            .text_size(px(metrics::LABEL_SIZE * scale))
+            .text_color(theme::secondary())
+            .child(format!("{mode_label} · {indentation} · UTF-8"))
+            .into_any_element();
+        let copy_desc =
+            components::ActionDescriptor::new("plugin-footer-copy", l10n::copy_output(self.locale))
+                .shortcut(crate::platform::primary_shortcut_label("Shift+C"))
+                .enabled(workspace.output.is_some());
+        let run_desc =
+            components::ActionDescriptor::new("plugin-footer-run", l10n::run(self.locale))
+                .shortcut(crate::platform::primary_shortcut_label("↵"));
+        let right = div()
+            .flex()
+            .items_center()
+            .gap(px(metrics::SPACE_XS))
+            .child(
+                components::footer_action_button(&copy_desc, false, false, scale).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.copy_plugin_workspace_result(cx);
+                    }),
+                ),
+            )
+            .child(components::footer_divider())
+            .child(
+                components::footer_action_button(&run_desc, true, false, scale).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.plugin_workspace_run_now(cx);
+                    }),
+                ),
+            );
+        components::footer_bar("plugin-workspace-footer", left, right).into_any_element()
     }
 
     fn render_plugin_workspace_actions_panel(

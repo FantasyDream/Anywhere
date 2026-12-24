@@ -1,10 +1,24 @@
 mod action_popover;
 mod controls;
+pub mod footer;
 mod modal;
+pub mod tool_icon;
+pub mod tool_strip;
 
+#[allow(unused_imports)]
 pub use action_popover::{action_popover_row_scaled, action_popover_scaled};
-pub use controls::{filter_chip, search_field};
+#[allow(unused_imports)]
+pub use controls::{filter_chip, search_field, segmented_control};
+#[allow(unused_imports)]
+pub use footer::{footer_action_button, footer_bar, footer_divider, ActionDescriptor};
+#[allow(unused_imports)]
 pub use modal::{modal_frame, modal_shell_scaled};
+#[allow(unused_imports)]
+pub use tool_icon::{tool_icon, ToolIconKind};
+#[allow(unused_imports)]
+pub use tool_strip::{
+    render_tool_strip_grid, render_tool_strip_item, ToolStripItem, ToolStripProps,
+};
 
 mod highlight;
 mod hud_toast;
@@ -12,8 +26,10 @@ mod list_row;
 
 pub use highlight::{compute_match_highlights, highlighted_text};
 pub use hud_toast::hud_toast;
+#[allow(unused_imports)]
 pub use list_row::{
     primary_row_action_at, row_action_button_scaled, row_leading_icon, ListRow, RowDensity,
+    RowKind, RowVisualState,
 };
 
 use crate::ui::styles::AppStyle as _;

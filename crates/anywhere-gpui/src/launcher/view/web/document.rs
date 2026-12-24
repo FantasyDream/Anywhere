@@ -21,29 +21,42 @@ impl LauncherView {
                 error.clone(),
                 Some(l10n::return_to_launcher_and_try_again(self.locale)),
             )
-        } else if let Some(web_view) = &self.web_surface.view {
-            div()
-                .relative()
-                .flex_1()
-                .min_h(px(0.))
-                .child(web_view.clone())
-                .when(!self.web_surface.ready, |element| {
-                    element.child(
-                        div()
-                            .absolute()
-                            .right(px(metrics::SPACE_MD))
-                            .bottom(px(metrics::SPACE_MD))
-                            .px(px(metrics::SPACE_SM))
-                            .py(px(metrics::SPACE_XS))
-                            .rounded(px(metrics::CONTROL_RADIUS))
-                            .text_size(px(metrics::CAPTION_SIZE))
-                            .text_color(theme::secondary())
-                            .child(l10n::starting_web_tool(self.locale)),
-                    )
-                })
-                .into_any_element()
         } else {
-            components::loading_state(l10n::starting_web_tool(self.locale)).into_any_element()
+            #[cfg(feature = "legacy-webview")]
+            {
+                if let Some(web_view) = &self.web_surface.view {
+                    div()
+                        .relative()
+                        .flex_1()
+                        .min_h(px(0.))
+                        .child(web_view.clone())
+                        .when(!self.web_surface.ready, |element| {
+                            element.child(
+                                div()
+                                    .absolute()
+                                    .right(px(metrics::SPACE_MD))
+                                    .bottom(px(metrics::SPACE_MD))
+                                    .px(px(metrics::SPACE_SM))
+                                    .py(px(metrics::SPACE_XS))
+                                    .rounded(px(metrics::CONTROL_RADIUS))
+                                    .text_size(px(metrics::CAPTION_SIZE))
+                                    .text_color(theme::secondary())
+                                    .child(l10n::starting_web_tool(self.locale)),
+                            )
+                        })
+                        .into_any_element()
+                } else {
+                    components::loading_state(l10n::starting_web_tool(self.locale))
+                        .into_any_element()
+                }
+            }
+            #[cfg(not(feature = "legacy-webview"))]
+            {
+                self.empty_page_state(
+                    l10n::web_host_disabled_notice(self.locale),
+                    Some(l10n::return_to_launcher_and_try_again(self.locale)),
+                )
+            }
         };
         let can_open_copy = self.can_open_tool_window();
         let reload_label = l10n::reload_tool(self.locale);

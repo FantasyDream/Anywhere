@@ -70,6 +70,8 @@ pub(super) struct WindowPresence {
     pub(super) hidden_at: Option<Instant>,
     pub(super) retention_task: Option<gpui_kit::Task<()>>,
     pub(super) resize_pending: bool,
+    pub(super) last_window_background: Option<gpui_kit::WindowBackgroundAppearance>,
+    pub(super) background_updates: u64,
 }
 
 impl WindowPresence {

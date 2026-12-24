@@ -406,6 +406,7 @@ fn recv_error_clears_auxiliary_panel_task_detail_prefill_and_web_state(cx: &mut 
     let (aux_tx, aux_rx) = tokio::sync::oneshot::channel();
     let (detail_tx, detail_rx) = tokio::sync::oneshot::channel();
     let (prefill_tx, prefill_rx) = tokio::sync::oneshot::channel();
+    #[cfg(feature = "legacy-webview")]
     let (web_tx, web_rx) = tokio::sync::oneshot::channel();
     let (pkg_tx, pkg_rx) = tokio::sync::oneshot::channel();
 
@@ -454,25 +455,29 @@ fn recv_error_clears_auxiliary_panel_task_detail_prefill_and_web_state(cx: &mut 
         view.activation_prefill.inflight_captures = Some(Vec::new());
         view.poll_activation_prefill(prefill_rx, epoch, cx);
 
-        view.web_surface.document = Some(crate::host::WebDocument {
-            handle: "doc-1".to_owned(),
-            origin: "https://plugin.local".to_owned(),
-            entry: "index.html".to_owned(),
-            title: "Tool".to_owned(),
-            builtin: true,
-        });
-        view.web_surface.state_handle = Some("doc-1".to_owned());
-        view.poll_web_state(
-            web_rx,
-            "doc-1".to_owned(),
-            0,
-            view.live_state.generation,
-            cx,
-        );
+        #[cfg(feature = "legacy-webview")]
+        {
+            view.web_surface.document = Some(crate::host::WebDocument {
+                handle: "doc-1".to_owned(),
+                origin: "https://plugin.local".to_owned(),
+                entry: "index.html".to_owned(),
+                title: "Tool".to_owned(),
+                builtin: true,
+            });
+            view.web_surface.state_handle = Some("doc-1".to_owned());
+            view.poll_web_state(
+                web_rx,
+                "doc-1".to_owned(),
+                0,
+                view.live_state.generation,
+                cx,
+            );
+        }
     });
 
     drop(detail_tx);
     drop(prefill_tx);
+    #[cfg(feature = "legacy-webview")]
     drop(web_tx);
     cx.run_until_parked();
 
@@ -481,8 +486,11 @@ fn recv_error_clears_auxiliary_panel_task_detail_prefill_and_web_state(cx: &mut 
         assert!(view.notice.is_some());
         assert!(!view.activation_prefill.pending);
         assert!(view.activation_prefill.inflight_captures.is_none());
-        assert!(view.web_surface.state_handle.is_none());
-        assert!(view.web_surface.error.is_some());
+        #[cfg(feature = "legacy-webview")]
+        {
+            assert!(view.web_surface.state_handle.is_none());
+            assert!(view.web_surface.error.is_some());
+        }
 
         view.notice = None;
         view.screen = Screen::WebPackages;

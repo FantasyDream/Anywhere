@@ -50,19 +50,30 @@ impl LauncherView {
         }
         self.clipboard.model.actions_open = true;
         self.clipboard.model.action_target = None;
-        self.clipboard.model.action_selected = Self::clipboard_refresh_action(self.screen);
+        self.clipboard.model.action_selected = 0;
         self.clipboard.model.delete_pending = None;
         self.clipboard.controls.detail_overlay_open = false;
         self.notice = None;
         cx.notify();
     }
 
+    pub(in crate::launcher::view) fn current_clipboard_actions(&self) -> Vec<ClipboardActionKind> {
+        let target = self.clipboard.model.action_target.and_then(|id| {
+            self.clipboard
+                .model
+                .items()
+                .iter()
+                .find(|item| item.id == id)
+        });
+        clipboard_actions_for(self.screen, target, !self.clipboard.controls.narrow_layout)
+    }
+
+    #[cfg(test)]
     pub(in crate::launcher::view) fn clipboard_refresh_action(screen: Screen) -> usize {
-        if screen == Screen::ClipboardShelf {
-            4
-        } else {
-            3
-        }
+        clipboard_actions_for(screen, None, true)
+            .iter()
+            .position(|kind| *kind == ClipboardActionKind::Refresh)
+            .unwrap_or(0)
     }
 
     pub(in crate::launcher::view) fn close_clipboard_actions(&mut self, cx: &mut Context<Self>) {
@@ -81,25 +92,12 @@ impl LauncherView {
         if actions == 0 {
             return;
         }
-        let target_exists = self.clipboard.model.action_target.is_some_and(|id| {
-            self.clipboard
-                .model
-                .items()
-                .iter()
-                .any(|item| item.id == id)
-        });
-        let refresh_action = Self::clipboard_refresh_action(self.screen);
-        for step in 1..=actions {
-            let candidate = if direction < 0 {
-                (self.clipboard.model.action_selected + actions - step) % actions
-            } else {
-                (self.clipboard.model.action_selected + step) % actions
-            };
-            if target_exists || candidate == refresh_action {
-                self.clipboard.model.action_selected = candidate;
-                break;
-            }
-        }
+        let step = if direction < 0 {
+            (self.clipboard.model.action_selected + actions - 1) % actions
+        } else {
+            (self.clipboard.model.action_selected + 1) % actions
+        };
+        self.clipboard.model.action_selected = step;
         cx.notify();
     }
 
@@ -122,10 +120,22 @@ impl LauncherView {
 
     pub(in crate::launcher::view) fn execute_clipboard_action(
         &mut self,
-        action: usize,
+        action_index: usize,
         cx: &mut Context<Self>,
     ) {
-        if action == Self::clipboard_refresh_action(self.screen) {
+        let actions = self.current_clipboard_actions();
+        let Some(kind) = actions.get(action_index).copied() else {
+            return;
+        };
+        self.execute_clipboard_action_kind(kind, cx);
+    }
+
+    pub(in crate::launcher::view) fn execute_clipboard_action_kind(
+        &mut self,
+        kind: ClipboardActionKind,
+        cx: &mut Context<Self>,
+    ) {
+        if kind == ClipboardActionKind::Refresh {
             self.clipboard.model.actions_open = false;
             self.clipboard.model.action_target = None;
             self.clipboard.model.action_selected = 0;
@@ -143,25 +153,22 @@ impl LauncherView {
         self.clipboard.model.actions_open = false;
         self.clipboard.model.action_target = None;
         self.clipboard.model.action_selected = 0;
-        match action {
-            0 => self.copy_selected_clipboard(cx),
-            1 if self.screen == Screen::ClipboardShelf => {
-                self.copy_selected_clipboard_and_return(cx)
+        match kind {
+            ClipboardActionKind::Copy => self.copy_selected_clipboard(cx),
+            ClipboardActionKind::CopyAndReturn => self.copy_selected_clipboard_and_return(cx),
+            ClipboardActionKind::Preview => self.preview_selected_clipboard(cx),
+            ClipboardActionKind::OpenInJsonWorkspace => {
+                self.open_clipboard_item_in_json_workspace(item_id, cx);
             }
-            1 => self.preview_selected_clipboard(cx),
-            2 if self.screen == Screen::ClipboardShelf => self.preview_selected_clipboard(cx),
-            2 => self.request_delete_clipboard_item(item_id, cx),
-            3 if self.screen == Screen::ClipboardShelf => {
-                self.request_delete_clipboard_item(item_id, cx)
+            ClipboardActionKind::Delete => self.request_delete_clipboard_item(item_id, cx),
+            ClipboardActionKind::Refresh => self.request_clipboard_search(cx),
+            ClipboardActionKind::Details => {
+                if self.screen == Screen::Clipboard && self.clipboard.controls.narrow_layout {
+                    self.clipboard.controls.detail_overlay_open = true;
+                    self.sync_clipboard_inspector(cx);
+                    cx.notify();
+                }
             }
-            3 => self.request_clipboard_search(cx),
-            4 if self.screen == Screen::ClipboardShelf => self.request_clipboard_search(cx),
-            4 if self.screen == Screen::Clipboard && self.clipboard.controls.narrow_layout => {
-                self.clipboard.controls.detail_overlay_open = true;
-                self.sync_clipboard_inspector(cx);
-                cx.notify();
-            }
-            _ => {}
         }
     }
 
@@ -359,13 +366,7 @@ impl LauncherView {
                 self.close_clipboard_actions(cx);
                 return KeyFlow::Handled;
             }
-            let action_count = if self.screen == Screen::ClipboardShelf
-                || (self.screen == Screen::Clipboard && self.clipboard.controls.narrow_layout)
-            {
-                5
-            } else {
-                4
-            };
+            let action_count = self.current_clipboard_actions().len();
             if !modified {
                 match input.key {
                     "down" => {

@@ -17,7 +17,14 @@ impl LauncherView {
             .clone()
             .unwrap_or_else(|| l10n::web_list_search_placeholder(self.locale));
         let panel = self.render_web_list_actions_panel(cx);
-        let content = self.render_web_list_results(cx);
+        let content = div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(self.render_web_list_results(cx))
+            .child(self.render_web_list_footer(cx))
+            .into_any_element();
         let has_actions = self.web_list.model.primary_action().is_some()
             && self
                 .web_list
@@ -47,6 +54,54 @@ impl LauncherView {
             .into_any_element();
         self.render_tool_surface("web-list-surface", "WebList", page, panel, cx)
             .into_any_element()
+    }
+
+    fn render_web_list_footer(&self, cx: &mut Context<Self>) -> AnyElement {
+        let scale = self.reading_scale();
+        let count = self.web_list.model.items.len();
+        let left = div()
+            .text_size(px(metrics::LABEL_SIZE * scale))
+            .text_color(theme::secondary())
+            .child(l10n::file_found_count(self.locale, count as i64))
+            .into_any_element();
+        let primary = self.web_list.model.primary_action();
+        let primary_label = primary
+            .map(|action| action.title.clone())
+            .unwrap_or_else(|| l10n::copy(self.locale));
+        let copy_desc = components::ActionDescriptor::new("web-list-footer-primary", primary_label)
+            .shortcut("↵")
+            .enabled(primary.is_some());
+        let has_actions = self
+            .web_list
+            .model
+            .selected_item()
+            .is_some_and(|item| item.actions.len() > 1);
+        let actions_desc = components::ActionDescriptor::new(
+            "web-list-footer-actions",
+            l10n::actions(self.locale),
+        )
+        .shortcut(crate::platform::primary_shortcut_label("K"))
+        .enabled(has_actions);
+        let right = div()
+            .flex()
+            .items_center()
+            .gap(px(metrics::SPACE_XS))
+            .child(
+                components::footer_action_button(&copy_desc, true, false, scale).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.run_web_list_primary_action(cx);
+                    }),
+                ),
+            )
+            .child(components::footer_divider())
+            .child(
+                components::footer_action_button(&actions_desc, false, false, scale).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.toggle_web_list_actions(cx);
+                    }),
+                ),
+            );
+        components::footer_bar("web-list-footer", left, right).into_any_element()
     }
 
     fn render_web_list_results(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -140,6 +195,7 @@ impl LauncherView {
         let select_id = item.id.clone();
         let double_id = item.id.clone();
         row.build()
+            .font_family(crate::platform::mono_font_family())
             .on_click(cx.listener(move |this, _, _, cx| {
                 if this
                     .web_list

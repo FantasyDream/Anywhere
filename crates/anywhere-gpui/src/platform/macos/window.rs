@@ -185,8 +185,12 @@ pub(in crate::platform) fn configure_window(window: &NSWindow) {
         window.setReleasedWhenClosed(false);
     }
     window.setAcceptsMouseMovedEvents(true);
-    if !crate::platform::material::install_window_material(window) {
-        tracing::warn!("native_window_material_failed");
+    if let Some(content) = window.contentView() {
+        content.setWantsLayer(true);
+        if let Some(layer) = content.layer() {
+            layer.setCornerRadius(f64::from(crate::ui::LAUNCHER_CORNER_RADIUS));
+            layer.setMasksToBounds(true);
+        }
     }
     if !restore_gpui_first_responder(window) {
         tracing::warn!("native_launcher_first_responder_missing");
@@ -216,9 +220,6 @@ fn configure_standard_window_chrome(
         }
     }
     window.setAcceptsMouseMovedEvents(true);
-    if !crate::platform::material::install_window_material(window) {
-        tracing::warn!(surface = label, "native_window_material_failed");
-    }
     if !restore_gpui_first_responder(window) {
         tracing::warn!(surface = label, "native_window_first_responder_missing");
     }
@@ -514,26 +515,19 @@ pub(in crate::platform) fn refresh_tool_window_materials() -> bool {
     };
     crate::platform::material::prepare_window_material();
     let application = NSApplication::sharedApplication(marker);
-    let mut refreshed = false;
-    for window in application.windows() {
+    application.windows().iter().any(|window| {
         use objc2_app_kit::NSUserInterfaceItemIdentification as _;
-        if window.identifier().is_some_and(|current| {
+        window.identifier().is_some_and(|current| {
             current
                 .to_string()
                 .starts_with(crate::platform::TOOL_WINDOW_IDENTITY_PREFIX)
-        }) {
-            refreshed |= crate::platform::material::install_window_material(&window);
-        }
-    }
-    refreshed
+        })
+    })
 }
 
 pub(in crate::platform) fn refresh_window_material(title: &str) -> bool {
     crate::platform::material::prepare_window_material();
-    let Some(window) = find_window(title) else {
-        return false;
-    };
-    crate::platform::material::install_window_material(&window)
+    find_window(title).is_some()
 }
 
 pub(in crate::platform) fn position_main_window() -> bool {

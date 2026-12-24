@@ -11,8 +11,8 @@ use gpui_kit::{
     Context, Entity, Pixels, Size, WindowBounds, WindowKind, WindowOptions,
 };
 
-const SHELF_WIDTH: f32 = 480.0;
-const SHELF_HEIGHT: f32 = 520.0;
+const SHELF_WIDTH: f32 = 458.0;
+const SHELF_HEIGHT: f32 = 540.0;
 const SHELF_MINIMUM_EDGE: f32 = 360.0;
 const TASKS_MINIMUM_HEIGHT: f32 = 420.0;
 

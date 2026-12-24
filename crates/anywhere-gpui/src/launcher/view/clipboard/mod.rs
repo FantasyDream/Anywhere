@@ -7,7 +7,10 @@ mod requests;
 mod rows;
 mod shelf;
 
-pub use model::{ClipboardKindFilter, ClipboardPageModel};
+pub use model::{
+    clipboard_actions_for, item_supports_json_workspace, ClipboardActionKind, ClipboardKindFilter,
+    ClipboardPageModel,
+};
 
 use gpui_kit::UniformListScrollHandle;
 

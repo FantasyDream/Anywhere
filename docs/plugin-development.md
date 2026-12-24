@@ -50,7 +50,7 @@ npx --no-install anywhere-plugin pack . --output output/text-transform.awplugin
 
 解析器与工作台自动计算应保持只读和无副作用。剪贴板写入只能通过显式动作或命令返回 `copied` 句柄，宿主重新核验输入版本与授权后执行。SDK 当前只暴露存储读取，偏好写入由宿主管理。`onOpen`、`contextChanged` 与 `compute` 不使用剪贴板结果。
 
-工作台通过 `workspace(id, config)` 声明。每个原生包最多一个工作台，包含 1–4 个模式。每个模式需要 `id`、`title` 与不超过 64 个 UTF-8 字节的 `prefix`。动作数量为 0–16，`kind` 为 `plugin` 或 `copyResult`，后者最多一个且不调用 `onAction`。`debounceMs` 范围为 0–5000，默认 300。
+工作台通过 `workspace(id, config)` 声明。每个原生包最多一个工作台，包含 1–6 个模式。每个模式需要 `id`、`title` 与不超过 64 个 UTF-8 字节的 `prefix`。动作数量为 0–16，`kind` 为 `plugin` 或 `copyResult`，后者最多一个且不调用 `onAction`。`debounceMs` 范围为 0–5000，默认 300。
 
 `inputPolicy` 必须显式设置。`none` 要求 `accepts` 为空，仅作为工具打开且不接收 Context。`optional` 允许空白打开，也可接收匹配输入。`required` 只接收匹配输入。后两者必须有非空的 `accepts`。
 
@@ -74,7 +74,9 @@ npx --no-install anywhere-plugin pack . --output output/text-transform.awplugin
 
 在 Anywhere 中打开“设置 → 功能 → 原生插件 → 管理…”，进入“原生插件”页并选择“导入本地原生插件”。核对来源、摘要、版本、命令和权限后批准。管理页支持启用、停用、更新、回滚与卸载。更新仍需重新审查和批准，禁用、更新或卸载会立即作废旧任务。卸载会清除该安装的私有存储。
 
-## 既有 WebView 插件
+## 既有 WebView 插件与兼容构建
+
+默认发行的桌面应用严格采用无 WebView 构建（默认关闭 `legacy-webview` cargo feature），不包含 WebKit / WebView2 运行时依赖。日常文本笔记可直接由第一方内置 **文本草稿**（Text Pad）完成，无界面命令、自动解析器与宿主样式搜索列表则直接运行在内置 QuickJS 与原生 GPUI 界面上；仅传统 `runtime: "webview"` 网页插件页面需要显式启用兼容构建（`cargo build -p anywhere-gpui --features legacy-webview` 或 `ANYWHERE_LEGACY_WEBVIEW=1 scripts/build-gpui.sh`），未启用时宿主会在动作和调度前拦截并返回降级提示。
 
 WebView 插件仍使用 `@anywhere/sdk` 与 Manifest `apiVersion: "2"`。`anywhere-plugin init` 只创建 Web 项目，可用 `--ts`、`--background` 或 `--hybrid`，不会创建原生项目。创建器会复制 SDK 并拒绝覆盖已有目录。
 

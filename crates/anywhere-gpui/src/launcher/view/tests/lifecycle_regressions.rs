@@ -592,7 +592,13 @@ fn web_operation_disconnects_and_failures_allow_retry(cx: &mut TestAppContext) {
     sender.send(Ok(web_document("retry"))).unwrap();
     cx.run_until_parked();
     cx.update(|cx| {
+        #[cfg(feature = "legacy-webview")]
         assert!(view.read(cx).web_surface.error.is_none());
+        #[cfg(not(feature = "legacy-webview"))]
+        assert_eq!(
+            view.read(cx).web_surface.error.as_deref(),
+            Some(l10n::web_host_disabled_notice(Locale::En).as_str())
+        );
         assert_eq!(
             view.read(cx).web_surface.document.as_ref().unwrap().handle,
             "retry"
@@ -621,7 +627,7 @@ fn a_hidden_web_document_retains_metadata_and_requires_resume_before_mount(
             assert!(view.presence.retained_workspace);
             assert!(view.web_surface.needs_resume);
             view.ensure_web_view(window, cx);
-            assert!(view.web_surface.view.is_none());
+            assert!(!view.web_surface.has_web_view());
         });
         sender.send(Ok(web_document("retained"))).unwrap();
         cx.run_until_parked();
@@ -633,7 +639,7 @@ fn a_hidden_web_document_retains_metadata_and_requires_resume_before_mount(
             assert!(view.web_surface.needs_resume);
             assert!(!view.web_surface.opening);
             assert!(!view.web_surface.resume_busy);
-            assert!(view.web_surface.view.is_none());
+            assert!(!view.web_surface.has_web_view());
         });
     }
 }

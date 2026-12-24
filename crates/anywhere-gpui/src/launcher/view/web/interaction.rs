@@ -1,4 +1,7 @@
 use super::*;
+#[cfg(not(feature = "legacy-webview"))]
+use anywhere_core::application::web_plugins::{HostInteraction, HostInteractionKind};
+#[cfg(feature = "legacy-webview")]
 use anywhere_core::application::web_plugins::{
     HostInteraction, HostInteractionKind, WebHostAction, WebHostActionKind,
 };
@@ -39,6 +42,7 @@ impl LauncherView {
     }
 
     pub(in crate::launcher::view) fn sync_web_view_visibility(&self, cx: &Context<Self>) {
+        #[cfg(feature = "legacy-webview")]
         if let Some(web_view) = self.web_surface.view.as_ref() {
             let visible = self.presence.presented
                 && self.screen == Screen::WebTool
@@ -46,6 +50,8 @@ impl LauncherView {
                 && !(self.web_surface.actions_open && self.web_surface.actions_replace_body);
             let _ = web_view.read(cx).set_visible(visible);
         }
+        #[cfg(not(feature = "legacy-webview"))]
+        let _ = cx;
     }
 
     fn present_web_host_interaction(
@@ -87,6 +93,7 @@ impl LauncherView {
         let generation = self.web_surface.interaction_generation;
         let expiry = interaction.expiry();
         let window_handle = self.window_handle;
+        #[cfg(feature = "legacy-webview")]
         if let Some(web_view) = self.web_surface.view.as_ref() {
             let web_view = web_view.read(cx);
             let _ = web_view.raw().evaluate_script(
@@ -147,6 +154,7 @@ impl LauncherView {
 
     fn restore_after_web_interaction(&self, cx: &Context<Self>) {
         self.sync_web_view_visibility(cx);
+        #[cfg(feature = "legacy-webview")]
         if self.presence.presented && self.screen == Screen::WebTool {
             if let Some(web_view) = &self.web_surface.view {
                 let web_view = web_view.read(cx);
@@ -261,6 +269,7 @@ impl LauncherView {
         cx.stop_propagation();
     }
 
+    #[cfg(feature = "legacy-webview")]
     pub(in crate::launcher::view) fn schedule_web_host_action(
         &self,
         action: WebHostAction,
@@ -332,7 +341,7 @@ impl LauncherView {
                     .w_full()
                     .min_w_0()
                     .overflow_x_scroll()
-                    .font_family(fonts::FONT_MONO)
+                    .font_family(crate::platform::mono_font_family())
                     .text_color(theme::accent())
                     .child(origin.clone()),
             )
@@ -345,7 +354,7 @@ impl LauncherView {
                     .overflow_x_scroll()
                     .overflow_y_scroll()
                     .whitespace_normal()
-                    .font_family(fonts::FONT_MONO)
+                    .font_family(crate::platform::mono_font_family())
                     .text_color(theme::secondary())
                     .child(path),
             )

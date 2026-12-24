@@ -72,7 +72,7 @@ async fn native_status_uses_app_version_and_preserves_metadata_through_disable_a
         .into_iter()
         .filter(|s| s.first_party)
         .collect();
-    let expected: [(&str, &str, &[&str]); 11] = [
+    let expected: [(&str, &str, &[&str]); 12] = [
         ("git", "Git", &["git.read", "clipboard.write"]),
         ("url", "URL", &["url.open", "clipboard.write"]),
         ("rust", "Rust", &["process.start"]),
@@ -100,6 +100,7 @@ async fn native_status_uses_app_version_and_preserves_metadata_through_disable_a
             "Browser Workbench",
             &["ui.render", "url.open", "clipboard.write"],
         ),
+        ("text_pad", "Text Pad", &["clipboard.write", "ui.render"]),
     ];
     assert_eq!(native.len(), expected.len());
     for (record, (id, name, capabilities)) in native.iter().zip(expected) {

@@ -141,7 +141,6 @@ impl RuntimeLifecycle {
     }
 }
 
-#[derive(Default)]
 pub struct WebPluginService {
     pub(super) interactions: InteractionPort,
     pub(super) catalog: WebPluginCatalog,
@@ -150,6 +149,21 @@ pub struct WebPluginService {
         BTreeMap<String, std::sync::Arc<super::background_action::BackgroundJob>>,
     pub(super) diagnostics: Diagnostics,
     pub(super) storage: Option<crate::persistence::module_storage::ModuleStorageHost>,
+    pub(super) web_ui_supported: bool,
+}
+
+impl Default for WebPluginService {
+    fn default() -> Self {
+        Self {
+            interactions: Default::default(),
+            catalog: Default::default(),
+            invocations: Default::default(),
+            backgrounds: Default::default(),
+            diagnostics: Default::default(),
+            storage: None,
+            web_ui_supported: true,
+        }
+    }
 }
 
 fn preserve_registration(
@@ -184,10 +198,15 @@ impl WebPluginService {
         session_id: SessionId,
         revision: Revision,
     ) -> Result<(Self, String)> {
+        ensure!(
+            self.web_ui_supported,
+            "Legacy Web plugins are disabled in this WebView-free build"
+        );
         let mut window = Self {
             catalog: self.catalog.clone(),
             storage: self.storage.clone(),
             diagnostics: self.diagnostics.clone(),
+            web_ui_supported: self.web_ui_supported,
             ..Default::default()
         };
         let parent = self.authorize(document, None)?;
@@ -287,7 +306,7 @@ impl WebPluginService {
     ) -> Result<ActionRegistry> {
         let mut catalog = self.catalog.clone();
         catalog.retain_entries(|id| !excluded.contains(id));
-        catalog.append_to(base)
+        catalog.append_to(base, self.web_ui_supported)
     }
     pub(super) fn prepare_registry(
         &self,
@@ -302,7 +321,7 @@ impl WebPluginService {
                 );
             }
         }
-        next.append_to(base)
+        next.append_to(base, self.web_ui_supported)
     }
 
     pub(super) fn preserve_matching(&self, next: &mut WebPluginCatalog) {
@@ -403,6 +422,10 @@ impl WebPluginService {
             .iter()
             .find(|c| c.id == command.command_id)
             .context("Web command no longer exists")?;
+        ensure!(
+            self.web_ui_supported || !definition.runtime.is_webview(),
+            "Legacy Web plugins are disabled in this WebView-free build"
+        );
         let workspace = context.type_id == crate::features::tools::ENTRY_CONTEXT;
         ensure!(
             (workspace && !definition.needs_context())

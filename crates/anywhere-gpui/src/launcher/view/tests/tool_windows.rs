@@ -1,5 +1,5 @@
 use super::*;
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", feature = "legacy-webview"))]
 use anywhere_protocol::{HostView, InputMode};
 
 #[gpui_kit::test]
@@ -37,7 +37,7 @@ fn standalone_windows_construct_only_their_own_tool_editors(cx: &mut TestAppCont
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", feature = "legacy-webview"))]
 fn crc32(bytes: &[u8]) -> u32 {
     let mut crc = 0xffff_ffffu32;
     for &byte in bytes {
@@ -50,7 +50,7 @@ fn crc32(bytes: &[u8]) -> u32 {
     !crc
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", feature = "legacy-webview"))]
 fn write_test_awplugin(path: &std::path::Path, id: &str, name: &str, command_title: &str) {
     let manifest = serde_json::json!({
         "schemaVersion": 1,
@@ -130,7 +130,7 @@ fn write_test_awplugin(path: &std::path::Path, id: &str, name: &str, command_tit
     std::fs::write(path, archive).unwrap();
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", feature = "legacy-webview"))]
 fn open_live_web_tool(
     live: &LiveLauncher,
     query: &str,
@@ -225,7 +225,7 @@ fn builtin_json_workspace_is_staged_as_native_not_as_a_web_package(cx: &mut Test
     });
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", feature = "legacy-webview"))]
 #[gpui_kit::test]
 fn standalone_tool_window_is_unavailable_for_non_web_screens_and_available_for_web_tool(
     cx: &mut TestAppContext,
@@ -350,7 +350,7 @@ fn standalone_tool_window_is_unavailable_for_non_web_screens_and_available_for_w
     });
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", feature = "legacy-webview"))]
 #[gpui_kit::test]
 fn tool_window_and_reopened_launcher_keep_independent_query_and_lifetime(cx: &mut TestAppContext) {
     let directory = tempfile::tempdir().unwrap();

@@ -345,6 +345,75 @@ impl LauncherView {
         );
     }
 
+    pub(in crate::launcher::view) fn open_clipboard_item_in_json_workspace(
+        &mut self,
+        item_id: i64,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(live) = self.live.clone() else {
+            return;
+        };
+        let Some(item) = self
+            .clipboard
+            .model
+            .visible_item(self.clipboard.model.selected)
+            .filter(|item| item.id == item_id && item_supports_json_workspace(item))
+            .cloned()
+        else {
+            return;
+        };
+        let _ = item;
+        self.clipboard.model.operation_generation =
+            self.clipboard.model.operation_generation.wrapping_add(1);
+        let operation_id = self.clipboard.model.operation_generation;
+        let screen = self.screen;
+        let generation = self.live_state.generation;
+        let window_handle = self.window_handle;
+        let session_id = self.live_state.session_id;
+        let request = live.open_clipboard_in_json_workspace(item_id, session_id);
+        cx.spawn(async move |this, cx| {
+            let reply = request.await;
+            let _ = cx.update_window(window_handle, |_, window, cx| {
+                let _ = this.update(cx, |this, cx| {
+                    if operation_id != this.clipboard.model.operation_generation
+                        || screen != this.screen
+                        || generation != this.live_state.generation
+                    {
+                        return;
+                    }
+                    match reply {
+                        Ok(Ok(Some(result))) => {
+                            if let Some(destination) = result.view {
+                                this.tool_return_screen = Some(screen);
+                                this.open_action_destination(destination, window, cx);
+                            }
+                        }
+                        Ok(Ok(None)) => {
+                            this.set_notice(
+                                l10n::tool_unavailable_missing(this.locale),
+                                components::NoticeKind::Warning,
+                            );
+                        }
+                        Ok(Err(error)) => {
+                            this.set_notice(
+                                l10n::action_failed_with(this.locale, &error),
+                                components::NoticeKind::Error,
+                            );
+                        }
+                        Err(_) => {
+                            this.set_notice(
+                                l10n::tool_unavailable_missing(this.locale),
+                                components::NoticeKind::Error,
+                            );
+                        }
+                    }
+                    cx.notify();
+                });
+            });
+        })
+        .detach();
+    }
+
     pub(in crate::launcher::view) fn run_clipboard_command(
         &mut self,
         receiver: HostRequest<ClipboardSnapshot>,

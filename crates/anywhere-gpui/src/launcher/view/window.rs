@@ -2,24 +2,38 @@
 use super::*;
 
 impl LauncherView {
-    pub(super) fn desired_window_size(&self) -> gpui_kit::Size<gpui_kit::Pixels> {
-        let fixed = match self.screen {
-            Screen::Settings | Screen::BrowserWorkbench | Screen::WebList => {
-                Some((LAUNCHER_WIDTH, SETTINGS_HEIGHT))
+    pub(super) fn surface_kind(&self) -> crate::ui::layout::SurfaceKind {
+        use crate::ui::layout::SurfaceKind;
+        match self.screen {
+            Screen::Launcher if self.input_mode == InputMode::Environment => {
+                SurfaceKind::CurrentApp
             }
-            Screen::Clipboard | Screen::FileSearch => Some((LAUNCHER_WIDTH, 600.)),
-            Screen::ApplicationHistory => Some((760., 520.)),
-            Screen::PluginWorkspace => Some((900., 640.)),
-            Screen::WebTool | Screen::Tasks => Some((
-                crate::ui::TASKS_WINDOW_WIDTH,
-                crate::ui::TASKS_WINDOW_HEIGHT,
-            )),
-            Screen::WebPackages | Screen::UnsupportedTool => Some((LAUNCHER_WIDTH, 480.)),
-            Screen::ClipboardShelf => Some((480., 520.)),
-            Screen::Launcher => None,
-        };
-        if let Some((width, height)) = fixed {
-            return gpui_kit::size(px(width), px(height));
+            Screen::Launcher => SurfaceKind::Home,
+            Screen::FileSearch => SurfaceKind::FileSearch,
+            Screen::ApplicationHistory => SurfaceKind::ApplicationHistory,
+            Screen::BrowserWorkbench => SurfaceKind::BrowserWorkbench,
+            Screen::Clipboard => SurfaceKind::Clipboard,
+            Screen::ClipboardShelf => SurfaceKind::ClipboardShelf,
+            Screen::PluginWorkspace => SurfaceKind::JsonWorkspace,
+            Screen::WebList => SurfaceKind::Snippets,
+            Screen::Tasks => SurfaceKind::Tasks,
+            Screen::TextPad => SurfaceKind::TextPad,
+            Screen::WebTool => SurfaceKind::JsonWorkspace,
+            Screen::WebPackages => SurfaceKind::Packages,
+            Screen::Settings => SurfaceKind::Settings,
+            Screen::UnsupportedTool => SurfaceKind::UnsupportedTool,
+        }
+    }
+
+    pub(super) fn desired_window_size(&self) -> gpui_kit::Size<gpui_kit::Pixels> {
+        if self.screen != Screen::Launcher {
+            let spec = crate::ui::layout::layout_for(
+                self.surface_kind(),
+                crate::ui::layout::LayoutState::default(),
+                self.reading_scale(),
+                None,
+            );
+            return gpui_kit::size(px(spec.width), px(spec.height));
         }
         if self.root_navigation_open {
             return gpui_kit::size(
@@ -29,42 +43,26 @@ impl LauncherView {
                     + self.root_navigation_height()),
             );
         }
-        let has_controls = self.has_scope_bar();
-        let has_panel = self.launcher_has_panel();
-        let rows_height = if !self.model.rows.is_empty() {
-            self.model.rows.len() as f32
-                * components::RowDensity::Regular.height_at(self.reading_scale())
-                + 8.0
-        } else {
-            64.0
-        };
-        let scope_height = if has_controls {
-            metrics::PAGE_TOOLBAR_HEIGHT
-        } else {
-            0.0
-        };
-        let notice_height = self.launcher_notice_height();
-        let heading_height = if self.result_heading().is_some() {
-            24.0
-        } else {
-            0.0
-        };
-        let panel_divider = if has_panel || has_controls {
-            metrics::DIVIDER_WIDTH
-        } else {
-            0.0
-        };
-        let height = (self.launcher_input_height()
-            + scope_height
-            + panel_divider
-            + heading_height
-            + notice_height)
-            + if has_panel { rows_height } else { 0.0 };
-        let mut height = height.clamp(self.launcher_input_height(), 520.0);
-        if self.web_surface.interaction.is_some() {
-            height = height.max(300.0);
-        }
-        gpui_kit::size(px(LAUNCHER_WIDTH), px(height))
+        let spec = crate::ui::layout::layout_for(
+            self.surface_kind(),
+            crate::ui::layout::LayoutState {
+                compact: self.home_state.current.compact,
+                query_empty: self.model.query.trim().is_empty(),
+                has_filter: self.model.selected_scope.is_some(),
+                loading: self.model.loading,
+                result_count: self.model.rows.len(),
+                overlay_open: !matches!(
+                    self.home_state.overlay,
+                    crate::launcher::home_tools::HomeOverlay::None
+                ) || self.model.object_actions_active
+                    || self.model.menu_path().is_some()
+                    || self.web_surface.interaction.is_some(),
+                notice_height: self.launcher_notice_height().ceil() as u32,
+            },
+            self.reading_scale(),
+            None,
+        );
+        gpui_kit::size(px(spec.width), px(spec.height))
     }
 
     pub(super) fn effective_window_size(
@@ -108,7 +106,7 @@ impl LauncherView {
             font_size,
             &[gpui_kit::TextRun {
                 len: notice.len(),
-                font: gpui_kit::font(fonts::FONT_UI),
+                font: gpui_kit::font(crate::platform::ui_font_family()),
                 color: theme::primary(),
                 ..Default::default()
             }],

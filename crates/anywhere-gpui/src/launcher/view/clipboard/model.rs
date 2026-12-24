@@ -5,19 +5,61 @@ pub enum ClipboardKindFilter {
     #[default]
     All,
     Text,
+    Link,
     Image,
     File,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ClipboardActionKind {
+    Copy,
+    CopyAndReturn,
+    Preview,
+    OpenInJsonWorkspace,
+    Delete,
+    Refresh,
+    Details,
 }
 
 impl ClipboardKindFilter {
     pub fn matches(self, kind: &str) -> bool {
         match self {
             Self::All => true,
-            Self::Text => matches!(kind, "text" | "rich_text" | "link" | "color"),
+            Self::Text => matches!(kind, "text" | "rich_text" | "color"),
+            Self::Link => kind == "link",
             Self::Image => kind == "image",
             Self::File => matches!(kind, "file" | "files"),
         }
     }
+}
+
+pub fn item_supports_json_workspace(item: &ClipboardItem) -> bool {
+    matches!(item.kind.as_str(), "text" | "rich_text" | "link" | "color")
+        && !item.summary.trim().is_empty()
+}
+
+pub fn clipboard_actions_for(
+    screen: crate::launcher::view::Screen,
+    target: Option<&ClipboardItem>,
+    show_inspector: bool,
+) -> Vec<ClipboardActionKind> {
+    let Some(item) = target else {
+        return vec![ClipboardActionKind::Refresh];
+    };
+    let mut actions = vec![ClipboardActionKind::Copy];
+    if screen == crate::launcher::view::Screen::ClipboardShelf {
+        actions.push(ClipboardActionKind::CopyAndReturn);
+    }
+    actions.push(ClipboardActionKind::Preview);
+    if item_supports_json_workspace(item) {
+        actions.push(ClipboardActionKind::OpenInJsonWorkspace);
+    }
+    actions.push(ClipboardActionKind::Delete);
+    actions.push(ClipboardActionKind::Refresh);
+    if screen == crate::launcher::view::Screen::Clipboard && !show_inspector {
+        actions.push(ClipboardActionKind::Details);
+    }
+    actions
 }
 
 #[derive(Clone, Debug, Default)]

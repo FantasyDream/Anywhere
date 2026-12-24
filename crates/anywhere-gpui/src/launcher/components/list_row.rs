@@ -13,6 +13,68 @@ pub enum RowDensity {
     Compact,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RowKind {
+    Recent,
+    Search,
+    CurrentApp,
+    Standard,
+}
+
+impl RowKind {
+    pub fn height_at(self, scale: f32) -> f32 {
+        match self {
+            Self::Recent => (metrics::RECENT_ROW_HEIGHT * scale).max(metrics::RECENT_ROW_HEIGHT),
+            Self::Search => (metrics::SEARCH_ROW_HEIGHT * scale).max(metrics::SEARCH_ROW_HEIGHT),
+            Self::CurrentApp => {
+                (metrics::CURRENT_APP_ROW_HEIGHT * scale).max(metrics::CURRENT_APP_ROW_HEIGHT)
+            }
+            Self::Standard => RowDensity::Regular.height_at(scale),
+        }
+    }
+
+    #[cfg(test)]
+    pub fn step_at(self, scale: f32) -> f32 {
+        match self {
+            Self::Recent => self.height_at(scale),
+            Self::Search => (metrics::SEARCH_ROW_STEP * scale).max(metrics::SEARCH_ROW_STEP),
+            Self::CurrentApp => {
+                (metrics::CURRENT_APP_ROW_STEP * scale).max(metrics::CURRENT_APP_ROW_STEP)
+            }
+            Self::Standard => self.height_at(scale),
+        }
+    }
+
+    fn as_density(self) -> RowDensity {
+        match self {
+            Self::Recent => RowDensity::Compact,
+            Self::CurrentApp => RowDensity::Comfortable,
+            Self::Search | Self::Standard => RowDensity::Regular,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct RowVisualState {
+    pub enabled: bool,
+    pub selected: bool,
+    pub active_region: bool,
+    pub hovered: bool,
+    pub keyboard_focus: bool,
+}
+
+impl RowVisualState {
+    pub const fn new(enabled: bool, selected: bool) -> Self {
+        Self {
+            enabled,
+            selected,
+            active_region: true,
+            hovered: false,
+            keyboard_focus: false,
+        }
+    }
+}
+
 impl RowDensity {
     pub fn height_at(self, scale: f32) -> f32 {
         let vertical_padding = if self == Self::Compact {
@@ -87,9 +149,13 @@ impl RowDensity {
 pub struct ListRow {
     id: SharedString,
     density: RowDensity,
+    kind: Option<RowKind>,
     text_scale: f32,
     selected: bool,
     enabled: bool,
+    active_region: bool,
+    hovered: bool,
+    keyboard_focus: bool,
     aria_label: Option<SharedString>,
     leading: Option<AnyElement>,
     title: Option<SharedString>,
@@ -110,9 +176,13 @@ impl ListRow {
         Self {
             id: id.into(),
             density: RowDensity::Regular,
+            kind: None,
             text_scale: 1.,
             selected: false,
             enabled: true,
+            active_region: true,
+            hovered: false,
+            keyboard_focus: false,
             aria_label: None,
             leading: None,
             title: None,
@@ -134,6 +204,21 @@ impl ListRow {
         self
     }
 
+    pub fn row_kind(mut self, kind: RowKind) -> Self {
+        self.kind = Some(kind);
+        self.density = kind.as_density();
+        self
+    }
+
+    pub fn visual_state(mut self, state: RowVisualState) -> Self {
+        self.enabled = state.enabled;
+        self.selected = state.selected;
+        self.active_region = state.active_region;
+        self.hovered = state.hovered;
+        self.keyboard_focus = state.keyboard_focus;
+        self
+    }
+
     pub fn text_scale(mut self, scale: f32) -> Self {
         self.text_scale = scale;
         self
@@ -141,11 +226,6 @@ impl ListRow {
 
     pub fn selected(mut self, selected: bool) -> Self {
         self.selected = selected;
-        self
-    }
-
-    pub fn enabled(mut self, enabled: bool) -> Self {
-        self.enabled = enabled;
         self
     }
 
@@ -219,7 +299,22 @@ impl ListRow {
 
     pub fn build(self) -> Stateful<Div> {
         let leading_gap = self.density.default_leading_gap();
-        let text_gap = self.density.default_text_gap();
+        let is_search_kind = self.kind == Some(RowKind::Search);
+        let text_gap = if is_search_kind {
+            metrics::ROW_TEXT_GAP_COMPACT
+        } else {
+            self.density.default_text_gap()
+        };
+        let title_line_height = if is_search_kind {
+            metrics::ROW_TITLE_COMPACT_LINE_HEIGHT
+        } else {
+            self.density.title_line_height()
+        };
+        let inset_y = if is_search_kind {
+            metrics::ROW_INSET_Y_COMPACT
+        } else {
+            self.density.inset_y()
+        };
         let aria_label = self
             .aria_label
             .or_else(|| self.title.clone())
@@ -229,13 +324,14 @@ impl ListRow {
             (Some(source), None) => Some(source.clone()),
             (None, subtitle) => subtitle.clone(),
         };
-        let selected = self.selected && self.enabled;
+        let active_selected = self.selected && self.enabled && self.active_region;
+        let inactive_selected = self.selected && self.enabled && !self.active_region;
         let title_color = if self.enabled {
-            theme::result_ink(selected)
+            theme::result_ink(active_selected)
         } else {
             theme::muted()
         };
-        let subtitle_color = if selected {
+        let subtitle_color = if active_selected {
             theme::result_detail_ink(true)
         } else {
             self.subtitle_color.unwrap_or_else(|| {
@@ -246,7 +342,7 @@ impl ListRow {
                 }
             })
         };
-        let source_color = if selected {
+        let source_color = if active_selected {
             subtitle_color
         } else {
             theme::muted()
@@ -260,7 +356,7 @@ impl ListRow {
             let node = div()
                 .truncate()
                 .text_size(px(self.density.title_size() * self.text_scale))
-                .line_height(px(self.density.title_line_height() * self.text_scale))
+                .line_height(px(title_line_height * self.text_scale))
                 .font_weight(
                     self.title_weight
                         .unwrap_or_else(|| self.density.title_weight()),
@@ -330,7 +426,16 @@ impl ListRow {
             .px(px(metrics::ROW_PADDING_X - metrics::DIVIDER_WIDTH))
             .flex()
             .items_center()
-            .result_row(selected, self.enabled);
+            .result_row_state(
+                self.selected,
+                self.active_region,
+                self.enabled,
+                self.keyboard_focus,
+            )
+            .when(
+                self.hovered && self.enabled && !active_selected && !inactive_selected,
+                |el| el.bg(theme::hover()),
+            );
         if let Some(leading) = self.leading {
             surface = surface
                 .child(
@@ -350,6 +455,10 @@ impl ListRow {
         for trailing in self.trailing {
             surface = surface.child(div().flex_none().child(trailing));
         }
+        let row_height = self.kind.map_or_else(
+            || self.density.height_at(self.text_scale),
+            |kind| kind.height_at(self.text_scale),
+        );
         div()
             .id(self.id)
             .role(gpui_kit::Role::ListBoxOption)
@@ -358,9 +467,9 @@ impl ListRow {
             .when_some(description, |row, description| {
                 row.aria_description(description)
             })
-            .h(px(self.density.height_at(self.text_scale)))
+            .h(px(row_height))
             .flex_shrink_0()
-            .py(px(self.density.inset_y()))
+            .py(px(inset_y))
             .when(self.enabled, |row| row.cursor_pointer())
             .when(!self.enabled, |row| row.cursor_not_allowed())
             .child(surface)

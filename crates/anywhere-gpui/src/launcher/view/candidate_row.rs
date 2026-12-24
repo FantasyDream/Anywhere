@@ -93,8 +93,7 @@ pub(super) fn build_candidate_display_row(
     let mut item = components::ListRow::new(id)
         .density(components::RowDensity::Regular)
         .text_scale(scale)
-        .selected(selected)
-        .enabled(row.enabled)
+        .visual_state(components::RowVisualState::new(row.enabled, selected))
         .aria_label(row.title.clone())
         .leading(display.icon)
         .title(row.title.clone())
@@ -129,16 +128,35 @@ impl LauncherView {
             revision: self.model.revision,
             object_actions_active: self.model.object_actions_active,
         };
+        let quick_tools_active = self.quick_tool_region_active();
+        let active_selected = selected && !quick_tools_active;
+        let row_kind = if self.screen == Screen::Launcher
+            && !self.model.object_actions_active
+            && self.model.menu_path().is_none()
+        {
+            if self.home_tools_visible() {
+                components::RowKind::Recent
+            } else if self.input_mode == InputMode::Environment {
+                components::RowKind::CurrentApp
+            } else if !self.model.query.trim().is_empty() {
+                components::RowKind::Search
+            } else {
+                components::RowKind::Standard
+            }
+        } else {
+            components::RowKind::Standard
+        };
         let display = candidate_row_display(
             &mut self.icons.cache,
             &row,
             self.screen,
             self.model.object_actions_active,
-            selected,
+            active_selected,
         );
         let enabled = row.enabled;
         let is_menu = row.is_menu;
         let is_file = row.kind == CandidateKind::File;
+        let candidate_kind = row.kind;
         let shortcut = row.shortcut.clone();
         let can_preview = is_file && self.can_preview_selected_file();
         let can_show_actions = enabled
@@ -148,21 +166,42 @@ impl LauncherView {
             && self
                 .model
                 .can_show_object_actions(&row, self.screen == Screen::FileSearch);
-        let show_actions = selected && can_show_actions;
-        let show_preview = selected && enabled && can_preview && !show_actions;
+        let show_actions = active_selected && can_show_actions;
+        let show_preview = active_selected && enabled && can_preview && !show_actions;
         let primary_label = || primary_row_label(&row, self.locale);
-        let has_subtitle = display.display_subtitle.is_some();
+        let is_recent_row = row_kind == components::RowKind::Recent;
+        let has_subtitle = !is_recent_row && display.display_subtitle.is_some();
+        let mut display_for_row = display;
+        if is_recent_row {
+            display_for_row.display_subtitle = None;
+            display_for_row.source_label = None;
+        }
         let mut row = build_candidate_display_row(
             format!("candidate-{index}"),
             &row,
-            display,
+            display_for_row,
             &self.model.query,
             selected,
             self.reading_scale(),
         )
+        .row_kind(row_kind)
+        .visual_state(components::RowVisualState {
+            enabled,
+            selected,
+            active_region: !quick_tools_active,
+            hovered: false,
+            keyboard_focus: false,
+        })
         .title_id(format!("candidate-{index}-title"));
         if has_subtitle {
             row = row.subtitle_id(format!("candidate-{index}-subtitle"));
+        }
+        if self.screen == Screen::Launcher
+            && !self.model.object_actions_active
+            && self.model.menu_path().is_none()
+        {
+            row =
+                self.append_home_badges(row, candidate_kind, is_recent_row, index, active_selected);
         }
         if let Some(shortcut) = shortcut {
             row = row.trailing(
@@ -262,8 +301,51 @@ impl LauncherView {
             .test_support()
     }
 
+    fn append_home_badges(
+        &self,
+        mut row: components::ListRow,
+        candidate_kind: CandidateKind,
+        is_recent_row: bool,
+        index: usize,
+        active_selected: bool,
+    ) -> components::ListRow {
+        let badge_label = candidate_kind_badge(candidate_kind, self.locale);
+        let badge_bg = if active_selected {
+            gpui_kit::Hsla::from(gpui_kit::rgba(0xffffff24))
+        } else {
+            theme::hover()
+        };
+        let badge_color = theme::result_detail_ink(active_selected);
+        row = row.trailing(
+            div()
+                .flex_none()
+                .px(px(6.0))
+                .py(px(1.0))
+                .rounded(px(metrics::BADGE_RADIUS))
+                .bg(badge_bg)
+                .text_size(px(11.0 * self.reading_scale()))
+                .text_color(badge_color)
+                .child(badge_label),
+        );
+        if is_recent_row && index < 9 {
+            let index_label = crate::platform::primary_shortcut_label(&(index + 1).to_string());
+            row = row.trailing(
+                div()
+                    .flex_none()
+                    .pl(px(metrics::SPACE_XS))
+                    .text_size(px(11.0 * self.reading_scale()))
+                    .text_color(theme::result_detail_ink(active_selected))
+                    .child(index_label),
+            );
+        }
+        row
+    }
+
     fn select_candidate_with_pointer(&mut self, index: usize) {
         self.mark_scope_user_controlled();
+        if self.screen == Screen::Launcher {
+            self.home_state.region = crate::launcher::home_tools::HomeRegion::Results;
+        }
         if self.screen == Screen::FileSearch {
             self.file_search.browsing = true;
             self.file_search.advance_from = None;
@@ -319,6 +401,14 @@ impl LauncherView {
             ));
         }
         row_actions.pl(px(metrics::SPACE_XS))
+    }
+}
+
+fn candidate_kind_badge(kind: CandidateKind, locale: Locale) -> String {
+    match kind {
+        CandidateKind::File => l10n::kind_file_badge(locale),
+        CandidateKind::Application => l10n::kind_app_badge(locale),
+        CandidateKind::Action => l10n::kind_action_badge(locale),
     }
 }
 

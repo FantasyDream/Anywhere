@@ -126,6 +126,7 @@ impl LauncherView {
                 | Screen::BrowserWorkbench
                 | Screen::Tasks
                 | Screen::PluginWorkspace
+                | Screen::TextPad
         ) {
             if window.focused(cx).is_none() {
                 self.focus_page_editor(window, cx);
@@ -164,6 +165,119 @@ impl LauncherView {
         true
     }
 
+    fn apply_routed_key_decision(
+        &mut self,
+        decision: key_router::KeyDecision,
+        key: &str,
+        modifiers: KeyModifiers,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        match decision {
+            key_router::KeyDecision::PassToEditor | key_router::KeyDecision::PassToWidget => true,
+            key_router::KeyDecision::ConsumeRepeat => {
+                consume_keystroke(window, cx);
+                true
+            }
+            key_router::KeyDecision::Handle(key_router::KeyIntent::SwitchLauncherRootMode) => {
+                self.switch_launcher_root_mode(window, cx);
+                consume_keystroke(window, cx);
+                true
+            }
+            key_router::KeyDecision::Handle(key_router::KeyIntent::SearchFiles) => {
+                if self.search_files_from_launcher(window, cx) {
+                    consume_keystroke(window, cx);
+                    return true;
+                }
+                false
+            }
+            key_router::KeyDecision::Handle(key_router::KeyIntent::OpenEditPins) => {
+                let origin_tool = self
+                    .home_state
+                    .active_tool_id
+                    .clone()
+                    .unwrap_or_else(|| "files".to_owned());
+                self.dispatch_tool_intent(
+                    crate::launcher::home_tools::ToolIntent::OpenEditPins { origin_tool },
+                    window,
+                    cx,
+                );
+                consume_keystroke(window, cx);
+                true
+            }
+            key_router::KeyDecision::Handle(key_router::KeyIntent::OpenAllTools) => {
+                self.dispatch_tool_intent(
+                    crate::launcher::home_tools::ToolIntent::OpenAllTools,
+                    window,
+                    cx,
+                );
+                consume_keystroke(window, cx);
+                true
+            }
+            key_router::KeyDecision::Handle(key_router::KeyIntent::ToggleQuickToolsFocus) => {
+                if self.quick_tool_region_active() {
+                    self.leave_quick_tools_to_editor(window, cx);
+                } else {
+                    let index = self.active_quick_tool_index().unwrap_or(0);
+                    self.focus_quick_tool_slot(index, cx);
+                    self.surface_focus_handle.focus(window, cx);
+                }
+                consume_keystroke(window, cx);
+                true
+            }
+            key_router::KeyDecision::Handle(key_router::KeyIntent::MoveQuickTool(delta)) => {
+                self.move_quick_tool_slot(delta, cx);
+                consume_keystroke(window, cx);
+                true
+            }
+            key_router::KeyDecision::Handle(key_router::KeyIntent::ReorderQuickTool(delta)) => {
+                self.reorder_active_quick_tool(delta, cx);
+                consume_keystroke(window, cx);
+                true
+            }
+            key_router::KeyDecision::Handle(key_router::KeyIntent::OpenActiveQuickTool) => {
+                self.activate_active_quick_tool(window, cx);
+                consume_keystroke(window, cx);
+                true
+            }
+            key_router::KeyDecision::Handle(key_router::KeyIntent::ReturnQuickToolsToEditor) => {
+                self.leave_quick_tools_to_editor(window, cx);
+                consume_keystroke(window, cx);
+                true
+            }
+            key_router::KeyDecision::Handle(
+                key_router::KeyIntent::ReturnQuickToolsToEditorForTyping,
+            ) => {
+                self.leave_quick_tools_to_editor(window, cx);
+                true
+            }
+            key_router::KeyDecision::Handle(key_router::KeyIntent::FocusScopeBar) => {
+                self.focus_scope_bar(cx);
+                self.surface_focus_handle.focus(window, cx);
+                consume_keystroke(window, cx);
+                true
+            }
+            key_router::KeyDecision::Handle(key_router::KeyIntent::CycleScopeBar(delta)) => {
+                self.cycle_scope_bar_step(delta, cx);
+                consume_keystroke(window, cx);
+                true
+            }
+            key_router::KeyDecision::Handle(key_router::KeyIntent::ReturnScopeBarToEditor) => {
+                self.leave_scope_bar_to_editor(window, cx);
+                consume_keystroke(window, cx);
+                true
+            }
+            key_router::KeyDecision::Handle(key_router::KeyIntent::FocusPaneCycle(_)) => {
+                if self.move_focus_between_editor_and_controls(key, modifiers, window, cx) {
+                    consume_keystroke(window, cx);
+                    return true;
+                }
+                false
+            }
+            key_router::KeyDecision::Handle(key_router::KeyIntent::DelegateToScreen) => false,
+        }
+    }
+
     pub(super) fn intercept_window_keystroke(
         &mut self,
         event: &gpui_kit::KeystrokeEvent,
@@ -175,8 +289,13 @@ impl LauncherView {
         if self.window_handle != window.window_handle() {
             return;
         }
+        self.suppress_composing_keydown.set(false);
         if self.web_surface.interaction.is_some() {
             self.intercept_web_interaction_keystroke(event, modifiers, repeated, window, cx);
+            return;
+        }
+        if self.focused_editor_is_composing(window, cx) {
+            self.suppress_composing_keydown.set(true);
             return;
         }
         if self.settings_modal_active() {
@@ -190,17 +309,78 @@ impl LauncherView {
             self.dispatch_key_and_consume(event, modifiers, repeated, window, cx);
             return;
         }
-        // Dropdown menus own navigation, confirmation and dismissal while focused.
-        if event
+        let popup_menu_open = event
             .context_stack
             .iter()
-            .any(|context| context.contains("PopupMenu"))
-        {
+            .any(|context| context.contains("PopupMenu"));
+        let active_pinned = self
+            .home_state
+            .active_tool_id
+            .as_deref()
+            .is_some_and(|id| id != crate::launcher::home_tools::ALL_TOOLS_SLOT_ID);
+        let is_control_or_nav = matches!(
+            event.keystroke.key.as_str(),
+            "enter"
+                | "return"
+                | "escape"
+                | "tab"
+                | "backspace"
+                | "delete"
+                | "up"
+                | "down"
+                | "left"
+                | "right"
+        );
+        let character_input = !is_control_or_nav
+            && matches!(
+                event.input_preference,
+                gpui_kit::InputPreference::CharacterInput
+            );
+        let printable_typing = character_input
+            || (!is_control_or_nav
+                && !modifiers.command
+                && !modifiers.control
+                && !modifiers.alt
+                && (event.keystroke.key_char.is_some()
+                    || event.keystroke.key.chars().count() == 1));
+        let decision = key_router::route_key(
+            key_router::KeyRoutingContext {
+                screen: self.screen,
+                input_mode: self.input_mode,
+                home_tools_visible: self.home_tools_visible(),
+                home_region: self.home_state.region,
+                home_overlay: (&self.home_state.overlay).into(),
+                root_navigation_open: self.root_navigation_open,
+                object_actions_active: self.model.object_actions_active,
+                preview_open: self.preview.open,
+                settings_modal_active: false,
+                recording_shortcut: false,
+                popup_menu_open,
+                editor_focused: self.active_editor_focused(window, cx),
+                editor_composing: false,
+                has_scope_bar: self.has_scope_bar(),
+                has_pinned_tool_active: active_pinned,
+                empty_action: self.launcher_empty_action(),
+                has_search_files_shortcut: self.can_search_launcher_query_in_files(),
+            },
+            key_router::RoutedKeyEvent {
+                key: event.keystroke.key.as_str(),
+                modifiers,
+                repeated,
+                character_input: printable_typing,
+            },
+        );
+        if self.apply_routed_key_decision(
+            decision,
+            event.keystroke.key.as_str(),
+            modifiers,
+            window,
+            cx,
+        ) {
             return;
         }
-        if self.move_focus_between_editor_and_controls(&event.keystroke.key, modifiers, window, cx)
-        {
-            consume_keystroke(window, cx);
+        // Dropdown menus own navigation, confirmation and dismissal while focused.
+        if popup_menu_open {
             return;
         }
         if self.screen == Screen::PluginWorkspace {
@@ -228,14 +408,12 @@ impl LauncherView {
             self.dispatch_key_and_consume(event, modifiers, repeated, window, cx);
             return;
         }
-        if matches!(
-            event.input_preference,
-            gpui_kit::InputPreference::CharacterInput
-        ) {
+        if character_input {
             return;
         }
         let input = build_key_input(event, modifiers, repeated);
         if self.filter_repeated_key(&input) == input::KeyFlow::Handled
+            || self.handle_home_overlay_key(&input, window, cx) == input::KeyFlow::Handled
             || self.handle_overlay_keys(&input, window, cx) == input::KeyFlow::Handled
             || self.handle_user_shortcut_key(&input, cx) == input::KeyFlow::Handled
         {
@@ -249,8 +427,22 @@ impl LauncherView {
             self.dispatch_key_and_consume(event, modifiers, repeated, window, cx);
             return;
         }
-        if self.screen == Screen::Settings
-            && is_scope_tab_shortcut(event.keystroke.key.as_str(), modifiers)
+        if matches!(
+            self.screen,
+            Screen::Settings
+                | Screen::FileSearch
+                | Screen::Clipboard
+                | Screen::ClipboardShelf
+                | Screen::ApplicationHistory
+                | Screen::BrowserWorkbench
+                | Screen::WebList
+                | Screen::Tasks
+        ) && !self.model.object_actions_active
+            && !self.page_actions_visible()
+            && !modifiers.command
+            && !modifiers.control
+            && !modifiers.alt
+            && event.keystroke.key.eq_ignore_ascii_case("tab")
         {
             let backwards = event.keystroke.modifiers.shift;
             cx.defer_in(window, move |_, window, cx| {
@@ -260,13 +452,6 @@ impl LauncherView {
                     window.focus_next(cx);
                 }
             });
-            consume_keystroke(window, cx);
-            return;
-        }
-        if is_tool_page_tab_shortcut(self.screen, event.keystroke.key.as_str(), modifiers) {
-            if self.screen == Screen::BrowserWorkbench {
-                self.cycle_browser_mode(event.keystroke.modifiers.shift, cx);
-            }
             consume_keystroke(window, cx);
             return;
         }
@@ -282,10 +467,7 @@ impl LauncherView {
         if self.handle_preview_keystroke(
             event.keystroke.key.as_str(),
             modifiers.modified,
-            matches!(
-                event.input_preference,
-                gpui_kit::InputPreference::CharacterInput
-            ),
+            character_input,
             repeated,
             window,
             cx,
@@ -293,27 +475,10 @@ impl LauncherView {
             consume_keystroke(window, cx);
             return;
         }
-        if matches!(input.key, "enter" | "return")
-            && modifiers.shift
-            && !modifiers.command
-            && !modifiers.control
-            && !modifiers.alt
-            && self.active_editor_focused(window, cx)
-            && self.search_files_from_launcher(window, cx)
-        {
-            consume_keystroke(window, cx);
-            return;
-        }
-        if matches!(
-            event.input_preference,
-            gpui_kit::InputPreference::CharacterInput
-        ) || !is_scope_tab_shortcut(event.keystroke.key.as_str(), modifiers)
+        if !is_scope_tab_shortcut(event.keystroke.key.as_str(), modifiers)
             || !self.active_editor_focused(window, cx)
-            || !((self.screen == Screen::FileSearch && !self.model.object_actions_active)
-                || (self.screen == Screen::Launcher
-                    && self.has_scope_bar()
-                    && !self.model.object_actions_active
-                    && self.model.menu_path().is_none()))
+            || !(self.screen == Screen::Launcher
+                && self.launcher_empty_action() == Some(LauncherEmptyAction::SearchAllScopes))
         {
             return;
         }

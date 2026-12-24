@@ -166,6 +166,20 @@ impl LauncherRows {
             Storage::Files { .. } => &[],
         }
     }
+
+    pub fn loaded_file_page_count(&self) -> usize {
+        match &self.0 {
+            Storage::Projected(_) => 0,
+            Storage::Files { candidates, .. } => candidates.page_count(),
+        }
+    }
+
+    pub fn loaded_file_candidate_count(&self) -> usize {
+        match &self.0 {
+            Storage::Projected(_) => 0,
+            Storage::Files { candidates, .. } => candidates.len(),
+        }
+    }
 }
 
 impl From<Vec<LauncherRow>> for LauncherRows {

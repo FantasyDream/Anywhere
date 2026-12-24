@@ -6,6 +6,10 @@ license.workspace = true
 description = "Anywhere desktop application"
 publish = false
 
+[features]
+default = []
+legacy-webview = ["dep:gpui-webview", "dep:wry"]
+
 [dependencies]
 anyhow.workspace = true
 anywhere-core.workspace = true
@@ -18,7 +22,7 @@ tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 gpui-kit = { version = "=1.0.0", default-features = false, features = ["gpui-fast", "component", "assets", "x11", "web-threads"] }
-gpui-webview = { version = "=1.0.0", default-features = false, features = ["gpui-fast"] }
+gpui-webview = { version = "=1.0.0", default-features = false, features = ["gpui-fast"], optional = true }
 image = { version = "0.25", default-features = false }
 smallvec = "1"
 hashlink = "0.12.2"
@@ -27,7 +31,7 @@ rfd = "0.18"
 sys-locale = "0.3"
 url.workspace = true
 raw-window-handle = "=0.6.2"
-wry = "=0.57.3"
+wry = { version = "=0.57.3", optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"

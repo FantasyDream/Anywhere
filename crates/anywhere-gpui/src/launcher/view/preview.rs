@@ -546,9 +546,12 @@ impl LauncherView {
             && self.web_surface.interaction.is_none()
             && event_handle_matches(self, handle)
         {
+            #[cfg(feature = "legacy-webview")]
             if let Some(web_view) = &self.web_surface.view {
                 let _ = web_view.read(cx).raw().focus();
             }
+            #[cfg(not(feature = "legacy-webview"))]
+            let _ = cx;
         }
     }
 

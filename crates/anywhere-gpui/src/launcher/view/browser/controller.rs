@@ -61,13 +61,17 @@ impl LauncherView {
         backwards: bool,
         cx: &mut Context<Self>,
     ) {
-        use BrowserWorkbenchMode::{Bookmarks, History, Tabs};
-        let mode = match (self.browser.model.mode, backwards) {
-            (Tabs, false) | (History, true) => Bookmarks,
-            (Bookmarks, false) | (Tabs, true) => History,
-            (History, false) | (Bookmarks, true) => Tabs,
-        };
-        self.select_browser_mode(mode, cx);
+        let modes = self.browser.model.available_modes();
+        if modes.is_empty() {
+            return;
+        }
+        let current = modes
+            .iter()
+            .position(|m| *m == self.browser.model.mode)
+            .unwrap_or(0) as isize;
+        let step = if backwards { -1 } else { 1 };
+        let next = (current + step).rem_euclid(modes.len() as isize) as usize;
+        self.select_browser_mode(modes[next], cx);
     }
 
     pub(in crate::launcher::view) fn select_browser_mode(

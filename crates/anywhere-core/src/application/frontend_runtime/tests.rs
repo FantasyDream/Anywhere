@@ -380,3 +380,19 @@ fn runtime_paths_are_explicit() {
         PathBuf::from("/tmp/plugins")
     );
 }
+
+#[tokio::test]
+async fn web_ui_disabled_rejects_web_documents_while_preserving_packages() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = RuntimePaths::new(dir.path().join("data"), dir.path().join("plugins"));
+    let runtime =
+        ApplicationRuntime::open_with_platform(paths, Arc::new(WebQuietPlatform)).unwrap();
+    runtime.set_web_ui_supported(false);
+    assert!(!runtime.supports_web_ui());
+    let err = runtime
+        .open_web_document("invocation-ignored", None)
+        .await
+        .expect_err("web document must fail when web UI is disabled");
+    assert!(err.to_string().contains("WebView-free"));
+    assert!(runtime.web_package_statuses().is_ok());
+}

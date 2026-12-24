@@ -165,7 +165,7 @@ pub(super) fn start(
 }
 pub(super) fn service(package: &VerifiedWebPackage) -> (WebPluginService, ActionRegistry) {
     let catalog = catalog(package);
-    let registry = catalog.append_to(&ActionRegistry::default()).unwrap();
+    let registry = catalog.append_to(&ActionRegistry::default(), true).unwrap();
     let mut service = WebPluginService::default();
     service.replace_catalog(catalog);
     (service, registry)
@@ -203,7 +203,7 @@ fn windows_bind_keeps_the_custom_protocol_origin_used_by_the_host() {
     let package = package_manifest(manifest, "hello");
     let catalog =
         WebPluginCatalog::prepare(WebPlatform::Windows, [(&package, approval(&package))]).unwrap();
-    let registry = catalog.append_to(&ActionRegistry::default()).unwrap();
+    let registry = catalog.append_to(&ActionRegistry::default(), true).unwrap();
     let mut service = WebPluginService::default();
     service.replace_catalog(catalog);
     let input = context("document");
@@ -1004,4 +1004,78 @@ async fn file_search_object_actions_include_web_commands_and_block_replaced_targ
         .await
         .unwrap();
     assert_eq!(blocked.status, ActionStatus::Failed);
+}
+
+#[test]
+fn hybrid_package_blocks_webview_pre_dispatch_while_preserving_background_and_list() {
+    let manifest = serde_json::json!({
+        "schemaVersion": 1,
+        "id": "dev.example.hybrid",
+        "name": "Hybrid",
+        "version": "1.0.0",
+        "apiVersion": "2",
+        "platforms": ["macos"],
+        "entry": "index.html",
+        "permissions": [{"name": "context.read", "types": [TEXT]}],
+        "background": {
+            "entry": "background.js"
+        },
+        "commands": [
+            {"id": "open", "title": "Web View", "accepts": [TEXT], "entrypoint": "workspace"},
+            {"id": "bg", "title": "Background", "accepts": [TEXT], "entrypoint": "bg", "runtime": "background"},
+            {"id": "list", "title": "List", "accepts": [TEXT], "entrypoint": "list", "runtime": "list"}
+        ]
+    });
+    let pkg = verified_package(
+        manifest,
+        &[
+            ("index.html", b"hello"),
+            ("background.js", b"export default {};"),
+        ],
+    );
+    let catalog = WebPluginCatalog::prepare(WebPlatform::Macos, [(&pkg, approval(&pkg))]).unwrap();
+    let registry = catalog
+        .append_to(&ActionRegistry::default(), false)
+        .unwrap();
+
+    let web_def = registry.get("web:dev.example.hybrid:open").unwrap();
+    let bg_def = registry.get("web:dev.example.hybrid:bg").unwrap();
+    let list_def = registry.get("web:dev.example.hybrid:list").unwrap();
+    assert!(matches!(
+        web_def.availability,
+        crate::core::action::availability::AvailabilityRule::Disabled { .. }
+    ));
+    assert!(matches!(
+        bg_def.availability,
+        crate::core::action::availability::AvailabilityRule::Enabled
+    ));
+    assert!(matches!(
+        list_def.availability,
+        crate::core::action::availability::AvailabilityRule::Enabled
+    ));
+
+    let mut service = WebPluginService {
+        web_ui_supported: false,
+        ..Default::default()
+    };
+    service.replace_catalog(catalog);
+
+    let crate::core::action::descriptor::ActionExecutor::WebCommand(web_cmd) = &web_def.executor
+    else {
+        panic!("expected WebCommand");
+    };
+    let crate::core::action::descriptor::ActionExecutor::WebCommand(bg_cmd) = &bg_def.executor
+    else {
+        panic!("expected WebCommand");
+    };
+    let err = service
+        .start(web_cmd, &context("text"), 1, 1, None, "Finder")
+        .unwrap_err();
+    assert!(err.to_string().contains("WebView-free"));
+    assert!(matches!(
+        service
+            .start(bg_cmd, &context("text"), 1, 1, None, "Finder")
+            .unwrap(),
+        HostView::WebPlugin { .. }
+    ));
 }

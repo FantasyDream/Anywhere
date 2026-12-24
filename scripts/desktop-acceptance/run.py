@@ -1679,6 +1679,33 @@ def native_text_transform(case):
     case.note('native_text_transform', 'uppercase/lowercase/copy verified')
 
 
+def native_text_pad(case):
+    case.launch()
+    case.step('Open native Text Pad and verify ephemeral multi-draft flow')
+    case.open_search_action('文本草稿', ['打开', 'Open'])
+    wait_for(lambda: case.ask('control-value', identifier='text-pad-editor'),
+             lambda state: state.get('present'), STEP_TIMEOUT,
+             'Native Text Pad editor did not open')
+    case.press_control(['示例', 'Sample'], role='AXButton')
+    wait_for(lambda: case.ask('control-value', identifier='text-pad-editor'),
+             lambda state: bool(state.get('value', '').strip()), STEP_TIMEOUT,
+             'Text Pad sample did not populate editor')
+    case.press_control(['复制', 'Copy'], role='AXButton')
+    case.press_control(['新建草稿', 'New draft'], role='AXButton')
+    wait_for(lambda: case.ask('control-value', identifier='text-pad-editor'),
+             lambda state: state.get('value', '') == '', STEP_TIMEOUT,
+             'New Text Pad draft tab did not clear active editor')
+    case.press_control(['返回', 'Back'], role='AXButton')
+    wait_for(lambda: case.ask('has-control', labels=['放弃', 'Discard']),
+             lambda state: state.get('present'), STEP_TIMEOUT,
+             'Text Pad discard confirmation did not appear')
+    case.press_control(['放弃', 'Discard'], role='AXButton')
+    wait_for(lambda: case.ask('control-value', identifier=INPUT_ID),
+             lambda state: state.get('present'), STEP_TIMEOUT,
+             'Did not return to Launcher after discarding Text Pad drafts')
+    case.note('native_text_pad', 'sample/copy/new-draft/discard verified')
+
+
 def web_package_cancel_and_approve(case):
     case.launch()
     package = BUILD / 'web-examples' / 'dev.example.text-pad.awplugin'
@@ -2305,7 +2332,10 @@ SCENARIOS = {
     'NATIVE-006':
         ('native Text Transform import, uppercase, lowercase and copy',
          native_text_transform),
-    'PKG-002': ('Web tool import cancel then approve Text Pad',
+    'NATIVE-007':
+        ('native Text Pad sample, multi-draft tab and discard confirmation',
+         native_text_pad),
+    'PKG-002': ('Web package review cancel then approve without WebView host',
                 web_package_cancel_and_approve),
     'FILE-001': ('File Search entry, no implicit scan and parent query return',
                  file_search_entry),
@@ -2355,6 +2385,7 @@ UI_REQUIREMENTS = {
     'NATIVE-002': ('accessibility', 'post_events'),
     'NATIVE-003': ('accessibility', 'post_events'),
     'NATIVE-006': ('accessibility', 'screen_capture', 'post_events'),
+    'NATIVE-007': ('accessibility', 'post_events'),
     'PKG-002': ('accessibility', 'screen_capture', 'post_events'),
     'FILE-001': ('accessibility', 'post_events'),
     'FILE-002': ('accessibility', 'screen_capture', 'post_events'),

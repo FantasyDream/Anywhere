@@ -197,7 +197,7 @@ async fn failed_package_save_does_not_revoke_an_open_document() {
     app.begin_activation().unwrap();
     let invocation = {
         let mut web = app.web_plugins.lock().unwrap();
-        let registry = web.catalog.append_to(&Default::default()).unwrap();
+        let registry = web.catalog.append_to(&Default::default(), true).unwrap();
         start(&mut web, &reference(&registry), &context("input"))
     };
     let binding = app
@@ -247,7 +247,10 @@ async fn retained_document_preserves_origin_but_invalidates_old_epoch() {
     );
     let mut service = WebPluginService::default();
     service.replace_catalog(catalog(&package));
-    let registry = service.catalog.append_to(&Default::default()).unwrap();
+    let registry = service
+        .catalog
+        .append_to(&Default::default(), true)
+        .unwrap();
     let command = reference(&registry);
     let invocation = start(&mut service, &command, &context("text"));
     let old = service.bind(&invocation, WebPlatform::Macos).unwrap();
@@ -277,7 +280,7 @@ async fn unchanged_enable_preserves_document_and_execution_catalog() {
     app.begin_activation().unwrap();
     let invocation = {
         let mut web = app.web_plugins.lock().unwrap();
-        let registry = web.catalog.append_to(&Default::default()).unwrap();
+        let registry = web.catalog.append_to(&Default::default(), true).unwrap();
         start(&mut web, &reference(&registry), &context("input"))
     };
     let binding = app

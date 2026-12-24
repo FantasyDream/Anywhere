@@ -7,7 +7,14 @@ impl LauncherView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let panel = self.render_history_actions(cx);
-        let content = self.render_history_results(cx);
+        let content = div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(self.render_history_results(cx))
+            .child(self.render_history_footer(cx))
+            .into_any_element();
         let page_title = l10n::app_history(self.locale);
         let refresh = components::page_refresh_button("app-history-refresh", self.locale)
             .disabled(self.app_history.model.loading)
@@ -31,6 +38,47 @@ impl LauncherView {
             .into_any_element();
         self.render_tool_surface("app-history-surface", "ApplicationHistory", page, panel, cx)
             .into_any_element()
+    }
+
+    fn render_history_footer(&self, cx: &mut Context<Self>) -> AnyElement {
+        let scale = self.reading_scale();
+        let count = self.app_history.model.items.len();
+        let left = div()
+            .text_size(px(metrics::LABEL_SIZE * scale))
+            .text_color(theme::secondary())
+            .child(l10n::file_found_count(self.locale, count as i64))
+            .into_any_element();
+        let has_selected = self.app_history.model.selected_item().is_some();
+        let open_desc =
+            components::ActionDescriptor::new("app-history-footer-open", l10n::open(self.locale))
+                .shortcut("↵")
+                .enabled(has_selected);
+        let actions_desc = components::ActionDescriptor::new(
+            "app-history-footer-actions",
+            l10n::actions(self.locale),
+        )
+        .shortcut(crate::platform::primary_shortcut_label("K"))
+        .enabled(has_selected);
+        let right = div()
+            .flex()
+            .items_center()
+            .gap(px(metrics::SPACE_XS))
+            .child(
+                components::footer_action_button(&open_desc, true, false, scale).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.use_selected_history_item(cx);
+                    }),
+                ),
+            )
+            .child(components::footer_divider())
+            .child(
+                components::footer_action_button(&actions_desc, false, false, scale).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.open_fallback_app_history_actions(cx);
+                    }),
+                ),
+            );
+        components::footer_bar("app-history-footer", left, right).into_any_element()
     }
 
     fn render_history_actions(&self, cx: &mut Context<Self>) -> Option<AnyElement> {

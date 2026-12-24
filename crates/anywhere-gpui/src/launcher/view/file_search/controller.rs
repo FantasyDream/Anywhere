@@ -173,17 +173,6 @@ impl LauncherView {
         match input.key {
             "down" if !modified => self.select_file_search(1, cx),
             "up" if !modified => self.select_file_search(-1, cx),
-            "tab"
-                if is_scope_tab_shortcut(input.key, input.modifiers)
-                    && self.active_editor_focused(window, cx) =>
-            {
-                if input.modifiers.shift {
-                    self.file_search.previous_filter();
-                } else {
-                    self.file_search.next_filter();
-                }
-                self.apply_file_filter_change(cx);
-            }
             "enter" | "return" => self.activate_selection(cx),
             "escape" => {
                 if self.model.object_actions_active {

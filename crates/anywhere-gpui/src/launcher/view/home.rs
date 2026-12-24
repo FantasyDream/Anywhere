@@ -5,6 +5,14 @@ impl LauncherView {
     pub(super) fn render_launcher(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let has_scope_bar = self.has_scope_bar();
         let has_panel = self.launcher_has_panel();
+        let home_tools_visible = self.home_tools_visible();
+        let show_footer = self.screen == Screen::Launcher
+            && !self.root_navigation_open
+            && !self.model.object_actions_active
+            && self.model.menu_path().is_none()
+            && !(self.input_mode == InputMode::Search
+                && self.model.query.trim().is_empty()
+                && self.home_state.current.compact);
         let scope_controls = has_scope_bar.then(|| self.render_launcher_scope_bar(cx));
         let result_heading = self.result_heading();
         let rows = self.render_launcher_rows(cx);
@@ -17,18 +25,22 @@ impl LauncherView {
             .on_action(cx.listener(Self::on_action_toggle_preview))
             .on_action(cx.listener(Self::on_action_close_preview_to_editor))
             .on_action(cx.listener(Self::on_action_toggle_object_actions))
-            .on_action(cx.listener(Self::on_action_toggle_root_navigation))
+            .on_action(cx.listener(Self::on_action_switch_root_mode))
             .size_full()
             .flex()
             .flex_col()
             .child(search_header);
-        if has_panel || self.root_navigation_open {
+        if has_panel || self.root_navigation_open || home_tools_visible {
             root = root.child(div().h(px(metrics::DIVIDER_WIDTH)).bg(theme::divider()));
         }
         if self.root_navigation_open {
             return root
                 .child(self.render_root_navigation(cx))
                 .into_any_element();
+        }
+        if home_tools_visible {
+            root = root.child(self.render_home_quick_tools(cx));
+            root = root.child(div().h(px(metrics::DIVIDER_WIDTH)).bg(theme::divider()));
         }
         if let Some(controls) = scope_controls {
             root = root.child(controls);
@@ -38,7 +50,8 @@ impl LauncherView {
                 div()
                     .id("launcher-result-heading")
                     .test_support()
-                    .h(px(24.))
+                    .aria_label(title.clone())
+                    .h(px(metrics::SECTION_HEADER_HEIGHT))
                     .px(px(22.))
                     .flex()
                     .items_center()
@@ -48,8 +61,10 @@ impl LauncherView {
                             .flex_1()
                             .min_w(px(0.))
                             .truncate()
-                            .text_size(px(11.))
-                            .line_height(px(11. * metrics::CAPTION_LINE_HEIGHT))
+                            .text_size(px(metrics::LABEL_SIZE * self.reading_scale()))
+                            .line_height(px(metrics::LABEL_SIZE
+                                * metrics::CAPTION_LINE_HEIGHT
+                                * self.reading_scale()))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(theme::secondary())
                             .child(title),
@@ -85,7 +100,24 @@ impl LauncherView {
             );
         }
         if has_panel {
-            root = root.child(rows);
+            if home_tools_visible && !self.model.loading && !self.model.rows.is_empty() {
+                let recent_list_height =
+                    4.0 * metrics::RECENT_ROW_HEIGHT * self.reading_scale() + 4.0;
+                root = root.child(
+                    div()
+                        .flex_none()
+                        .h(px(recent_list_height))
+                        .min_h_0()
+                        .flex()
+                        .flex_col()
+                        .child(rows),
+                );
+            } else {
+                root = root.child(rows);
+            }
+        }
+        if show_footer {
+            root = root.child(self.render_home_footer(cx));
         }
         root.into_any_element()
     }
@@ -304,7 +336,7 @@ impl LauncherView {
                 .role(gpui_kit::Role::Button)
                 .aria_label(label.clone())
                 .cursor_pointer()
-                .size(px(metrics::SEARCH_LEADING_SLOT))
+                .size(px(metrics::ROW_ICON_SLOT))
                 .flex_none()
                 .flex()
                 .items_center()
@@ -327,7 +359,7 @@ impl LauncherView {
                 .into_any_element()
         } else {
             div()
-                .size(px(metrics::SEARCH_LEADING_SLOT))
+                .size(px(metrics::ROW_ICON_SLOT))
                 .flex_none()
                 .flex()
                 .items_center()
@@ -423,7 +455,7 @@ impl LauncherView {
                     0.
                 }))
             .flex_shrink_0()
-            .px(px(metrics::SPACE_XL - metrics::SPACE_SM))
+            .px(px(metrics::ROW_PADDING_X))
             .flex()
             .items_center()
             .child(leading_control)
@@ -477,7 +509,7 @@ impl LauncherView {
             .flex_none()
             .flex()
             .flex_col()
-            .mx(px(metrics::SPACE_SM))
+            .mx(px(metrics::LIST_PADDING_X))
             .my(px(metrics::SPACE_MD / 2.))
             .child(input_row)
             .when_some(below, |header, controls| {
@@ -652,6 +684,13 @@ impl LauncherView {
         if self.input_mode == InputMode::Content {
             return Some(l10n::content_actions(self.locale));
         }
+        if self.home_tools_visible() && !self.model.loading && !self.model.rows.is_empty() {
+            return Some(if self.model.has_real_usage() {
+                l10n::recent_used(self.locale)
+            } else {
+                l10n::suggested_label(self.locale)
+            });
+        }
         None
     }
 
@@ -691,7 +730,8 @@ impl LauncherView {
 
 impl LauncherView {
     pub(super) fn launcher_has_panel(&self) -> bool {
-        self.model.loading
+        self.home_tools_visible()
+            || self.model.loading
             || !self.model.rows.is_empty()
             || !self.model.query.trim().is_empty()
             || self.model.selected_scope.is_some()

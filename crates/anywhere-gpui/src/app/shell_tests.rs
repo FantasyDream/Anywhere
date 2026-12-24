@@ -4,11 +4,7 @@ use crate::{
     launcher::ToolWindowView,
     platform::product_window_background,
     test_support::{open_window, ready},
-    ui::{
-        component_theme::configure_component_theme,
-        design_tokens::{fonts, metrics},
-        theme,
-    },
+    ui::{design_tokens::metrics, theme},
 };
 use gpui_kit::{px, size, WindowBackgroundAppearance, WindowKind, WindowOptions};
 use gpui_kit::{test::TestWindowExt as _, TestAppContext, VisualTestContext};
@@ -21,7 +17,14 @@ use std::{
 #[gpui_kit::test]
 #[cfg(not(windows))]
 fn main_window_starts_hidden_as_a_floating_spotlight_surface(cx: &mut TestAppContext) {
+    let _guard = crate::platform::test_material_lock();
     cx.update(gpui_kit::init);
+    crate::platform::set_material_environment_for_test(
+        crate::platform::WindowAppearance::Light,
+        false,
+        false,
+        false,
+    );
     assert!(matches!(
         app_activation_policy(),
         gpui_kit::ActivationPolicy::Accessory
@@ -32,13 +35,148 @@ fn main_window_starts_hidden_as_a_floating_spotlight_surface(cx: &mut TestAppCon
     assert!(!options.is_resizable);
     assert!(!options.is_minimizable);
     assert!(matches!(options.kind, WindowKind::PopUp));
-    assert!(matches!(
+    assert_eq!(
         options.window_background,
-        WindowBackgroundAppearance::Transparent
-    ));
+        WindowBackgroundAppearance::Blurred
+    );
     let titlebar = options.titlebar.expect("launcher titlebar options");
     assert!(titlebar.appears_transparent);
     assert!(titlebar.traffic_light_position.is_none());
+}
+
+#[gpui_kit::test]
+fn all_application_windows_share_gpui_blurred_and_opaque_fallback(cx: &mut TestAppContext) {
+    let _guard = crate::platform::test_material_lock();
+    cx.update(gpui_kit::init);
+    crate::platform::set_material_environment_for_test(
+        crate::platform::WindowAppearance::Light,
+        false,
+        false,
+        false,
+    );
+    assert_eq!(
+        cx.update(main_window_options).window_background,
+        WindowBackgroundAppearance::Blurred
+    );
+    assert_eq!(
+        cx.update(shelf_window_options).window_background,
+        WindowBackgroundAppearance::Blurred
+    );
+    assert_eq!(
+        cx.update(tasks_window_options).window_background,
+        WindowBackgroundAppearance::Blurred
+    );
+    assert_eq!(
+        cx.update(|cx| tool_window_options("Tool".into(), cx))
+            .window_background,
+        WindowBackgroundAppearance::Blurred
+    );
+
+    for (reduce_transparency, increase_contrast, effect_unavailable) in [
+        (true, false, false),
+        (false, true, false),
+        (false, false, true),
+    ] {
+        crate::platform::set_material_environment_for_test(
+            crate::platform::WindowAppearance::Dark,
+            reduce_transparency,
+            increase_contrast,
+            effect_unavailable,
+        );
+        assert_eq!(
+            cx.update(main_window_options).window_background,
+            WindowBackgroundAppearance::Opaque
+        );
+        assert_eq!(
+            cx.update(shelf_window_options).window_background,
+            WindowBackgroundAppearance::Opaque
+        );
+        assert_eq!(
+            cx.update(tasks_window_options).window_background,
+            WindowBackgroundAppearance::Opaque
+        );
+        assert_eq!(
+            cx.update(|cx| tool_window_options("Tool".into(), cx))
+                .window_background,
+            WindowBackgroundAppearance::Opaque
+        );
+    }
+
+    crate::platform::set_material_environment_for_test(
+        crate::platform::WindowAppearance::Light,
+        false,
+        false,
+        false,
+    );
+    assert_eq!(
+        cx.update(main_window_options).window_background,
+        WindowBackgroundAppearance::Blurred
+    );
+}
+
+#[gpui_kit::test]
+fn theme_and_page_changes_without_backdrop_mode_change_do_not_reset_window_background(
+    cx: &mut TestAppContext,
+) {
+    let _guard = crate::platform::test_material_lock();
+    cx.update(gpui_kit::init);
+    crate::platform::set_material_environment_for_test(
+        crate::platform::WindowAppearance::Light,
+        false,
+        false,
+        false,
+    );
+    let (window, launcher) = open_window(
+        cx,
+        WindowOptions {
+            show: false,
+            focus: false,
+            window_background: product_window_background(),
+            ..Default::default()
+        },
+        |window, cx| cx.new(|cx| LauncherView::new(window, cx)),
+    );
+    cx.update_window(window, |_, window, cx| {
+        launcher.update(cx, |launcher, cx| {
+            let _ = launcher.sync_window_background_appearance(window);
+            let initial_updates = launcher.background_update_count();
+
+            // Switching light <-> dark without changing Blurred mode does not re-apply background.
+            crate::platform::set_material_environment_for_test(
+                crate::platform::WindowAppearance::Dark,
+                false,
+                false,
+                false,
+            );
+            assert!(!launcher.sync_window_background_appearance(window));
+            assert_eq!(launcher.background_update_count(), initial_updates);
+
+            // Opening settings and rendering frames do not re-apply background.
+            launcher.open_settings(window, cx);
+            assert!(!launcher.sync_window_background_appearance(window));
+            assert_eq!(launcher.background_update_count(), initial_updates);
+
+            // Enabling reduce transparency switches once to Opaque, and clearing restores Blurred once.
+            crate::platform::set_material_environment_for_test(
+                crate::platform::WindowAppearance::Dark,
+                true,
+                false,
+                false,
+            );
+            assert!(launcher.sync_window_background_appearance(window));
+            assert_eq!(launcher.background_update_count(), initial_updates + 1);
+
+            crate::platform::set_material_environment_for_test(
+                crate::platform::WindowAppearance::Dark,
+                false,
+                false,
+                false,
+            );
+            assert!(launcher.sync_window_background_appearance(window));
+            assert_eq!(launcher.background_update_count(), initial_updates + 2);
+        });
+    })
+    .unwrap();
 }
 
 #[gpui_kit::test]
@@ -91,9 +229,15 @@ fn runtime_startup_worker_does_not_block_the_caller() {
 #[test]
 fn component_theme_uses_the_product_typography_and_control_tokens() {
     let mut theme = gpui_kit::component::Theme::default();
-    configure_component_theme(&mut theme);
-    assert_eq!(theme.font_family.as_ref(), fonts::FONT_UI);
-    assert_eq!(theme.mono_font_family.as_ref(), fonts::FONT_MONO);
+    crate::ui::component_theme::configure_component_theme(&mut theme);
+    assert_eq!(
+        theme.font_family.as_ref(),
+        crate::platform::ui_font_family()
+    );
+    assert_eq!(
+        theme.mono_font_family.as_ref(),
+        crate::platform::mono_font_family()
+    );
     assert_eq!(theme.font_size, px(metrics::BODY_SIZE));
     assert_eq!(theme.colors.background, theme::transparent());
     assert_eq!(theme.tokens.background, theme::transparent().into());
@@ -107,6 +251,7 @@ fn component_theme_uses_the_product_typography_and_control_tokens() {
 
 #[gpui_kit::test]
 fn component_theme_customizes_tokens_after_dark_mode_loads(cx: &mut TestAppContext) {
+    let _guard = crate::platform::test_material_lock();
     cx.update(gpui_kit::init);
     cx.update(install_component_theme);
 
@@ -118,7 +263,10 @@ fn component_theme_customizes_tokens_after_dark_mode_loads(cx: &mut TestAppConte
             gpui_kit::component::ThemeMode::Dark
         };
         assert_eq!(theme.mode, expected_mode);
-        assert_eq!(theme.font_family.as_ref(), fonts::FONT_UI);
+        assert_eq!(
+            theme.font_family.as_ref(),
+            crate::platform::ui_font_family()
+        );
         assert_eq!(theme.colors.background, theme::transparent());
         assert_eq!(theme.tokens.background, theme::transparent().into());
         assert_eq!(theme.tokens.input.color, theme::control_border());
@@ -146,7 +294,7 @@ fn component_root_does_not_paint_over_native_material(cx: &mut TestAppContext) {
         WindowOptions {
             show: false,
             focus: false,
-            window_background: WindowBackgroundAppearance::Transparent,
+            window_background: WindowBackgroundAppearance::Blurred,
             ..Default::default()
         },
         |_, cx| cx.new(|_| ClearContent),
@@ -216,6 +364,7 @@ fn tasks_window_open_task_resolves_after_the_window_is_registered(cx: &mut TestA
 
 #[gpui_kit::test]
 fn tool_window_uses_transparent_frameless_glass_chrome(cx: &mut TestAppContext) {
+    let _guard = crate::platform::test_material_lock();
     cx.update(gpui_kit::init);
     let options = cx.update(|cx| tool_window_options("JSON Workspace".into(), cx));
     assert!(options.show);
@@ -302,6 +451,10 @@ fn clipboard_shelf_uses_a_resizable_normal_window_before_floating_configuration(
     assert!(options.is_minimizable);
     assert!(matches!(options.kind, WindowKind::Normal));
     assert_eq!(options.window_min_size, Some(size(px(360.), px(360.))));
+    assert_eq!(
+        options.window_bounds.map(|b| b.get_bounds().size),
+        Some(size(px(458.), px(540.)))
+    );
     assert_eq!(
         options
             .titlebar

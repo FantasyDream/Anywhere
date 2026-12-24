@@ -8,7 +8,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     const MAX_STORAGE_KEYS: u32 = 16;
     const MAX_RESOLVERS: u32 = 16;
     const MAX_COMMANDS: u32 = 32;
-    const MAX_MODES: u32 = 4;
+    const MAX_MODES: u32 = 6;
     const MAX_ACTIONS: u32 = 16;
 
     let arguments: Vec<_> = std::env::args().skip(1).collect();

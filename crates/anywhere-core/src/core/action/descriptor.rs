@@ -530,7 +530,7 @@ mod tests {
     #[test]
     fn exact_type_match_and_builtin_command_count() {
         let registry = crate::application::builtin_registry();
-        assert_eq!(registry.commands().count(), 31);
+        assert_eq!(registry.commands().count(), 32);
         let url = recognized_contexts("https://github.com")
             .into_iter()
             .find(|c| c.type_id == URL)

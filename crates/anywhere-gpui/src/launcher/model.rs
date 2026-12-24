@@ -264,6 +264,18 @@ impl LauncherModel {
             .is_some_and(|state| state.session_id == session_id)
     }
 
+    pub fn has_real_usage(&self) -> bool {
+        self.source.as_ref().is_some_and(|state| state.has_usage)
+    }
+
+    pub fn loaded_file_page_count(&self) -> usize {
+        self.rows.loaded_file_page_count()
+    }
+
+    pub fn loaded_file_candidate_count(&self) -> usize {
+        self.rows.loaded_file_candidate_count()
+    }
+
     pub fn show_shortcut_choices(
         &mut self,
         state: Arc<LauncherState>,

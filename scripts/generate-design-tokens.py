@@ -2,6 +2,7 @@
 """Generate presentation-only GPUI and Web tokens from one source. Colors are ARGB."""
 import argparse
 import json
+import math
 from pathlib import Path
 import re
 import sys
@@ -72,6 +73,31 @@ def expand_palettes(raw_palettes):
     return expanded
 
 
+def expand_desktop(raw_desktop):
+    if not isinstance(raw_desktop, dict) or set(raw_desktop) != {
+            'light', 'dark'
+    }:
+        raise ValueError('Desktop palettes must contain exactly light and dark')
+    light = raw_desktop['light']
+    dark = raw_desktop['dark']
+    if not isinstance(light, dict) or not isinstance(dark, dict):
+        raise ValueError('Desktop light and dark entries must be objects')
+    roles = list(light)
+    if not roles:
+        raise ValueError('Desktop palette roles cannot be empty')
+    if set(dark) != set(roles):
+        raise ValueError('Desktop dark roles differ from light')
+    for mode_name, palette in (('light', light), ('dark', dark)):
+        for key, value in palette.items():
+            if not re.fullmatch(r'[a-z][A-Za-z0-9]*', key):
+                raise ValueError(f'Invalid desktop token name: {key}')
+            if any(os_name in key.lower()
+                   for os_name in ('macos', 'windows', 'win32')):
+                raise ValueError(f'OS-specific desktop role forbidden: {key}')
+            css_color(value)
+    return {'light': dict(light), 'dark': dict(dark)}, roles
+
+
 def expand_contrast(expanded_palettes, fixed, contrast):
     if set(contrast) != {'opaqueDark', 'glassDark', 'glassLight', 'fixed'}:
         raise ValueError('Contrast keys must cover all palettes and fixed')
@@ -96,6 +122,7 @@ def render(spec):
     if spec.get('schemaVersion') != 3 or spec.get('colorFormat') != 'ARGB':
         raise ValueError('Unsupported design token schema')
     palettes = expand_palettes(spec['palettes'])
+    desktop, desktop_roles = expand_desktop(spec['desktop'])
     fixed = spec['fixed']
     for value in fixed.values():
         css_color(value)
@@ -210,13 +237,25 @@ def render(spec):
     append_struct_const('FIXED_CONTRAST', 'FixedColors', fixed_roles,
                         contrast_sets['fixed'])
 
+    rust += [
+        '}', '', 'pub mod desktop {',
+        '    #[derive(Clone, Copy, Debug, Eq, PartialEq)]',
+        '    pub struct DesktopPalette {'
+    ]
+    for key in desktop_roles:
+        rust.append(f'        pub {rust_field(key)}: u32,')
+    rust += ['    }', '']
+    append_struct_const('LIGHT', 'DesktopPalette', desktop_roles,
+                        desktop['light'])
+    append_struct_const('DARK', 'DesktopPalette', desktop_roles,
+                        desktop['dark'])
+
     rust += ['}', '', 'pub mod metrics {']
     for key, item in spec['metrics'].items():
         value, unit = item['value'], item['unit']
-        if isinstance(value, bool) or not isinstance(
-                value, (int, float)) or not 0 <= value <= 1000 or unit not in [
-                    'px', 'number', 'fontWeight'
-                ]:
+        if (isinstance(value, bool) or not isinstance(value, (int, float)) or
+                not math.isfinite(value) or not 0 < value <= 1000 or
+                unit not in ['px', 'number', 'fontWeight']):
             raise ValueError('Invalid numeric design token')
         if unit == 'fontWeight':
             if value not in range(100, 1000, 100):

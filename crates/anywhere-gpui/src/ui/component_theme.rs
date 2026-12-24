@@ -1,14 +1,11 @@
 //! Projection of Anywhere design tokens onto GPUI Kit controls.
-use super::{
-    design_tokens::{fonts, metrics},
-    theme,
-};
+use super::{design_tokens::metrics, theme};
 use gpui_kit::{px, App as GpuiApp};
 
 pub(crate) fn configure_component_theme(theme: &mut gpui_kit::component::Theme) {
-    theme.font_family = fonts::FONT_UI.into();
+    theme.font_family = crate::platform::ui_font_family().into();
     theme.font_size = px(metrics::BODY_SIZE);
-    theme.mono_font_family = fonts::FONT_MONO.into();
+    theme.mono_font_family = crate::platform::mono_font_family().into();
     theme.mono_font_size = px(metrics::PREVIEW_CODE_SIZE);
     theme.radius = px(metrics::CONTROL_RADIUS);
     theme.window_radius = px(crate::ui::LAUNCHER_CORNER_RADIUS);

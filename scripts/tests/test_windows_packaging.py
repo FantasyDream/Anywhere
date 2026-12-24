@@ -113,6 +113,7 @@ class WindowsPackagingTests(unittest.TestCase):
         self.assertEqual(manifest['executable_sha256'],
                          hashlib.sha256(self.payload).hexdigest())
         self.assertEqual(manifest['architecture'], 'x64')
+        self.assertTrue(manifest['webview_free'])
         with zipfile.ZipFile(qa / 'tools.zip') as tools:
             for name in test_package.TOOLS:
                 self.assertEqual(tools.read(f'{name}.exe'), self.payload)

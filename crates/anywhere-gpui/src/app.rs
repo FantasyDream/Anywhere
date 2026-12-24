@@ -67,16 +67,24 @@ impl ProductShell {
     fn apply_appearance(&self, cx: &mut Context<Self>) {
         cx.set_reduce_motion(crate::platform::uses_reduce_motion());
         install_component_theme(cx);
-        self.launcher
-            .update(cx, |launcher, cx| launcher.platform_appearance_changed(cx));
+        let main_handle = self.launcher.read(cx).window_handle();
+        let _ = main_handle.update(cx, |_, window, cx| {
+            self.launcher.update(cx, |launcher, cx| {
+                launcher.sync_window_background_appearance(window);
+                launcher.platform_appearance_changed(cx);
+            });
+        });
         for (handle, tool) in self
             .launcher
             .read(cx)
             .tool_window_handles()
             .collect::<Vec<_>>()
         {
-            let _ = handle.update(cx, |_, _, cx| {
-                let _ = tool.update(cx, |tool, cx| tool.platform_appearance_changed(cx));
+            let _ = handle.update(cx, |_, window, cx| {
+                let _ = tool.update(cx, |tool, cx| {
+                    tool.sync_window_background_appearance(window);
+                    tool.platform_appearance_changed(cx);
+                });
             });
         }
         cx.refresh_windows();

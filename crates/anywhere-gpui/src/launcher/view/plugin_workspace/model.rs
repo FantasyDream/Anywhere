@@ -25,6 +25,7 @@ pub(crate) enum PluginWorkspaceShortcut {
     NextMode,
     PreviousMode,
     FocusFormula,
+    CyclePane { backward: bool },
     Run,
     CopyResult,
     ToggleActions,
@@ -990,6 +991,12 @@ pub(crate) fn effective_shortcut(
     }
     if modifiers.primary_only() && key.eq_ignore_ascii_case("l") {
         return Some(PluginWorkspaceShortcut::FocusFormula);
+    }
+    if !modifiers.command && !modifiers.control && !modifiers.alt && key.eq_ignore_ascii_case("f6")
+    {
+        return Some(PluginWorkspaceShortcut::CyclePane {
+            backward: modifiers.shift,
+        });
     }
     if modifiers.primary_only() && key.eq_ignore_ascii_case("k") {
         return Some(PluginWorkspaceShortcut::ToggleActions);

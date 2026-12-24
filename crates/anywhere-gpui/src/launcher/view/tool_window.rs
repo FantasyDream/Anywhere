@@ -28,6 +28,11 @@ pub(super) enum ToolWindowOpenOrigin {
         session_id: Option<anywhere_protocol::SessionId>,
         workspace_generation: u64,
     },
+    TextPad {
+        key: String,
+        generation: u64,
+        session_id: Option<anywhere_protocol::SessionId>,
+    },
 }
 
 impl ToolWindowOpenOrigin {
@@ -37,11 +42,12 @@ impl ToolWindowOpenOrigin {
                 expected_handle, ..
             } => expected_handle,
             Self::PluginWorkspace { invocation_id, .. } => invocation_id,
+            Self::TextPad { key, .. } => key,
         }
     }
 
-    fn is_plugin_workspace(&self) -> bool {
-        matches!(self, Self::PluginWorkspace { .. })
+    fn keeps_parent_open(&self) -> bool {
+        matches!(self, Self::PluginWorkspace { .. } | Self::TextPad { .. })
     }
 }
 
@@ -108,13 +114,21 @@ impl LauncherView {
     }
 
     pub(super) fn can_open_tool_window(&self) -> bool {
-        self.kind != ViewKind::ToolWindow
-            && self.live.is_some()
-            && self.screen == Screen::WebTool
-            && self.web_surface.document.is_some()
-            && !self.web_surface.opening
-            && !self.web_surface.needs_resume
-            && self.tool_windows.opening.is_none()
+        if self.kind == ViewKind::ToolWindow
+            || self.live.is_none()
+            || self.tool_windows.opening.is_some()
+        {
+            return false;
+        }
+        match self.screen {
+            Screen::WebTool => {
+                self.web_surface.document.is_some()
+                    && !self.web_surface.opening
+                    && !self.web_surface.needs_resume
+            }
+            Screen::TextPad => true,
+            _ => false,
+        }
     }
 
     pub(super) fn matches_tool_window_origin(&self, origin: &ToolWindowOpenOrigin) -> bool {
@@ -152,6 +166,11 @@ impl LauncherView {
                                 && workspace.generation == *workspace_generation
                         })
             }
+            ToolWindowOpenOrigin::TextPad {
+                generation,
+                session_id,
+                ..
+            } => self.screen == Screen::TextPad && current(*generation, *session_id),
         }
     }
 
@@ -178,7 +197,7 @@ impl LauncherView {
         cx: &mut Context<Self>,
     ) {
         self.record_opened_tool_window(origin, opened);
-        if self.matches_tool_window_origin(origin) && !origin.is_plugin_workspace() {
+        if self.matches_tool_window_origin(origin) && !origin.keeps_parent_open() {
             self.go_back(window, cx);
         }
     }
@@ -213,7 +232,7 @@ impl LauncherView {
     ) {
         let options = crate::app::tool_window_options(title, cx);
         let parent = cx.weak_entity();
-        let native = origin.is_plugin_workspace();
+        let native = origin.keeps_parent_open();
         let close_parent_window = (!native).then_some(self.window_handle);
         let opened = gpui_kit::open_window(options, cx, move |window, cx| {
             crate::platform::configure_tool_window(window);
@@ -265,8 +284,12 @@ impl LauncherView {
         .detach();
     }
 
-    pub(super) fn open_tool_window(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_tool_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.can_open_tool_window() {
+            return;
+        }
+        if self.screen == Screen::TextPad {
+            self.open_text_pad_tool_window(window, cx);
             return;
         }
         let Some(document) = self.web_surface.document.as_ref() else {
@@ -309,6 +332,50 @@ impl LauncherView {
                 view.web_surface.invocation_id = Some(invocation.clone());
                 view.poll_web_document(live.open_web_document(invocation, None), cx);
                 view.refocus_active_editor(window, cx);
+            },
+            cx,
+        );
+        cx.notify();
+    }
+
+    pub(super) fn open_text_pad_tool_window(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(live) = self.live.clone() else {
+            return;
+        };
+        let child_live = match live.standalone_tool_window() {
+            Ok(child) => child,
+            Err(error) => {
+                self.set_notice(error.to_string(), components::NoticeKind::Error);
+                cx.notify();
+                return;
+            }
+        };
+        let draft_id = self.text_pad.active_draft_id();
+        let key = format!("text.pad.{draft_id}");
+        if self.activate_existing_tool_window(&key, cx) {
+            return;
+        }
+        let initial = self.text_pad.text(cx);
+        let title = l10n::text_pad_title(self.locale);
+        let locale = self.locale;
+        let origin = ToolWindowOpenOrigin::TextPad {
+            key: key.clone(),
+            generation: self.live_state.generation,
+            session_id: self.live_state.session_id,
+        };
+        self.tool_windows.opening = Some(key);
+        self.spawn_tool_window(
+            title,
+            origin,
+            child_live,
+            locale,
+            move |view, _, window, cx| {
+                view.open_text_pad(&initial, window, cx);
+                view.text_pad.focus_editor(window, cx);
             },
             cx,
         );

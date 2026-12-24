@@ -81,6 +81,20 @@ class DesignTokenTests(unittest.TestCase):
                 },
                 'fixed': {}
             },
+            'desktop': {
+                'light': {
+                    'window': '#fff6f6f6',
+                    'primary': '#ff202022',
+                    'selectionFill': '#ff0069dc',
+                    'selectionInk': '#ffffffff'
+                },
+                'dark': {
+                    'window': '#ff242424',
+                    'primary': '#fff6f6f7',
+                    'selectionFill': '#ff0962c8',
+                    'selectionInk': '#ffffffff'
+                }
+            },
             'fixed': {
                 'menuSurface': '#ff2b2e35'
             },
@@ -114,6 +128,12 @@ class DesignTokenTests(unittest.TestCase):
                       rust)
         self.assertIn('pub fn web_variables(&self)', rust)
         self.assertIn('pub const FONT_UI: &str = ".SystemUIFont";', rust)
+        self.assertIn('pub mod desktop {', rust)
+        self.assertIn('pub const LIGHT: DesktopPalette = DesktopPalette {',
+                      rust)
+        self.assertIn('pub const DARK: DesktopPalette = DesktopPalette {', rust)
+        css2, rust2 = module.render(self.valid())
+        self.assertEqual((css, rust), (css2, rust2))
 
     def test_invalid_units_weights_and_style_injection_are_rejected(self):
         for mutate in [
@@ -134,6 +154,10 @@ class DesignTokenTests(unittest.TestCase):
                 lambda s: s['fixed'].update(primary='#ff000000'),
                 lambda s: s['contrast']['opaqueDark'].update(unknown='#ff000000'
                                                             ),
+                lambda s: s['metrics']['radius'].update(value=0),
+                lambda s: s['metrics']['radius'].update(value=-4),
+                lambda s: s['desktop']['dark'].pop('primary'),
+                lambda s: s['desktop']['light'].update(primary='#123456'),
         ]:
             value = copy.deepcopy(self.valid())
             mutate(value)
@@ -234,6 +258,31 @@ class DesignTokenTests(unittest.TestCase):
                     self.assertGreaterEqual(
                         _contrast_ratio(_parse_argb(palette[role]), editor),
                         4.5, (name, role, raw_base))
+
+    def test_desktop_light_and_dark_roles_match_and_meet_contrast(self):
+        spec_data = json.loads(
+            (ROOT / 'resources/design-tokens.json').read_text())
+        desktop, roles = module.expand_desktop(spec_data['desktop'])
+        self.assertEqual(set(desktop['light']), set(desktop['dark']))
+        self.assertIn('selectionFill', roles)
+        for mode_name, palette in desktop.items():
+            for surface_role in ('window', 'surface', 'elevated', 'field'):
+                bg = _parse_argb(palette[surface_role])
+                self.assertEqual(bg[0], 1.0, (mode_name, surface_role))
+                for ink_role in ('primary', 'secondary', 'muted', 'accent'):
+                    self.assertGreaterEqual(
+                        _contrast_ratio(_parse_argb(palette[ink_role]), bg),
+                        4.5,
+                        (mode_name, surface_role, ink_role),
+                    )
+            self.assertGreaterEqual(
+                _contrast_ratio(
+                    _parse_argb(palette['selectionInk']),
+                    _parse_argb(palette['selectionFill']),
+                ),
+                4.5,
+                mode_name,
+            )
 
 
 if __name__ == '__main__':

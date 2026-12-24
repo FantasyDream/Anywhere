@@ -61,6 +61,7 @@ impl Render for LauncherView {
                 Screen::WebTool => self.render_web_tool(window, cx),
                 Screen::WebList => self.render_web_list(cx),
                 Screen::PluginWorkspace => self.render_plugin_workspace(window, cx),
+                Screen::TextPad => self.render_text_pad(window, cx),
                 Screen::UnsupportedTool => self.render_unsupported_tool(cx),
                 Screen::Settings => self.render_settings(window, cx),
             }
@@ -80,10 +81,15 @@ impl Render for LauncherView {
             .overflow_hidden()
             .bg(theme::window_background(opaque_canvas))
             .text_color(theme::primary())
-            .font_family(fonts::FONT_UI)
+            .font_family(crate::platform::ui_font_family())
             .font_weight(FontWeight::NORMAL)
             .on_key_down(
                 cx.listener(|this, event: &gpui_kit::KeyDownEvent, window, cx| {
+                    if this.suppress_composing_keydown.replace(false)
+                        || this.focused_editor_is_composing(window, cx)
+                    {
+                        return;
+                    }
                     if this.shortcuts.recording.is_some()
                         || (this.screen == Screen::Settings
                             && !this.preview.open
@@ -124,6 +130,7 @@ impl Render for LauncherView {
                     ))
                 },
             )
+            .children(self.render_home_overlay(cx))
             .children(self.render_web_host_interaction(cx))
             .when(
                 self.is_settings_surface() && self.settings_editor.close_pending,
@@ -166,6 +173,7 @@ impl Render for LauncherView {
                         | Screen::WebTool
                         | Screen::WebList
                         | Screen::PluginWorkspace
+                        | Screen::TextPad
                         | Screen::UnsupportedTool
                 ),
                 |element| element.h_full(),

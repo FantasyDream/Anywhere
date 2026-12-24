@@ -6,6 +6,7 @@ pub mod platform;
 pub mod plugin_open;
 pub mod settings;
 pub mod ui;
+#[cfg(feature = "legacy-webview")]
 pub mod web_tool;
 
 pub const PRODUCT_NAME: &str = "Anywhere";

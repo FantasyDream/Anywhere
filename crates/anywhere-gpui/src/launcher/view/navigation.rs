@@ -730,6 +730,7 @@ impl LauncherView {
             self.close_web_surface(cx);
         } else {
             self.web_surface.needs_resume = true;
+            #[cfg(feature = "legacy-webview")]
             if self.web_surface.view.is_some() {
                 let _ = self.evaluate_web_script(&visibility_script(false), cx);
             }
@@ -766,7 +767,7 @@ impl LauncherView {
             })
     }
 
-    fn release_workspace(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn release_workspace(&mut self, cx: &mut Context<Self>) {
         self.presence.clear_retention();
         self.close_plugin_workspace(cx);
         self.close_web_surface(cx);
@@ -789,6 +790,7 @@ impl LauncherView {
         };
         self.tasks.model.release_workspace();
         self.tasks.model.pending_selection = None;
+        self.text_pad.model.clear();
         if matches!(
             self.runtime_state,
             RuntimeState::Ready | RuntimeState::Preview
@@ -809,7 +811,7 @@ impl LauncherView {
         cx.notify();
     }
 
-    fn clear_workspace_editors(&self, window: &mut Window, cx: &mut Context<Self>) {
+    fn clear_workspace_editors(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(input) = &self.input {
             set_input_value(input, "", window, cx);
         }
@@ -821,10 +823,11 @@ impl LauncherView {
         self.tasks.clear_input(window, cx);
         self.browser.clear_input(window, cx);
         self.web_list.clear_input(window, cx);
+        self.text_pad.clear_deferred_editors(window, cx);
     }
 
     fn should_retain_workspace(&self) -> bool {
-        if self.kind.is_auxiliary() {
+        if self.kind.is_auxiliary() || self.screen == Screen::TextPad {
             return false;
         }
         self.screen != Screen::Launcher

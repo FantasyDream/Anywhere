@@ -1,4 +1,5 @@
 use super::*;
+use crate::host::HomePreferences;
 
 #[derive(Debug)]
 pub struct SettingsFailure {
@@ -89,7 +90,7 @@ impl LiveLauncher {
 
     pub fn set_preferences(
         &self,
-        preferences: HostPreferences,
+        mut preferences: HostPreferences,
     ) -> HostRequest<(HostPreferences, Option<String>)> {
         let locale = preferences.ui_language.locale();
         let application = self.application.clone();
@@ -106,6 +107,7 @@ impl LiveLauncher {
             let _guard = preferences_write.lock().await;
             let event = tokio::task::spawn_blocking(move || {
                 let previous = HostPreferences::load(&path)?;
+                preferences.home = previous.home.clone();
                 let roots = if preferences.file_search_enabled {
                     directory_access.reconcile(&preferences.file_search_roots)?
                 } else {
@@ -165,6 +167,29 @@ impl LiveLauncher {
                     ))
                 }),
                 Err(error) => anyhow::bail!("preferences worker could not finish: {error}"),
+            }
+        })
+    }
+
+    pub fn set_home_preferences(&self, home: HomePreferences) -> HostRequest<HomePreferences> {
+        let path = self.preferences_path.clone();
+        let preferences_write = self.preferences_write.clone();
+        let preferences_cache = self.preferences_cache.clone();
+        self.request(async move {
+            let _guard = preferences_write.lock().await;
+            let result = tokio::task::spawn_blocking(move || {
+                let mut current = HostPreferences::load(&path)?;
+                let sanitized = home.sanitized();
+                current.home = sanitized.clone();
+                current.save(&path)?;
+                *anywhere_core::core::sync::lock_state(&preferences_cache, "preferences_cache")? =
+                    current;
+                Ok::<_, anyhow::Error>(sanitized)
+            })
+            .await;
+            match result {
+                Ok(inner) => inner,
+                Err(error) => anyhow::bail!("home preferences worker could not finish: {error}"),
             }
         })
     }

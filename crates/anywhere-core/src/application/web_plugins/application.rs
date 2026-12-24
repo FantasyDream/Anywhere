@@ -4,6 +4,12 @@ use anyhow::{Context, Result};
 use anywhere_protocol::web_plugin::{WebInvocation, WebPlatform};
 
 impl Application {
+    pub fn set_web_ui_supported(&self, supported: bool) {
+        self.web_plugins.set_web_ui_supported(supported);
+        let base = self.resolver.base_registry();
+        self.replace_registry((*base).clone());
+    }
+
     pub fn replace_registry(&self, registry: crate::core::action::descriptor::ActionRegistry) {
         let excluded = self.native_plugins.installed_ids().unwrap_or_default();
         let session_id = {

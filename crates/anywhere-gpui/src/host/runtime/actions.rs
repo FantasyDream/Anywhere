@@ -31,6 +31,20 @@ impl LiveLauncher {
             .shortcut_input_mode(&binding.action_id, &routes)
     }
 
+    pub fn wait_command_binding(
+        &self,
+        session_id: SessionId,
+        revision: Revision,
+        action_id: String,
+    ) -> HostRequest<BindingResolution> {
+        let application = self.application.application().clone();
+        self.request(async move {
+            application
+                .wait_action_binding(session_id, revision, &action_id)
+                .await
+        })
+    }
+
     pub fn wait_action_shortcut(
         &self,
         session_id: SessionId,

@@ -42,6 +42,10 @@ impl ApplicationRuntime {
         invocation_id: &str,
         resume_handle: Option<&str>,
     ) -> Result<WebDocumentBinding> {
+        anyhow::ensure!(
+            self.supports_web_ui(),
+            "Legacy Web plugins are disabled in this WebView-free build"
+        );
         let platform = self
             .shared
             .web_platform

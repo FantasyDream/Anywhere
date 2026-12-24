@@ -50,7 +50,7 @@ impl LauncherView {
                         div()
                             .min_w(px(0.))
                             .whitespace_normal()
-                            .font_family(fonts::FONT_MONO)
+                            .font_family(crate::platform::mono_font_family())
                             .text_size(px(metrics::CAPTION_SIZE))
                             .text_color(theme::primary())
                             .child(id),
@@ -74,7 +74,7 @@ impl LauncherView {
                             .test_support()
                             .min_w(px(0.))
                             .whitespace_normal()
-                            .font_family(fonts::FONT_MONO)
+                            .font_family(crate::platform::mono_font_family())
                             .text_size(px(metrics::CAPTION_SIZE))
                             .text_color(theme::primary())
                             .child(input),

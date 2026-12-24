@@ -16,6 +16,11 @@ use gpui_kit::{
     SharedString, Styled, Subscription, TestSupportExt as _, Window,
 };
 
+#[cfg(feature = "legacy-webview")]
+use crate::web_tool::{
+    bootstrap_script, canvas_script, plain_response, reply_script, state_script, visibility_script,
+    web_theme_script, WebDocumentPolicy,
+};
 use crate::{
     host::{
         registered_preferences, ActionShortcutBinding, ActionShortcutRoute, HostPreferences,
@@ -24,15 +29,7 @@ use crate::{
     l10n::{self, Locale},
     platform::{open_privacy_settings, PreviewHost, PreviewPoll, PrivacySettingsPane},
     settings::{SettingsCategory, SettingsModel},
-    ui::{
-        design_tokens::{fonts, metrics},
-        styles::AppStyle as _,
-        theme, LAUNCHER_WIDTH, SETTINGS_HEIGHT,
-    },
-    web_tool::{
-        bootstrap_script, canvas_script, plain_response, reply_script, state_script,
-        visibility_script, web_theme_script, WebDocumentPolicy,
-    },
+    ui::{design_tokens::metrics, styles::AppStyle as _, theme, LAUNCHER_WIDTH},
     PRODUCT_NAME,
 };
 
@@ -51,7 +48,9 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use tokio::sync::{mpsc::Receiver, oneshot};
+#[cfg(feature = "legacy-webview")]
+use tokio::sync::mpsc::Receiver;
+use tokio::sync::oneshot;
 
 mod actions;
 mod activation_prefill;
@@ -63,11 +62,14 @@ mod dispatch;
 mod editor;
 mod file_search;
 mod home;
+mod home_tools;
+mod key_router;
 mod keyboard;
 mod render;
 mod snapshot;
 mod startup;
 mod tasks;
+mod text_pad;
 mod web;
 mod web_list;
 mod window;
@@ -85,6 +87,7 @@ mod input;
 mod live_state;
 mod navigation;
 mod object_panel;
+mod observability;
 mod page_shell;
 mod page_state;
 mod plugin_workspace;
@@ -122,7 +125,9 @@ impl ViewKind {
     }
 }
 
+#[cfg(feature = "legacy-webview")]
 const WEB_FRAME_BYTES: usize = 64 * 1024;
+#[cfg(feature = "legacy-webview")]
 const WEB_IPC_QUEUE_CAPACITY: usize = 32;
 const MAX_APPLICATION_ICON_REQUESTS: usize = 4;
 
@@ -255,21 +260,6 @@ fn is_scope_tab_shortcut(key: &str, modifiers: KeyModifiers) -> bool {
     key.eq_ignore_ascii_case("tab") && !modifiers.command && !modifiers.alt
 }
 
-fn is_tool_page_tab_shortcut(screen: Screen, key: &str, modifiers: KeyModifiers) -> bool {
-    matches!(
-        screen,
-        Screen::Clipboard
-            | Screen::ClipboardShelf
-            | Screen::ApplicationHistory
-            | Screen::BrowserWorkbench
-            | Screen::WebList
-            | Screen::UnsupportedTool
-    ) && key.eq_ignore_ascii_case("tab")
-        && !modifiers.command
-        && !modifiers.control
-        && !modifiers.alt
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Screen {
     #[default]
@@ -284,6 +274,7 @@ enum Screen {
     WebTool,
     WebList,
     PluginWorkspace,
+    TextPad,
     UnsupportedTool,
     Settings,
 }
@@ -326,10 +317,12 @@ pub struct LauncherView {
     web_list: SearchTool<WebListPageModel>,
     web_surface: WebSurfaceState,
     plugin_workspace: plugin_workspace::PluginWorkspacePage,
+    text_pad: text_pad::TextPadPage,
     icons: IconLoader,
     object_action_generation: u64,
     object_panel: Option<object_panel::ObjectPanel>,
     preferences: HostPreferences,
+    home_state: crate::launcher::home_tools::HomeState,
     shortcuts: ShortcutState,
     pending_shortcut_execution: Option<ActionShortcutBinding>,
     parent_workspace: Option<ParentWorkspace>,
@@ -341,6 +334,7 @@ pub struct LauncherView {
     scrolls: ScrollHandles,
     settings_editor: SettingsPage,
     screen: Screen,
+    tool_return_screen: Option<Screen>,
     locale: Locale,
     notice: Option<String>,
     notice_kind: components::NoticeKind,
@@ -357,6 +351,8 @@ pub struct LauncherView {
     live_state: LiveState,
     activation_prefill: ActivationPrefill,
     presence: WindowPresence,
+    focus_transitions: Cell<u64>,
+    suppress_composing_keydown: Cell<bool>,
     window_handle: AnyWindowHandle,
     surface_focus_handle: FocusHandle,
     _editor_sync_guard: Rc<Cell<bool>>,
@@ -431,6 +427,7 @@ fn action_result_notice_kind(result: &anywhere_protocol::ActionResult) -> compon
     }
 }
 
+#[cfg(feature = "legacy-webview")]
 fn accepted_web_acknowledgement_values(
     request: &serde_json::Value,
     response: &serde_json::Value,
@@ -452,6 +449,7 @@ fn accepted_web_acknowledgement_values(
     Some(method.to_owned())
 }
 
+#[cfg(feature = "legacy-webview")]
 fn web_state_version(frame: &str) -> Option<u64> {
     serde_json::from_str::<serde_json::Value>(frame)
         .ok()?

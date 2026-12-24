@@ -187,7 +187,8 @@ mod tests {
                 "saved_directories",
                 "clipboard",
                 "application_history",
-                "browser"
+                "browser",
+                "text_pad"
             ]
         );
         for (entry, module) in BUILTIN_FEATURES.iter().zip(modules) {

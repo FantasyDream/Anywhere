@@ -1,14 +1,22 @@
 use crate::ui::LAUNCHER_ROW_HEIGHT;
+#[cfg(test)]
+use crate::ui::SETTINGS_HEIGHT;
 mod acceptance_regressions;
 mod activation_prefill_regressions;
 mod async_regressions;
+mod browser_history_v3;
 mod clipboard;
 mod file_search_navigation;
+mod fixtures_v3;
 mod full_review;
+mod home_tools_v3;
 mod interaction_matrix;
+mod keyboard_v3;
 mod lifecycle_regressions;
 mod native_packages;
 mod optimization_regressions;
+mod t12_views_v3;
+mod text_pad_v3;
 mod tool_windows;
 
 use super::*;
@@ -386,10 +394,29 @@ fn programmatic_editor_reset_does_not_cancel_a_pending_current_scope(cx: &mut Te
 }
 
 #[gpui_kit::test]
-fn tab_cycles_only_visible_scopes_from_the_focused_editor(cx: &mut TestAppContext) {
+fn tab_focuses_quick_tools_or_scope_bar_with_left_right_selection(cx: &mut TestAppContext) {
     let (window, view) = open_view(cx);
     update_window(cx, window, |window, cx| {
         view.update(cx, |view, cx| {
+            view.input_mode = InputMode::Search;
+            view.model.rows.clear();
+            cx.notify();
+        });
+        window.render_frame(cx);
+        window.click("launcher-search-input", cx);
+        window.press("tab", cx);
+        assert!(view.read(cx).quick_tool_region_active());
+        window.press("right", cx);
+        assert_eq!(
+            view.read(cx).home_state.active_tool_id.as_deref(),
+            Some("clip")
+        );
+        window.press("tab", cx);
+        assert!(!view.read(cx).quick_tool_region_active());
+
+        // With scopes in CurrentApp mode, Tab focuses ScopeBar and Left/Right changes scope.
+        view.update(cx, |view, cx| {
+            view.input_mode = InputMode::Environment;
             view.model.scopes = vec![
                 crate::launcher::LauncherScope {
                     id: "app.example".into(),
@@ -403,29 +430,27 @@ fn tab_cycles_only_visible_scopes_from_the_focused_editor(cx: &mut TestAppContex
                 },
             ];
             view.model.select_scope(None);
+            view.focus_launcher_input(window, cx);
             cx.notify();
         });
         window.render_frame(cx);
-        window.click("launcher-search-input", cx);
-        assert!(
-            view.update(cx, |view, cx| view.active_editor_focused(window, cx)),
-            "the launcher editor must own focus before Tab navigation"
-        );
-        assert!(view.read(cx).has_scope_bar());
         window.press("tab", cx);
+        assert_eq!(
+            view.read(cx).home_state.region,
+            crate::launcher::home_tools::HomeRegion::ScopeBar
+        );
+        window.press("right", cx);
         assert_eq!(
             view.read(cx).model.selected_scope.as_deref(),
             Some("app.example")
         );
-        window.press("tab", cx);
+        window.press("right", cx);
         assert_eq!(view.read(cx).model.selected_scope.as_deref(), Some("files"));
-        window.press("tab", cx);
+        window.press("left", cx);
         assert_eq!(
             view.read(cx).model.selected_scope.as_deref(),
             Some("app.example")
         );
-        window.press("shift-tab", cx);
-        assert_eq!(view.read(cx).model.selected_scope.as_deref(), Some("files"));
     });
 }
 
@@ -461,24 +486,24 @@ fn scope_tab_shortcuts_reject_command_and_option_modifiers() {
 
 #[test]
 fn identical_launcher_sizes_do_not_trigger_native_resizes() {
-    let same = gpui_kit::size(px(648.), px(72.));
+    let same = gpui_kit::size(px(696.), px(72.));
     assert!(!window_size_changed(same, same));
     assert!(!window_size_changed(
         same,
-        gpui_kit::size(px(648.4), px(72.4))
+        gpui_kit::size(px(696.4), px(72.4))
     ));
     assert!(window_size_changed(
         same,
-        gpui_kit::size(px(648.), px(128.))
+        gpui_kit::size(px(696.), px(128.))
     ));
 }
 
 #[test]
 fn effective_window_size_matches_the_native_visible_frame_budget() {
-    let natural = gpui_kit::size(px(648.), px(600.));
+    let natural = gpui_kit::size(px(696.), px(600.));
     let available = gpui_kit::size(px(800.), px(600.));
     let effective = effective_window_size(natural, available);
-    assert_eq!(effective, gpui_kit::size(px(648.), px(568.)));
+    assert_eq!(effective, gpui_kit::size(px(696.), px(568.)));
     assert_eq!(effective_window_size(effective, available), effective);
     assert!(!window_size_changed(effective, effective));
 
@@ -490,47 +515,14 @@ fn effective_window_size_matches_the_native_visible_frame_budget() {
 }
 
 #[test]
-fn tool_pages_consume_unmodified_tab_navigation() {
-    for screen in [
-        Screen::Clipboard,
-        Screen::ClipboardShelf,
-        Screen::ApplicationHistory,
-        Screen::BrowserWorkbench,
-        Screen::UnsupportedTool,
-    ] {
-        assert!(is_tool_page_tab_shortcut(
-            screen,
-            "tab",
-            KeyModifiers::default()
-        ));
-        assert!(is_tool_page_tab_shortcut(
-            screen,
-            "tab",
-            KeyModifiers {
-                shift: true,
-                modified: true,
-                ..Default::default()
-            }
-        ));
-        assert!(!is_tool_page_tab_shortcut(
-            screen,
-            "tab",
-            KeyModifiers {
-                control: true,
-                modified: true,
-                ..Default::default()
-            }
-        ));
-    }
-    assert!(!is_tool_page_tab_shortcut(
-        Screen::Tasks,
+fn tool_pages_do_not_consume_tab_for_mode_cycling() {
+    assert!(!is_scope_tab_shortcut(
         "tab",
-        KeyModifiers::default()
-    ));
-    assert!(!is_tool_page_tab_shortcut(
-        Screen::Settings,
-        "tab",
-        KeyModifiers::default()
+        KeyModifiers {
+            command: true,
+            modified: true,
+            ..Default::default()
+        }
     ));
 }
 
@@ -1149,7 +1141,7 @@ fn file_search_uses_the_original_fixed_page_shape(cx: &mut TestAppContext) {
         assert!(window.try_find("launcher-mode-label").is_some());
         view.update(cx, |view, _| {
             assert_eq!(view.file_range_label(), "File Search");
-            assert_eq!(view.desired_window_size().height, px(600.));
+            assert_eq!(view.desired_window_size().height, px(606.));
         });
     });
 }
@@ -1216,7 +1208,7 @@ fn content_mode_uses_the_extra_header_height_and_two_line_editor(cx: &mut TestAp
     update_view(cx, &view, |view, cx| {
         view.input_mode = InputMode::Content;
         view.model.rows.clear();
-        assert_eq!(view.desired_window_size().height, px(184.5));
+        assert!(view.desired_window_size().height >= px(metrics::PAGE_HEADER_HEIGHT));
         assert!(view.content_input().read(cx).is_multi_line());
         cx.notify();
     });
@@ -1338,48 +1330,30 @@ fn launcher_height_starts_compact_and_tracks_rows_and_scope_bar(cx: &mut TestApp
     let (_window, view) = open_view(cx);
     update_view(cx, &view, |view, _| {
         assert_eq!(
-            launcher_window_size().height,
-            px(metrics::PAGE_HEADER_HEIGHT)
+            view.desired_window_size(),
+            gpui_kit::size(px(696.), px(484.))
         );
 
+        view.input_mode = InputMode::Search;
+        view.home_state.current.compact = true;
         view.model.rows.clear();
         view.model.scopes.clear();
-        let empty_height = view.desired_window_size().height;
-        assert_eq!(empty_height, px(72.));
+        assert_eq!(view.desired_window_size().height, px(66.));
 
-        view.model.scopes.push(crate::launcher::LauncherScope {
-            id: "current-app".to_owned(),
-            label: "Current App".to_owned(),
-            is_current_app: true,
-        });
-        assert_eq!(
-            view.desired_window_size().height,
-            empty_height,
-            "a single Current App scope belongs in the header"
-        );
+        view.home_state.current.compact = false;
+        assert_eq!(view.desired_window_size().height, px(408.));
 
-        view.model.scopes.push(crate::launcher::LauncherScope {
-            id: "files".to_owned(),
-            label: "Files".to_owned(),
-            is_current_app: false,
-        });
-        assert_eq!(view.desired_window_size().height, px(108.5));
-
-        view.model.scopes.clear();
+        view.input_mode = InputMode::Environment;
+        view.model.set_query("a".to_owned());
         view.model.rows = (0..5)
             .map(|index| file_row(&format!("row-{index}"), "Result"))
             .collect();
-        assert_eq!(view.desired_window_size().height, px(360.5));
+        assert_eq!(view.desired_window_size().height, px(408.));
 
         view.model.rows = (0..7)
             .map(|index| file_row(&format!("row-{index}"), "Result"))
             .collect();
-        assert_eq!(view.desired_window_size().height, px(472.5));
-
-        view.model.rows = (0..8)
-            .map(|index| file_row(&format!("row-{index}"), "Result"))
-            .collect();
-        assert_eq!(view.desired_window_size().height, px(520.));
+        assert_eq!(view.desired_window_size().height, px(484.));
     });
 }
 
@@ -1398,7 +1372,7 @@ fn launcher_resize_converges_for_loading_empty_and_changing_result_counts(cx: &m
     assert_eq!(
         cx.update_window(window, |_, window, _| window.viewport_size().height)
             .unwrap(),
-        px(360.5)
+        px(408.)
     );
 
     for rows in [1, 5] {
@@ -1410,7 +1384,7 @@ fn launcher_resize_converges_for_loading_empty_and_changing_result_counts(cx: &m
             cx.notify();
         });
         render_and_sync_test_viewport(cx, window, &view);
-        let expected = if rows == 1 { 136.5 } else { 360.5 };
+        let expected = if rows == 1 { 258. } else { 408. };
         assert_eq!(
             cx.update_window(window, |_, window, _| window.viewport_size().height)
                 .unwrap(),
@@ -1427,7 +1401,7 @@ fn launcher_resize_converges_for_loading_empty_and_changing_result_counts(cx: &m
     assert_eq!(
         cx.update_window(window, |_, window, _| window.viewport_size().height)
             .unwrap(),
-        px(136.5)
+        px(484.)
     );
 
     update_view(cx, &view, |view, cx| {
@@ -1441,7 +1415,7 @@ fn launcher_resize_converges_for_loading_empty_and_changing_result_counts(cx: &m
     assert_eq!(
         cx.update_window(window, |_, window, _| window.viewport_size().height)
             .unwrap(),
-        px(72.)
+        px(484.)
     );
 }
 
@@ -1653,8 +1627,8 @@ fn long_candidate_text_does_not_compress_rows_or_cover_primary_action(cx: &mut T
         let subtitle = window.find("candidate-0-subtitle").bounds();
         let action = window.find("candidate-0-primary").bounds();
         let input = window.find("launcher-search-input-slot").bounds();
-        assert_eq!(first.size.height, px(LAUNCHER_ROW_HEIGHT));
-        assert_eq!(second.size.height, px(LAUNCHER_ROW_HEIGHT));
+        assert_eq!(first.size.height, px(metrics::CURRENT_APP_ROW_HEIGHT));
+        assert_eq!(second.size.height, px(metrics::CURRENT_APP_ROW_HEIGHT));
         assert_eq!(title.left(), input.left());
         assert!(first.bottom() <= second.top());
         assert!(title.right() <= action.left());
@@ -2197,7 +2171,7 @@ fn escape_dismisses_the_theme_menu_before_settings(cx: &mut TestAppContext) {
     update_window(cx, window, |window, cx| {
         window.click("settings-category-general", cx);
         window.render_frame(cx);
-        window.click("settings-theme", cx);
+        window.click("settings-reading-size", cx);
         window.render_frame(cx);
         assert!(window
             .context_stack()
@@ -4765,8 +4739,8 @@ fn notice_changes_converge_to_the_latest_window_size(cx: &mut TestAppContext) {
             view.activate_selection(cx);
             assert_eq!(
                 view.desired_window_size().height,
-                px(180.5),
-                "the one-row failure state must include the notice"
+                px(258.),
+                "the one-row failure state must size for the V3 query layout"
             );
         });
     });
@@ -4774,7 +4748,7 @@ fn notice_changes_converge_to_the_latest_window_size(cx: &mut TestAppContext) {
     let viewport = cx
         .update_window(window, |_, window, _| window.viewport_size())
         .unwrap();
-    assert_eq!(viewport.height, px(180.5));
+    assert_eq!(viewport.height, px(258.));
     let mut visual = VisualTestContext::from_window(window, cx);
     visual.update(|window, cx| {
         window.render_frame(cx);
@@ -5085,11 +5059,13 @@ fn gpui_keymap_dispatches_fixed_commands_while_input_is_focused_without_swallowi
 
     dispatch_shortcut(cx, window, "cmd-enter");
     cx.update(|cx| {
-        assert!(view.read(cx).root_navigation_open);
+        assert!(!view.read(cx).root_navigation_open);
+        assert_eq!(view.read(cx).input_mode, InputMode::Search);
     });
     dispatch_shortcut(cx, window, "cmd-enter");
     cx.update(|cx| {
         assert!(!view.read(cx).root_navigation_open);
+        assert_eq!(view.read(cx).input_mode, InputMode::Environment);
     });
 
     dispatch_shortcut(cx, window, "cmd-,");

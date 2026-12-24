@@ -114,11 +114,26 @@ pub(crate) fn configure_launcher_window_options(options: &mut gpui_kit::WindowOp
 }
 
 pub(crate) fn product_window_background() -> gpui_kit::WindowBackgroundAppearance {
-    if cfg!(windows) {
-        // Keep the GPUI swapchain alpha while DWM supplies the actual material.
-        gpui_kit::WindowBackgroundAppearance::MicaBackdrop
+    material::window_background_appearance(uses_opaque_fallback())
+}
+
+pub(crate) fn ui_font_family() -> &'static str {
+    if cfg!(target_os = "macos") {
+        ".SystemUIFont"
+    } else if cfg!(windows) {
+        "Segoe UI Variable Text"
     } else {
-        gpui_kit::WindowBackgroundAppearance::Transparent
+        crate::ui::design_tokens::fonts::FONT_UI
+    }
+}
+
+pub(crate) fn mono_font_family() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "Menlo"
+    } else if cfg!(windows) {
+        "Consolas"
+    } else {
+        crate::ui::design_tokens::fonts::FONT_MONO
     }
 }
 
@@ -148,6 +163,8 @@ pub use material::{
     uses_increase_contrast, uses_opaque_fallback, uses_reduce_motion, WindowAppearance,
 };
 pub(crate) use material::{native_surfaces, set_application_appearance, NativeSurfaces};
+#[cfg(test)]
+pub(crate) use material::{set_material_environment_for_test, test_material_lock};
 #[cfg(windows)]
 pub(crate) use preview::WindowsPreviewError;
 pub use preview::{PreviewHost, PreviewPoll};
@@ -312,6 +329,7 @@ pub(crate) fn default_product_paths(
     }
 }
 
+#[cfg(feature = "legacy-webview")]
 pub(crate) fn configure_webview_builder<'a>(
     builder: wry::WebViewBuilder<'a>,
 ) -> wry::WebViewBuilder<'a> {
@@ -325,6 +343,7 @@ pub(crate) fn configure_webview_builder<'a>(
     }
 }
 
+#[cfg(feature = "legacy-webview")]
 pub(crate) fn web_document_origin(canonical_origin: &str) -> String {
     #[cfg(windows)]
     {
@@ -645,14 +664,7 @@ platform_fn! {
 #[cfg(windows)]
 pub(crate) use material::{apply_contrast_colors, system_text_scale};
 
-pub(crate) fn window_uses_opaque_background(window: &gpui_kit::Window) -> bool {
-    #[cfg(windows)]
-    if !windows::has_window_backdrop(window) {
-        return true;
-    }
-    #[cfg(not(windows))]
-    let _ = window;
-
+pub(crate) fn window_uses_opaque_background(_window: &gpui_kit::Window) -> bool {
     uses_opaque_fallback()
 }
 

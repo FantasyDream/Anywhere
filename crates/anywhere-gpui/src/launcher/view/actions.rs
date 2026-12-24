@@ -11,7 +11,7 @@ gpui_kit::actions!(
         FocusSearch,
         SaveSettings,
         QuitApp,
-        ToggleRootNavigation,
+        SwitchRootMode,
         CopyAndReturn,
         RestoreLauncher,
         StopSelectedTask,
@@ -41,7 +41,7 @@ pub(crate) fn bind_keys(cx: &mut gpui_kit::App) {
         binding!(",", OpenSettings, "Anywhere"),
         binding!("q", QuitApp, "Anywhere"),
         binding!("s", SaveSettings, "Settings"),
-        binding!("enter", ToggleRootNavigation, "Launcher"),
+        binding!("enter", SwitchRootMode, "Launcher"),
         binding!("enter", CopyAndReturn, "ClipboardShelf"),
         binding!("shift-backspace", DeleteShelfItem, "ClipboardShelf"),
         binding!("l", RestoreLauncher, "Tasks"),
@@ -266,15 +266,17 @@ impl LauncherView {
         self.run_on_screen(Screen::Settings, cx, |this, cx| this.save_settings(cx));
     }
 
-    pub(super) fn on_action_toggle_root_navigation(
+    pub(super) fn on_action_switch_root_mode(
         &mut self,
-        _: &ToggleRootNavigation,
-        _: &mut Window,
+        _: &SwitchRootMode,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.run_on_screen(Screen::Launcher, cx, |this, cx| {
-            this.toggle_root_navigation(cx);
-        });
+        if self.screen == Screen::Launcher {
+            self.switch_launcher_root_mode(window, cx);
+        } else {
+            cx.propagate();
+        }
     }
 
     pub(super) fn on_action_copy_and_return(

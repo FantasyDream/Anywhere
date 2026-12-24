@@ -8,7 +8,7 @@ use crate::{
     core::context::{ContextValue, ResolvedContext},
     persistence::module_storage::ModuleStorageHost,
 };
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 use anywhere_protocol::{native_bridge::NativeSelection, SessionId};
 use std::{collections::BTreeSet, sync::Arc};
 
@@ -93,6 +93,80 @@ impl Application {
         let session_id = self.native_workspace_version(invocation_id)?.session_id;
         let resolver = self.resolver.clone();
         Ok(Arc::new(move || resolver.is_session_active(session_id)))
+    }
+
+    pub fn open_clipboard_in_native_workspace(
+        &self,
+        history: &crate::features::clipboard::service::HistoryService,
+        id: i64,
+        action_id: &str,
+        session_id: Option<SessionId>,
+    ) -> Result<Option<anywhere_protocol::ActionResult>> {
+        let verified_text = history.inspect_payload(id, |item, payload| {
+            let kind_ok = matches!(item.kind.as_str(), "text" | "rich_text" | "link" | "color");
+            if !kind_ok {
+                return Ok(None);
+            }
+            Ok(payload
+                .plain_text()
+                .filter(|t| !t.trim().is_empty())
+                .map(str::to_owned))
+        })?;
+        let Some(Some(text)) = verified_text else {
+            return Ok(None);
+        };
+        ensure!(
+            text.len() <= super::MAX_TEXT_BYTES,
+            "clipboard payload exceeds 1 MiB"
+        );
+        let registry = self.resolver.base_registry();
+        let Some(descriptor) = registry.get(action_id) else {
+            bail!("native workspace command not registered: {action_id}");
+        };
+        let crate::core::action::descriptor::ActionExecutor::NativePlugin(reference) =
+            &descriptor.executor
+        else {
+            bail!("action is not a native workspace command: {action_id}");
+        };
+        let active_session = match session_id {
+            Some(id) => id,
+            None => self.session()?.state.session_id,
+        };
+        let revision = self.session()?.state.revision;
+        let current: super::NativeCurrent = if active_session == 0 {
+            Arc::new(|| true)
+        } else {
+            let resolver = self.resolver.clone();
+            Arc::new(move || resolver.is_session_active(active_session))
+        };
+        let mut context = ResolvedContext::new(
+            anywhere_protocol::TEXT,
+            ContextValue::Text(Arc::from(text)),
+            anywhere_protocol::ContextSource::Clipboard,
+            "clipboard",
+        );
+        context.id = format!("clipboard.{id}");
+        context.session_id = active_session;
+        context.revision = revision;
+        let execution = self.native_plugins.start_workspace(
+            reference,
+            &context,
+            active_session,
+            revision,
+            "Clipboard",
+            current,
+        )?;
+        Ok(Some(anywhere_protocol::ActionResult {
+            session_id: active_session,
+            revision,
+            status: anywhere_protocol::ActionStatus::Succeeded,
+            error: None,
+            warning: None,
+            output_text: execution.message,
+            view: execution.view,
+            close_window: execution.close_window,
+            execution_session_id: None,
+        }))
     }
 
     pub fn native_workspace_snapshot(

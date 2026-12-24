@@ -1,9 +1,12 @@
+#[cfg(feature = "legacy-webview")]
 use super::surface::{ActiveWebBinding, WebIpcRequest};
 use super::*;
 use crate::host::{
     HostRequest, NativePackage, WebPackage, WebPackageOperation as PackageOperation,
 };
+#[cfg(feature = "legacy-webview")]
 use anywhere_core::application::web_plugins::WebDispatchOutcome;
+#[cfg(feature = "legacy-webview")]
 use std::sync::Mutex;
 
 impl LauncherView {
@@ -81,6 +84,10 @@ impl LauncherView {
         if self.screen == Screen::WebPackages {
             if let Some(live) = self.live.clone() {
                 match tab {
+                    PackageTab::All => {
+                        self.poll_web_packages(live.web_packages(), cx);
+                        self.poll_native_packages(live.native_packages(), cx);
+                    }
                     PackageTab::Web => self.poll_web_packages(live.web_packages(), cx),
                     PackageTab::Native => self.poll_native_packages(live.native_packages(), cx),
                 }
@@ -96,10 +103,11 @@ impl LauncherView {
         }
         tracing::debug!(
             screen = ?self.screen,
-            has_view = self.web_surface.view.is_some(),
+            has_view = self.web_surface.has_web_view(),
             document = self.web_surface.document.as_ref().map(|document| document.handle.as_str()),
             "web_surface_closing"
         );
+        #[cfg(feature = "legacy-webview")]
         if let Some(view) = self.web_surface.view.as_ref() {
             let _ = view
                 .read(cx)
@@ -124,6 +132,7 @@ impl LauncherView {
         self.web_surface.actions_replace_body = open && Self::narrow_web_actions(window);
         self.surface_focus_handle.focus(window, cx);
         self.sync_web_view_visibility(cx);
+        #[cfg(feature = "legacy-webview")]
         if let Some(view) = &self.web_surface.view {
             let raw = view.read(cx).raw();
             let _ = raw.evaluate_script(&format!(
@@ -135,6 +144,8 @@ impl LauncherView {
                 let _ = raw.focus();
             }
         }
+        #[cfg(not(feature = "legacy-webview"))]
+        let _ = open;
         self.web_surface.action_selected = 0;
         cx.notify();
     }
@@ -333,6 +344,7 @@ impl LauncherView {
     ) {
         let Some(live) = &self.live else { return };
         match tab {
+            PackageTab::All => {}
             PackageTab::Web => {
                 if let Some(package) = self.web.packages.iter().find(|p| p.id == id) {
                     self.poll_web_packages(live.change_web_package(package, operation), cx);
@@ -354,6 +366,7 @@ impl LauncherView {
         cx: &mut Context<Self>,
     ) {
         let matches = match tab {
+            PackageTab::All => false,
             PackageTab::Web => self
                 .web_surface
                 .review
@@ -373,11 +386,13 @@ impl LauncherView {
             return;
         };
         match tab {
+            PackageTab::All => return,
             PackageTab::Web => self.web_surface.review = None,
             PackageTab::Native => self.web_surface.native.review = None,
         }
         self.web_surface.review_approving = true;
         match tab {
+            PackageTab::All => {}
             PackageTab::Web => self.finish_package_approval(
                 live.approve_web_package(token),
                 false,
@@ -427,6 +442,24 @@ impl LauncherView {
         .detach();
     }
 
+    #[cfg(not(feature = "legacy-webview"))]
+    pub(in crate::launcher::view) fn ensure_web_view(
+        &mut self,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) {
+        if self.presence.presented
+            && !self.web_surface.opening
+            && !self.web_surface.resume_busy
+            && !self.web_surface.needs_resume
+            && self.web_surface.document.is_some()
+            && self.web_surface.error.is_none()
+        {
+            self.web_surface.error = Some(l10n::web_host_disabled_notice(self.locale));
+        }
+    }
+
+    #[cfg(feature = "legacy-webview")]
     pub(in crate::launcher::view) fn ensure_web_view(
         &mut self,
         window: &mut Window,
@@ -547,12 +580,14 @@ impl LauncherView {
             entry = %document.entry,
             "web_view_created"
         );
+        crate::launcher::view::observability::record_webview_creation();
         self.web_surface.view = Some(cx.new(|_| web_view));
         self.web_surface.binding = Some(active_binding);
         self.platform_appearance_changed(cx);
         self.poll_web_ipc(ipc_receiver, cx);
     }
 
+    #[cfg(feature = "legacy-webview")]
     pub(in crate::launcher::view) fn evaluate_web_script(
         &self,
         script: &str,
@@ -570,6 +605,7 @@ impl LauncherView {
             .map_err(anyhow::Error::from)
     }
 
+    #[cfg(feature = "legacy-webview")]
     pub(in crate::launcher::view) fn poll_web_ipc(
         &mut self,
         mut receiver: Receiver<WebIpcRequest>,
@@ -632,6 +668,7 @@ impl LauncherView {
         .detach();
     }
 
+    #[cfg(feature = "legacy-webview")]
     pub(in crate::launcher::view) fn poll_web_reply(
         &mut self,
         receiver: HostRequest<WebDispatchOutcome>,
@@ -770,6 +807,7 @@ impl LauncherView {
         .detach();
     }
 
+    #[cfg(feature = "legacy-webview")]
     pub(in crate::launcher::view) fn follow_web_state(
         &mut self,
         handle: String,
@@ -784,6 +822,7 @@ impl LauncherView {
         self.poll_web_state(receiver, handle, after, generation, cx);
     }
 
+    #[cfg(feature = "legacy-webview")]
     pub(in crate::launcher::view) fn poll_web_state(
         &mut self,
         receiver: HostRequest<Option<String>>,
@@ -859,7 +898,9 @@ impl LauncherView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        *self.web_surface.uninstall_target_mut(tab) = None;
+        if let Some(target) = self.web_surface.uninstall_target_mut(tab) {
+            *target = None;
+        }
         if self.selected_package(tab).is_some_and(|pkg| !pkg.builtin) {
             self.web_surface
                 .ensure_package_focus(cx)
@@ -900,13 +941,43 @@ impl LauncherView {
             "down" | "up" if !input.modifiers.modified => {
                 let forward = input.key == "down";
                 let selected = match tab {
+                    PackageTab::All => {
+                        let entries = self.all_package_entries();
+                        let current = self.all_package_selected_index(&entries);
+                        let next = crate::launcher::view::page_state::step_wrapped(
+                            current,
+                            entries.len(),
+                            forward,
+                        );
+                        if let Some((source_tab, _, row)) = entries.get(next) {
+                            self.web_surface.all_selected = Some((*source_tab, row.id.to_owned()));
+                        }
+                        next
+                    }
                     PackageTab::Web => self.web.step(forward),
                     PackageTab::Native => self.web_surface.native.model.step(forward),
                 };
                 self.reveal_result_row(selected);
                 cx.notify();
             }
-            "enter" | "return" => self.toggle_selected_package(tab, cx),
+            "enter" | "return" => {
+                if tab == PackageTab::All {
+                    if let Some((source_tab, source_index)) = self.selected_all_package_source() {
+                        match source_tab {
+                            PackageTab::Native => {
+                                self.web_surface.native.model.selected = source_index;
+                            }
+                            PackageTab::Web => {
+                                self.web.selected = source_index;
+                            }
+                            PackageTab::All => {}
+                        }
+                        self.switch_package_tab(source_tab, cx);
+                    }
+                } else {
+                    self.toggle_selected_package(tab, cx);
+                }
+            }
             _ => {}
         }
     }

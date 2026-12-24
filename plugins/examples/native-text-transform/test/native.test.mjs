@@ -62,6 +62,9 @@ test('manifest exposes a generic dual-pane workspace', async t => {
     [
       ['upper', ''],
       ['lower', ''],
+      ['title', ''],
+      ['reverse', ''],
+      ['clean', ''],
     ],
   );
   assert.deepEqual(
@@ -161,6 +164,58 @@ test('dispatch transforms open, compute and action through text handles', async 
     },
   });
   assert.equal(buffers.get(lowered.result.output.id), 'mixed text');
+
+  const titled = await plugin.__anywhereDispatch({
+    event: 'compute',
+    requestId: 'compute-3',
+    request: {
+      source: write('hello, anywhere WORLD'),
+      mode: 'title',
+      formula: '',
+      indentation: 2,
+      selection: {start: 0, end: 0, direction: 'none'},
+    },
+  });
+  assert.equal(buffers.get(titled.result.output.id), 'Hello, Anywhere World');
+
+  const reversed = await plugin.__anywhereDispatch({
+    event: 'compute',
+    requestId: 'compute-4',
+    request: {
+      source: write('Hi👍!'),
+      mode: 'reverse',
+      formula: '',
+      indentation: 2,
+      selection: {start: 0, end: 0, direction: 'none'},
+    },
+  });
+  assert.equal(buffers.get(reversed.result.output.id), '!👍iH');
+
+  const cleanedCrlf = await plugin.__anywhereDispatch({
+    event: 'compute',
+    requestId: 'compute-5',
+    request: {
+      source: write('one\r\n  \r\ntwo\r\n'),
+      mode: 'clean',
+      formula: '',
+      indentation: 2,
+      selection: {start: 0, end: 0, direction: 'none'},
+    },
+  });
+  assert.equal(buffers.get(cleanedCrlf.result.output.id), 'one\r\ntwo');
+
+  const cleanedLf = await plugin.__anywhereDispatch({
+    event: 'compute',
+    requestId: 'compute-6',
+    request: {
+      source: write('one\n\n\ttwo\n'),
+      mode: 'clean',
+      formula: '',
+      indentation: 2,
+      selection: {start: 0, end: 0, direction: 'none'},
+    },
+  });
+  assert.equal(buffers.get(cleanedLf.result.output.id), 'one\n\ttwo');
 
   const copied = await plugin.__anywhereDispatch({
     event: 'action',

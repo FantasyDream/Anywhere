@@ -33,6 +33,9 @@ impl LauncherView {
             Screen::PluginWorkspace if next_screen != Screen::PluginWorkspace => {
                 self.close_plugin_workspace(cx);
             }
+            Screen::TextPad if next_screen != Screen::TextPad => {
+                self.text_pad.model.clear();
+            }
             _ => {}
         }
     }
@@ -60,6 +63,7 @@ impl LauncherView {
             self.reset_file_search_browsing(cx);
         }
         self.screen = screen;
+        self.tool_return_screen = None;
         self.notice = None;
         self.model.hide_object_actions();
         if screen == Screen::ApplicationHistory {
@@ -103,6 +107,8 @@ impl LauncherView {
         } else if screen == Screen::PluginWorkspace {
             self.ensure_plugin_workspace_controls(window, cx);
             self.focus_plugin_workspace_default_pane(window, cx);
+        } else if screen == Screen::TextPad {
+            self.text_pad.focus_editor(window, cx);
         } else if matches!(
             screen,
             Screen::Tasks | Screen::WebPackages | Screen::WebTool | Screen::UnsupportedTool
@@ -178,6 +184,18 @@ impl LauncherView {
         }
         if self.screen == Screen::PluginWorkspace {
             self.close_plugin_workspace(cx);
+            if self.tool_return_screen.take() == Some(Screen::Clipboard) {
+                self.screen = Screen::Clipboard;
+                self.notice = None;
+                self.request_clipboard_search(cx);
+                self.clipboard.focus_input(window, cx);
+                self.resize_window_for_screen(window, cx);
+                cx.notify();
+                return;
+            }
+        }
+        if self.screen == Screen::TextPad {
+            self.text_pad.reset_all_drafts(window, cx);
         }
         self.web_surface.unsupported_tool = None;
         self.screen = Screen::Launcher;
@@ -189,6 +207,7 @@ impl LauncherView {
             None
         };
         self.restore_parent_workspace(window, cx);
+        self.restore_home_return_anchor();
         if from_file_search && self.live.is_some() {
             self.model.loading = true;
             self.model.clear_rows_until_snapshot();
@@ -229,7 +248,11 @@ impl LauncherView {
     }
 
     pub(super) fn capture_parent_workspace(&mut self, cx: &Context<Self>) {
-        if self.screen != Screen::Launcher || self.parent_workspace.is_some() {
+        if self.kind != ViewKind::Main
+            || self.input.is_none()
+            || self.screen != Screen::Launcher
+            || self.parent_workspace.is_some()
+        {
             return;
         }
         self.parent_workspace = Some(ParentWorkspace {
@@ -255,6 +278,28 @@ impl LauncherView {
         }
         self.reveal_selected_scope();
         self.reveal_result_row(self.model.selected);
+    }
+
+    pub(super) fn switch_launcher_root_mode(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.cancel_activation_prefill();
+        if self.screen != Screen::Launcher
+            || self.root_navigation_open
+            || self.model.object_actions_active
+            || self.input_mode == InputMode::Content
+        {
+            return;
+        }
+        let next = match self.input_mode {
+            InputMode::Search => InputMode::Environment,
+            _ => InputMode::Search,
+        };
+        self.select_root_mode(next, cx);
+        self.sync_search_placeholder(window, cx);
+        self.focus_launcher_input(window, cx);
     }
 
     pub(super) fn toggle_root_navigation(&mut self, cx: &mut Context<Self>) {
@@ -370,6 +415,7 @@ impl LauncherView {
         self.input_mode = input_mode;
         self.root_navigation_mode = input_mode;
         self.root_navigation_open = false;
+        self.home_state.region = crate::launcher::home_tools::HomeRegion::SearchInput;
         self.model.select_scope(None);
         self.begin_navigation_scope_selection(input_mode);
         self.request_live_update(cx);

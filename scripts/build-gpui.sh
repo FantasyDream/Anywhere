@@ -20,13 +20,22 @@ python3 scripts/generate-gpui-localizations.py --check
 python3 -m unittest discover -s scripts/tests -p test_gpui_localizations.py
 plutil -lint crates/anywhere-gpui/macos/Info.plist crates/anywhere-gpui/macos/Release.entitlements
 
-cargo build --locked --release -p anywhere-gpui
+BUILD_ARGS=(--locked --release -p anywhere-gpui)
+if [[ "${ANYWHERE_LEGACY_WEBVIEW:-0}" == "1" ]]; then
+  BUILD_ARGS+=(--features legacy-webview)
+fi
+cargo build "${BUILD_ARGS[@]}"
 
 rm -rf "$APP"
 mkdir -p \
   "$APP/Contents/MacOS" \
   "$APP/Contents/Resources/Licenses"
 cp target/release/anywhere-gpui "$APP/Contents/MacOS/Anywhere"
+if [[ "${ANYWHERE_LEGACY_WEBVIEW:-0}" != "1" ]] &&
+  otool -L "$APP/Contents/MacOS/Anywhere" | grep -qi 'WebKit'; then
+  echo 'Unexpected WebKit linkage in default WebView-free build.' >&2
+  exit 1
+fi
 DSYM_SOURCE="target/release/anywhere-gpui.dSYM"
 DSYM_DEST="$APP.dSYM"
 rm -rf "$DSYM_DEST"

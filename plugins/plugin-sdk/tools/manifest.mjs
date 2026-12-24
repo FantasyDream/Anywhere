@@ -664,8 +664,8 @@ function validateNativeManifest(manifest) {
       check(
         Array.isArray(page.modes) &&
           page.modes.length >= 1 &&
-          page.modes.length <= 4,
-        `Workspace ${item.id} requires 1..4 modes`,
+          page.modes.length <= 6,
+        `Workspace ${item.id} requires 1..6 modes`,
       );
       const modeIds = new Set();
       for (const mode of page.modes)

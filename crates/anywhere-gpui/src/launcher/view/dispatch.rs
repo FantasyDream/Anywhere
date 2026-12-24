@@ -174,6 +174,9 @@ impl LauncherView {
                 "plugin.workspace" => {
                     self.open_plugin_workspace(input, window, cx);
                 }
+                "text.pad" => {
+                    self.open_text_pad(&input, window, cx);
+                }
                 _ => {
                     self.web_surface.unsupported_tool = Some((id, input));
                     self.open_screen(Screen::UnsupportedTool, window, cx);

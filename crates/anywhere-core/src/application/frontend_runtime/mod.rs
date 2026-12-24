@@ -26,7 +26,10 @@ pub use error::{RuntimeError, RuntimeErrorKind, RuntimeResult};
 pub use packages::{NativePackageOperation, WebPackageOperation};
 use std::{
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
 };
 
 /// Filesystem roots owned by one frontend process.
@@ -68,6 +71,7 @@ pub struct ApplicationRuntime {
     shared: Arc<SharedServices>,
     document: Mutex<Option<WebDocumentBinding>>,
     opening: tokio::sync::Mutex<()>,
+    web_ui_supported: AtomicBool,
 }
 
 impl ApplicationRuntime {
@@ -77,7 +81,17 @@ impl ApplicationRuntime {
             shared,
             document: Default::default(),
             opening: Default::default(),
+            web_ui_supported: AtomicBool::new(true),
         }
+    }
+
+    pub fn set_web_ui_supported(&self, supported: bool) {
+        self.web_ui_supported.store(supported, Ordering::Release);
+        self.application.set_web_ui_supported(supported);
+    }
+
+    pub fn supports_web_ui(&self) -> bool {
+        self.web_ui_supported.load(Ordering::Acquire)
     }
 
     pub fn tool_window(

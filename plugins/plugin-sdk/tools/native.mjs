@@ -1333,10 +1333,10 @@ function parseWorkspaceCall(call, bindings, reader) {
   }
   const modes = parseModeList(entries, bindings, reader, configPath);
   const actions = parseActionList(entries, bindings, reader, configPath);
-  if (modes.length < 1 || modes.length > 4)
+  if (modes.length < 1 || modes.length > 6)
     fail(
       reader,
-      `${configPath}.modes must contain 1 to 4 modes`,
+      `${configPath}.modes must contain 1 to 6 modes`,
       entries.get('modes')?.keyLoc ?? config.loc,
     );
   return {

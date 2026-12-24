@@ -1329,6 +1329,36 @@ impl LauncherView {
                 self.plugin_workspace.model.pane = PluginWorkspacePane::Formula;
                 cx.notify();
             }
+            PluginWorkspaceShortcut::CyclePane { backward } => {
+                let next =
+                    match (pane, backward) {
+                        (PluginWorkspacePane::Input, false)
+                        | (PluginWorkspacePane::Formula, true) => PluginWorkspacePane::Output,
+                        (PluginWorkspacePane::Output, false)
+                        | (PluginWorkspacePane::Input, true) => PluginWorkspacePane::Formula,
+                        (PluginWorkspacePane::Formula, false)
+                        | (PluginWorkspacePane::Output, true) => PluginWorkspacePane::Input,
+                    };
+                self.plugin_workspace.model.pane = next;
+                if let Some(controls) = self.plugin_workspace_controls() {
+                    match next {
+                        PluginWorkspacePane::Input => {
+                            let target = controls.source.clone();
+                            target.update(cx, |editor, cx| editor.focus(window, cx));
+                        }
+                        PluginWorkspacePane::Output => {
+                            let target = controls.output.clone();
+                            target.update(cx, |editor, cx| editor.focus(window, cx));
+                        }
+                        PluginWorkspacePane::Formula => {
+                            let target = controls.formula.clone();
+                            target.update(cx, |editor, cx| editor.focus(window, cx));
+                        }
+                    }
+                }
+                self.record_focus_transition();
+                cx.notify();
+            }
             PluginWorkspaceShortcut::Run => {
                 self.plugin_workspace_run_now(cx);
             }

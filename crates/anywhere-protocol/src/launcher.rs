@@ -210,6 +210,9 @@ pub struct LauncherState {
     /// Stable across append/progress; changes when the object list is replaced.
     #[serde(default)]
     pub candidate_list_version: u32,
+    /// Whether the prepared candidate set contains real execution Usage counts.
+    #[serde(default)]
+    pub has_usage: bool,
     pub diagnostics: Vec<String>,
 }
 

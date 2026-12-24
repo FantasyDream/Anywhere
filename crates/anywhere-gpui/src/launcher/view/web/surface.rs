@@ -1,17 +1,26 @@
+#[cfg(feature = "legacy-webview")]
 use super::{components, visibility_script, LauncherView, NativePackagesState, PackageTab, Screen};
+#[cfg(not(feature = "legacy-webview"))]
+use super::{components, LauncherView, NativePackagesState, PackageTab, Screen};
 use crate::host::{HostRequest, WebDocument, WebPackageReview};
 use crate::l10n;
 use gpui_kit::Context;
+#[cfg(feature = "legacy-webview")]
 use gpui_kit::Entity;
+#[cfg(feature = "legacy-webview")]
 use gpui_webview::WebView;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+#[cfg(feature = "legacy-webview")]
+use std::sync::Mutex;
 
+#[cfg(feature = "legacy-webview")]
 pub(in crate::launcher::view) struct WebIpcRequest {
     pub handle: String,
     pub origin: String,
     pub frame: String,
 }
 
+#[cfg(feature = "legacy-webview")]
 pub(in crate::launcher::view) struct ActiveWebBinding {
     pub handle: String,
     pub origin: String,
@@ -37,6 +46,7 @@ impl WebPackageFocus {
 pub(in crate::launcher::view) struct WebSurfaceState {
     pub opaque_canvas: bool,
     pub package_tab: PackageTab,
+    pub all_selected: Option<(PackageTab, String)>,
     pub native: NativePackagesState,
     pub(in crate::launcher::view) package_focus: Option<Box<WebPackageFocus>>,
     pub(in crate::launcher::view) interaction:
@@ -54,6 +64,7 @@ pub(in crate::launcher::view) struct WebSurfaceState {
     pub uninstall_target: Option<String>,
     pub invocation_id: Option<String>,
     pub document: Option<WebDocument>,
+    #[cfg(feature = "legacy-webview")]
     pub view: Option<Entity<WebView>>,
     pub ready: bool,
     pub error: Option<String>,
@@ -62,6 +73,7 @@ pub(in crate::launcher::view) struct WebSurfaceState {
     pub action_selected: usize,
     pub state_handle: Option<String>,
     pub state_version: u64,
+    #[cfg(feature = "legacy-webview")]
     pub binding: Option<Arc<Mutex<ActiveWebBinding>>>,
     pub resume_generation: u64,
     pub resume_busy: bool,
@@ -81,15 +93,17 @@ impl WebSurfaceState {
 
     pub(super) fn uninstall_target(&self, tab: PackageTab) -> Option<&str> {
         match tab {
+            PackageTab::All => None,
             PackageTab::Web => self.uninstall_target.as_deref(),
             PackageTab::Native => self.native.uninstall_target.as_deref(),
         }
     }
 
-    pub(super) fn uninstall_target_mut(&mut self, tab: PackageTab) -> &mut Option<String> {
+    pub(super) fn uninstall_target_mut(&mut self, tab: PackageTab) -> Option<&mut Option<String>> {
         match tab {
-            PackageTab::Web => &mut self.uninstall_target,
-            PackageTab::Native => &mut self.native.uninstall_target,
+            PackageTab::All => None,
+            PackageTab::Web => Some(&mut self.uninstall_target),
+            PackageTab::Native => Some(&mut self.native.uninstall_target),
         }
     }
 
@@ -105,9 +119,23 @@ impl WebSurfaceState {
         self.package_focus.as_deref()
     }
 
+    pub(in crate::launcher::view) fn has_web_view(&self) -> bool {
+        #[cfg(feature = "legacy-webview")]
+        {
+            self.view.is_some()
+        }
+        #[cfg(not(feature = "legacy-webview"))]
+        {
+            false
+        }
+    }
+
     pub(in crate::launcher::view) fn retire_document(&mut self) {
         self.document = None;
-        self.view = None;
+        #[cfg(feature = "legacy-webview")]
+        {
+            self.view = None;
+        }
         self.ready = false;
         self.error = None;
         self.invocation_id = None;
@@ -116,7 +144,10 @@ impl WebSurfaceState {
         self.action_selected = 0;
         self.state_handle = None;
         self.state_version = 0;
-        self.binding = None;
+        #[cfg(feature = "legacy-webview")]
+        {
+            self.binding = None;
+        }
         self.resume_generation = self.resume_generation.wrapping_add(1);
         self.resume_busy = false;
         self.needs_resume = false;
@@ -134,12 +165,15 @@ impl LauncherView {
                 live.close_web_document(previous.handle.clone());
             }
         }
+        #[cfg(feature = "legacy-webview")]
         if let Some(view) = self.web_surface.view.take() {
             let _ = view
                 .read(cx)
                 .raw()
                 .evaluate_script(&visibility_script(false));
         }
+        #[cfg(not(feature = "legacy-webview"))]
+        let _ = cx;
         self.web_surface.ready = false;
         self.web_surface.error = None;
         self.web_surface.state_handle = None;
@@ -219,6 +253,7 @@ impl LauncherView {
                 this.web_surface.resume_busy = false;
                 match event.take() {
                     Some(Ok(document)) => {
+                        #[cfg(feature = "legacy-webview")]
                         if let Some(binding) = &this.web_surface.binding {
                             if let Ok(mut binding) = binding.lock() {
                                 binding.handle = document.handle.clone();
@@ -232,6 +267,7 @@ impl LauncherView {
                         this.web_surface.state_version = 0;
                         if this.presence.presented && !this.web_surface.needs_resume {
                             this.sync_web_view_visibility(cx);
+                            #[cfg(feature = "legacy-webview")]
                             let _ = this.evaluate_web_script(&visibility_script(true), cx);
                         }
                     }

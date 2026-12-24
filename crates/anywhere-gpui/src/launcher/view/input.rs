@@ -29,6 +29,7 @@ fn ignore_repeated_key(
                 && key.eq_ignore_ascii_case("y")
                 && matches!(screen, Screen::Launcher | Screen::FileSearch))
             || (primary && key.eq_ignore_ascii_case("k") && screen == Screen::Tasks)
+            || (primary && key.eq_ignore_ascii_case("t") && screen == Screen::TextPad)
             || (key == "space" && matches!(screen, Screen::Clipboard | Screen::ClipboardShelf))
             || (screen == Screen::Settings && (recording_shortcut || key == "escape"))
             || shortcut.is_some_and(|shortcut| {
@@ -89,6 +90,7 @@ impl LauncherView {
             repeated,
         };
         if self.filter_repeated_key(&input) == KeyFlow::Handled
+            || self.handle_home_overlay_key(&input, window, cx) == KeyFlow::Handled
             || self.handle_shortcut_recording_key(&input, window, cx) == KeyFlow::Handled
             || self.handle_overlay_keys(&input, window, cx) == KeyFlow::Handled
             || self.handle_user_shortcut_key(&input, cx) == KeyFlow::Handled
@@ -96,6 +98,7 @@ impl LauncherView {
             || self.handle_root_navigation_key(&input, cx) == KeyFlow::Handled
             || self.handle_launcher_quick_index_shortcut(&input, cx) == KeyFlow::Handled
             || self.handle_shelf_navigation_shortcut(&input, cx) == KeyFlow::Handled
+            || self.handle_text_pad_shortcut(&input, window, cx) == KeyFlow::Handled
         {
             return;
         }
@@ -125,13 +128,24 @@ impl LauncherView {
         else {
             return KeyFlow::Continue;
         };
-        if digit >= self.model.rows.len()
-            || !self.model.rows.get(digit).is_some_and(|row| row.enabled)
-        {
+        let rendered_cap = if self.home_tools_visible() { 4 } else { 9 };
+        if digit >= rendered_cap {
             return KeyFlow::Continue;
         }
-        self.model.select_row(digit);
-        self.reveal_result_row(digit);
+        let Some(stable_id) = self
+            .model
+            .rows
+            .get(digit)
+            .filter(|row| row.enabled)
+            .map(|row| row.id.to_string())
+        else {
+            return KeyFlow::Continue;
+        };
+        if !self.model.select_enabled_row_by_id(&stable_id) {
+            return KeyFlow::Continue;
+        }
+        self.home_state.region = crate::launcher::home_tools::HomeRegion::Results;
+        self.reveal_result_row(self.model.selected);
         self.activate_selection(cx);
         KeyFlow::Handled
     }
@@ -315,6 +329,7 @@ impl LauncherView {
         if self.screen == Screen::WebPackages {
             let tab = self.web_surface.package_tab;
             let target = match tab {
+                crate::launcher::view::web::PackageTab::All => None,
                 crate::launcher::view::web::PackageTab::Native => {
                     self.web_surface.native.uninstall_target.clone()
                 }
@@ -415,6 +430,24 @@ impl LauncherView {
         KeyFlow::Continue
     }
 
+    fn handle_text_pad_shortcut(
+        &mut self,
+        input: &KeyInput<'_>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> KeyFlow {
+        if self.screen == Screen::TextPad
+            && input.modifiers.primary_only()
+            && input.key.eq_ignore_ascii_case("t")
+        {
+            if !self.text_pad.has_pending_modal() {
+                self.create_text_pad_draft(window, cx);
+            }
+            return KeyFlow::Handled;
+        }
+        KeyFlow::Continue
+    }
+
     fn handle_navigation_key(
         &mut self,
         input: &KeyInput<'_>,
@@ -442,6 +475,7 @@ impl LauncherView {
             Screen::WebList => self.handle_web_list_key(input, window, cx),
             Screen::BrowserWorkbench => self.handle_browser_key(input, window, cx),
             Screen::Tasks => self.handle_tasks_key(input.key, window, cx),
+            Screen::TextPad => self.handle_text_pad_key(input, window, cx),
             Screen::WebPackages => self.handle_web_packages_key(input, window, cx),
             Screen::WebTool | Screen::UnsupportedTool if input.key == "escape" => {
                 self.go_back(window, cx);
@@ -486,24 +520,6 @@ impl LauncherView {
                         == Some(LauncherEmptyAction::SearchAllScopes) =>
             {
                 self.use_launcher_empty_action(window, cx);
-            }
-            "tab"
-                if is_scope_tab_shortcut(input.key, input.modifiers)
-                    && !self.model.object_actions_active
-                    && self.model.menu_path().is_none()
-                    && self.has_scope_bar()
-                    && self.active_editor_focused(window, cx) =>
-            {
-                self.mark_scope_user_controlled();
-                if input.modifiers.shift {
-                    self.model.cycle_scope_previous();
-                } else {
-                    self.model.cycle_scope();
-                }
-                self.reveal_selected_scope();
-                self.request_live_update(cx);
-                self.notice = None;
-                cx.notify();
             }
             "enter" | "return" if self.launcher_empty_action().is_some() => {
                 self.use_launcher_empty_action(window, cx);

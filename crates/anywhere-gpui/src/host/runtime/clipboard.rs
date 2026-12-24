@@ -24,6 +24,22 @@ impl LiveLauncher {
         })
     }
 
+    pub fn open_clipboard_in_json_workspace(
+        &self,
+        id: i64,
+        session_id: Option<anywhere_protocol::SessionId>,
+    ) -> HostRequest<Option<anywhere_protocol::ActionResult>> {
+        let runtime = self.application.clone();
+        self.blocking_request(move || {
+            runtime.application().open_clipboard_in_native_workspace(
+                &runtime.clipboard(),
+                id,
+                "native:dev.anywhere.json-workspace:open",
+                session_id,
+            )
+        })
+    }
+
     pub fn copy_clipboard(&self, id: i64, query: String) -> HostRequest<ClipboardSnapshot> {
         let application = self.application.clone();
         self.blocking_request(move || {

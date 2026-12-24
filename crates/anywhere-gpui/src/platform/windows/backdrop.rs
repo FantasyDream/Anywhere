@@ -1,17 +1,12 @@
-use std::{
-    cell::{Cell, RefCell},
-    ptr::null_mut,
-};
+use std::{cell::RefCell, ptr::null_mut};
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
     Graphics::Dwm::{
-        DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMSBT_NONE, DWMSBT_TRANSIENTWINDOW,
-        DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
+        DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
         DWMWCP_ROUND,
     },
     Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST},
     UI::{
-        Controls::MARGINS,
         HiDpi::GetDpiForWindow,
         Input::KeyboardAndMouse::{ReleaseCapture, SetCapture},
         Shell::{DefSubclassProc, GetWindowSubclass, RemoveWindowSubclass, SetWindowSubclass},
@@ -42,26 +37,7 @@ struct ResizeDrag {
 
 struct BackdropHost {
     resizable: bool,
-    frame_extended: bool,
-    material_active: Cell<bool>,
     resize_drag: RefCell<Option<ResizeDrag>>,
-}
-
-fn desired_backdrop(system_background_available: bool) -> i32 {
-    if system_background_available {
-        DWMSBT_TRANSIENTWINDOW
-    } else {
-        DWMSBT_NONE
-    }
-}
-
-fn apply_material(hwnd: HWND, frame_extended: bool) -> bool {
-    let use_material = frame_extended
-        && !crate::platform::uses_opaque_fallback()
-        && crate::platform::native_surfaces().is_some();
-    let backdrop = desired_backdrop(use_material);
-    let accepted = set_attribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, backdrop);
-    use_material && accepted
 }
 
 pub(super) struct InstalledBackdrop {
@@ -84,24 +60,13 @@ pub(super) fn install(hwnd: HWND) -> Option<InstalledBackdrop> {
     };
 
     let resizable = strip_window_frame(hwnd);
-    let full_sheet = MARGINS {
-        cxLeftWidth: -1,
-        cxRightWidth: -1,
-        cyTopHeight: -1,
-        cyBottomHeight: -1,
-    };
-    let frame_extended = unsafe { DwmExtendFrameIntoClientArea(hwnd, &full_sheet) } >= 0;
     let _ = set_attribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND);
 
     let host = Box::new(BackdropHost {
         resizable,
-        frame_extended,
-        material_active: Cell::new(false),
         resize_drag: RefCell::new(None),
     });
     set_dark_appearance(hwnd);
-    host.material_active
-        .set(apply_material(hwnd, frame_extended));
     let raw = Box::into_raw(host);
     // SAFETY: the subclass owns this Box until WM_NCDESTROY, or we reclaim it
     // below if Windows rejects the registration.
@@ -120,7 +85,6 @@ pub(super) fn install(hwnd: HWND) -> Option<InstalledBackdrop> {
         });
     }
     unsafe { drop(Box::from_raw(raw)) };
-    let _ = set_attribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, DWMSBT_NONE);
 
     None
 }
@@ -159,7 +123,7 @@ pub(super) fn finalize_install(hwnd: HWND, installed: InstalledBackdrop) {
     unsafe {
         let _ = SendMessageW(hwnd, WM_SETTINGCHANGE, SPI_SETNONCLIENTMETRICS as usize, 0);
     }
-    refresh_material(hwnd);
+    set_dark_appearance(hwnd);
 }
 
 unsafe extern "system" fn backdrop_subclass_proc(
@@ -379,10 +343,6 @@ fn with_backdrop_host<R>(hwnd: HWND, f: impl FnOnce(&BackdropHost) -> R) -> Opti
     Some(f(unsafe { &*(ref_data as *const BackdropHost) }))
 }
 
-pub(super) fn has_material(hwnd: HWND) -> bool {
-    with_backdrop_host(hwnd, |host| host.material_active.get()).unwrap_or(false)
-}
-
 fn set_dark_appearance(hwnd: HWND) {
     let dark = i32::from(
         crate::platform::current_window_appearance() == crate::platform::WindowAppearance::Dark,
@@ -390,16 +350,8 @@ fn set_dark_appearance(hwnd: HWND) {
     let _ = set_attribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, dark);
 }
 
-fn refresh_material(hwnd: HWND) {
-    set_dark_appearance(hwnd);
-    if let Some(frame_extended) = with_backdrop_host(hwnd, |host| host.frame_extended) {
-        let active = apply_material(hwnd, frame_extended);
-        with_backdrop_host(hwnd, |host| host.material_active.set(active));
-    }
-}
-
 pub(super) fn update_appearance(hwnd: HWND) {
-    refresh_material(hwnd);
+    set_dark_appearance(hwnd);
 }
 fn set_attribute(hwnd: HWND, attribute: i32, value: i32) -> bool {
     (unsafe {
@@ -410,15 +362,4 @@ fn set_attribute(hwnd: HWND, attribute: i32, value: i32) -> bool {
             size_of::<i32>() as u32,
         )
     }) >= 0
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn system_backdrop_uses_acrylic_when_available() {
-        assert_eq!(desired_backdrop(true), DWMSBT_TRANSIENTWINDOW);
-        assert_eq!(desired_backdrop(false), DWMSBT_NONE);
-    }
 }

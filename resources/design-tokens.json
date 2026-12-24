@@ -170,9 +170,77 @@
   "onDarkControlBorder": "#30ffffff",
   "onDarkDivider": "#1fffffff"
  },
+ "desktop": {
+  "light": {
+   "window": "#fff6f6f6",
+   "windowTint": "#00000000",
+   "sidebar": "#ffededee",
+   "surface": "#ffffffff",
+   "elevated": "#fffdfdfe",
+   "field": "#ffffffff",
+   "primary": "#ff202022",
+   "secondary": "#ff606064",
+   "muted": "#ff606064",
+   "accent": "#ff0066cf",
+   "selectionFill": "#ff0069dc",
+   "selectionInk": "#ffffffff",
+   "hover": "#0f000000",
+   "pressed": "#18000000",
+   "border": "#1f000000",
+   "divider": "#18000000",
+   "controlBorder": "#28000000",
+   "focusRing": "#ff0066cf",
+   "textSelection": "#380066cf",
+   "warning": "#ffb25e09",
+   "danger": "#ffc62828",
+   "success": "#ff137333",
+   "keycapSurface": "#0f000000",
+   "keycapBorder": "#20000000",
+   "iconBlue": "#ff0066cf",
+   "iconGreen": "#ff137333",
+   "iconCoral": "#ffc62828",
+   "iconPurple": "#ff6f42c1",
+   "iconAmber": "#ffb25e09",
+   "iconPink": "#ffb8255f",
+   "iconNeutral": "#ff606064"
+  },
+  "dark": {
+   "window": "#ff242424",
+   "windowTint": "#00000000",
+   "sidebar": "#ff2b2b2b",
+   "surface": "#ff242424",
+   "elevated": "#ff2d2d30",
+   "field": "#ff171718",
+   "primary": "#fff6f6f7",
+   "secondary": "#ffbfbfc3",
+   "muted": "#ffbfbfc3",
+   "accent": "#ff64abff",
+   "selectionFill": "#ff0962c8",
+   "selectionInk": "#ffffffff",
+   "hover": "#12ffffff",
+   "pressed": "#1cffffff",
+   "border": "#24ffffff",
+   "divider": "#1cffffff",
+   "controlBorder": "#2effffff",
+   "focusRing": "#ff64abff",
+   "textSelection": "#4464abff",
+   "warning": "#ffffc66d",
+   "danger": "#ffff8078",
+   "success": "#ff73cc91",
+   "keycapSurface": "#12ffffff",
+   "keycapBorder": "#24ffffff",
+   "iconBlue": "#ff64abff",
+   "iconGreen": "#ff73cc91",
+   "iconCoral": "#ffff9b8f",
+   "iconPurple": "#ffc5a8ff",
+   "iconAmber": "#ffffc66d",
+   "iconPink": "#ffff9ec7",
+   "iconNeutral": "#ffbfbfc3"
+  }
+ },
  "metrics": {
   "settingsSidebarWidth": {
-   "value": 172,
+   "value": 188,
    "unit": "px"
   },
   "tasksSidebarWidth": {
@@ -196,7 +264,7 @@
    "unit": "px"
   },
   "listPaddingX": {
-   "value": 10,
+   "value": 9,
    "unit": "px"
   },
   "taskCardHeight": {
@@ -212,15 +280,15 @@
    "unit": "px"
   },
   "radius": {
-   "value": 18,
+   "value": 12,
    "unit": "px"
   },
   "resultRadius": {
-   "value": 10,
+   "value": 6,
    "unit": "px"
   },
   "controlRadius": {
-   "value": 8,
+   "value": 6,
    "unit": "px"
   },
   "cardRadius": {
@@ -244,7 +312,7 @@
    "unit": "px"
   },
   "bodySize": {
-   "value": 14,
+   "value": 13,
    "unit": "px"
   },
   "bodyLineHeight": {
@@ -272,7 +340,7 @@
    "unit": "px"
   },
   "controlHeight": {
-   "value": 28,
+   "value": 27,
    "unit": "px"
   },
   "controlPaddingX": {
@@ -508,23 +576,23 @@
    "unit": "px"
   },
   "rowIconSlot": {
-   "value": 32,
+   "value": 25,
    "unit": "px"
   },
   "rowIconSize": {
-   "value": 24,
+   "value": 22,
    "unit": "px"
   },
   "rowIconGap": {
-   "value": 12,
+   "value": 11,
    "unit": "px"
   },
   "rowPaddingX": {
-   "value": 10,
+   "value": 12,
    "unit": "px"
   },
   "footerHeight": {
-   "value": 32,
+   "value": 37,
    "unit": "px"
   },
   "sectionHeaderHeight": {
@@ -548,7 +616,7 @@
    "unit": "px"
   },
   "modalRadius": {
-   "value": 14,
+   "value": 10,
    "unit": "px"
   },
   "modalTitleSize": {
@@ -580,7 +648,7 @@
    "unit": "px"
   },
   "rowSubtitleRegular": {
-   "value": 12,
+   "value": 12.5,
    "unit": "px"
   },
   "rowSubtitleCompact": {
@@ -701,6 +769,86 @@
   },
   "badgeRadius": {
    "value": 5,
+   "unit": "px"
+  },
+  "homeSearchHeight": {
+   "value": 65,
+   "unit": "px"
+  },
+  "homeSearchPaddingX": {
+   "value": 19,
+   "unit": "px"
+  },
+  "homeSearchFontSize": {
+   "value": 21,
+   "unit": "px"
+  },
+  "quickToolHeaderHeight": {
+   "value": 34,
+   "unit": "px"
+  },
+  "quickToolGridPaddingX": {
+   "value": 11,
+   "unit": "px"
+  },
+  "quickToolGridGap": {
+   "value": 4,
+   "unit": "px"
+  },
+  "quickToolItemHeight": {
+   "value": 64,
+   "unit": "px"
+  },
+  "quickToolItemGap": {
+   "value": 4,
+   "unit": "px"
+  },
+  "quickToolIconSize": {
+   "value": 22,
+   "unit": "px"
+  },
+  "quickToolLabelSize": {
+   "value": 12.5,
+   "unit": "px"
+  },
+  "recentRowHeight": {
+   "value": 40,
+   "unit": "px"
+  },
+  "searchRowHeight": {
+   "value": 42,
+   "unit": "px"
+  },
+  "searchRowStep": {
+   "value": 43,
+   "unit": "px"
+  },
+  "currentAppRowHeight": {
+   "value": 49,
+   "unit": "px"
+  },
+  "currentAppRowStep": {
+   "value": 50,
+   "unit": "px"
+  },
+  "sectionBlockHeight": {
+   "value": 44,
+   "unit": "px"
+  },
+  "toolHeaderHeight": {
+   "value": 49,
+   "unit": "px"
+  },
+  "longWindowTitleHeight": {
+   "value": 48,
+   "unit": "px"
+  },
+  "editSplitGap": {
+   "value": 10,
+   "unit": "px"
+  },
+  "settingsContentPaddingX": {
+   "value": 20,
    "unit": "px"
   }
  },

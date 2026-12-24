@@ -26,6 +26,7 @@ struct PackageReviewView<'a> {
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 
 // Keep host DTOs and authorization separate. Borrow only the fields used by the list.
+#[derive(Clone, Copy)]
 pub(super) struct PackageRow<'a> {
     pub(super) id: &'a str,
     name: &'a str,
@@ -63,6 +64,7 @@ impl LauncherView {
     fn package_at(&self, tab: PackageTab, index: usize) -> Option<PackageRow<'_>> {
         use super::model::PackageIdentity;
         match tab {
+            PackageTab::All => None,
             PackageTab::Web => self.web.packages.get(index).map(|p| PackageRow {
                 id: &p.id,
                 name: &p.name,
@@ -99,8 +101,55 @@ impl LauncherView {
         }
     }
 
+    pub(super) fn all_package_entries(&self) -> Vec<(PackageTab, usize, PackageRow<'_>)> {
+        let mut entries = Vec::with_capacity(
+            self.web_surface.native.model.packages.len() + self.web.packages.len(),
+        );
+        for index in 0..self.web_surface.native.model.packages.len() {
+            if let Some(row) = self.package_at(PackageTab::Native, index) {
+                entries.push((PackageTab::Native, index, row));
+            }
+        }
+        for index in 0..self.web.packages.len() {
+            if let Some(row) = self.package_at(PackageTab::Web, index) {
+                entries.push((PackageTab::Web, index, row));
+            }
+        }
+        entries
+    }
+
+    pub(super) fn all_package_selected_index(
+        &self,
+        entries: &[(PackageTab, usize, PackageRow<'_>)],
+    ) -> usize {
+        if entries.is_empty() {
+            return 0;
+        }
+        if let Some((tab, id)) = self.web_surface.all_selected.as_ref() {
+            if let Some(pos) = entries
+                .iter()
+                .position(|(source_tab, _, row)| source_tab == tab && row.id == id.as_str())
+            {
+                return pos;
+            }
+        }
+        0
+    }
+
+    pub(super) fn selected_all_package_source(&self) -> Option<(PackageTab, usize)> {
+        let entries = self.all_package_entries();
+        let idx = self.all_package_selected_index(&entries);
+        entries
+            .get(idx)
+            .map(|(tab, source_index, _)| (*tab, *source_index))
+    }
+
     fn package_selection(&self, tab: PackageTab) -> (usize, usize) {
         match tab {
+            PackageTab::All => {
+                let entries = self.all_package_entries();
+                (self.all_package_selected_index(&entries), entries.len())
+            }
             PackageTab::Web => (self.web.selected, self.web.packages.len()),
             PackageTab::Native => {
                 let model = &self.web_surface.native.model;
@@ -134,16 +183,24 @@ impl LauncherView {
 
     fn render_package_row(
         &self,
-        tab: PackageTab,
-        index: usize,
+        render_tab: PackageTab,
+        source_tab: PackageTab,
+        row_index: usize,
+        source_index: usize,
         package: &PackageRow<'_>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let selected = self.package_selection(tab).0 == index;
-        let prefix = match tab {
+        let selected = self.package_selection(render_tab).0 == row_index;
+        let prefix = match source_tab {
             PackageTab::Web => "web",
-            PackageTab::Native => "native",
+            PackageTab::Native | PackageTab::All => "native",
         };
+        let row_id = if render_tab == PackageTab::All {
+            format!("all-package-{prefix}-{source_index}")
+        } else {
+            format!("{prefix}-package-{source_index}")
+        };
+        let package_id = package.id.to_owned();
         let package_name = package.name.to_owned();
         let package_available = package.available;
         let package_enabled = package.enabled;
@@ -165,7 +222,7 @@ impl LauncherView {
                 fallback
             }
         };
-        let row = components::ListRow::new(format!("{prefix}-package-{index}"))
+        let row = components::ListRow::new(row_id)
             .density(components::RowDensity::Comfortable)
             .text_scale(scale)
             .selected(selected)
@@ -182,6 +239,18 @@ impl LauncherView {
             .trailing(
                 div()
                     .row_centered(metrics::SPACE_XS)
+                    .when(render_tab == PackageTab::All, |row| {
+                        let origin = match source_tab {
+                            PackageTab::Native => l10n::native_plugins(self.locale),
+                            PackageTab::Web | PackageTab::All => l10n::web_tools(self.locale),
+                        };
+                        row.child(components::status_badge_scaled(
+                            origin,
+                            badge_ink(theme::secondary()),
+                            IconName::Layers,
+                            scale,
+                        ))
+                    })
                     .when(package.builtin, |row| {
                         row.child(components::status_badge_scaled(
                             l10n::built_in(self.locale),
@@ -211,13 +280,16 @@ impl LauncherView {
                         ))
                     }),
             );
-        let row = if selected && (package.available || package.enabled) {
+        let row = if render_tab != PackageTab::All
+            && selected
+            && (package.available || package.enabled)
+        {
             let toggle_label = if package.enabled {
                 l10n::disable_action(self.locale)
             } else {
                 l10n::enable_action(self.locale)
             };
-            let target = package.target(tab);
+            let target = package.target(source_tab);
             let toggle_button = components::row_action_button_scaled(
                 SharedString::from(format!("{prefix}-toggle-{}", package.id)),
                 toggle_label.clone(),
@@ -230,7 +302,7 @@ impl LauncherView {
                     .current_package(&target)
                     .is_some_and(|p| p.enabled == package_enabled && (p.enabled || p.available))
                 {
-                    this.toggle_selected_package(tab, cx);
+                    this.toggle_selected_package(source_tab, cx);
                 }
             }))
             .child(toggle_label);
@@ -246,12 +318,15 @@ impl LauncherView {
         };
         row.build()
             .on_click(cx.listener(move |this, _, _, cx| {
-                if this.web_surface.package_tab != tab {
+                if this.web_surface.package_tab != render_tab {
                     return;
                 }
-                match tab {
-                    PackageTab::Web => this.web.selected = index,
-                    PackageTab::Native => this.web_surface.native.model.selected = index,
+                match render_tab {
+                    PackageTab::All => {
+                        this.web_surface.all_selected = Some((source_tab, package_id.clone()));
+                    }
+                    PackageTab::Web => this.web.selected = source_index,
+                    PackageTab::Native => this.web_surface.native.model.selected = source_index,
                 }
                 cx.notify();
             }))
@@ -266,6 +341,7 @@ impl LauncherView {
         self.web_surface.ensure_package_focus(cx);
         let tab = self.web_surface.package_tab;
         let review = match tab {
+            PackageTab::All => None,
             PackageTab::Native => self
                 .web_surface
                 .native
@@ -307,7 +383,11 @@ impl LauncherView {
     }
 
     fn render_package_list(&self, tab: PackageTab, cx: &mut Context<Self>) -> Div {
-        let (index, len) = self.package_selection(tab);
+        let all_entries = (tab == PackageTab::All).then(|| self.all_package_entries());
+        let (index, len) = match &all_entries {
+            Some(entries) => (self.all_package_selected_index(entries), entries.len()),
+            None => self.package_selection(tab),
+        };
         let native = tab == PackageTab::Native;
         let content = if len == 0 {
             self.empty_page_state(
@@ -320,10 +400,10 @@ impl LauncherView {
             )
         } else {
             let mut list = div()
-                .id(if native {
-                    "native-package-list"
-                } else {
-                    "web-package-list"
+                .id(match tab {
+                    PackageTab::All => "all-package-list",
+                    PackageTab::Native => "native-package-list",
+                    PackageTab::Web => "web-package-list",
                 })
                 .flex_1()
                 .min_h_0()
@@ -332,17 +412,41 @@ impl LauncherView {
                 .py(px(metrics::SPACE_XS))
                 .track_scroll(&self.scrolls.web_packages)
                 .overflow_y_scroll();
-            for i in 0..len {
-                if let Some(package) = self.package_at(tab, i) {
-                    list = list.child(self.render_package_row(tab, i, &package, cx));
+            if let Some(entries) = &all_entries {
+                for (row_index, (source_tab, source_index, package)) in entries.iter().enumerate() {
+                    list = list.child(self.render_package_row(
+                        tab,
+                        *source_tab,
+                        row_index,
+                        *source_index,
+                        package,
+                        cx,
+                    ));
+                }
+            } else {
+                for i in 0..len {
+                    if let Some(package) = self.package_at(tab, i) {
+                        list = list.child(self.render_package_row(tab, tab, i, i, &package, cx));
+                    }
                 }
             }
             list.vertical_scrollbar(&self.scrolls.web_packages)
                 .into_any_element()
         };
-        let selected = self.package_at(tab, index);
-        let diagnostics = selected
+        let selected_target = match &all_entries {
+            Some(entries) => entries
+                .get(index)
+                .map(|(source_tab, _, row)| (*source_tab, row.target(*source_tab))),
+            None => self.package_at(tab, index).map(|p| (tab, p.target(tab))),
+        };
+        let owned_selected = (all_entries.is_none())
+            .then(|| self.package_at(tab, index))
+            .flatten();
+        let selected_package = all_entries
             .as_ref()
+            .and_then(|entries| entries.get(index).map(|(_, _, row)| row))
+            .or(owned_selected.as_ref());
+        let diagnostics = selected_package
             .filter(|package| !package.diagnostics.is_empty())
             .map(|package| {
                 div()
@@ -355,11 +459,19 @@ impl LauncherView {
                     .px(px(metrics::SPACE_MD))
                     .py(px(metrics::SPACE_SM))
                     .overflow_y_scrollbar()
-                    .font_family(fonts::FONT_MONO)
+                    .font_family(crate::platform::mono_font_family())
                     .text_size(px(metrics::CAPTION_SIZE))
                     .text_color(theme::secondary())
                     .child(package.diagnostics.join("\n"))
             });
+        let footer = self.render_packages_footer(
+            tab,
+            selected_target
+                .as_ref()
+                .map(|(source, target)| (*source, target)),
+            selected_package,
+            cx,
+        );
         div()
             .flex()
             .flex_col()
@@ -367,7 +479,7 @@ impl LauncherView {
             .min_h_0()
             .child(content)
             .children(diagnostics)
-            .child(self.render_packages_footer(tab, selected, cx))
+            .child(footer)
     }
 
     fn render_uninstall_confirmation(
@@ -440,6 +552,11 @@ impl LauncherView {
             .border_b(px(metrics::DIVIDER_WIDTH))
             .border_color(theme::divider())
             .child(tab_chip(
+                "package-tab-all",
+                l10n::all_packages_filter(self.locale),
+                PackageTab::All,
+            ))
+            .child(tab_chip(
                 "package-tab-native",
                 l10n::native_plugins(self.locale),
                 PackageTab::Native,
@@ -455,7 +572,8 @@ impl LauncherView {
     fn render_packages_footer(
         &self,
         tab: PackageTab,
-        selected: Option<PackageRow<'_>>,
+        selected_target: Option<(PackageTab, &PackageTarget)>,
+        selected: Option<&PackageRow<'_>>,
         cx: &mut Context<Self>,
     ) -> Div {
         let native = tab == PackageTab::Native;
@@ -466,10 +584,10 @@ impl LauncherView {
             .border_color(theme::divider())
             .row_centered(metrics::SPACE_SM)
             .child(
-                Button::new(if native {
-                    "import-native-package"
-                } else {
-                    "import-web-package"
+                Button::new(match tab {
+                    PackageTab::All => "import-all-package",
+                    PackageTab::Native => "import-native-package",
+                    PackageTab::Web => "import-web-package",
                 })
                 .secondary()
                 .label(l10n::import_package(self.locale))
@@ -497,8 +615,35 @@ impl LauncherView {
             )
             .child(div().flex_1())
             .when_some(
+                selected_target.filter(|_| tab == PackageTab::All),
+                |row, (source_tab, _)| {
+                    row.child(
+                        Button::new("manage-selected-package-tab")
+                            .secondary()
+                            .label(l10n::manage_web_tools(self.locale))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if let Some((st, source_index)) = this.selected_all_package_source()
+                                {
+                                    match st {
+                                        PackageTab::Native => {
+                                            this.web_surface.native.model.selected = source_index;
+                                        }
+                                        PackageTab::Web => {
+                                            this.web.selected = source_index;
+                                        }
+                                        PackageTab::All => {}
+                                    }
+                                    this.switch_package_tab(st, cx);
+                                } else {
+                                    this.switch_package_tab(source_tab, cx);
+                                }
+                            })),
+                    )
+                },
+            )
+            .when_some(
                 selected
-                    .as_ref()
+                    .filter(|_| tab != PackageTab::All)
                     .and_then(|p| p.open_action_id.map(|id| (p.target(tab), id.to_owned()))),
                 |row, (target, action_id)| {
                     row.child(
@@ -541,8 +686,8 @@ impl LauncherView {
             )
             .children(
                 selected
-                    .filter(|package| !package.builtin)
-                    .map(|package| self.package_menu(tab, package, cx)),
+                    .filter(|package| tab != PackageTab::All && !package.builtin)
+                    .map(|package| self.package_menu(tab, *package, cx)),
             )
     }
 
@@ -598,7 +743,9 @@ impl LauncherView {
                         if !this.current_package(&target).is_some_and(|p| !p.builtin) {
                             return;
                         }
-                        *this.web_surface.uninstall_target_mut(tab) = Some(target.id.clone());
+                        if let Some(slot) = this.web_surface.uninstall_target_mut(tab) {
+                            *slot = Some(target.id.clone());
+                        }
                         cx.defer_in(window, move |this, window, cx| {
                             if this.screen == Screen::WebPackages
                                 && this.web_surface.package_tab == tab
@@ -769,7 +916,7 @@ impl LauncherView {
     fn render_package_review(&self, review: PackageReviewView<'_>, cx: &mut Context<Self>) -> Div {
         let review_id = match review.tab {
             PackageTab::Native => "native-package-review",
-            PackageTab::Web => "web-package-review",
+            PackageTab::Web | PackageTab::All => "web-package-review",
         };
         div()
             .flex_1()
@@ -849,7 +996,7 @@ impl LauncherView {
                         .px(px(metrics::SPACE_SM))
                         .py(px(metrics::ROW_INSET_Y_REGULAR))
                         .rounded(px(metrics::BADGE_RADIUS))
-                        .font_family(fonts::FONT_MONO),
+                        .font_family(crate::platform::mono_font_family()),
                     ),
             )
     }
@@ -912,7 +1059,7 @@ impl LauncherView {
         let approve_token = review.token.to_owned();
         let (cancel_id, approve_id) = match tab {
             PackageTab::Native => ("cancel-native-review", "approve-native-package"),
-            PackageTab::Web => ("cancel-web-review", "approve-web-package"),
+            PackageTab::Web | PackageTab::All => ("cancel-web-review", "approve-web-package"),
         };
         div()
             .flex_none()

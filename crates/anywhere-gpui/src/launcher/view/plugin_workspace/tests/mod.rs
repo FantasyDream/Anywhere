@@ -1033,6 +1033,49 @@ fn workspace_reflows_from_dual_panes_to_stacked_at_narrow_width(cx: &mut TestApp
     .unwrap();
 }
 
+#[gpui_kit::test]
+fn v3_k08_f6_pane_cycling_and_ctrl_tab_keep_editor_tab_indent(cx: &mut TestAppContext) {
+    let (window, view) = open_component(cx, snapshot("hello"));
+    cx.simulate_window_resize(window, gpui_kit::size(px(1000.), px(690.)));
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("plugin-workspace-footer").is_some());
+        assert!(window.try_find("plugin-workspace-modes").is_some());
+        assert_eq!(
+            view.read(cx).plugin_workspace.model.pane,
+            PluginWorkspacePane::Formula
+        );
+
+        window.press("f6", cx);
+        assert_eq!(
+            view.read(cx).plugin_workspace.model.pane,
+            PluginWorkspacePane::Input
+        );
+        window.press("f6", cx);
+        assert_eq!(
+            view.read(cx).plugin_workspace.model.pane,
+            PluginWorkspacePane::Output
+        );
+        window.press("shift-f6", cx);
+        assert_eq!(
+            view.read(cx).plugin_workspace.model.pane,
+            PluginWorkspacePane::Input
+        );
+
+        window.press("ctrl-tab", cx);
+        assert_eq!(
+            view.read(cx)
+                .plugin_workspace
+                .model
+                .workspace()
+                .map(|w| w.mode.as_str()),
+            Some("lower")
+        );
+    })
+    .unwrap();
+}
+
 #[cfg(target_os = "macos")]
 fn open_live_native_workspace(live: &LiveLauncher) -> (anywhere_protocol::SessionId, String) {
     use anywhere_protocol::{HostView, InputMode};

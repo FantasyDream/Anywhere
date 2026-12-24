@@ -61,3 +61,21 @@ pub fn search_field(
         .text_size(px(metrics::BODY_SIZE))
         .w_full()
 }
+
+pub fn segmented_control(
+    id: impl Into<gpui_kit::ElementId>,
+    items: Vec<gpui_kit::base::ObservedElement<Stateful<Div>>>,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .role(gpui_kit::Role::TabList)
+        .h(px(metrics::CONTROL_HEIGHT))
+        .p(px(metrics::SWITCH_INSET))
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(metrics::SWITCH_INSET))
+        .rounded(px(metrics::CONTROL_RADIUS + 2.0))
+        .bg(theme::interactive_hover())
+        .children(items)
+}

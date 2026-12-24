@@ -38,6 +38,7 @@ impl LauncherView {
                     components::NoticeKind::Info,
                 ))
             })
+            .child(self.render_browser_footer(cx))
             .into_any_element();
 
         let page = self
@@ -65,20 +66,52 @@ impl LauncherView {
     }
 
     fn render_browser_toolbar(&self, cx: &mut Context<Self>) -> Div {
-        let mode_pills = BrowserWorkbenchMode::ALL.into_iter().map(|mode| {
-            let selected = self.browser.model.mode == mode;
-            let button = Button::new(format!("browser-mode-{}", mode.id()))
-                .small()
-                .label(self.browser_mode_label(mode));
-            if selected {
-                button.primary()
-            } else {
-                button.ghost()
-            }
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.select_browser_mode(mode, cx);
-            }))
-        });
+        let mode_items: Vec<_> = self
+            .browser
+            .model
+            .available_modes()
+            .into_iter()
+            .map(|mode| {
+                let selected = self.browser.model.mode == mode;
+                div()
+                    .id(SharedString::from(format!("browser-mode-{}", mode.id())))
+                    .test_support()
+                    .role(gpui_kit::Role::Tab)
+                    .aria_selected(selected)
+                    .tab_index(0)
+                    .h(px(metrics::CONTROL_HEIGHT - 4.0))
+                    .px(px(metrics::CONTROL_PADDING_X))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(metrics::CONTROL_RADIUS))
+                    .cursor_pointer()
+                    .text_size(px(metrics::CONTROL_FONT_SIZE))
+                    .font_weight(if selected {
+                        FontWeight::MEDIUM
+                    } else {
+                        FontWeight::NORMAL
+                    })
+                    .bg(if selected {
+                        theme::editor_surface()
+                    } else {
+                        theme::transparent()
+                    })
+                    .text_color(if selected {
+                        theme::primary()
+                    } else {
+                        theme::secondary()
+                    })
+                    .hover(|s| if selected { s } else { s.bg(theme::hover()) })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.select_browser_mode(mode, cx);
+                    }))
+                    .child(self.browser_mode_label(mode))
+            })
+            .collect();
+        let mode_control =
+            components::segmented_control("browser-modes", mode_items).test_support();
 
         let browser = self.browser.model.browser;
         let mode = self.browser.model.mode;
@@ -155,8 +188,49 @@ impl LauncherView {
             .justify_between()
             .px(px(metrics::LIST_PADDING_X))
             .py(px(metrics::SPACE_SM))
-            .child(div().row_centered(metrics::SPACE_XS).children(mode_pills))
+            .child(mode_control)
             .child(source)
+    }
+
+    fn render_browser_footer(&self, cx: &mut Context<Self>) -> AnyElement {
+        let scale = self.reading_scale();
+        let count = self.browser.model.items.len();
+        let left = div()
+            .text_size(px(metrics::LABEL_SIZE * scale))
+            .text_color(theme::secondary())
+            .child(l10n::file_found_count(self.locale, count as i64))
+            .into_any_element();
+        let primary = self.browser.model.primary_action();
+        let primary_label = primary
+            .map(|action| self.browser_action_label(action))
+            .unwrap_or_else(|| l10n::open(self.locale));
+        let open_desc = components::ActionDescriptor::new("browser-footer-primary", primary_label)
+            .shortcut("↵")
+            .enabled(primary.is_some());
+        let actions_desc =
+            components::ActionDescriptor::new("browser-footer-actions", l10n::actions(self.locale))
+                .shortcut(crate::platform::primary_shortcut_label("K"))
+                .enabled(primary.is_some());
+        let right = div()
+            .flex()
+            .items_center()
+            .gap(px(metrics::SPACE_XS))
+            .child(
+                components::footer_action_button(&open_desc, true, false, scale).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.run_browser_primary_action(cx);
+                    }),
+                ),
+            )
+            .child(components::footer_divider())
+            .child(
+                components::footer_action_button(&actions_desc, false, false, scale).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.toggle_browser_actions(cx);
+                    }),
+                ),
+            );
+        components::footer_bar("browser-footer", left, right).into_any_element()
     }
 
     fn render_browser_results(&self, cx: &mut Context<Self>) -> AnyElement {

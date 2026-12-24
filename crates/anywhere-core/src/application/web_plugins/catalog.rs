@@ -126,7 +126,11 @@ impl WebPluginCatalog {
         Ok(())
     }
 
-    pub(super) fn append_to(&self, base: &ActionRegistry) -> Result<ActionRegistry> {
+    pub(super) fn append_to(
+        &self,
+        base: &ActionRegistry,
+        web_ui_supported: bool,
+    ) -> Result<ActionRegistry> {
         let mut next = base.clone();
         next.retain_contributors(|id| !id.starts_with("web:"));
         for entry in self.entries.values() {
@@ -163,7 +167,14 @@ impl WebPluginCatalog {
                         })
                         .collect(),
                     executor: ActionExecutor::WebCommand(reference),
-                    availability: AvailabilityRule::Enabled,
+                    availability: if !web_ui_supported && command.runtime.is_webview() {
+                        AvailabilityRule::Disabled {
+                            reason: "Legacy Web plugins are disabled in this WebView-free build"
+                                .into(),
+                        }
+                    } else {
+                        AvailabilityRule::Enabled
+                    },
                     // Preserve the author's declaration order when match and
                     // usage are equal; adding helper commands must not displace
                     // the package's default entry just because of lexical IDs.

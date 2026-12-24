@@ -93,6 +93,11 @@ impl Resolver {
                 .collect(),
             candidates: candidate_list(&prepared.set.candidates, &session.state.candidates),
             candidate_list_version: session.state.candidate_list_version,
+            has_usage: prepared
+                .set
+                .candidates
+                .iter()
+                .any(|candidate| candidate.usage.execute_count > 0),
             diagnostics: {
                 let mut diagnostics = prepared.diagnostics;
                 for item in &session.state.diagnostics {

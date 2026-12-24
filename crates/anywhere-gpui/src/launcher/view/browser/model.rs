@@ -17,6 +17,7 @@ pub struct BrowserPageModel {
     pub session_id: Option<u64>,
     pub browser: BrowserKind,
     pub mode: BrowserWorkbenchMode,
+    pub supports_live_tabs: bool,
     pub profile_id: Option<String>,
     pub profiles: Vec<BrowserWorkbenchProfile>,
     pub query: String,
@@ -38,7 +39,12 @@ impl Default for BrowserPageModel {
         Self {
             session_id: None,
             browser: BrowserKind::Chrome,
-            mode: BrowserWorkbenchMode::Tabs,
+            mode: if cfg!(target_os = "macos") {
+                BrowserWorkbenchMode::Tabs
+            } else {
+                BrowserWorkbenchMode::Bookmarks
+            },
+            supports_live_tabs: cfg!(target_os = "macos"),
             profile_id: None,
             profiles: Vec::new(),
             query: String::new(),
@@ -64,13 +70,37 @@ impl BrowserPageModel {
     }
 
     pub fn begin_open(&mut self, browser: BrowserKind, mode: BrowserWorkbenchMode) {
+        let supports_live_tabs = self.supports_live_tabs;
+        let effective_mode = if !supports_live_tabs && mode == BrowserWorkbenchMode::Tabs {
+            BrowserWorkbenchMode::Bookmarks
+        } else {
+            mode
+        };
         *self = Self {
             browser,
-            mode,
+            mode: effective_mode,
+            supports_live_tabs,
             revision: self.revision.wrapping_add(1),
             loading: true,
             ..Self::default()
         };
+    }
+
+    pub fn available_modes(&self) -> Vec<BrowserWorkbenchMode> {
+        if self.supports_live_tabs
+            && self.availability != BrowserWorkbenchAvailability::UnsupportedPlatform
+        {
+            vec![
+                BrowserWorkbenchMode::Tabs,
+                BrowserWorkbenchMode::Bookmarks,
+                BrowserWorkbenchMode::History,
+            ]
+        } else {
+            vec![
+                BrowserWorkbenchMode::Bookmarks,
+                BrowserWorkbenchMode::History,
+            ]
+        }
     }
 
     pub fn close(&mut self) {

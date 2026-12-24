@@ -13,7 +13,7 @@ use std::collections::BTreeSet;
 
 const MAX_PERMISSIONS: usize = 16;
 const MAX_STORAGE_KEYS: usize = 16;
-const MAX_MODES: usize = 4;
+const MAX_MODES: usize = 6;
 const MAX_ACTIONS: usize = 16;
 
 pub fn parse_manifest(bytes: &[u8]) -> Result<NativePluginManifest> {
@@ -213,7 +213,7 @@ fn validate_commands(manifest: &NativePluginManifest, _prefix: &str) -> Result<(
                 page.validate().map_err(anyhow::Error::msg)?;
                 ensure!(
                     !page.modes.is_empty() && page.modes.len() <= MAX_MODES,
-                    "workspace requires 1..4 modes"
+                    "workspace requires 1..6 modes"
                 );
                 validate_modes(page)?;
                 ensure!(

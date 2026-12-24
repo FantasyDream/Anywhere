@@ -589,23 +589,27 @@ fn empty_clipboard_pages_expose_refresh_without_a_target(cx: &mut TestAppContext
         view.open_empty_clipboard_actions(cx);
         assert!(view.clipboard.model.actions_open);
         assert_eq!(view.clipboard.model.action_target, None);
-        assert_eq!(view.clipboard.model.action_selected, 3);
-        view.move_clipboard_action(-1, 4, cx);
-        assert_eq!(view.clipboard.model.action_selected, 3);
-        view.move_clipboard_action(1, 4, cx);
-        assert_eq!(view.clipboard.model.action_selected, 3);
-        view.execute_clipboard_action(3, cx);
+        let refresh_idx = LauncherView::clipboard_refresh_action(Screen::Clipboard);
+        let count = view.current_clipboard_actions().len();
+        assert_eq!(view.clipboard.model.action_selected, refresh_idx);
+        view.move_clipboard_action(-1, count, cx);
+        assert_eq!(view.clipboard.model.action_selected, refresh_idx);
+        view.move_clipboard_action(1, count, cx);
+        assert_eq!(view.clipboard.model.action_selected, refresh_idx);
+        view.execute_clipboard_action(refresh_idx, cx);
         assert!(!view.clipboard.model.actions_open);
 
         view.screen = Screen::ClipboardShelf;
         view.kind = ViewKind::ClipboardShelf;
         view.open_empty_clipboard_actions(cx);
-        assert_eq!(view.clipboard.model.action_selected, 4);
-        view.move_clipboard_action(-1, 5, cx);
-        assert_eq!(view.clipboard.model.action_selected, 4);
-        view.move_clipboard_action(1, 5, cx);
-        assert_eq!(view.clipboard.model.action_selected, 4);
-        view.execute_clipboard_action(4, cx);
+        let shelf_refresh = LauncherView::clipboard_refresh_action(Screen::ClipboardShelf);
+        let shelf_count = view.current_clipboard_actions().len();
+        assert_eq!(view.clipboard.model.action_selected, shelf_refresh);
+        view.move_clipboard_action(-1, shelf_count, cx);
+        assert_eq!(view.clipboard.model.action_selected, shelf_refresh);
+        view.move_clipboard_action(1, shelf_count, cx);
+        assert_eq!(view.clipboard.model.action_selected, shelf_refresh);
+        view.execute_clipboard_action(shelf_refresh, cx);
         assert!(!view.clipboard.model.actions_open);
         assert_eq!(view.clipboard.model.action_selected, 0);
     });
@@ -836,5 +840,86 @@ fn clipboard_settings_expose_real_choices_and_confirm_destructive_changes(cx: &m
     cx.run_until_parked();
     read_view(cx, &view, |view, _| {
         assert!(view.clipboard.controls.confirmation.is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn v3_k07_clipboard_typed_actions_link_filter_and_json_handoff(cx: &mut TestAppContext) {
+    let text_item = crate::host::ClipboardItem {
+        id: 11,
+        summary: r#"{"recent":["JSON 工作台"]}"#.into(),
+        kind: "text".into(),
+        copied_at_ms: 0,
+        byte_count: 28,
+    };
+    let image_item = crate::host::ClipboardItem {
+        id: 12,
+        summary: "photo.png".into(),
+        kind: "image".into(),
+        copied_at_ms: 0,
+        byte_count: 1024,
+    };
+    let link_item = crate::host::ClipboardItem {
+        id: 13,
+        summary: "https://example.org".into(),
+        kind: "link".into(),
+        copied_at_ms: 0,
+        byte_count: 19,
+    };
+
+    assert!(crate::launcher::view::clipboard::clipboard_actions_for(
+        Screen::Clipboard,
+        Some(&text_item),
+        true
+    )
+    .contains(&crate::launcher::view::clipboard::ClipboardActionKind::OpenInJsonWorkspace));
+    assert!(!crate::launcher::view::clipboard::clipboard_actions_for(
+        Screen::Clipboard,
+        Some(&image_item),
+        true
+    )
+    .contains(&crate::launcher::view::clipboard::ClipboardActionKind::OpenInJsonWorkspace));
+    assert!(ClipboardKindFilter::Link.matches(&link_item.kind));
+    assert!(!ClipboardKindFilter::Text.matches(&link_item.kind));
+
+    let (window, view) = open_view(cx);
+    update_view_in_window(cx, window, &view, |view, cx, _window| {
+        view.screen = Screen::Clipboard;
+        view.clipboard.model.apply(crate::host::ClipboardSnapshot {
+            recording: true,
+            recording_enabled: true,
+            available: true,
+            paused_until_ms: None,
+            retention_days: 7,
+            storage_usage: Some((3, 1071)),
+            notice: None,
+            items: vec![text_item.clone(), image_item.clone(), link_item.clone()],
+        });
+        view.clipboard.model.browsing = true;
+        view.clipboard.model.selected = 0;
+        cx.notify();
+    });
+    sync_test_viewport_to_desired(cx, window, &view);
+    render_and_update(cx, window, |window, cx| {
+        assert_eq!(window.viewport_size(), gpui_kit::size(px(916.), px(624.)));
+        assert!(window.try_find("clipboard-footer").is_some());
+        assert!(window.try_find("clipboard-footer-open-json").is_some());
+
+        view.update(cx, |view, cx| {
+            view.clipboard.model.selected = 1;
+            cx.notify();
+        });
+    });
+    render_and_update(cx, window, |window, cx| {
+        assert!(window.try_find("clipboard-footer-open-json").is_none());
+
+        // Switching to PluginWorkspace with tool_return_screen = Clipboard returns to Clipboard on Esc.
+        view.update(cx, |view, cx| {
+            view.tool_return_screen = Some(Screen::Clipboard);
+            view.screen = Screen::PluginWorkspace;
+            cx.notify();
+        });
+        window.press("escape", cx);
+        assert_eq!(view.read(cx).screen, Screen::Clipboard);
     });
 }

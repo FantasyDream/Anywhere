@@ -1,10 +1,11 @@
 use crate::host::{NativePackage, NativePackageReview};
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub enum PackageTab {
+    All,
+    Native,
     #[default]
     Web,
-    Native,
 }
 
 type NativePackagesPageModel = super::model::PackageList<NativePackage>;

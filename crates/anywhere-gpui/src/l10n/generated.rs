@@ -3962,5 +3962,275 @@ pub fn browser_results_truncated(locale: Locale) -> String {
     }
 }
 
+pub fn quick_tools_title(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Quick Tools".to_string(),
+        Locale::Zh => "常用工具".to_string(),
+    }
+}
+
+pub fn all_tools_title(locale: Locale) -> String {
+    match locale {
+        Locale::En => "All Tools".to_string(),
+        Locale::Zh => "全部工具".to_string(),
+    }
+}
+
+pub fn edit_quick_tools(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Edit Quick Tools".to_string(),
+        Locale::Zh => "编辑常用工具".to_string(),
+    }
+}
+
+pub fn edit_short(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Edit".to_string(),
+        Locale::Zh => "编辑".to_string(),
+    }
+}
+
+pub fn reset_default(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Reset Default".to_string(),
+        Locale::Zh => "恢复默认".to_string(),
+    }
+}
+
+pub fn done_label(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Done".to_string(),
+        Locale::Zh => "完成".to_string(),
+    }
+}
+
+pub fn recent_used(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Recent".to_string(),
+        Locale::Zh => "最近使用".to_string(),
+    }
+}
+
+pub fn suggested_label(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Suggested".to_string(),
+        Locale::Zh => "建议".to_string(),
+    }
+}
+
+pub fn more_label(locale: Locale) -> String {
+    match locale {
+        Locale::En => "More".to_string(),
+        Locale::Zh => "更多".to_string(),
+    }
+}
+
+pub fn compact_mode(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Compact Mode".to_string(),
+        Locale::Zh => "精简模式".to_string(),
+    }
+}
+
+pub fn move_left(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Move Left".to_string(),
+        Locale::Zh => "向左移".to_string(),
+    }
+}
+
+pub fn move_right(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Move Right".to_string(),
+        Locale::Zh => "向右移".to_string(),
+    }
+}
+
+pub fn remove_from_quick_tools(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Remove from Quick Tools".to_string(),
+        Locale::Zh => "从常用工具中移除".to_string(),
+    }
+}
+
+pub fn pin_to_quick_tools(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Pin to Quick Tools".to_string(),
+        Locale::Zh => "固定到常用工具".to_string(),
+    }
+}
+
+pub fn pinned_tools_limit_hint(locale: Locale, count: i64) -> String {
+    let values = &[("count", count.to_string())];
+    match locale {
+        Locale::En => fill("Up to {count} tools can be pinned", values),
+        Locale::Zh => fill("最多可固定 {count} 个常用工具", values),
+    }
+}
+
+pub fn pinned_tools_count(locale: Locale, count: i64) -> String {
+    let values = &[("count", count.to_string())];
+    match locale {
+        Locale::En => fill("{count}/5 pinned", values),
+        Locale::Zh => fill("已固定 {count}/5", values),
+    }
+}
+
+pub fn tool_search_placeholder(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Search apps, files, or actions...".to_string(),
+        Locale::Zh => "搜索应用、文件或操作…".to_string(),
+    }
+}
+
+pub fn tool_unavailable_missing(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Not installed or unavailable".to_string(),
+        Locale::Zh => "未安装或当前不可用".to_string(),
+    }
+}
+
+pub fn home_preferences_save_failed(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Failed to save quick tools order".to_string(),
+        Locale::Zh => "保存常用工具顺序失败".to_string(),
+    }
+}
+
+pub fn retry_label(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Retry".to_string(),
+        Locale::Zh => "重试".to_string(),
+    }
+}
+
+pub fn open_in_json_workspace(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Open in JSON Workspace".to_string(),
+        Locale::Zh => "在 JSON 工作台中打开".to_string(),
+    }
+}
+
+pub fn text_pad_title(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Text Pad".to_string(),
+        Locale::Zh => "文本草稿".to_string(),
+    }
+}
+
+pub fn text_pad_placeholder(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Write or paste temporary notes for this session…".to_string(),
+        Locale::Zh => "输入或粘贴仅在当前会话保留的临时文本…".to_string(),
+    }
+}
+
+pub fn text_pad_session_scope(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Session-only draft (not written to disk)".to_string(),
+        Locale::Zh => "仅保留在当前会话，关闭或放弃后清除".to_string(),
+    }
+}
+
+pub fn text_pad_discard_title(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Discard unsaved draft?".to_string(),
+        Locale::Zh => "放弃未保存的文本草稿？".to_string(),
+    }
+}
+
+pub fn text_pad_discard_detail(locale: Locale) -> String {
+    match locale {
+        Locale::En => "You can copy the text before closing, or continue editing.".to_string(),
+        Locale::Zh => "你可以在关闭前复制正文，或继续编辑。".to_string(),
+    }
+}
+
+pub fn text_pad_new_draft(locale: Locale) -> String {
+    match locale {
+        Locale::En => "New draft".to_string(),
+        Locale::Zh => "新建草稿".to_string(),
+    }
+}
+
+pub fn text_pad_draft_tab(locale: Locale, index: i64) -> String {
+    let values = &[("index", index.to_string())];
+    match locale {
+        Locale::En => fill("Draft {index}", values),
+        Locale::Zh => fill("草稿 {index}", values),
+    }
+}
+
+pub fn text_pad_close_tab_title(locale: Locale, index: i64) -> String {
+    let values = &[("index", index.to_string())];
+    match locale {
+        Locale::En => fill("Discard draft {index}?", values),
+        Locale::Zh => fill("放弃草稿 {index}？", values),
+    }
+}
+
+pub fn discard_label(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Discard".to_string(),
+        Locale::Zh => "放弃".to_string(),
+    }
+}
+
+pub fn load_sample(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Sample".to_string(),
+        Locale::Zh => "示例".to_string(),
+    }
+}
+
+pub fn clear_label(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Clear".to_string(),
+        Locale::Zh => "清空".to_string(),
+    }
+}
+
+pub fn web_host_disabled_notice(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Legacy Web plugins are disabled in this WebView-free build".to_string(),
+        Locale::Zh => "当前无网页版不包含旧版 WebView 宿主，无法打开传统网页插件".to_string(),
+    }
+}
+
+pub fn all_packages_filter(locale: Locale) -> String {
+    match locale {
+        Locale::En => "All".to_string(),
+        Locale::Zh => "全部".to_string(),
+    }
+}
+
+pub fn kind_app_badge(locale: Locale) -> String {
+    match locale {
+        Locale::En => "App".to_string(),
+        Locale::Zh => "应用".to_string(),
+    }
+}
+
+pub fn kind_tool_badge(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Tool".to_string(),
+        Locale::Zh => "工具".to_string(),
+    }
+}
+
+pub fn kind_file_badge(locale: Locale) -> String {
+    match locale {
+        Locale::En => "File".to_string(),
+        Locale::Zh => "文件".to_string(),
+    }
+}
+
+pub fn kind_action_badge(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Action".to_string(),
+        Locale::Zh => "操作".to_string(),
+    }
+}
+
 /// Stable message count for generated-resource verification.
-pub const MESSAGE_COUNT: usize = 535;
+pub const MESSAGE_COUNT: usize = 573;

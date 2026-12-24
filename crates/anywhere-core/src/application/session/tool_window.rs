@@ -191,6 +191,18 @@ impl Application {
         Ok((child, state, invocation))
     }
 
+    pub fn standalone_tool_session(&self) -> Result<(Arc<Self>, SessionId)> {
+        let parent = self.tool_window_parent()?;
+        let id = parent.state.session_id;
+        let resolver = self.init_tool_window_resolver(&parent, id, String::new())?;
+        let child = self.spawn_tool_window_child(
+            resolver,
+            Default::default(),
+            NativePluginBroker::new(self.platform.clone()),
+        );
+        Ok((child, id))
+    }
+
     // Called under the parent's publication lock. Existing windows keep their UI
     // while work authorized by the previous configuration is revoked immediately.
     pub(in crate::application) fn revoke_tool_windows(&self) {

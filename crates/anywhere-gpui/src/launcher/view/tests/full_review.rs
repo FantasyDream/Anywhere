@@ -1,5 +1,6 @@
 use super::*;
 
+#[cfg(feature = "legacy-webview")]
 #[test]
 fn web_acknowledgements_require_the_current_request_and_success_shape() {
     let request = serde_json::json!({"method":"lifecycle.ready","requestId":"current"});

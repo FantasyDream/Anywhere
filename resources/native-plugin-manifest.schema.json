@@ -267,7 +267,7 @@
           "items": {
             "$ref": "#/$defs/NativeMode"
           },
-          "maxItems": 4,
+          "maxItems": 6,
           "type": "array"
         }
       },

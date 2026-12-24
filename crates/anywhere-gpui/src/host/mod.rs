@@ -38,8 +38,9 @@ pub use hotkeys::{registered_preferences, HotKeyAction, HotKeyController};
 pub use login_item::LoginItemState;
 pub(crate) use native_window::defer_native_window_update;
 pub use preferences::{
-    reserved_action_shortcut, ActionShortcutBinding, ActionShortcutRoute, HostPreferences,
-    PresentationPreferences, UiLanguage, UiTextScale, UiTheme,
+    reserved_action_shortcut, ActionShortcutBinding, ActionShortcutRoute, HomePreferences,
+    HostPreferences, PresentationPreferences, UiLanguage, UiTextScale, UiTheme,
+    DEFAULT_HOME_TOOL_IDS, MAX_PINNED_HOME_TOOLS,
 };
 pub(crate) use runtime::PluginWorkspacePasteDelivery;
 #[cfg(test)]

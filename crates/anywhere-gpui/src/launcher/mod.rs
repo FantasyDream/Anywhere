@@ -1,5 +1,6 @@
 mod components;
 mod file_icons;
+pub(crate) mod home_tools;
 mod icon_cache;
 mod model;
 mod presentation;
