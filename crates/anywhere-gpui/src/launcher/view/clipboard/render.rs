@@ -296,6 +296,7 @@ impl LauncherView {
         let color_values = swatch.map(clipboard_color_strings);
         div()
             .id("clipboard-preview-inspector")
+            .bg(theme::content_surface())
             .when(!full_width, |panel| panel.w_2_5().h_full().flex_none())
             .when(full_width, |panel| {
                 panel

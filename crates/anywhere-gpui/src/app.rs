@@ -64,26 +64,37 @@ impl ProductShell {
         );
     }
 
+    fn live_windows(
+        &self,
+        cx: &Context<Self>,
+    ) -> Vec<(
+        gpui_kit::AnyWindowHandle,
+        gpui_kit::WeakEntity<LauncherView>,
+    )> {
+        let mut windows = vec![(
+            self.launcher.read(cx).window_handle(),
+            self.launcher.downgrade(),
+        )];
+        if let Some(shelf) = &self.shelf {
+            windows.push((shelf.window, shelf.launcher.downgrade()));
+        }
+        if let Some(tasks) = &self.tasks {
+            windows.push((tasks.window, tasks.launcher.downgrade()));
+        }
+        for (handle, tool) in self.launcher.read(cx).tool_window_handles() {
+            windows.push((handle, tool));
+        }
+        windows
+    }
+
     fn apply_appearance(&self, cx: &mut Context<Self>) {
         cx.set_reduce_motion(crate::platform::uses_reduce_motion());
         install_component_theme(cx);
-        let main_handle = self.launcher.read(cx).window_handle();
-        let _ = main_handle.update(cx, |_, window, cx| {
-            self.launcher.update(cx, |launcher, cx| {
-                launcher.sync_window_background_appearance(window);
-                launcher.platform_appearance_changed(cx);
-            });
-        });
-        for (handle, tool) in self
-            .launcher
-            .read(cx)
-            .tool_window_handles()
-            .collect::<Vec<_>>()
-        {
+        for (handle, view) in self.live_windows(cx) {
             let _ = handle.update(cx, |_, window, cx| {
-                let _ = tool.update(cx, |tool, cx| {
-                    tool.sync_window_background_appearance(window);
-                    tool.platform_appearance_changed(cx);
+                let _ = view.update(cx, |view, cx| {
+                    view.sync_window_background_appearance(window);
+                    view.platform_appearance_changed(cx);
                 });
             });
         }

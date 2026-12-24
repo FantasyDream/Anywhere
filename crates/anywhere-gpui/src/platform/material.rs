@@ -83,6 +83,10 @@ static INCREASE_CONTRAST: AtomicBool = AtomicBool::new(false);
 static REDUCE_MOTION: AtomicBool = AtomicBool::new(false);
 static EFFECT_UNAVAILABLE: AtomicBool = AtomicBool::new(false);
 
+pub(super) fn set_effect_unavailable(unavailable: bool) {
+    EFFECT_UNAVAILABLE.store(unavailable, Ordering::Release);
+}
+
 pub(crate) fn window_background_appearance(opaque: bool) -> gpui_kit::WindowBackgroundAppearance {
     if opaque {
         gpui_kit::WindowBackgroundAppearance::Opaque
@@ -460,6 +464,8 @@ mod tests {
 
     #[test]
     fn material_prefers_native_translucency_and_honors_reduce_transparency() {
+        let _guard = test_material_lock();
+        EFFECT_UNAVAILABLE.store(false, Ordering::Release);
         assert_eq!(
             material_mode(environment(WindowAppearance::Dark, false, false)),
             WindowMaterialMode::Blurred
@@ -533,6 +539,8 @@ mod tests {
 
     #[test]
     fn reduce_motion_is_forwarded_without_changing_the_native_material() {
+        let _guard = test_material_lock();
+        EFFECT_UNAVAILABLE.store(false, Ordering::Release);
         let mut environment = environment(WindowAppearance::Dark, false, false);
         environment.reduce_motion = true;
         let plan = plan_window_material(environment, 18.0);

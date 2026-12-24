@@ -119,6 +119,8 @@ impl LauncherView {
     ) {
         if self.screen == Screen::Settings {
             self.request_settings_exit(SettingsExitIntent::Quit, window, cx);
+        } else if self.screen == Screen::TextPad && self.text_pad.has_non_whitespace_draft(cx) {
+            let _ = self.request_text_pad_exit(TextPadLeaveIntent::Quit, window, cx);
         } else {
             cx.emit(LauncherEvent::QuitRequested);
         }

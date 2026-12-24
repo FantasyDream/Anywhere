@@ -225,3 +225,84 @@ fn v3_result_list_renders_virtualized_slice_across_states(cx: &mut TestAppContex
         );
     });
 }
+
+#[test]
+fn v3_desktop_tokens_and_window_tint_contrast() {
+    use crate::ui::{design_tokens::desktop, theme};
+
+    fn channel(byte: u8) -> f64 {
+        let c = f64::from(byte) / 255.0;
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    }
+
+    fn blend(fg: u32, bg: u32) -> (u8, u8, u8) {
+        let a = f64::from((fg >> 24) & 0xff) / 255.0;
+        let mix = |shift: u32| -> u8 {
+            let f = f64::from((fg >> shift) & 0xff);
+            let b = f64::from((bg >> shift) & 0xff);
+            (f * a + b * (1.0 - a)).round() as u8
+        };
+        (mix(16), mix(8), mix(0))
+    }
+
+    fn luminance(rgb: (u8, u8, u8)) -> f64 {
+        0.2126 * channel(rgb.0) + 0.7152 * channel(rgb.1) + 0.0722 * channel(rgb.2)
+    }
+
+    fn contrast(fg: u32, bg: (u8, u8, u8)) -> f64 {
+        let l1 = luminance((
+            ((fg >> 16) & 0xff) as u8,
+            ((fg >> 8) & 0xff) as u8,
+            (fg & 0xff) as u8,
+        ));
+        let l2 = luminance(bg);
+        let (hi, lo) = if l1 >= l2 { (l1, l2) } else { (l2, l1) };
+        (hi + 0.05) / (lo + 0.05)
+    }
+
+    for palette in [desktop::LIGHT, desktop::DARK] {
+        let tint_alpha = palette.window_tint >> 24;
+        assert!(tint_alpha > 0 && tint_alpha < 255);
+        for backdrop in [0xff00_0000_u32, 0xffff_ffff, 0xffff_0000, 0xff00_66ff] {
+            let composited = blend(palette.window_tint, backdrop);
+            for (name, ink) in [
+                ("primary", palette.primary),
+                ("secondary", palette.secondary),
+                ("muted", palette.muted),
+                ("accent", palette.accent),
+                ("warning", palette.warning),
+                ("danger", palette.danger),
+                ("success", palette.success),
+            ] {
+                let ratio = contrast(ink, composited);
+                assert!(ratio >= 4.5, "{name} contrast {ratio:.2} on {backdrop:#x}");
+            }
+            let focus_ratio = contrast(palette.focus_ring, composited);
+            assert!(
+                focus_ratio >= 3.0,
+                "focus contrast {focus_ratio:.2} on {backdrop:#x}"
+            );
+        }
+        let sel_bg = (
+            ((palette.selection_fill >> 16) & 0xff) as u8,
+            ((palette.selection_fill >> 8) & 0xff) as u8,
+            (palette.selection_fill & 0xff) as u8,
+        );
+        assert!(contrast(palette.selection_ink, sel_bg) >= 4.5);
+    }
+
+    let _guard = crate::platform::test_material_lock();
+    crate::platform::set_material_environment_for_test(
+        crate::platform::WindowAppearance::Light,
+        false,
+        false,
+        false,
+    );
+    let light_tint = theme::window_background(false);
+    assert!(light_tint.a > 0.0 && light_tint.a < 1.0);
+    assert_eq!(theme::window_background(true).a, 1.0);
+}

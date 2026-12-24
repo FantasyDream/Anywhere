@@ -69,41 +69,43 @@ impl LauncherView {
         })
     }
 
+    fn entity_is_composing<E>(
+        entity: &Entity<E>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool
+    where
+        E: gpui_kit::EntityInputHandler + gpui_kit::Focusable + 'static,
+    {
+        if !entity.read(cx).focus_handle(cx).is_focused(window) {
+            return false;
+        }
+        let entity = entity.clone();
+        entity.update(cx, |input, cx| {
+            gpui_kit::EntityInputHandler::marked_text_range(input, window, cx).is_some()
+        })
+    }
+
     /// True when whichever text editor currently holds focus has active IME marked text.
     pub(super) fn focused_editor_is_composing(
         &self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if let Some(panel) = self
-            .object_panel
-            .as_ref()
-            .filter(|panel| panel.input.read(cx).focus_handle(cx).is_focused(window))
-        {
-            let input = panel.input.clone();
-            return input.update(cx, |input, cx| {
-                gpui_kit::EntityInputHandler::marked_text_range(input, window, cx).is_some()
-            });
+        if let Some(panel) = self.object_panel.as_ref() {
+            if Self::entity_is_composing(&panel.input, window, cx) {
+                return true;
+            }
         }
-        if let Some(input) = self
-            .input
-            .as_ref()
-            .filter(|input| input.read(cx).focus_handle(cx).is_focused(window))
-        {
-            let input = input.clone();
-            return input.update(cx, |input, cx| {
-                gpui_kit::EntityInputHandler::marked_text_range(input, window, cx).is_some()
-            });
+        if let Some(input) = self.input.as_ref() {
+            if Self::entity_is_composing(input, window, cx) {
+                return true;
+            }
         }
-        if let Some(content) = self
-            .content_input
-            .as_ref()
-            .filter(|input| input.read(cx).focus_handle(cx).is_focused(window))
-        {
-            let content = content.clone();
-            return content.update(cx, |input, cx| {
-                gpui_kit::EntityInputHandler::marked_text_range(input, window, cx).is_some()
-            });
+        if let Some(content) = self.content_input.as_ref() {
+            if Self::entity_is_composing(content, window, cx) {
+                return true;
+            }
         }
         if let Some(controls) = self.plugin_workspace_controls() {
             if controls.source.read(cx).focus_handle(cx).is_focused(window)
@@ -126,19 +128,47 @@ impl LauncherView {
         .into_iter()
         .flatten()
         {
-            if input.read(cx).focus_handle(cx).is_focused(window) {
-                let input = input.clone();
-                return input.update(cx, |input, cx| {
-                    gpui_kit::EntityInputHandler::marked_text_range(input, window, cx).is_some()
-                });
+            if Self::entity_is_composing(input, window, cx) {
+                return true;
             }
         }
         if let Some(editor) = self.text_pad.editor() {
-            if editor.read(cx).focus_handle(cx).is_focused(window) {
-                let editor = editor.clone();
-                return editor.update(cx, |input, cx| {
-                    gpui_kit::EntityInputHandler::marked_text_range(input, window, cx).is_some()
-                });
+            if Self::entity_is_composing(editor, window, cx) {
+                return true;
+            }
+        }
+        if let Some(controls) = self.settings_editor.controls.as_ref() {
+            for input in [
+                &controls.history_path_input,
+                &controls.history_filter_input,
+                &controls.quick_add_inputs[0],
+                &controls.quick_add_inputs[1],
+                &controls.quick_add_inputs[2],
+            ] {
+                if Self::entity_is_composing(input, window, cx) {
+                    return true;
+                }
+            }
+            for textarea in [
+                &controls.excluded_apps_input,
+                &controls.file_roots_input,
+                &controls.file_exclusions_input,
+            ] {
+                if Self::entity_is_composing(textarea, window, cx) {
+                    return true;
+                }
+            }
+        }
+        if let Some(controls) = self.shortcuts.controls.as_ref() {
+            for input in [
+                &controls.action_input,
+                &controls.context_name_input,
+                &controls.current_input,
+                &controls.universal_input,
+            ] {
+                if Self::entity_is_composing(input, window, cx) {
+                    return true;
+                }
             }
         }
         false

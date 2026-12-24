@@ -59,6 +59,16 @@ pub struct ToolSourceChoice {
     pub detail: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum SourceChoiceKind {
+    #[default]
+    Command,
+    Candidate {
+        session_id: anywhere_protocol::SessionId,
+        revision: anywhere_protocol::Revision,
+    },
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub enum HomeOverlay {
     #[default]
@@ -74,6 +84,7 @@ pub enum HomeOverlay {
         tool_id: String,
         options: Vec<ToolSourceChoice>,
         selected: usize,
+        kind: SourceChoiceKind,
     },
 }
 

@@ -333,6 +333,7 @@ pub fn status_badge_spinning_scaled(
 pub fn clipboard_kind_icon(kind: &str) -> gpui_kit::assets::IconName {
     use gpui_kit::assets::IconName;
     match kind {
+        "link" => IconName::Link,
         "image" => IconName::Image,
         "files" => IconName::Files,
         "rich_text" => IconName::FileText,
@@ -343,6 +344,7 @@ pub fn clipboard_kind_icon(kind: &str) -> gpui_kit::assets::IconName {
 
 pub fn clipboard_kind_label(locale: Locale, kind: &str) -> String {
     match kind {
+        "link" => l10n::link(locale),
         "image" => l10n::image(locale),
         "files" => l10n::files(locale),
         "rich_text" => l10n::rich_text(locale),

@@ -2,6 +2,10 @@ use super::*;
 
 impl LiveLauncher {
     pub fn execute(&self, revision: Revision, candidate_id: String) -> HostRequest<ActionResult> {
+        #[cfg(test)]
+        if let Ok(mut calls) = self.launcher_diagnostics.execute_calls.lock() {
+            calls.push((revision, candidate_id.clone()));
+        }
         let application = self.application.application().clone();
         let session_id = self.session_id();
         self.request(async move {
@@ -37,6 +41,10 @@ impl LiveLauncher {
         revision: Revision,
         action_id: String,
     ) -> HostRequest<BindingResolution> {
+        #[cfg(test)]
+        self.launcher_diagnostics
+            .wait_command_binding_calls
+            .fetch_add(1, Ordering::Relaxed);
         let application = self.application.application().clone();
         self.request(async move {
             application

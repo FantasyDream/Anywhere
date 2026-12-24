@@ -524,7 +524,7 @@ pub mod desktop {
 
     pub const LIGHT: DesktopPalette = DesktopPalette {
         window: 0xfff6f6f6,
-        window_tint: 0x00000000,
+        window_tint: 0xf2f6f6f6,
         sidebar: 0xffededee,
         surface: 0xffffffff,
         elevated: 0xfffdfdfe,
@@ -542,7 +542,7 @@ pub mod desktop {
         control_border: 0x28000000,
         focus_ring: 0xff0066cf,
         text_selection: 0x380066cf,
-        warning: 0xffb25e09,
+        warning: 0xff994d00,
         danger: 0xffc62828,
         success: 0xff137333,
         keycap_surface: 0x0f000000,
@@ -557,7 +557,7 @@ pub mod desktop {
     };
     pub const DARK: DesktopPalette = DesktopPalette {
         window: 0xff242424,
-        window_tint: 0x00000000,
+        window_tint: 0xeb242424,
         sidebar: 0xff2b2b2b,
         surface: 0xff242424,
         elevated: 0xff2d2d30,

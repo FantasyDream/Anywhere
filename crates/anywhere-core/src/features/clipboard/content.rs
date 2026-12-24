@@ -26,6 +26,17 @@ pub fn rich_format(name: &str) -> bool {
             | "Rich Text Format"
     )
 }
+pub fn is_single_http_url(text: &str) -> bool {
+    let trimmed = text.trim();
+    if trimmed.is_empty() || trimmed.chars().any(char::is_whitespace) {
+        return false;
+    }
+    url::Url::parse(trimmed).is_ok_and(|parsed| {
+        matches!(parsed.scheme(), "http" | "https")
+            && parsed.host_str().is_some_and(|host| !host.is_empty())
+    })
+}
+
 pub fn metadata(payload: &ClipboardPayload) -> (String, String, String) {
     let files = payload.files().unwrap_or_default();
     let has_rich = payload.formats.iter().any(|f| rich_format(&f.name));
@@ -36,8 +47,11 @@ pub fn metadata(payload: &ClipboardPayload) -> (String, String, String) {
         .formats
         .iter()
         .any(|f| image_format(&f.name) && f.name != "public.tiff");
+    let is_single_link = payload.plain_text().is_some_and(is_single_http_url);
     let kind = if !files.is_empty() {
         "files"
+    } else if is_single_link && !has_non_tiff_image {
+        "link"
     } else if has_rich && has_non_empty_text && !has_non_tiff_image {
         "rich_text"
     } else if payload.formats.iter().any(|f| image_format(&f.name)) {
@@ -170,5 +184,34 @@ mod tests {
         let (_, summary, search) = metadata(&payload);
         assert_eq!(summary.chars().count(), SUMMARY_CHARACTERS);
         assert!(search.contains("tailneedle\ntext/plain;charset=utf-8\ntext"));
+    }
+    #[test]
+    fn link_classification_handles_http_https_and_rejects_prose_or_other_schemes() {
+        let (kind, summary, _) = metadata(&ClipboardPayload::text("  https://example.com/a?x=1  "));
+        assert_eq!(kind, "link");
+        assert!(summary.contains("https://example.com/a?x=1"));
+        assert_eq!(
+            metadata(&ClipboardPayload::text("http://localhost:3000/test")).0,
+            "link"
+        );
+        assert_eq!(
+            metadata(&ClipboardPayload::text("https://example.com extra prose")).0,
+            "text"
+        );
+        assert_eq!(
+            metadata(&ClipboardPayload::text(
+                "https://example.com\nhttps://other.com"
+            ))
+            .0,
+            "text"
+        );
+        assert_eq!(
+            metadata(&ClipboardPayload::text("ftp://example.com/file")).0,
+            "text"
+        );
+        assert_eq!(
+            metadata(&ClipboardPayload::text("javascript:alert(1)")).0,
+            "text"
+        );
     }
 }

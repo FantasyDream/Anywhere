@@ -16,6 +16,53 @@ pub(super) use model::{
     effective_shortcut, PluginWorkspaceComputeKind, PluginWorkspacePane, PluginWorkspaceShortcut,
 };
 
+pub(in crate::launcher::view) struct PendingWorkspace {
+    live: Arc<LiveLauncher>,
+    invocation_id: Option<String>,
+    generation: u64,
+    session_id: Option<anywhere_protocol::SessionId>,
+    window_handle: gpui_kit::AnyWindowHandle,
+}
+
+impl PendingWorkspace {
+    pub(in crate::launcher::view) fn new(
+        live: Arc<LiveLauncher>,
+        invocation_id: String,
+        generation: u64,
+        session_id: Option<anywhere_protocol::SessionId>,
+        window_handle: gpui_kit::AnyWindowHandle,
+    ) -> Self {
+        Self {
+            live,
+            invocation_id: (!invocation_id.is_empty()).then_some(invocation_id),
+            generation,
+            session_id,
+            window_handle,
+        }
+    }
+
+    pub(in crate::launcher::view) fn adopt_for(&mut self, view: &LauncherView) -> Option<String> {
+        if view.live_state.generation != self.generation
+            || view.window_handle != self.window_handle
+            || !view.presence.presented
+            || self
+                .session_id
+                .is_some_and(|session_id| view.live_state.session_id != Some(session_id))
+        {
+            return None;
+        }
+        self.invocation_id.take()
+    }
+}
+
+impl Drop for PendingWorkspace {
+    fn drop(&mut self) {
+        if let Some(invocation_id) = self.invocation_id.take() {
+            self.live.native_workspace_dispose_now(&invocation_id);
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct PluginWorkspacePage {
     pub(super) model: PluginWorkspaceModel,

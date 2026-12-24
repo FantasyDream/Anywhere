@@ -1,7 +1,7 @@
 //! Native Windows material environment, appearance, and accessibility readers.
 use super::{
-    plan_window_material, remember_material_plan, remember_native_surfaces, NativeSurfaces,
-    WindowAppearance, WindowMaterialEnvironment,
+    plan_window_material, remember_material_plan, remember_native_surfaces, set_effect_unavailable,
+    NativeSurfaces, WindowAppearance, WindowMaterialEnvironment,
 };
 use std::{
     cell::Cell,
@@ -145,6 +145,12 @@ pub(in crate::platform) fn apply_contrast_desktop_colors(
     }
 }
 
+fn dwm_composition_enabled() -> bool {
+    let mut enabled = 0;
+    let hr = unsafe { windows_sys::Win32::Graphics::Dwm::DwmIsCompositionEnabled(&mut enabled) };
+    hr >= 0 && enabled != 0
+}
+
 fn transparency_enabled() -> bool {
     !matches!(
         windows_registry::CURRENT_USER
@@ -231,6 +237,7 @@ fn read_native_surfaces(appearance: WindowAppearance) -> Option<NativeSurfaces> 
 
 pub(super) fn prepare_window_material() {
     update_text_scale();
+    set_effect_unavailable(!dwm_composition_enabled());
     let environment = read_environment();
     let contrast = environment.increase_contrast.then(ContrastColors::read);
     *CONTRAST_COLORS

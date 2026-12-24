@@ -2,9 +2,42 @@
 //! F2 pin editing, F3 all-tools grid, and V3 home footer.
 use super::*;
 use crate::launcher::home_tools::{
-    default_home_tool_catalog, HomeOverlay, HomeRegion, HomeTool, ReturnAnchor, ToolIntent,
-    ToolSourceChoice, ALL_TOOLS_SLOT_ID,
+    default_home_tool_catalog, HomeOverlay, HomeRegion, HomeTool, ReturnAnchor, SourceChoiceKind,
+    ToolIntent, ToolSourceChoice, ALL_TOOLS_SLOT_ID,
 };
+
+fn grid_step_index(current: usize, len: usize, columns: usize, key: &str) -> Option<usize> {
+    if len == 0 || columns == 0 {
+        return None;
+    }
+    let current = current.min(len - 1);
+    Some(match key {
+        "left" => (current + len - 1) % len,
+        "right" => (current + 1) % len,
+        "up" => {
+            if current >= columns {
+                current - columns
+            } else {
+                let col = current % columns;
+                let last_row_start = ((len - 1) / columns) * columns;
+                let candidate = last_row_start + col;
+                if candidate < len {
+                    candidate
+                } else {
+                    candidate.saturating_sub(columns)
+                }
+            }
+        }
+        "down" => {
+            if current + columns < len {
+                current + columns
+            } else {
+                current % columns
+            }
+        }
+        _ => return None,
+    })
+}
 
 impl LauncherView {
     pub(super) fn home_tools_visible(&self) -> bool {
@@ -185,25 +218,16 @@ impl LauncherView {
                     "escape" if !modified => {
                         self.close_home_overlay(window, cx);
                     }
-                    "up" | "left" if !modified => {
-                        let next = if selected_index == 0 {
-                            catalog.len() - 1
-                        } else {
-                            selected_index - 1
-                        };
-                        self.home_state.overlay = HomeOverlay::EditPins {
-                            origin_tool,
-                            selected_index: next,
-                        };
-                        cx.notify();
-                    }
-                    "down" | "right" if !modified => {
-                        let next = (selected_index + 1) % catalog.len();
-                        self.home_state.overlay = HomeOverlay::EditPins {
-                            origin_tool,
-                            selected_index: next,
-                        };
-                        cx.notify();
+                    "up" | "down" | "left" | "right" if !modified => {
+                        if let Some(next) =
+                            grid_step_index(selected_index, catalog.len(), 2, input.key)
+                        {
+                            self.home_state.overlay = HomeOverlay::EditPins {
+                                origin_tool,
+                                selected_index: next,
+                            };
+                            cx.notify();
+                        }
                     }
                     "left" | "right"
                         if input.modifiers.shift
@@ -246,23 +270,15 @@ impl LauncherView {
                     "escape" if !modified => {
                         self.close_home_overlay(window, cx);
                     }
-                    "up" | "left" if !modified => {
-                        let next = if selected_index == 0 {
-                            catalog.len() - 1
-                        } else {
-                            selected_index - 1
-                        };
-                        self.home_state.overlay = HomeOverlay::AllTools {
-                            selected_index: next,
-                        };
-                        cx.notify();
-                    }
-                    "down" | "right" if !modified => {
-                        let next = (selected_index + 1) % catalog.len();
-                        self.home_state.overlay = HomeOverlay::AllTools {
-                            selected_index: next,
-                        };
-                        cx.notify();
+                    "up" | "down" | "left" | "right" if !modified => {
+                        if let Some(next) =
+                            grid_step_index(selected_index, catalog.len(), 3, input.key)
+                        {
+                            self.home_state.overlay = HomeOverlay::AllTools {
+                                selected_index: next,
+                            };
+                            cx.notify();
+                        }
                     }
                     "enter" | "return" if !modified && !input.repeated => {
                         if let Some(tool) = catalog.get(selected_index) {
@@ -281,6 +297,7 @@ impl LauncherView {
                 tool_id,
                 options,
                 selected,
+                kind,
             } => {
                 if options.is_empty() {
                     self.close_home_overlay(window, cx);
@@ -300,6 +317,7 @@ impl LauncherView {
                             tool_id,
                             options,
                             selected: next,
+                            kind,
                         };
                         cx.notify();
                     }
@@ -309,6 +327,7 @@ impl LauncherView {
                             tool_id,
                             options,
                             selected: next,
+                            kind,
                         };
                         cx.notify();
                     }
@@ -396,9 +415,14 @@ impl LauncherView {
                 cx.notify();
             }
             ToolIntent::OpenEditPins { origin_tool } => {
+                let selected_index = self
+                    .home_tool_catalog()
+                    .iter()
+                    .position(|tool| tool.id == origin_tool)
+                    .unwrap_or(0);
                 self.home_state.overlay = HomeOverlay::EditPins {
                     origin_tool,
-                    selected_index: 0,
+                    selected_index,
                 };
                 self.resize_current_window(cx);
                 cx.notify();
@@ -442,15 +466,73 @@ impl LauncherView {
                 cx.notify();
             }
             ToolIntent::NavigateHost(tool_id) => {
+                if self.ensure_home_tool_available(&tool_id, cx).is_none() {
+                    return;
+                }
                 self.home_state.overlay = HomeOverlay::None;
                 self.open_home_tool(&tool_id, window, cx);
             }
             ToolIntent::ChooseSource { tool_id, source_id } => {
+                let HomeOverlay::SourceChoice {
+                    tool_id: active_tool,
+                    kind,
+                    ..
+                } = &self.home_state.overlay
+                else {
+                    return;
+                };
+                if active_tool != &tool_id {
+                    return;
+                }
+                let kind = *kind;
                 self.home_state.overlay = HomeOverlay::None;
-                self.capture_home_return_anchor(Some(tool_id.clone()));
-                self.resolve_home_command(tool_id, source_id, window, cx);
+                self.resize_current_window(cx);
+                match kind {
+                    SourceChoiceKind::Command => {
+                        self.capture_home_return_anchor(Some(tool_id.clone()));
+                        self.resolve_home_command(tool_id, source_id, window, cx);
+                    }
+                    SourceChoiceKind::Candidate {
+                        session_id,
+                        revision,
+                    } => {
+                        if self.live.is_some()
+                            && (self.live_state.session_id != Some(session_id)
+                                || !self.presence.presented
+                                || self.screen != Screen::Launcher)
+                        {
+                            cx.notify();
+                            return;
+                        }
+                        self.capture_home_return_anchor(Some(tool_id));
+                        if let Some(live) = self.live.clone() {
+                            let request = live.execute(revision, source_id);
+                            self.poll_action_result(request, cx);
+                        }
+                        cx.notify();
+                    }
+                }
             }
         }
+    }
+
+    fn ensure_home_tool_available(&mut self, tool_id: &str, cx: &mut Context<Self>) -> Option<()> {
+        if let Some(tool) = self
+            .home_tool_catalog()
+            .into_iter()
+            .find(|tool| tool.id == tool_id)
+        {
+            if !tool.available {
+                self.set_notice(
+                    tool.unavailable_reason
+                        .unwrap_or_else(|| l10n::tool_unavailable_missing(self.locale)),
+                    components::NoticeKind::Warning,
+                );
+                cx.notify();
+                return None;
+            }
+        }
+        Some(())
     }
 
     pub(super) fn open_home_tool(
@@ -461,6 +543,9 @@ impl LauncherView {
     ) {
         if tool_id == ALL_TOOLS_SLOT_ID {
             self.dispatch_tool_intent(ToolIntent::OpenAllTools, window, cx);
+            return;
+        }
+        if self.ensure_home_tool_available(tool_id, cx).is_none() {
             return;
         }
         self.capture_home_return_anchor(Some(tool_id.to_owned()));
@@ -618,6 +703,7 @@ impl LauncherView {
                                                 intent_seq,
                                                 captured_screen,
                                                 captured_query,
+                                                tool_id,
                                                 command_id,
                                                 res,
                                                 cx,
@@ -632,6 +718,7 @@ impl LauncherView {
                                     tool_id,
                                     options,
                                     selected: 0,
+                                    kind: SourceChoiceKind::Command,
                                 };
                                 this.resize_current_window(cx);
                             }
@@ -697,6 +784,7 @@ impl LauncherView {
                     intent_seq,
                     captured_screen,
                     captured_query,
+                    tool_id,
                     command_id,
                     result,
                     cx,
@@ -713,6 +801,7 @@ impl LauncherView {
         intent_seq: u64,
         captured_screen: Screen,
         captured_query: String,
+        anchor_tool_id: String,
         command_id: String,
         result: Result<anywhere_core::application::BindingResolution, String>,
         cx: &mut Context<Self>,
@@ -770,12 +859,14 @@ impl LauncherView {
                     })
                     .collect();
                 self.home_state.overlay = HomeOverlay::SourceChoice {
-                    tool_id: command_id,
+                    tool_id: anchor_tool_id,
                     options,
                     selected: 0,
+                    kind: SourceChoiceKind::Candidate {
+                        session_id: resolution.state.session_id,
+                        revision: resolution.state.revision,
+                    },
                 };
-                self.model
-                    .show_shortcut_choices(resolution.state, resolution.candidates);
                 self.resize_current_window(cx);
             }
         }
@@ -812,25 +903,22 @@ impl LauncherView {
             .map(|(index, item)| {
                 let is_active = focused && active_index == Some(index);
                 let tool_id = item.id.to_string();
-                let mut button = components::render_tool_strip_item(
+                let enabled = item.enabled;
+                components::render_tool_strip_item(
                     index,
                     item,
                     is_active,
                     focused && is_active,
                     scale,
-                );
-                if is_active {
-                    button = button
-                        .bg(theme::selection_fill())
-                        .text_color(theme::selection_ink());
-                }
-                button
-                    .on_click(cx.listener(move |this, _, window, cx| {
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if enabled {
                         this.home_state.region = HomeRegion::QuickTools;
                         this.home_state.active_tool_id = Some(tool_id.clone());
-                        this.open_home_tool(&tool_id, window, cx);
-                    }))
-                    .into_any_element()
+                    }
+                    this.open_home_tool(&tool_id, window, cx);
+                }))
+                .into_any_element()
             })
             .collect();
 
@@ -1040,20 +1128,31 @@ impl LauncherView {
         let scale = self.reading_scale();
         match self.home_state.overlay.clone() {
             HomeOverlay::None => None,
-            HomeOverlay::EditPins { .. } => Some(self.render_edit_pins_overlay(scale, cx)),
-            HomeOverlay::AllTools { .. } => Some(self.render_all_tools_overlay(scale, cx)),
+            HomeOverlay::EditPins { selected_index, .. } => {
+                Some(self.render_edit_pins_overlay(selected_index, scale, cx))
+            }
+            HomeOverlay::AllTools { selected_index } => {
+                Some(self.render_all_tools_overlay(selected_index, scale, cx))
+            }
             HomeOverlay::SourceChoice {
                 tool_id,
                 options,
                 selected,
+                ..
             } => Some(self.render_source_choice_overlay(tool_id, options, selected, scale, cx)),
         }
     }
 
-    fn render_edit_pins_overlay(&mut self, scale: f32, cx: &mut Context<Self>) -> AnyElement {
+    fn render_edit_pins_overlay(
+        &mut self,
+        selected_index: usize,
+        scale: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         const EDIT_PIN_CARD_WIDTH: f32 = 250.0;
         const EDIT_PIN_CARD_HEIGHT: f32 = 38.0;
         let catalog = self.home_tool_catalog();
+        let selected_index = selected_index.min(catalog.len().saturating_sub(1));
         let pinned = self.home_state.current.tool_ids.clone();
         let body = div()
             .p(px(metrics::SPACE_LG))
@@ -1085,13 +1184,15 @@ impl LauncherView {
                     .flex()
                     .flex_wrap()
                     .gap(px(metrics::EDIT_SPLIT_GAP))
-                    .children(catalog.into_iter().map(|tool| {
+                    .children(catalog.into_iter().enumerate().map(|(idx, tool)| {
                         let slot_num = pinned.iter().position(|id| id == &tool.id);
                         let is_pinned = slot_num.is_some();
+                        let is_selected = idx == selected_index;
                         let tool_id = tool.id.clone();
                         div()
                             .id(SharedString::from(format!("edit-pin-{}", tool.id)))
                             .test_support()
+                            .aria_selected(is_selected)
                             .w(px(EDIT_PIN_CARD_WIDTH))
                             .h(px(EDIT_PIN_CARD_HEIGHT))
                             .px(px(metrics::SPACE_SM))
@@ -1099,17 +1200,26 @@ impl LauncherView {
                             .items_center()
                             .gap(px(metrics::SPACE_SM))
                             .rounded(px(metrics::CONTROL_RADIUS))
-                            .border(px(metrics::CONTROL_BORDER_WIDTH))
-                            .border_color(if is_pinned {
+                            .border(px(if is_selected {
+                                metrics::FOCUS_BORDER_WIDTH
+                            } else {
+                                metrics::CONTROL_BORDER_WIDTH
+                            }))
+                            .border_color(if is_selected {
+                                theme::focus_ring()
+                            } else if is_pinned {
                                 theme::accent()
                             } else {
                                 theme::control_border()
                             })
-                            .bg(if is_pinned {
+                            .bg(if is_selected {
+                                theme::selection_fill()
+                            } else if is_pinned {
                                 theme::interactive_hover()
                             } else {
                                 theme::transparent()
                             })
+                            .when(!tool.available, |el| el.opacity(metrics::DISABLED_OPACITY))
                             .cursor_pointer()
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.dispatch_tool_intent(
@@ -1118,21 +1228,37 @@ impl LauncherView {
                                     cx,
                                 );
                             }))
-                            .child(components::tool_icon(tool.icon, 16.0, theme::accent()))
+                            .child(components::tool_icon(
+                                tool.icon,
+                                metrics::ICON_SIZE,
+                                if is_selected {
+                                    theme::selection_ink()
+                                } else {
+                                    theme::accent()
+                                },
+                            ))
                             .child(
                                 div()
                                     .flex_1()
                                     .min_w_0()
                                     .truncate()
                                     .text_size(px(metrics::BODY_SIZE * scale))
-                                    .text_color(theme::primary())
+                                    .text_color(if is_selected {
+                                        theme::selection_ink()
+                                    } else {
+                                        theme::primary()
+                                    })
                                     .child(tool.title),
                             )
                             .when_some(slot_num, |el, idx| {
                                 el.child(
                                     div()
                                         .text_size(px(metrics::CAPTION_SIZE * scale))
-                                        .text_color(theme::accent())
+                                        .text_color(if is_selected {
+                                            theme::selection_ink()
+                                        } else {
+                                            theme::accent()
+                                        })
                                         .child(format!("{}", idx + 1)),
                                 )
                             })
@@ -1163,10 +1289,16 @@ impl LauncherView {
         components::modal_frame("home-edit-pins-modal", 560.0, body, actions).into_any_element()
     }
 
-    fn render_all_tools_overlay(&mut self, scale: f32, cx: &mut Context<Self>) -> AnyElement {
+    fn render_all_tools_overlay(
+        &mut self,
+        selected_index: usize,
+        scale: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         const ALL_TOOLS_CARD_WIDTH: f32 = 164.0;
         const ALL_TOOLS_CARD_HEIGHT: f32 = 40.0;
         let catalog = self.home_tool_catalog();
+        let selected_index = selected_index.min(catalog.len().saturating_sub(1));
         let body = div()
             .p(px(metrics::SPACE_LG))
             .flex()
@@ -1185,11 +1317,27 @@ impl LauncherView {
                     .flex()
                     .flex_wrap()
                     .gap(px(metrics::SPACE_SM))
-                    .children(catalog.into_iter().map(|tool| {
+                    .children(catalog.into_iter().enumerate().map(|(idx, tool)| {
                         let tool_id = tool.id.clone();
+                        let is_selected = idx == selected_index;
+                        let icon_color = if !tool.available {
+                            theme::muted()
+                        } else if is_selected {
+                            theme::selection_ink()
+                        } else {
+                            theme::accent()
+                        };
+                        let label_color = if !tool.available {
+                            theme::muted()
+                        } else if is_selected {
+                            theme::selection_ink()
+                        } else {
+                            theme::primary()
+                        };
                         div()
                             .id(SharedString::from(format!("all-tools-{}", tool.id)))
                             .test_support()
+                            .aria_selected(is_selected)
                             .w(px(ALL_TOOLS_CARD_WIDTH))
                             .h(px(ALL_TOOLS_CARD_HEIGHT))
                             .px(px(metrics::SPACE_SM))
@@ -1197,8 +1345,26 @@ impl LauncherView {
                             .items_center()
                             .gap(px(metrics::SPACE_SM))
                             .rounded(px(metrics::CONTROL_RADIUS))
-                            .cursor_pointer()
-                            .hover(|s| s.bg(theme::hover()))
+                            .border(px(metrics::FOCUS_BORDER_WIDTH))
+                            .border_color(if is_selected {
+                                theme::selection_ink()
+                            } else {
+                                theme::transparent()
+                            })
+                            .bg(if is_selected && tool.available {
+                                theme::selection_fill()
+                            } else if is_selected {
+                                theme::interactive_hover()
+                            } else {
+                                theme::transparent()
+                            })
+                            .when(tool.available, |el| {
+                                el.cursor_pointer()
+                                    .when(!is_selected, |el| el.hover(|s| s.bg(theme::hover())))
+                            })
+                            .when(!tool.available, |el| {
+                                el.opacity(metrics::DISABLED_OPACITY).cursor_not_allowed()
+                            })
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.dispatch_tool_intent(
                                     ToolIntent::NavigateHost(tool_id.clone()),
@@ -1206,14 +1372,18 @@ impl LauncherView {
                                     cx,
                                 );
                             }))
-                            .child(components::tool_icon(tool.icon, 16.0, theme::accent()))
+                            .child(components::tool_icon(
+                                tool.icon,
+                                metrics::ICON_SIZE,
+                                icon_color,
+                            ))
                             .child(
                                 div()
                                     .flex_1()
                                     .min_w_0()
                                     .truncate()
                                     .text_size(px(metrics::BODY_SIZE * scale))
-                                    .text_color(theme::primary())
+                                    .text_color(label_color)
                                     .child(tool.title),
                             )
                     })),
@@ -1263,16 +1433,14 @@ impl LauncherView {
                     .test_support()
                     .px(px(metrics::SPACE_SM))
                     .py(px(metrics::SPACE_SM))
+                    .flex()
+                    .flex_col()
+                    .gap(px(metrics::ROW_INSET_Y_COMPACT))
                     .rounded(px(metrics::CONTROL_RADIUS))
                     .bg(if is_selected {
                         theme::selection_fill()
                     } else {
                         theme::transparent()
-                    })
-                    .text_color(if is_selected {
-                        theme::selection_ink()
-                    } else {
-                        theme::primary()
                     })
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -1285,7 +1453,36 @@ impl LauncherView {
                             cx,
                         );
                     }))
-                    .child(choice.label)
+                    .child(
+                        div()
+                            .text_size(px(metrics::BODY_SIZE * scale))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(if is_selected {
+                                theme::selection_ink()
+                            } else {
+                                theme::primary()
+                            })
+                            .child(choice.label),
+                    )
+                    .when_some(
+                        choice.detail.filter(|detail| !detail.trim().is_empty()),
+                        |el, detail| {
+                            el.child(
+                                div()
+                                    .id(SharedString::from(format!(
+                                        "home-source-choice-{idx}-detail"
+                                    )))
+                                    .test_support()
+                                    .text_size(px(metrics::CAPTION_SIZE * scale))
+                                    .text_color(if is_selected {
+                                        theme::selection_ink()
+                                    } else {
+                                        theme::secondary()
+                                    })
+                                    .child(detail),
+                            )
+                        },
+                    )
             }));
         let actions = div()
             .px(px(metrics::SPACE_LG))

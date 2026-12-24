@@ -79,7 +79,7 @@ impl LauncherView {
     }
 
     pub(super) fn move_focus_between_editor_and_controls(
-        &self,
+        &mut self,
         key: &str,
         modifiers: KeyModifiers,
         window: &mut Window,
@@ -112,6 +112,19 @@ impl LauncherView {
                     .controls()
                     .sidebar_focus
                     .focus(window, cx);
+            }
+            return true;
+        }
+        if self.screen == Screen::TextPad {
+            if self.text_pad.model.drafts.len() >= 2 {
+                if self.text_pad.has_tabs_focus(window) {
+                    self.text_pad.focus_editor(window, cx);
+                } else {
+                    self.text_pad.focus_tabs(window, cx);
+                }
+                cx.notify();
+            } else {
+                self.text_pad.focus_editor(window, cx);
             }
             return true;
         }
@@ -294,11 +307,11 @@ impl LauncherView {
             self.intercept_web_interaction_keystroke(event, modifiers, repeated, window, cx);
             return;
         }
-        if self.focused_editor_is_composing(window, cx) {
-            self.suppress_composing_keydown.set(true);
-            return;
-        }
         if self.settings_modal_active() {
+            if self.focused_editor_is_composing(window, cx) {
+                self.suppress_composing_keydown.set(true);
+                return;
+            }
             self.intercept_settings_modal_keystroke(event, modifiers, repeated, window, cx);
             return;
         }
@@ -307,6 +320,10 @@ impl LauncherView {
         }
         if self.shortcuts.recording.is_some() {
             self.dispatch_key_and_consume(event, modifiers, repeated, window, cx);
+            return;
+        }
+        if self.focused_editor_is_composing(window, cx) {
+            self.suppress_composing_keydown.set(true);
             return;
         }
         let popup_menu_open = event

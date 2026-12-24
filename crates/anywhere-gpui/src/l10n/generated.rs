@@ -4169,6 +4169,28 @@ pub fn text_pad_close_tab_title(locale: Locale, index: i64) -> String {
     }
 }
 
+pub fn text_pad_discard_pending_title(locale: Locale, count: i64, index: i64) -> String {
+    let values = &[("count", count.to_string()), ("index", index.to_string())];
+    match locale {
+        Locale::En => fill("Discard {count} unsaved drafts? (Draft {index})", values),
+        Locale::Zh => fill("放弃 {count} 个未保存草稿？（当前：草稿 {index}）", values),
+    }
+}
+
+pub fn text_pad_limit_exceeded(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Draft limit is 1 MiB. Edit rejected to preserve existing text.".to_string(),
+        Locale::Zh => "草稿上限为 1 MiB，已拒绝本次写入以保留原文。".to_string(),
+    }
+}
+
+pub fn text_pad_window_copy_scope(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Independent window copy (not written to disk)".to_string(),
+        Locale::Zh => "独立窗口副本（仅保留在当前会话内存）".to_string(),
+    }
+}
+
 pub fn discard_label(locale: Locale) -> String {
     match locale {
         Locale::En => "Discard".to_string(),
@@ -4232,5 +4254,12 @@ pub fn kind_action_badge(locale: Locale) -> String {
     }
 }
 
+pub fn link(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Link".to_string(),
+        Locale::Zh => "链接".to_string(),
+    }
+}
+
 /// Stable message count for generated-resource verification.
-pub const MESSAGE_COUNT: usize = 573;
+pub const MESSAGE_COUNT: usize = 577;

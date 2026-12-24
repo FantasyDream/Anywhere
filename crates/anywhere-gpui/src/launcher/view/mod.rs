@@ -153,6 +153,16 @@ enum SettingsExitIntent {
     Quit,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum TextPadLeaveIntent {
+    GoBack,
+    DismissMainWindow,
+    CloseToolWindow,
+    OpenSettings(bool),
+    WakeLauncher(InputMode),
+    Quit,
+}
+
 #[derive(Clone, Copy, Debug)]
 enum ClipboardOperationFailure {
     Copy,
@@ -334,7 +344,7 @@ pub struct LauncherView {
     scrolls: ScrollHandles,
     settings_editor: SettingsPage,
     screen: Screen,
-    tool_return_screen: Option<Screen>,
+    tool_return_origin: Option<clipboard::WorkspaceReturnOrigin>,
     locale: Locale,
     notice: Option<String>,
     notice_kind: components::NoticeKind,

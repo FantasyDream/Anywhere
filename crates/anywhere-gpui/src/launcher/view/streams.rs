@@ -176,6 +176,7 @@ impl LauncherView {
     ) {
         let generation = self.live_state.generation;
         let window_handle = self.window_handle;
+        let live = self.live.clone();
         cx.spawn(async move |this, cx| {
             let result = request
                 .await
@@ -196,6 +197,20 @@ impl LauncherView {
             };
             let result_session_id = result.session_id;
             let destination = result.view.clone();
+            let mut pending_workspace = match (&live, &destination) {
+                (Some(live), Some(anywhere_protocol::HostView::NativeTool { id, input }))
+                    if id == "plugin.workspace" =>
+                {
+                    Some(plugin_workspace::PendingWorkspace::new(
+                        live.clone(),
+                        input.clone(),
+                        generation,
+                        Some(result_session_id),
+                        window_handle,
+                    ))
+                }
+                _ => None,
+            };
             let dismiss = this
                 .update(cx, |this, cx| {
                     if generation != this.live_state.generation
@@ -211,12 +226,21 @@ impl LauncherView {
             if dismiss {
                 crate::platform::hide_main_window();
             }
-            if let Some(destination) = destination {
+            if let Some(mut destination) = destination {
                 let _ = cx.update_window(window_handle, |_, window, cx| {
                     let _ = this.update(cx, |this, cx| {
                         if generation == this.live_state.generation
                             && this.live_state.session_id == Some(result_session_id)
                         {
+                            if let Some(pending) = pending_workspace.as_mut() {
+                                let Some(adopted_id) = pending.adopt_for(this) else {
+                                    return;
+                                };
+                                destination = anywhere_protocol::HostView::NativeTool {
+                                    id: "plugin.workspace".into(),
+                                    input: adopted_id,
+                                };
+                            }
                             this.open_action_destination(destination, window, cx);
                         }
                     });

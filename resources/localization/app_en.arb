@@ -819,6 +819,10 @@
   "@textPadDraftTab": {"placeholders": {"index": {"type": "int"}}},
   "textPadCloseTabTitle": "Discard draft {index}?",
   "@textPadCloseTabTitle": {"placeholders": {"index": {"type": "int"}}},
+  "textPadDiscardPendingTitle": "Discard {count} unsaved drafts? (Draft {index})",
+  "@textPadDiscardPendingTitle": {"placeholders": {"count": {"type": "int"}, "index": {"type": "int"}}},
+  "textPadLimitExceeded": "Draft limit is 1 MiB. Edit rejected to preserve existing text.",
+  "textPadWindowCopyScope": "Independent window copy (not written to disk)",
   "discardLabel": "Discard",
   "loadSample": "Sample",
   "clearLabel": "Clear",
@@ -827,5 +831,6 @@
   "kindAppBadge": "App",
   "kindToolBadge": "Tool",
   "kindFileBadge": "File",
-  "kindActionBadge": "Action"
+  "kindActionBadge": "Action",
+  "link": "Link"
 }

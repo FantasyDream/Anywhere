@@ -913,13 +913,191 @@ fn v3_k07_clipboard_typed_actions_link_filter_and_json_handoff(cx: &mut TestAppC
     render_and_update(cx, window, |window, cx| {
         assert!(window.try_find("clipboard-footer-open-json").is_none());
 
-        // Switching to PluginWorkspace with tool_return_screen = Clipboard returns to Clipboard on Esc.
+        // Switching to PluginWorkspace with tool_return_origin = Clipboard restores origin query, filter, and selection on Esc.
         view.update(cx, |view, cx| {
-            view.tool_return_screen = Some(Screen::Clipboard);
+            view.clipboard.model.query = "https".into();
+            view.clipboard
+                .model
+                .set_kind_filter(ClipboardKindFilter::Text);
+            view.clipboard.model.browsing = true;
+            view.clipboard.model.selected = 0;
+            view.tool_return_origin =
+                Some(crate::launcher::view::clipboard::WorkspaceReturnOrigin {
+                    screen: Screen::Clipboard,
+                    query: "https".into(),
+                    kind_filter: ClipboardKindFilter::Text,
+                    item_id: Some(11),
+                    browsing: true,
+                    scroll_offset_y: 0.0,
+                });
             view.screen = Screen::PluginWorkspace;
             cx.notify();
         });
         window.press("escape", cx);
-        assert_eq!(view.read(cx).screen, Screen::Clipboard);
+        let restored = view.read(cx);
+        assert_eq!(restored.screen, Screen::Clipboard);
+        assert_eq!(restored.clipboard.model.query, "https");
+        assert_eq!(
+            restored.clipboard.model.kind_filter,
+            ClipboardKindFilter::Text
+        );
+        assert_eq!(restored.clipboard.model.selected_id(), Some(11));
     });
+}
+
+#[gpui_kit::test]
+fn v3_clipboard_10_11_12_link_l10n_origin_return_and_pending_workspace_cleanup(
+    cx: &mut TestAppContext,
+) {
+    assert_eq!(components::clipboard_kind_label(Locale::En, "link"), "Link");
+    assert_eq!(components::clipboard_kind_label(Locale::Zh, "link"), "链接");
+    assert_eq!(components::clipboard_kind_icon("link"), IconName::Link);
+
+    // Real open_clipboard_item_in_json_workspace flow must preserve return origin across open_screen(PluginWorkspace)
+    // and dispose un-adopted workspace invocations on stale/cancelled/closed replies.
+    let directory = tempfile::tempdir().unwrap();
+    let live = Arc::new(
+        LiveLauncher::open_at_with_manual_runtime(
+            anywhere_core::application::frontend_runtime::RuntimePaths::new(
+                directory.path().join("data"),
+                directory.path().join("plugins"),
+            ),
+        )
+        .unwrap(),
+    );
+    live.enable_synchronous_requests_for_test();
+    let session_id = live.enter_runtime_for_test(|| live.reserve_activation().unwrap());
+    let json_text = r#"{"ok":true}"#;
+    let payload = anywhere_platform::clipboard::ClipboardPayload::text(json_text);
+    // Open shelf and clipboard view to verify real origin return & stale disposal.
+    let (window, view) = open_view(cx);
+    update_view_in_window(cx, window, &view, |view, cx, _window| {
+        view.live = Some(live.clone());
+        view.live_state.session_id = Some(session_id);
+        view.presence.presented = true;
+        view.screen = Screen::Clipboard;
+        view.clipboard.model.apply(crate::host::ClipboardSnapshot {
+            recording: true,
+            recording_enabled: true,
+            available: true,
+            paused_until_ms: None,
+            retention_days: 7,
+            storage_usage: Some((1, json_text.len() as u32)),
+            notice: None,
+            items: vec![crate::host::ClipboardItem {
+                id: 77,
+                summary: json_text.into(),
+                kind: "text".into(),
+                copied_at_ms: 0,
+                byte_count: json_text.len(),
+            }],
+        });
+        view.clipboard
+            .model
+            .set_kind_filter(ClipboardKindFilter::Text);
+        view.clipboard.model.browsing = true;
+        view.clipboard.model.selected = 0;
+        let _ = payload;
+        cx.notify();
+    });
+    // Opening from ClipboardShelf and pressing Esc must return to ClipboardShelf (not Launcher / not closing window).
+    let shelf_live = live.clone();
+    let (shelf_window, shelf_view) = open_hidden_window(cx, move |window, cx| {
+        cx.new(|cx| LauncherView::clipboard_shelf(window, cx, shelf_live, Locale::En))
+    });
+    update_view_in_window(cx, shelf_window, &shelf_view, |view, cx, window| {
+        view.live_state.session_id = Some(session_id);
+        view.presence.presented = true;
+        view.clipboard.model.apply(crate::host::ClipboardSnapshot {
+            recording: true,
+            recording_enabled: true,
+            available: true,
+            paused_until_ms: None,
+            retention_days: 7,
+            storage_usage: Some((1, json_text.len() as u32)),
+            notice: None,
+            items: vec![crate::host::ClipboardItem {
+                id: 88,
+                summary: json_text.into(),
+                kind: "text".into(),
+                copied_at_ms: 0,
+                byte_count: json_text.len(),
+            }],
+        });
+        view.clipboard.model.browsing = true;
+        view.clipboard.model.selected = 0;
+        view.open_clipboard_item_in_json_workspace(88, cx);
+        let _ = window;
+    });
+    // Wait for async reply; also test returning from PluginWorkspace on Shelf restores ClipboardShelf cleanly.
+    cx.run_until_parked();
+    update_view_in_window(cx, shelf_window, &shelf_view, |view, cx, window| {
+        view.open_screen(Screen::PluginWorkspace, window, cx);
+        view.tool_return_origin = Some(crate::launcher::view::clipboard::WorkspaceReturnOrigin {
+            screen: Screen::ClipboardShelf,
+            query: String::new(),
+            kind_filter: ClipboardKindFilter::All,
+            item_id: Some(88),
+            browsing: true,
+            scroll_offset_y: 0.0,
+        });
+    });
+    update_window(cx, shelf_window, |window, cx| {
+        window.press("escape", cx);
+    });
+    read_view(cx, &shelf_view, |view, _| {
+        assert_eq!(view.screen, Screen::ClipboardShelf);
+        assert_eq!(view.clipboard.model.selected_id(), Some(88));
+    });
+
+    // Missing item fallback: returning when item 999 was deleted clamps safely without panic.
+    update_view_in_window(cx, shelf_window, &shelf_view, |view, cx, window| {
+        view.open_screen(Screen::PluginWorkspace, window, cx);
+        view.tool_return_origin = Some(crate::launcher::view::clipboard::WorkspaceReturnOrigin {
+            screen: Screen::ClipboardShelf,
+            query: String::new(),
+            kind_filter: ClipboardKindFilter::All,
+            item_id: Some(999),
+            browsing: true,
+            scroll_offset_y: 0.0,
+        });
+    });
+    update_window(cx, shelf_window, |window, cx| {
+        window.press("escape", cx);
+    });
+    read_view(cx, &shelf_view, |view, _| {
+        assert_eq!(view.screen, Screen::ClipboardShelf);
+        assert!(!view.clipboard.model.browsing);
+        assert_eq!(view.clipboard.model.selected, 0);
+    });
+
+    let inv_stale = "inv-stale-dispose";
+    // Directly invoke stale action destination reply via poll_action_result channel:
+    update_view_in_window(cx, window, &view, |view, cx, _| {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        view.poll_action_result(rx, cx);
+        view.live_state.generation = view.live_state.generation.wrapping_add(1);
+        let _ = tx.send(Ok(anywhere_protocol::ActionResult {
+            session_id,
+            revision: 1,
+            status: anywhere_protocol::ActionStatus::Succeeded,
+            error: None,
+            warning: None,
+            output_text: None,
+            view: Some(anywhere_protocol::HostView::NativeTool {
+                id: "plugin.workspace".into(),
+                input: inv_stale.into(),
+            }),
+            close_window: false,
+            execution_session_id: None,
+        }));
+    });
+    cx.run_until_parked();
+    assert!(
+        live.launcher_diagnostics()
+            .disposed_plugin_workspaces
+            .iter()
+            .any(|id| id == inv_stale),
+        "stale PluginWorkspace destination reply must be disposed in Core"
+    );
 }

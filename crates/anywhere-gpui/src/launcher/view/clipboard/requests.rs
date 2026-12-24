@@ -30,7 +30,7 @@ impl LauncherView {
             .clipboard
             .model
             .selected_item()
-            .filter(|item| matches!(item.kind.as_str(), "text" | "rich_text"))
+            .filter(|item| matches!(item.kind.as_str(), "text" | "rich_text" | "link"))
             .filter(|_| self.presence.presented && !self.clipboard.model.loading)
             .map(|item| item.id);
         let (Some(item_id), Some(live)) = (target, self.live.as_ref()) else {
@@ -137,7 +137,21 @@ impl LauncherView {
             move |this, event, _| {
                 this.clipboard.pending.record_accepted();
                 match event {
-                    Ok(snapshot) => this.clipboard.model.apply(snapshot),
+                    Ok(snapshot) => {
+                        this.clipboard.model.apply(snapshot);
+                        if let Some(origin) = this.clipboard.controls.pending_return_restore.take()
+                        {
+                            if origin.screen == this.screen
+                                && origin.query == this.clipboard.model.query
+                            {
+                                this.clipboard.model.set_kind_filter(origin.kind_filter);
+                                this.clipboard
+                                    .model
+                                    .restore_origin_selection(origin.item_id, origin.browsing);
+                                this.restore_clipboard_scroll_offset(&origin);
+                            }
+                        }
+                    }
                     Err(Some(error)) => {
                         this.clipboard.model.loading = false;
                         this.set_notice(error, components::NoticeKind::Error);
@@ -345,6 +359,19 @@ impl LauncherView {
         );
     }
 
+    pub(in crate::launcher::view) fn restore_clipboard_scroll_offset(
+        &self,
+        origin: &clipboard::WorkspaceReturnOrigin,
+    ) {
+        let clamped_y = px(origin.scroll_offset_y.min(0.0));
+        let offset = gpui_kit::Point::new(gpui_kit::Pixels::ZERO, clamped_y);
+        if origin.screen == Screen::ClipboardShelf {
+            ScrollHandles::base(&self.clipboard.controls.shelf_scroll).set_offset(offset);
+        } else {
+            self.clipboard.scroll_base().set_offset(offset);
+        }
+    }
+
     pub(in crate::launcher::view) fn open_clipboard_item_in_json_workspace(
         &mut self,
         item_id: i64,
@@ -366,26 +393,82 @@ impl LauncherView {
         self.clipboard.model.operation_generation =
             self.clipboard.model.operation_generation.wrapping_add(1);
         let operation_id = self.clipboard.model.operation_generation;
-        let screen = self.screen;
+        let scroll_offset_y = if self.screen == Screen::ClipboardShelf {
+            f32::from(
+                ScrollHandles::base(&self.clipboard.controls.shelf_scroll)
+                    .offset()
+                    .y,
+            )
+        } else {
+            f32::from(self.clipboard.scroll_base().offset().y)
+        };
+        let origin = clipboard::WorkspaceReturnOrigin {
+            screen: self.screen,
+            query: self.clipboard.model.query.clone(),
+            kind_filter: self.clipboard.model.kind_filter,
+            item_id: Some(item_id),
+            browsing: self.clipboard.model.browsing,
+            scroll_offset_y,
+        };
         let generation = self.live_state.generation;
         let window_handle = self.window_handle;
         let session_id = self.live_state.session_id;
         let request = live.open_clipboard_in_json_workspace(item_id, session_id);
         cx.spawn(async move |this, cx| {
             let reply = request.await;
+            let mut pending_workspace = match &reply {
+                Ok(Ok(Some(result))) => match &result.view {
+                    Some(anywhere_protocol::HostView::NativeTool { id, input })
+                        if id == "plugin.workspace" =>
+                    {
+                        Some(plugin_workspace::PendingWorkspace::new(
+                            live.clone(),
+                            input.clone(),
+                            generation,
+                            session_id,
+                            window_handle,
+                        ))
+                    }
+                    _ => None,
+                },
+                _ => None,
+            };
             let _ = cx.update_window(window_handle, |_, window, cx| {
                 let _ = this.update(cx, |this, cx| {
                     if operation_id != this.clipboard.model.operation_generation
-                        || screen != this.screen
+                        || origin.screen != this.screen
                         || generation != this.live_state.generation
+                        || !this.presence.presented
                     {
                         return;
                     }
                     match reply {
                         Ok(Ok(Some(result))) => {
-                            if let Some(destination) = result.view {
-                                this.tool_return_screen = Some(screen);
+                            let target_valid = this.clipboard.model.items().iter().any(|item| {
+                                item.id == item_id && item_supports_json_workspace(item)
+                            });
+                            if !target_valid {
+                                this.set_notice(
+                                    l10n::tool_unavailable_missing(this.locale),
+                                    components::NoticeKind::Warning,
+                                );
+                                cx.notify();
+                                return;
+                            }
+                            if let Some(mut destination) = result.view {
+                                if let Some(pending) = pending_workspace.as_mut() {
+                                    let Some(adopted_id) = pending.adopt_for(this) else {
+                                        return;
+                                    };
+                                    destination = anywhere_protocol::HostView::NativeTool {
+                                        id: "plugin.workspace".into(),
+                                        input: adopted_id,
+                                    };
+                                }
                                 this.open_action_destination(destination, window, cx);
+                                if this.screen == Screen::PluginWorkspace {
+                                    this.tool_return_origin = Some(origin);
+                                }
                             }
                         }
                         Ok(Ok(None)) => {

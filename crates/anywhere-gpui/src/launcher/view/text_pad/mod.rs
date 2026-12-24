@@ -6,6 +6,7 @@ pub const MAX_TEXT_PAD_BYTES: usize = 1024 * 1024;
 pub struct TextPadDraft {
     pub id: u64,
     pub dirty: bool,
+    pub has_non_whitespace: bool,
     pub truncated: bool,
     pub chars: usize,
     pub lines: usize,
@@ -29,10 +30,12 @@ impl TextPadDraft {
             text.split('\n').count()
         };
         self.dirty = !text.is_empty();
+        self.has_non_whitespace = !text.trim().is_empty();
     }
 
     fn clear(&mut self) {
         self.dirty = false;
+        self.has_non_whitespace = false;
         self.truncated = false;
         self.chars = 0;
         self.lines = 0;
@@ -40,14 +43,24 @@ impl TextPadDraft {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct TextPadLeavePending {
+    pub(super) target_id: u64,
+    pub(super) pending_count: usize,
+    pub(super) intent: TextPadLeaveIntent,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TextPadModel {
     pub drafts: Vec<TextPadDraft>,
     pub active: usize,
     pub next_id: u64,
+    pub generation: u64,
     pub dirty: bool,
+    pub has_unsaved_draft: bool,
     pub confirm_discard: bool,
     pub confirm_close_tab: Option<u64>,
+    pub(super) pending_leave: Option<TextPadLeavePending>,
     pub truncated: bool,
     pub chars: usize,
     pub lines: usize,
@@ -60,9 +73,12 @@ impl Default for TextPadModel {
             drafts: vec![TextPadDraft::new(1)],
             active: 0,
             next_id: 2,
+            generation: 0,
             dirty: false,
+            has_unsaved_draft: false,
             confirm_discard: false,
             confirm_close_tab: None,
+            pending_leave: None,
             truncated: false,
             chars: 0,
             lines: 0,
@@ -83,6 +99,7 @@ impl TextPadModel {
             self.active = self.drafts.len() - 1;
         }
         self.dirty = self.drafts.iter().any(|draft| draft.dirty);
+        self.has_unsaved_draft = self.drafts.iter().any(|draft| draft.has_non_whitespace);
         let active = &self.drafts[self.active];
         self.truncated = active.truncated;
         self.chars = active.chars;
@@ -108,16 +125,26 @@ impl TextPadModel {
         }
         self.confirm_discard = false;
         self.confirm_close_tab = None;
+        self.pending_leave = None;
+        self.sync_summary();
+    }
+
+    pub fn clear_draft_by_id(&mut self, id: u64) {
+        if let Some(draft) = self.drafts.iter_mut().find(|draft| draft.id == id) {
+            draft.clear();
+        }
         self.sync_summary();
     }
 
     pub fn add_draft(&mut self) -> u64 {
         let id = self.next_id.max(1);
         self.next_id = id + 1;
+        self.generation = self.generation.wrapping_add(1);
         self.drafts.push(TextPadDraft::new(id));
         self.active = self.drafts.len() - 1;
         self.confirm_discard = false;
         self.confirm_close_tab = None;
+        self.pending_leave = None;
         self.sync_summary();
         id
     }
@@ -127,8 +154,6 @@ impl TextPadModel {
             return false;
         };
         self.active = index;
-        self.confirm_discard = false;
-        self.confirm_close_tab = None;
         self.sync_summary();
         true
     }
@@ -140,20 +165,40 @@ impl TextPadModel {
         let Some(index) = self.drafts.iter().position(|draft| draft.id == id) else {
             return false;
         };
+        self.generation = self.generation.wrapping_add(1);
         self.drafts.remove(index);
         if self.active >= self.drafts.len() {
             self.active = self.drafts.len() - 1;
         } else if index < self.active {
             self.active -= 1;
         }
-        self.confirm_discard = false;
         self.confirm_close_tab = None;
         self.sync_summary();
         true
     }
 
     pub fn clear(&mut self) {
-        *self = Self::default();
+        let next_gen = self.generation.wrapping_add(1);
+        *self = Self {
+            generation: next_gen,
+            ..Self::default()
+        };
+    }
+}
+
+pub(super) struct TextPadModalFocus {
+    pub(super) cancel: FocusHandle,
+    pub(super) copy: FocusHandle,
+    pub(super) discard: FocusHandle,
+}
+
+impl TextPadModalFocus {
+    fn new(cx: &mut Context<LauncherView>) -> Self {
+        Self {
+            cancel: cx.focus_handle(),
+            copy: cx.focus_handle(),
+            discard: cx.focus_handle(),
+        }
     }
 }
 
@@ -161,6 +206,8 @@ struct TextPadTabEditor {
     id: u64,
     editor: Entity<TextareaState>,
     _subscription: Subscription,
+    suppress_change: std::rc::Rc<std::cell::Cell<bool>>,
+    last_valid_bytes: std::rc::Rc<std::cell::Cell<usize>>,
 }
 
 pub(super) struct TextPadPage {
@@ -168,6 +215,11 @@ pub(super) struct TextPadPage {
     enabled: bool,
     locale: Locale,
     editors: Vec<TextPadTabEditor>,
+    pub(super) tabs_focus: Option<FocusHandle>,
+    pub(super) tab_scroll: ScrollHandle,
+    pub(super) modal_focus: Option<TextPadModalFocus>,
+    modal_return_focus: Option<FocusHandle>,
+    pub(super) over_limit_notice_pending: std::rc::Rc<std::cell::Cell<bool>>,
 }
 
 impl Default for TextPadPage {
@@ -177,8 +229,37 @@ impl Default for TextPadPage {
             enabled: false,
             locale: Locale::En,
             editors: Vec::new(),
+            tabs_focus: None,
+            tab_scroll: ScrollHandle::new(),
+            modal_focus: None,
+            modal_return_focus: None,
+            over_limit_notice_pending: std::rc::Rc::new(std::cell::Cell::new(false)),
         }
     }
+}
+
+pub(super) fn would_exceed_text_pad_limit(
+    old_bytes: usize,
+    selected_bytes: usize,
+    inserted_bytes: usize,
+) -> bool {
+    let Some(next) = old_bytes
+        .checked_sub(selected_bytes)
+        .and_then(|base| base.checked_add(inserted_bytes))
+    else {
+        return true;
+    };
+    next > MAX_TEXT_PAD_BYTES
+}
+
+pub(super) fn editor_would_exceed_limit(state: &TextareaState, inserted_bytes: usize) -> bool {
+    let value = state.value();
+    let old_bytes = value.len();
+    let sel = state.selected_range();
+    let start = sel.start.min(sel.end).min(old_bytes);
+    let end = sel.end.max(sel.start).min(old_bytes);
+    let selected_bytes = value.as_ref().get(start..end).map_or(0, str::len);
+    would_exceed_text_pad_limit(old_bytes, selected_bytes, inserted_bytes)
 }
 
 impl TextPadPage {
@@ -191,26 +272,53 @@ impl TextPadPage {
         let editor = cx.new(|cx| {
             TextareaState::new(window, cx).placeholder(l10n::text_pad_placeholder(locale))
         });
+        let suppress_change = std::rc::Rc::new(std::cell::Cell::new(false));
+        let suppress_flag = suppress_change.clone();
+        let last_valid_bytes = std::rc::Rc::new(std::cell::Cell::new(0));
+        let valid_bytes_flag = last_valid_bytes.clone();
         let subscription = cx.subscribe(
             &editor,
             move |this: &mut LauncherView, editor, event: &InputEvent, cx| {
-                if this.screen != Screen::TextPad || !matches!(event, InputEvent::Change) {
+                if !matches!(event, InputEvent::Change) || suppress_flag.get() {
                     return;
                 }
-                let raw = editor.read(cx).value().to_string();
-                if raw.len() > MAX_TEXT_PAD_BYTES {
-                    let (capped, _) = truncate_utf8_bytes(&raw, MAX_TEXT_PAD_BYTES);
-                    let capped = capped.to_owned();
-                    let editor = editor.clone();
+                if this.screen != Screen::TextPad || !this.text_pad.editor_matches(id, &editor) {
+                    return;
+                }
+                let value = editor.read(cx).value().clone();
+                if value.len() > MAX_TEXT_PAD_BYTES {
+                    let generation = this.text_pad.model.generation;
+                    let editor_for_undo = editor.clone();
                     let handle = this.window_handle;
-                    this.text_pad.model.set_draft_stats(id, true, &capped);
+                    let previous_bytes = valid_bytes_flag.get();
+                    if let Some(draft) = this.text_pad.model.drafts.iter_mut().find(|d| d.id == id)
+                    {
+                        draft.truncated = true;
+                        draft.bytes = previous_bytes;
+                    }
+                    this.text_pad.model.sync_summary();
+                    this.notify_text_pad_limit_exceeded(cx);
+                    let weak = cx.weak_entity();
                     cx.defer(move |cx| {
                         let _ = handle.update(cx, |_, window, cx| {
-                            set_textarea_value(&editor, capped, window, cx);
+                            let still_valid = weak.upgrade().is_some_and(|view| {
+                                let guard = view.read(cx);
+                                guard.screen == Screen::TextPad
+                                    && guard.text_pad.model.generation == generation
+                                    && guard.text_pad.editor_matches(id, &editor_for_undo)
+                            });
+                            if !still_valid {
+                                return;
+                            }
+                            editor_for_undo.update(cx, |state, cx| state.focus(window, cx));
+                            window.dispatch_action(Box::new(gpui_kit::component::input::Undo), cx);
                         });
                     });
                 } else {
-                    this.text_pad.model.set_draft_stats(id, false, &raw);
+                    valid_bytes_flag.set(value.len());
+                    this.text_pad
+                        .model
+                        .set_draft_stats(id, false, value.as_ref());
                 }
                 cx.notify();
             },
@@ -219,57 +327,96 @@ impl TextPadPage {
             id,
             editor,
             _subscription: subscription,
+            suppress_change,
+            last_valid_bytes,
         }
     }
 
     pub(super) fn new(
         kind: ViewKind,
         locale: Locale,
-        window: &mut Window,
-        cx: &mut Context<LauncherView>,
+        _window: &mut Window,
+        _cx: &mut Context<LauncherView>,
     ) -> Self {
-        if !matches!(kind, ViewKind::Main | ViewKind::ToolWindow) {
-            return Self {
-                locale,
-                ..Self::default()
-            };
-        }
-        let first = Self::build_tab_editor(1, locale, window, cx);
         Self {
             model: TextPadModel::default(),
-            enabled: true,
+            enabled: matches!(kind, ViewKind::Main | ViewKind::ToolWindow),
             locale,
-            editors: vec![first],
+            editors: Vec::new(),
+            tabs_focus: None,
+            tab_scroll: ScrollHandle::new(),
+            modal_focus: None,
+            modal_return_focus: None,
+            over_limit_notice_pending: std::rc::Rc::new(std::cell::Cell::new(false)),
         }
     }
 
-    fn reconcile_editors(&mut self, window: &mut Window, cx: &mut Context<LauncherView>) {
+    #[cfg(test)]
+    pub(super) fn allocated_editor_count(&self) -> usize {
+        self.editors.len()
+    }
+
+    pub(super) fn ensure_tabs_focus(&mut self, cx: &mut Context<LauncherView>) -> FocusHandle {
+        self.tabs_focus
+            .get_or_insert_with(|| cx.focus_handle())
+            .clone()
+    }
+
+    pub(super) fn has_tabs_focus(&self, window: &Window) -> bool {
+        self.tabs_focus
+            .as_ref()
+            .is_some_and(|handle| handle.is_focused(window))
+    }
+
+    pub(super) fn focus_tabs(&mut self, window: &mut Window, cx: &mut Context<LauncherView>) {
+        let handle = self.ensure_tabs_focus(cx);
+        handle.focus(window, cx);
+    }
+
+    pub(super) fn ensure_modal_focus(
+        &mut self,
+        cx: &mut Context<LauncherView>,
+    ) -> &TextPadModalFocus {
+        self.modal_focus
+            .get_or_insert_with(|| TextPadModalFocus::new(cx))
+    }
+
+    fn editor_matches(&self, id: u64, target: &Entity<TextareaState>) -> bool {
+        self.editors
+            .iter()
+            .any(|entry| entry.id == id && entry.editor.entity_id() == target.entity_id())
+    }
+
+    fn ensure_editor_for_id(
+        &mut self,
+        id: u64,
+        window: &mut Window,
+        cx: &mut Context<LauncherView>,
+    ) -> Option<&Entity<TextareaState>> {
         if !self.enabled {
-            return;
+            return None;
         }
-        let matches = self.editors.len() == self.model.drafts.len()
-            && self
-                .editors
-                .iter()
-                .zip(self.model.drafts.iter())
-                .all(|(editor, draft)| editor.id == draft.id);
-        if matches {
-            return;
+        self.editors
+            .retain(|entry| self.model.drafts.iter().any(|draft| draft.id == entry.id));
+        if !self.editors.iter().any(|entry| entry.id == id)
+            && self.model.drafts.iter().any(|draft| draft.id == id)
+        {
+            self.editors
+                .push(Self::build_tab_editor(id, self.locale, window, cx));
         }
-        let mut existing = std::mem::take(&mut self.editors);
-        let mut rebuilt = Vec::with_capacity(self.model.drafts.len());
-        for draft in &self.model.drafts {
-            if let Some(pos) = existing.iter().position(|entry| entry.id == draft.id) {
-                let entry = existing.swap_remove(pos);
-                if !draft.dirty {
-                    set_textarea_value(&entry.editor, String::new(), window, cx);
-                }
-                rebuilt.push(entry);
-            } else {
-                rebuilt.push(Self::build_tab_editor(draft.id, self.locale, window, cx));
-            }
-        }
-        self.editors = rebuilt;
+        self.editors
+            .iter()
+            .find(|entry| entry.id == id)
+            .map(|entry| &entry.editor)
+    }
+
+    pub(super) fn ensure_active_editor(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<LauncherView>,
+    ) -> Option<&Entity<TextareaState>> {
+        let id = self.model.active_draft_id();
+        self.ensure_editor_for_id(id, window, cx)
     }
 
     pub(super) fn active_draft_id(&self) -> u64 {
@@ -312,11 +459,17 @@ impl TextPadPage {
         self.draft_text(self.model.active_draft_id(), cx)
     }
 
-    pub(super) fn has_non_whitespace_draft(&self, cx: &gpui_kit::App) -> bool {
+    pub(super) fn dirty_non_whitespace_ids(&self, cx: &gpui_kit::App) -> Vec<u64> {
         self.model
             .drafts
             .iter()
-            .any(|draft| draft.dirty && !self.draft_text(draft.id, cx).trim().is_empty())
+            .filter(|draft| draft.dirty && !self.draft_text(draft.id, cx).trim().is_empty())
+            .map(|draft| draft.id)
+            .collect()
+    }
+
+    pub(super) fn has_non_whitespace_draft(&self, cx: &gpui_kit::App) -> bool {
+        !self.dirty_non_whitespace_ids(cx).is_empty()
     }
 
     pub(super) fn set_text(
@@ -324,28 +477,61 @@ impl TextPadPage {
         text: &str,
         window: &mut Window,
         cx: &mut Context<LauncherView>,
-    ) {
-        self.reconcile_editors(window, cx);
-        let (capped, truncated) = truncate_utf8_bytes(text, MAX_TEXT_PAD_BYTES);
+    ) -> bool {
+        if text.len() > MAX_TEXT_PAD_BYTES {
+            return false;
+        }
         let active_id = self.model.active_draft_id();
+        self.ensure_editor_for_id(active_id, window, cx);
         self.model.confirm_discard = false;
         self.model.confirm_close_tab = None;
-        self.model.set_draft_stats(active_id, truncated, capped);
-        if let Some(editor) = self.editor().cloned() {
-            set_textarea_value(&editor, capped.to_owned(), window, cx);
+        self.model.pending_leave = None;
+        self.model.set_draft_stats(active_id, false, text);
+        if let Some(entry) = self.editors.iter().find(|entry| entry.id == active_id) {
+            entry.last_valid_bytes.set(text.len());
+            entry.suppress_change.set(true);
+            set_textarea_value(&entry.editor, text.to_owned(), window, cx);
+            entry.suppress_change.set(false);
         }
+        true
+    }
+
+    pub(super) fn replace_active_undoable(
+        &mut self,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<LauncherView>,
+    ) -> bool {
+        if text.len() > MAX_TEXT_PAD_BYTES {
+            return false;
+        }
+        let active_id = self.model.active_draft_id();
+        self.ensure_editor_for_id(active_id, window, cx);
+        let owned = SharedString::from(text.to_owned());
+        if let Some(entry) = self.editors.iter().find(|entry| entry.id == active_id) {
+            entry.last_valid_bytes.set(text.len());
+            entry
+                .editor
+                .update(cx, |state, cx| state.replace_all(owned, window, cx));
+        }
+        self.model.set_draft_stats(active_id, false, text);
+        true
     }
 
     pub(super) fn clear_draft(&mut self, window: &mut Window, cx: &mut Context<LauncherView>) {
-        self.reconcile_editors(window, cx);
+        let active_id = self.model.active_draft_id();
         self.model.clear_active();
-        if let Some(editor) = self.editor().cloned() {
-            set_textarea_value(&editor, String::new(), window, cx);
+        if let Some(entry) = self.editors.iter().find(|entry| entry.id == active_id) {
+            entry.last_valid_bytes.set(0);
+            entry
+                .editor
+                .update(cx, |state, cx| state.replace_all("", window, cx));
         }
     }
 
     pub(super) fn reset_all_drafts(&mut self, window: &mut Window, cx: &mut Context<LauncherView>) {
         self.model.clear();
+        self.modal_return_focus = None;
         self.clear_deferred_editors(window, cx);
     }
 
@@ -354,26 +540,18 @@ impl TextPadPage {
         window: &mut Window,
         cx: &mut Context<LauncherView>,
     ) {
-        if !self.enabled {
-            self.editors.clear();
-            return;
-        }
-        if let Some(pos) = self.editors.iter().position(|entry| entry.id == 1) {
-            let entry = self.editors.swap_remove(pos);
+        for entry in &self.editors {
+            entry.suppress_change.set(true);
             set_textarea_value(&entry.editor, String::new(), window, cx);
-            self.editors = vec![entry];
-        } else {
-            self.editors = vec![Self::build_tab_editor(1, self.locale, window, cx)];
+            entry.suppress_change.set(false);
         }
+        self.editors.clear();
     }
 
     pub(super) fn new_draft(&mut self, window: &mut Window, cx: &mut Context<LauncherView>) -> u64 {
-        self.reconcile_editors(window, cx);
         let id = self.model.add_draft();
-        if self.enabled {
-            self.editors
-                .push(Self::build_tab_editor(id, self.locale, window, cx));
-        }
+        self.ensure_editor_for_id(id, window, cx);
+        self.tab_scroll.scroll_to_item(self.model.active);
         id
     }
 
@@ -383,10 +561,25 @@ impl TextPadPage {
         window: &mut Window,
         cx: &mut Context<LauncherView>,
     ) {
-        self.reconcile_editors(window, cx);
         if self.model.select_draft(id) {
-            self.focus_editor(window, cx);
+            self.ensure_editor_for_id(id, window, cx);
+            self.tab_scroll.scroll_to_item(self.model.active);
         }
+    }
+
+    pub(super) fn cycle_draft(
+        &mut self,
+        delta: isize,
+        window: &mut Window,
+        cx: &mut Context<LauncherView>,
+    ) {
+        let len = self.model.drafts.len();
+        if len < 2 {
+            return;
+        }
+        let next = (self.model.active as isize + delta).rem_euclid(len as isize) as usize;
+        let id = self.model.drafts[next].id;
+        self.select_draft(id, window, cx);
     }
 
     pub(super) fn close_draft_tab(
@@ -395,18 +588,46 @@ impl TextPadPage {
         window: &mut Window,
         cx: &mut Context<LauncherView>,
     ) {
-        self.reconcile_editors(window, cx);
         if self.model.drafts.len() <= 1 {
             return;
         }
         if self.draft_text(id, cx).trim().is_empty() {
             if self.model.remove_draft(id) {
                 self.editors.retain(|entry| entry.id != id);
+                self.ensure_active_editor(window, cx);
+                self.tab_scroll.scroll_to_item(self.model.active);
             }
             self.focus_editor(window, cx);
         } else {
+            self.modal_return_focus = window.focused(cx);
+            self.model.pending_leave = None;
             self.model.confirm_discard = false;
             self.model.confirm_close_tab = Some(id);
+            let cancel = self.ensure_modal_focus(cx).cancel.clone();
+            cancel.focus(window, cx);
+        }
+    }
+
+    pub(super) fn remove_or_clear_draft(
+        &mut self,
+        id: u64,
+        window: &mut Window,
+        cx: &mut Context<LauncherView>,
+    ) {
+        if self.model.drafts.len() > 1 {
+            if self.model.remove_draft(id) {
+                self.editors.retain(|entry| entry.id != id);
+                self.ensure_active_editor(window, cx);
+                self.tab_scroll.scroll_to_item(self.model.active);
+            }
+        } else {
+            self.model.clear_draft_by_id(id);
+            if let Some(entry) = self.editors.iter().find(|entry| entry.id == id) {
+                entry.last_valid_bytes.set(0);
+                entry.suppress_change.set(true);
+                set_textarea_value(&entry.editor, String::new(), window, cx);
+                entry.suppress_change.set(false);
+            }
         }
     }
 
@@ -415,44 +636,49 @@ impl TextPadPage {
         window: &mut Window,
         cx: &mut Context<LauncherView>,
     ) {
-        self.reconcile_editors(window, cx);
         if let Some(id) = self.model.confirm_close_tab.take() {
-            if self.model.remove_draft(id) {
-                self.editors.retain(|entry| entry.id != id);
-            }
-            self.focus_editor(window, cx);
+            self.remove_or_clear_draft(id, window, cx);
+            self.restore_modal_return_focus(window, cx);
         }
     }
 
     pub(super) fn cancel_close_tab(&mut self, window: &mut Window, cx: &mut Context<LauncherView>) {
         self.model.confirm_close_tab = None;
-        self.focus_editor(window, cx);
+        self.restore_modal_return_focus(window, cx);
     }
-}
 
-pub fn truncate_utf8_bytes(text: &str, max_bytes: usize) -> (&str, bool) {
-    if text.len() <= max_bytes {
-        return (text, false);
+    fn restore_modal_return_focus(&mut self, window: &mut Window, cx: &mut Context<LauncherView>) {
+        if let Some(handle) = self.modal_return_focus.take() {
+            handle.focus(window, cx);
+        } else {
+            self.focus_editor(window, cx);
+        }
     }
-    let mut end = max_bytes;
-    while end > 0 && !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    (&text[..end], true)
 }
 
 impl LauncherView {
+    pub(super) fn notify_text_pad_limit_exceeded(&mut self, cx: &mut Context<Self>) {
+        self.text_pad.over_limit_notice_pending.set(false);
+        self.show_hud_toast(
+            l10n::text_pad_limit_exceeded(self.locale),
+            IconName::TriangleAlert,
+            components::NoticeKind::Warning,
+            cx,
+        );
+    }
+
     pub(super) fn open_text_pad(
         &mut self,
         initial: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.text_pad.reconcile_editors(window, cx);
         self.text_pad.model.confirm_discard = false;
         self.text_pad.model.confirm_close_tab = None;
-        if !initial.is_empty() {
-            self.text_pad.set_text(initial, window, cx);
+        self.text_pad.model.pending_leave = None;
+        self.text_pad.ensure_active_editor(window, cx);
+        if !initial.is_empty() && !self.text_pad.set_text(initial, window, cx) {
+            self.notify_text_pad_limit_exceeded(cx);
         }
         self.open_screen(Screen::TextPad, window, cx);
     }
@@ -466,10 +692,14 @@ impl LauncherView {
     pub(super) fn select_text_pad_draft(
         &mut self,
         id: u64,
+        focus_editor: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.text_pad.select_draft(id, window, cx);
+        if focus_editor {
+            self.text_pad.focus_editor(window, cx);
+        }
         cx.notify();
     }
 
@@ -506,23 +736,28 @@ impl LauncherView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(id) = self.text_pad.model.confirm_close_tab {
-            let text = self.text_pad.draft_text(id, cx);
-            if !text.is_empty() {
-                cx.write_to_clipboard(ClipboardItem::new_string(text));
-                self.show_hud_toast(
-                    l10n::copied(self.locale),
-                    IconName::Check,
-                    components::NoticeKind::Success,
-                    cx,
-                );
-            }
+        let Some(id) = self.text_pad.model.confirm_close_tab else {
+            return;
+        };
+        let text = self.text_pad.draft_text(id, cx);
+        if text.trim().is_empty() {
+            return;
         }
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        self.show_hud_toast(
+            l10n::copied(self.locale),
+            IconName::Check,
+            components::NoticeKind::Success,
+            cx,
+        );
         self.text_pad.confirm_close_tab(window, cx);
         cx.notify();
     }
 
     pub(super) fn copy_text_pad(&mut self, cx: &mut Context<Self>) {
+        if self.text_pad.model.bytes == 0 {
+            return;
+        }
         let text = self.text_pad.text(cx);
         if text.is_empty() {
             return;
@@ -545,31 +780,217 @@ impl LauncherView {
                 "# Session Notes\n\n- Held only in memory for this session\n- Cleared immediately on close or discard\n- Full IME, undo/redo, and clipboard copy\n"
             }
         };
-        self.text_pad.set_text(sample, window, cx);
+        if !self.text_pad.replace_active_undoable(sample, window, cx) {
+            self.notify_text_pad_limit_exceeded(cx);
+        }
         self.text_pad.focus_editor(window, cx);
         cx.notify();
     }
 
-    pub(super) fn request_leave_text_pad(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.text_pad.has_non_whitespace_draft(cx) {
-            self.text_pad.model.confirm_close_tab = None;
-            self.text_pad.model.confirm_discard = true;
-            cx.notify();
-        } else {
+    pub(super) fn request_text_pad_exit(
+        &mut self,
+        intent: TextPadLeaveIntent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let dirty_ids = self.text_pad.dirty_non_whitespace_ids(cx);
+        if dirty_ids.is_empty() {
             self.text_pad.reset_all_drafts(window, cx);
-            self.go_back(window, cx);
+            return self.execute_text_pad_exit(intent, window, cx);
+        }
+        let target_id = dirty_ids[0];
+        let pending_count = dirty_ids.len();
+        self.text_pad.select_draft(target_id, window, cx);
+        self.text_pad.modal_return_focus = window.focused(cx);
+        self.text_pad.model.confirm_close_tab = None;
+        self.text_pad.model.confirm_discard = true;
+        self.text_pad.model.pending_leave = Some(TextPadLeavePending {
+            target_id,
+            pending_count,
+            intent,
+        });
+        let cancel = self.text_pad.ensure_modal_focus(cx).cancel.clone();
+        cancel.focus(window, cx);
+        cx.notify();
+        false
+    }
+
+    pub(super) fn request_leave_text_pad(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let _ = self.request_text_pad_exit(TextPadLeaveIntent::GoBack, window, cx);
+    }
+
+    fn execute_text_pad_exit(
+        &mut self,
+        intent: TextPadLeaveIntent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        match intent {
+            TextPadLeaveIntent::GoBack => {
+                self.go_back(window, cx);
+                true
+            }
+            TextPadLeaveIntent::DismissMainWindow => {
+                self.prepare_hide(cx);
+                if self.kind == ViewKind::ToolWindow {
+                    window.remove_window();
+                } else {
+                    crate::platform::hide_main_window();
+                }
+                true
+            }
+            TextPadLeaveIntent::CloseToolWindow => {
+                self.prepare_hide(cx);
+                window.remove_window();
+                true
+            }
+            TextPadLeaveIntent::OpenSettings(dismiss_on_done) => {
+                self.open_settings_with_exit_mode(dismiss_on_done, window, cx)
+            }
+            TextPadLeaveIntent::WakeLauncher(input_mode) => {
+                self.screen = Screen::Launcher;
+                self.restore_parent_workspace(window, cx);
+                self.activate_from_entry(input_mode, false, window, cx)
+            }
+            TextPadLeaveIntent::Quit => {
+                cx.emit(LauncherEvent::QuitRequested);
+                false
+            }
         }
     }
 
+    fn advance_or_finish_text_pad_leave(
+        &mut self,
+        handled_id: u64,
+        intent: TextPadLeaveIntent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.text_pad.remove_or_clear_draft(handled_id, window, cx);
+        let remaining = self.text_pad.dirty_non_whitespace_ids(cx);
+        if let Some(&next_id) = remaining.first() {
+            self.text_pad.select_draft(next_id, window, cx);
+            self.text_pad.model.confirm_discard = true;
+            self.text_pad.model.pending_leave = Some(TextPadLeavePending {
+                target_id: next_id,
+                pending_count: remaining.len(),
+                intent,
+            });
+            let cancel = self.text_pad.ensure_modal_focus(cx).cancel.clone();
+            cancel.focus(window, cx);
+            cx.notify();
+        } else {
+            self.text_pad.reset_all_drafts(window, cx);
+            let _ = self.execute_text_pad_exit(intent, window, cx);
+        }
+    }
+
+    pub(super) fn copy_and_advance_text_pad_discard(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let pending = self
+            .text_pad
+            .model
+            .pending_leave
+            .unwrap_or(TextPadLeavePending {
+                target_id: self.text_pad.active_draft_id(),
+                pending_count: 1,
+                intent: TextPadLeaveIntent::GoBack,
+            });
+        let text = self.text_pad.draft_text(pending.target_id, cx);
+        if text.trim().is_empty() {
+            return;
+        }
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        self.show_hud_toast(
+            l10n::copied(self.locale),
+            IconName::Check,
+            components::NoticeKind::Success,
+            cx,
+        );
+        self.advance_or_finish_text_pad_leave(pending.target_id, pending.intent, window, cx);
+    }
+
     pub(super) fn confirm_discard_text_pad(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.text_pad.reset_all_drafts(window, cx);
-        self.go_back(window, cx);
+        let pending = self
+            .text_pad
+            .model
+            .pending_leave
+            .unwrap_or(TextPadLeavePending {
+                target_id: self.text_pad.active_draft_id(),
+                pending_count: 1,
+                intent: TextPadLeaveIntent::GoBack,
+            });
+        self.advance_or_finish_text_pad_leave(pending.target_id, pending.intent, window, cx);
     }
 
     pub(super) fn cancel_discard_text_pad(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.text_pad.model.confirm_discard = false;
-        self.text_pad.focus_editor(window, cx);
+        self.text_pad.model.pending_leave = None;
+        self.text_pad.restore_modal_return_focus(window, cx);
         cx.notify();
+    }
+
+    pub(super) fn handle_text_pad_modal_key(
+        &mut self,
+        input: &input::KeyInput<'_>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> input::KeyFlow {
+        if !self.text_pad.has_pending_modal() {
+            return input::KeyFlow::Continue;
+        }
+        let focus = self.text_pad.ensure_modal_focus(cx);
+        let handles = [
+            focus.cancel.clone(),
+            focus.copy.clone(),
+            focus.discard.clone(),
+        ];
+        if is_scope_tab_shortcut(input.key, input.modifiers) {
+            let current = handles
+                .iter()
+                .position(|handle| handle.is_focused(window))
+                .unwrap_or(0);
+            let next = if input.modifiers.shift {
+                (current + handles.len() - 1) % handles.len()
+            } else {
+                (current + 1) % handles.len()
+            };
+            handles[next].focus(window, cx);
+            return input::KeyFlow::Handled;
+        }
+        let modified = input.modifiers.modified;
+        if input.key == "escape" && !modified {
+            if self.text_pad.model.confirm_close_tab.is_some() {
+                self.cancel_close_text_pad_tab(window, cx);
+            } else {
+                self.cancel_discard_text_pad(window, cx);
+            }
+            return input::KeyFlow::Handled;
+        }
+        if matches!(input.key, "enter" | "return") && !modified && !input.repeated {
+            let copy_focused = handles[1].is_focused(window);
+            let discard_focused = handles[2].is_focused(window);
+            if self.text_pad.model.confirm_close_tab.is_some() {
+                if copy_focused {
+                    self.copy_and_close_text_pad_tab(window, cx);
+                } else if discard_focused {
+                    self.confirm_close_text_pad_tab(window, cx);
+                } else {
+                    self.cancel_close_text_pad_tab(window, cx);
+                }
+            } else if copy_focused {
+                self.copy_and_advance_text_pad_discard(window, cx);
+            } else if discard_focused {
+                self.confirm_discard_text_pad(window, cx);
+            } else {
+                self.cancel_discard_text_pad(window, cx);
+            }
+            return input::KeyFlow::Handled;
+        }
+        input::KeyFlow::Handled
     }
 
     pub(super) fn handle_text_pad_key(
@@ -578,27 +999,30 @@ impl LauncherView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.handle_text_pad_modal_key(input, window, cx) == input::KeyFlow::Handled {
+            return;
+        }
+        if self.text_pad.has_tabs_focus(window) && !input.modifiers.modified {
+            match input.key {
+                "left" => {
+                    self.text_pad.cycle_draft(-1, window, cx);
+                    cx.notify();
+                    return;
+                }
+                "right" => {
+                    self.text_pad.cycle_draft(1, window, cx);
+                    cx.notify();
+                    return;
+                }
+                "down" | "enter" | "return" => {
+                    self.text_pad.focus_editor(window, cx);
+                    cx.notify();
+                    return;
+                }
+                _ => {}
+            }
+        }
         let modified = input.modifiers.modified;
-        if self.text_pad.model.confirm_close_tab.is_some() {
-            match input.key {
-                "escape" if !modified => self.cancel_close_text_pad_tab(window, cx),
-                "enter" | "return" if !modified && !input.repeated => {
-                    self.confirm_close_text_pad_tab(window, cx);
-                }
-                _ => {}
-            }
-            return;
-        }
-        if self.text_pad.model.confirm_discard {
-            match input.key {
-                "escape" if !modified => self.cancel_discard_text_pad(window, cx),
-                "enter" | "return" if !modified && !input.repeated => {
-                    self.confirm_discard_text_pad(window, cx);
-                }
-                _ => {}
-            }
-            return;
-        }
         if input.key == "escape" && !modified {
             self.request_leave_text_pad(window, cx);
         }

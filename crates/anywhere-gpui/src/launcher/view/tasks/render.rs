@@ -298,6 +298,7 @@ impl LauncherView {
             .w(px(self.tasks_sidebar_width(window)))
             .h_full()
             .flex_none()
+            .bg(theme::sidebar_surface())
             .flex()
             .flex_col()
             .when_some(self.tasks.editor(), |sidebar, input| {
@@ -340,6 +341,7 @@ impl LauncherView {
             .flex_1()
             .min_w_0()
             .h_full()
+            .bg(theme::content_surface())
             .flex()
             .flex_col()
             .child(metadata)

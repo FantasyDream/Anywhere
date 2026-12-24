@@ -215,7 +215,7 @@ impl LauncherView {
                     .child(self.keycap(shortcut)),
             );
         }
-        if selected && enabled {
+        if active_selected && enabled {
             let target = binding.clone();
             let primary_label = primary_label();
             let primary_tooltip = l10n::shortcut_hint(self.locale, primary_label.as_str(), "↵");

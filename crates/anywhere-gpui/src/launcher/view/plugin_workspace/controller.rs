@@ -93,6 +93,9 @@ impl LauncherView {
         cx: &mut Context<Self>,
     ) {
         if self.screen != Screen::PluginWorkspace || !self.presence.presented {
+            if let Some(live) = self.live.as_deref() {
+                live.native_workspace_dispose_now(&snapshot.invocation_id);
+            }
             return;
         }
         if self.plugin_workspace.model.workspace().is_none() {
@@ -102,6 +105,9 @@ impl LauncherView {
                 .as_deref()
                 .is_some_and(|expected| expected != snapshot.invocation_id)
             {
+                if let Some(live) = self.live.as_deref() {
+                    live.native_workspace_dispose_now(&snapshot.invocation_id);
+                }
                 return;
             }
             self.plugin_workspace.model.begin(snapshot);

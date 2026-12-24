@@ -1,4 +1,27 @@
 use crate::host::{ClipboardItem, ClipboardSnapshot};
+use std::cell::RefCell;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct WorkspaceReturnOrigin {
+    pub screen: crate::launcher::view::Screen,
+    pub query: String,
+    pub kind_filter: ClipboardKindFilter,
+    pub item_id: Option<i64>,
+    pub browsing: bool,
+    pub scroll_offset_y: f32,
+}
+
+#[derive(Debug, Default)]
+pub(super) struct VisibleIndexCache {
+    key: Option<(ClipboardKindFilter, usize, usize)>,
+    indices: Vec<usize>,
+}
+
+impl Clone for VisibleIndexCache {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum ClipboardKindFilter {
@@ -79,13 +102,36 @@ pub struct ClipboardPageModel {
     pub delete_confirm_selected: bool,
     pub copied_item: Option<i64>,
     pub space_edit: Option<(String, usize)>,
+    pub(super) visible_cache: RefCell<VisibleIndexCache>,
 }
 
 impl ClipboardPageModel {
+    fn cache_key(&self) -> (ClipboardKindFilter, usize, usize) {
+        let items = self.items();
+        (self.kind_filter, items.as_ptr() as usize, items.len())
+    }
+
+    fn ensure_visible_indices(&self) {
+        let key = self.cache_key();
+        let mut cache = self.visible_cache.borrow_mut();
+        if cache.key == Some(key) {
+            return;
+        }
+        cache.indices.clear();
+        for (idx, item) in self.items().iter().enumerate() {
+            if self.kind_filter.matches(&item.kind) {
+                cache.indices.push(idx);
+            }
+        }
+        cache.key = Some(key);
+    }
+
     pub fn apply(&mut self, snapshot: ClipboardSnapshot) {
         self.loading = false;
         let previous = self.selected_id();
         self.status = Some(snapshot);
+        self.visible_cache.borrow_mut().key = None;
+        self.ensure_visible_indices();
         let selected = previous.and_then(|id| self.visible_position(id));
         self.selected = selected.unwrap_or(0);
         if self.browsing && selected.is_none() {
@@ -99,9 +145,27 @@ impl ClipboardPageModel {
         }
         let previous = self.selected_id();
         self.kind_filter = filter;
+        self.visible_cache.borrow_mut().key = None;
+        self.ensure_visible_indices();
         let selected = previous.and_then(|id| self.visible_position(id));
         self.selected = selected.unwrap_or(0);
         if selected.is_none() && self.visible_item(0).is_none() {
+            self.browsing = false;
+        }
+    }
+
+    pub fn restore_origin_selection(&mut self, item_id: Option<i64>, browsing: bool) {
+        let len = self.visible_len();
+        if len == 0 {
+            self.selected = 0;
+            self.browsing = false;
+            return;
+        }
+        if let Some(pos) = item_id.and_then(|id| self.visible_position(id)) {
+            self.selected = pos;
+            self.browsing = browsing;
+        } else {
+            self.selected = self.selected.min(len.saturating_sub(1));
             self.browsing = false;
         }
     }
@@ -133,32 +197,24 @@ impl ClipboardPageModel {
     }
 
     pub fn visible_len(&self) -> usize {
-        if self.kind_filter == ClipboardKindFilter::All {
-            self.items().len()
-        } else {
-            self.items()
-                .iter()
-                .filter(|item| self.kind_filter.matches(&item.kind))
-                .count()
-        }
+        self.ensure_visible_indices();
+        self.visible_cache.borrow().indices.len()
     }
 
     pub fn visible_item(&self, index: usize) -> Option<&ClipboardItem> {
-        if self.kind_filter == ClipboardKindFilter::All {
-            self.items().get(index)
-        } else {
-            self.items()
-                .iter()
-                .filter(|item| self.kind_filter.matches(&item.kind))
-                .nth(index)
-        }
+        self.ensure_visible_indices();
+        let item_idx = *self.visible_cache.borrow().indices.get(index)?;
+        self.items().get(item_idx)
     }
 
     pub fn visible_position(&self, item_id: i64) -> Option<usize> {
-        self.items()
+        self.ensure_visible_indices();
+        let items = self.items();
+        self.visible_cache
+            .borrow()
+            .indices
             .iter()
-            .filter(|item| self.kind_filter.matches(&item.kind))
-            .position(|item| item.id == item_id)
+            .position(|&idx| items.get(idx).is_some_and(|item| item.id == item_id))
     }
 
     pub fn selected_id(&self) -> Option<i64> {

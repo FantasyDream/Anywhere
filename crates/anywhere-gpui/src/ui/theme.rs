@@ -223,7 +223,7 @@ pub fn window_background(opaque: bool) -> Hsla {
     if opaque {
         window_base()
     } else {
-        transparent()
+        token(desktop_palette().window_tint)
     }
 }
 
@@ -476,7 +476,9 @@ mod tests {
                 assert_eq!(palette.window, 0xff20_2020);
             }
         }
-        assert_eq!(window_background(false), transparent());
+        let tint = window_background(false);
+        assert!(tint.a > 0.0 && tint.a < 1.0);
+        assert_eq!(window_background(true).a, 1.0);
     }
 
     #[test]
@@ -595,6 +597,7 @@ mod tests {
 
     #[test]
     fn unchecked_switch_track_remains_distinct_from_checked_surface() {
+        let _guard = crate::platform::test_material_lock();
         assert_eq!(switch_track(), secondary());
         for appearance in [WindowAppearance::Light, WindowAppearance::Dark] {
             for opaque in [false, true] {

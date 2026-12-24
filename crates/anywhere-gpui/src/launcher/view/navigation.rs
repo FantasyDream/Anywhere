@@ -194,6 +194,20 @@ impl LauncherView {
             return exited;
         }
         if self.presence.presented
+            && self.screen == Screen::TextPad
+            && self.text_pad.has_non_whitespace_draft(cx)
+        {
+            let exited = self.request_text_pad_exit(
+                TextPadLeaveIntent::WakeLauncher(input_mode),
+                window,
+                cx,
+            );
+            if !exited {
+                crate::platform::activate_window_after_update(crate::PRODUCT_NAME);
+            }
+            return exited;
+        }
+        if self.presence.presented
             && toggle
             && self.input_mode == input_mode
             && self.screen == Screen::Launcher
@@ -407,7 +421,7 @@ impl LauncherView {
         self.open_settings_with_exit_mode(true, window, cx)
     }
 
-    fn open_settings_with_exit_mode(
+    pub(super) fn open_settings_with_exit_mode(
         &mut self,
         dismiss_on_done: bool,
         window: &mut Window,
@@ -429,6 +443,13 @@ impl LauncherView {
         self.cancel_pending_shortcut_execution();
         self.cancel_activation_prefill();
         self.close_preview(cx);
+        if self.screen == Screen::TextPad && self.text_pad.has_non_whitespace_draft(cx) {
+            return self.request_text_pad_exit(
+                TextPadLeaveIntent::OpenSettings(dismiss_on_done),
+                window,
+                cx,
+            );
+        }
         self.retire_active_tool_screen(Screen::Settings, cx);
         self.close_web_surface(cx);
         self.ensure_settings_initialized(window, cx);
@@ -569,6 +590,23 @@ impl LauncherView {
         if self.is_settings_surface() {
             self.request_dismiss_settings(window, cx);
             false
+        } else if self.screen == Screen::TextPad && self.text_pad.has_non_whitespace_draft(cx) {
+            let _ = self.request_text_pad_exit(TextPadLeaveIntent::DismissMainWindow, window, cx);
+            false
+        } else {
+            self.prepare_hide(cx);
+            true
+        }
+    }
+
+    pub(crate) fn request_tool_window_close(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.screen == Screen::TextPad && self.text_pad.has_non_whitespace_draft(cx) {
+            let _ = self.request_text_pad_exit(TextPadLeaveIntent::CloseToolWindow, window, cx);
+            false
         } else {
             self.prepare_hide(cx);
             true
@@ -578,6 +616,8 @@ impl LauncherView {
     pub(crate) fn request_application_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_settings_surface() {
             self.request_settings_exit(SettingsExitIntent::Quit, window, cx);
+        } else if self.screen == Screen::TextPad && self.text_pad.has_non_whitespace_draft(cx) {
+            let _ = self.request_text_pad_exit(TextPadLeaveIntent::Quit, window, cx);
         } else {
             cx.emit(LauncherEvent::QuitRequested);
         }
@@ -637,6 +677,7 @@ impl LauncherView {
             && !self.preview.open
             && !self.preview.busy
             && !self.is_settings_surface()
+            && !(self.screen == Screen::TextPad && self.text_pad.model.has_unsaved_draft)
             && self.kind == ViewKind::Main
     }
 
@@ -680,6 +721,7 @@ impl LauncherView {
             self.close_preview(cx);
             self.close_web_surface(cx);
             self.close_plugin_workspace(cx);
+            self.text_pad.model.clear();
             if let (Some(live), Some(id)) = (&self.live, self.live_state.session_id.take()) {
                 let _ = live.discard_session_now(id);
             }

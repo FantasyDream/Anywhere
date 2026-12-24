@@ -612,3 +612,104 @@ fn stale_presentation_epoch_or_hidden_window_suppresses_late_show(cx: &mut TestA
         &mut async_cx,
     ));
 }
+
+#[gpui_kit::test]
+fn all_four_window_classes_sync_on_appearance_and_skip_redundant_initial_writes(
+    cx: &mut TestAppContext,
+) {
+    let _guard = crate::platform::test_material_lock();
+    crate::platform::set_material_environment_for_test(
+        crate::platform::WindowAppearance::Light,
+        false,
+        false,
+        false,
+    );
+    cx.update(gpui_kit::init);
+    let (_, launcher) = open_window(
+        cx,
+        WindowOptions {
+            show: false,
+            focus: false,
+            window_background: product_window_background(),
+            ..Default::default()
+        },
+        |window, cx| cx.new(|cx| LauncherView::new(window, cx)),
+    );
+    let (shelf_window, shelf_view) = open_window(
+        cx,
+        WindowOptions {
+            show: false,
+            focus: false,
+            window_background: product_window_background(),
+            ..Default::default()
+        },
+        |window, cx| cx.new(|cx| LauncherView::new(window, cx)),
+    );
+    let (tasks_window, tasks_view) = open_window(
+        cx,
+        WindowOptions {
+            show: false,
+            focus: false,
+            window_background: product_window_background(),
+            ..Default::default()
+        },
+        |window, cx| cx.new(|cx| LauncherView::new(window, cx)),
+    );
+    let (tool_window, tool_view) = open_window(
+        cx,
+        WindowOptions {
+            show: false,
+            focus: false,
+            window_background: product_window_background(),
+            ..Default::default()
+        },
+        |window, cx| cx.new(|cx| LauncherView::new(window, cx)),
+    );
+    let shell = cx.update(|cx| {
+        launcher.update(cx, |main, _| {
+            main.register_tool_window_for_test("text.pad.1", tool_window, tool_view.downgrade());
+        });
+        cx.new(|_| {
+            let mut shell = ProductShell::new(launcher.clone(), None);
+            shell.shelf = Some(AuxiliaryWindow {
+                window: shelf_window,
+                launcher: shelf_view.clone(),
+            });
+            shell.tasks = Some(AuxiliaryWindow {
+                window: tasks_window,
+                launcher: tasks_view.clone(),
+            });
+            shell
+        })
+    });
+
+    // Dark <-> Light toggle without changing Blurred writes 0 times across all 4 windows.
+    crate::platform::set_material_environment_for_test(
+        crate::platform::WindowAppearance::Dark,
+        false,
+        false,
+        false,
+    );
+    cx.update(|cx| shell.update(cx, |shell, cx| shell.apply_appearance(cx)));
+    for view in [&launcher, &shelf_view, &tasks_view, &tool_view] {
+        cx.update(|cx| assert_eq!(view.read(cx).background_update_count(), 0));
+    }
+
+    // Enabling effect_unavailable switches all 4 windows once to Opaque fallback.
+    crate::platform::set_material_environment_for_test(
+        crate::platform::WindowAppearance::Dark,
+        false,
+        false,
+        true,
+    );
+    cx.update(|cx| shell.update(cx, |shell, cx| shell.apply_appearance(cx)));
+    for view in [&launcher, &shelf_view, &tasks_view, &tool_view] {
+        cx.update(|cx| assert_eq!(view.read(cx).background_update_count(), 1));
+    }
+    crate::platform::set_material_environment_for_test(
+        crate::platform::WindowAppearance::Light,
+        false,
+        false,
+        false,
+    );
+}

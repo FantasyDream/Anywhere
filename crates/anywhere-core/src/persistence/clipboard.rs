@@ -16,14 +16,14 @@ impl SqliteHistoryRepository {
     fn connection(mut connection: Connection) -> Result<Self> {
         connection.busy_timeout(std::time::Duration::from_secs(2))?;
         let version: u32 = connection.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        ensure!(version <= 5, "unsupported clipboard database version");
+        ensure!(version <= 6, "unsupported clipboard database version");
         if version == 0 {
             let _ = connection.execute_batch("PRAGMA auto_vacuum=INCREMENTAL;");
         }
         connection.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA secure_delete=ON; PRAGMA cache_size=-2048; PRAGMA temp_store=FILE; PRAGMA foreign_keys=ON;")?;
         let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let version = tx.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))?;
-        ensure!(version <= 5, "unsupported clipboard database version");
+        ensure!(version <= 6, "unsupported clipboard database version");
         let legacy_text = version == 1 && tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_table_info('clipboard_items') WHERE name='text')",
             [],
@@ -96,9 +96,14 @@ impl SqliteHistoryRepository {
         if version < 5 {
             tx.execute_batch(
                 "INSERT INTO clipboard_items_fts(clipboard_items_fts, rank) VALUES('secure-delete', 1);
-                 INSERT INTO clipboard_items_fts(clipboard_items_fts) VALUES('rebuild');
-                 CREATE TABLE IF NOT EXISTS clipboard_pending_checkpoint (pending INTEGER);
-                 PRAGMA user_version=5;",
+                 INSERT INTO clipboard_items_fts(clipboard_items_fts) VALUES('rebuild');",
+            )?;
+        }
+        if version < 6 {
+            retro_classify_legacy_links(&tx)?;
+            tx.execute_batch(
+                "CREATE TABLE IF NOT EXISTS clipboard_pending_checkpoint (pending INTEGER);
+                 PRAGMA user_version=6;",
             )?;
         }
         tx.commit()?;
@@ -108,6 +113,29 @@ impl SqliteHistoryRepository {
         Ok(Self(connection))
     }
 }
+fn retro_classify_legacy_links(tx: &Transaction<'_>) -> Result<()> {
+    let mut statement = tx.prepare(
+        "SELECT id FROM clipboard_items WHERE kind IN ('text', 'rich_text') ORDER BY id",
+    )?;
+    let ids = statement
+        .query_map([], |row| row.get::<_, i64>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    drop(statement);
+    for id in ids {
+        let Some(payload) = load(tx, id)? else {
+            continue;
+        };
+        let (kind, summary, search) = content::metadata(&payload);
+        if kind == "link" {
+            tx.execute(
+                "UPDATE clipboard_items SET kind=?1, summary=?2, search_text=?3 WHERE id=?4",
+                params![kind, summary, search, id],
+            )?;
+        }
+    }
+    Ok(())
+}
+
 fn finish_migration_checkpoint(connection: &Connection) -> Result<()> {
     let pending: bool = connection.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='clipboard_pending_checkpoint')",
@@ -728,7 +756,7 @@ mod multiformat_tests {
             .0
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 5);
+        assert_eq!(version, 6);
     }
 
     #[test]
@@ -759,7 +787,7 @@ mod multiformat_tests {
             .0
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 5);
+        assert_eq!(version, 6);
         assert_eq!(migrated.search("kept").unwrap().len(), 1);
         drop(reader);
         drop(migrated);
@@ -789,6 +817,32 @@ mod multiformat_tests {
         assert_eq!(
             repo.payload(id).unwrap().unwrap().plain_text(),
             Some(text.as_str())
+        );
+    }
+    #[test]
+    fn v6_migration_retro_classifies_legacy_links_from_full_payload() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("history");
+        let mut repo = SqliteHistoryRepository::open(&path).unwrap();
+        let long_url = format!("https://example.com/{}", "a".repeat(260));
+        let link_id = repo.record(&long_url, 1).unwrap().unwrap();
+        let prose_id = repo
+            .record("https://example.com with notes", 2)
+            .unwrap()
+            .unwrap();
+        // Simulate legacy v5 rows saved as "text".
+        repo.0
+            .execute("UPDATE clipboard_items SET kind='text'", [])
+            .unwrap();
+        repo.0.pragma_update(None, "user_version", 5).unwrap();
+        drop(repo);
+
+        let migrated = SqliteHistoryRepository::open(&path).unwrap();
+        assert_eq!(migrated.item(link_id).unwrap().unwrap().kind, "link");
+        assert_eq!(migrated.item(prose_id).unwrap().unwrap().kind, "text");
+        assert_eq!(
+            migrated.payload(link_id).unwrap().unwrap().plain_text(),
+            Some(long_url.as_str())
         );
     }
 }

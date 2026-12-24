@@ -29,7 +29,9 @@ fn ignore_repeated_key(
                 && key.eq_ignore_ascii_case("y")
                 && matches!(screen, Screen::Launcher | Screen::FileSearch))
             || (primary && key.eq_ignore_ascii_case("k") && screen == Screen::Tasks)
-            || (primary && key.eq_ignore_ascii_case("t") && screen == Screen::TextPad)
+            || (primary
+                && (key.eq_ignore_ascii_case("t") || key.eq_ignore_ascii_case("e"))
+                && screen == Screen::TextPad)
             || (key == "space" && matches!(screen, Screen::Clipboard | Screen::ClipboardShelf))
             || (screen == Screen::Settings && (recording_shortcut || key == "escape"))
             || shortcut.is_some_and(|shortcut| {
@@ -326,6 +328,11 @@ impl LauncherView {
             self.open_tool_window(window, cx);
             return KeyFlow::Handled;
         }
+        if self.screen == Screen::TextPad
+            && self.handle_text_pad_modal_key(input, window, cx) == KeyFlow::Handled
+        {
+            return KeyFlow::Handled;
+        }
         if self.screen == Screen::WebPackages {
             let tab = self.web_surface.package_tab;
             let target = match tab {
@@ -436,14 +443,31 @@ impl LauncherView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> KeyFlow {
-        if self.screen == Screen::TextPad
-            && input.modifiers.primary_only()
-            && input.key.eq_ignore_ascii_case("t")
-        {
-            if !self.text_pad.has_pending_modal() {
-                self.create_text_pad_draft(window, cx);
+        if self.screen == Screen::TextPad {
+            if self.text_pad.has_pending_modal() {
+                return self.handle_text_pad_modal_key(input, window, cx);
             }
-            return KeyFlow::Handled;
+            if !self.text_pad.has_pending_modal() && input.modifiers.primary_only() {
+                if input.key.eq_ignore_ascii_case("t") {
+                    self.create_text_pad_draft(window, cx);
+                    return KeyFlow::Handled;
+                }
+                if input.key.eq_ignore_ascii_case("e") {
+                    self.copy_text_pad(cx);
+                    return KeyFlow::Handled;
+                }
+            }
+            if input.modifiers.control
+                && !input.modifiers.command
+                && !input.modifiers.alt
+                && input.key.eq_ignore_ascii_case("tab")
+                && self.text_pad.model.drafts.len() >= 2
+            {
+                let delta = if input.modifiers.shift { -1 } else { 1 };
+                self.text_pad.cycle_draft(delta, window, cx);
+                cx.notify();
+                return KeyFlow::Handled;
+            }
         }
         KeyFlow::Continue
     }

@@ -75,6 +75,41 @@ impl SettingsDiagnostics {
     }
 }
 
+#[cfg(test)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct LauncherDiagnosticsSnapshot {
+    pub wait_command_binding_calls: u64,
+    pub execute_calls: Vec<(Revision, String)>,
+    pub disposed_plugin_workspaces: Vec<String>,
+}
+
+#[cfg(test)]
+#[derive(Default)]
+struct LauncherDiagnostics {
+    wait_command_binding_calls: AtomicU64,
+    execute_calls: Mutex<Vec<(Revision, String)>>,
+    disposed_plugin_workspaces: Mutex<Vec<String>>,
+}
+
+#[cfg(test)]
+impl LauncherDiagnostics {
+    fn snapshot(&self) -> LauncherDiagnosticsSnapshot {
+        LauncherDiagnosticsSnapshot {
+            wait_command_binding_calls: self.wait_command_binding_calls.load(Ordering::Relaxed),
+            execute_calls: self
+                .execute_calls
+                .lock()
+                .map(|guard| guard.clone())
+                .unwrap_or_default(),
+            disposed_plugin_workspaces: self
+                .disposed_plugin_workspaces
+                .lock()
+                .map(|guard| guard.clone())
+                .unwrap_or_default(),
+        }
+    }
+}
+
 pub enum BrowserActionResult {
     Opened,
     Copied,
@@ -98,6 +133,8 @@ pub struct LiveLauncher {
     settings_cache: Arc<Mutex<SettingsSnapshot>>,
     #[cfg(test)]
     settings_diagnostics: Arc<SettingsDiagnostics>,
+    #[cfg(test)]
+    launcher_diagnostics: Arc<LauncherDiagnostics>,
     #[cfg(test)]
     synchronous_requests: Arc<AtomicBool>,
 }
@@ -202,6 +239,8 @@ impl LiveLauncher {
             #[cfg(test)]
             settings_diagnostics,
             #[cfg(test)]
+            launcher_diagnostics: Arc::new(LauncherDiagnostics::default()),
+            #[cfg(test)]
             synchronous_requests: Arc::new(AtomicBool::new(false)),
         })
     }
@@ -247,6 +286,8 @@ impl LiveLauncher {
             #[cfg(test)]
             settings_diagnostics: self.settings_diagnostics.clone(),
             #[cfg(test)]
+            launcher_diagnostics: self.launcher_diagnostics.clone(),
+            #[cfg(test)]
             synchronous_requests: self.synchronous_requests.clone(),
         })
     }
@@ -288,6 +329,11 @@ impl LiveLauncher {
     #[cfg(test)]
     pub fn settings_diagnostics(&self) -> SettingsDiagnosticsSnapshot {
         self.settings_diagnostics.snapshot()
+    }
+
+    #[cfg(test)]
+    pub fn launcher_diagnostics(&self) -> LauncherDiagnosticsSnapshot {
+        self.launcher_diagnostics.snapshot()
     }
 
     pub fn search_access_error(&self) -> Option<String> {

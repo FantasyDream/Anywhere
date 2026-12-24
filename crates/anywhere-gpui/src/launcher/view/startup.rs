@@ -230,7 +230,7 @@ impl LauncherView {
             scrolls: ScrollHandles::default(),
             settings_editor,
             screen: Screen::Launcher,
-            tool_return_screen: None,
+            tool_return_origin: None,
             locale,
             notice: search_access_error,
             notice_kind: components::NoticeKind::Error,
@@ -249,7 +249,10 @@ impl LauncherView {
             runtime_state,
             live_state: LiveState::default(),
             activation_prefill: ActivationPrefill::default(),
-            presence: WindowPresence::default(),
+            presence: WindowPresence {
+                last_window_background: Some(crate::platform::product_window_background()),
+                ..WindowPresence::default()
+            },
             focus_transitions: Cell::new(0),
             suppress_composing_keydown: Cell::new(false),
             window_handle: window.window_handle(),

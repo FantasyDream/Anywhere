@@ -216,6 +216,10 @@ impl LiveLauncher {
         if invocation_id.is_empty() {
             return;
         }
+        #[cfg(test)]
+        if let Ok(mut disposed) = self.launcher_diagnostics.disposed_plugin_workspaces.lock() {
+            disposed.push(invocation_id.to_owned());
+        }
         let application = self.window_application();
         if let Some(dispose) = application.native_workspace_take_dispose(invocation_id) {
             drop(self.runtime().spawn_blocking(dispose));

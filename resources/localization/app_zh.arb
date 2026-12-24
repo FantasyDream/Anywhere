@@ -819,6 +819,10 @@
   "@textPadDraftTab": {"placeholders": {"index": {"type": "int"}}},
   "textPadCloseTabTitle": "放弃草稿 {index}？",
   "@textPadCloseTabTitle": {"placeholders": {"index": {"type": "int"}}},
+  "textPadDiscardPendingTitle": "放弃 {count} 个未保存草稿？（当前：草稿 {index}）",
+  "@textPadDiscardPendingTitle": {"placeholders": {"count": {"type": "int"}, "index": {"type": "int"}}},
+  "textPadLimitExceeded": "草稿上限为 1 MiB，已拒绝本次写入以保留原文。",
+  "textPadWindowCopyScope": "独立窗口副本（仅保留在当前会话内存）",
   "discardLabel": "放弃",
   "loadSample": "示例",
   "clearLabel": "清空",
@@ -827,5 +831,6 @@
   "kindAppBadge": "应用",
   "kindToolBadge": "工具",
   "kindFileBadge": "文件",
-  "kindActionBadge": "操作"
+  "kindActionBadge": "操作",
+  "link": "链接"
 }

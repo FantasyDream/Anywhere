@@ -24,6 +24,28 @@ pub struct ToolStripProps<'a> {
 
 const TOOL_STRIP_ITEM_MIN_WIDTH: f32 = 64.0;
 
+pub fn tool_strip_item_colors(
+    enabled: bool,
+    muted_icon: bool,
+    active: bool,
+) -> (gpui_kit::Hsla, gpui_kit::Hsla) {
+    let icon_color = if !enabled || muted_icon {
+        theme::muted()
+    } else if active {
+        theme::selection_ink()
+    } else {
+        theme::accent()
+    };
+    let label_color = if !enabled {
+        theme::muted()
+    } else if active {
+        theme::selection_ink()
+    } else {
+        theme::secondary()
+    };
+    (icon_color, label_color)
+}
+
 pub fn render_tool_strip_item(
     index: usize,
     item: &ToolStripItem,
@@ -31,18 +53,8 @@ pub fn render_tool_strip_item(
     keyboard_focused: bool,
     scale: f32,
 ) -> gpui_kit::base::ObservedElement<Stateful<gpui_kit::Div>> {
-    let icon_color = if !item.enabled || item.muted_icon {
-        theme::muted()
-    } else {
-        theme::accent()
-    };
-    let label_color = if !item.enabled {
-        theme::muted()
-    } else if active {
-        theme::primary()
-    } else {
-        theme::secondary()
-    };
+    let (icon_color, label_color) =
+        tool_strip_item_colors(item.enabled, item.muted_icon, active && item.enabled);
     let tooltip = item
         .disabled_reason
         .clone()
@@ -65,19 +77,22 @@ pub fn render_tool_strip_item(
         .rounded(px(metrics::CONTROL_RADIUS))
         .border(px(metrics::FOCUS_BORDER_WIDTH))
         .border_color(if active && keyboard_focused {
-            theme::focus_ring()
+            theme::selection_ink()
         } else {
             theme::transparent()
         })
-        .bg(if active {
+        .bg(if active && item.enabled {
+            theme::selection_fill()
+        } else if active {
             theme::interactive_hover()
         } else {
             theme::transparent()
         })
         .when(item.enabled, |el| {
-            el.cursor_pointer()
-                .hover(|style| style.bg(theme::interactive_hover()))
-                .active(|style| style.bg(theme::interactive_pressed()))
+            el.cursor_pointer().when(!active, |el| {
+                el.hover(|style| style.bg(theme::interactive_hover()))
+                    .active(|style| style.bg(theme::interactive_pressed()))
+            })
         })
         .when(!item.enabled, |el| {
             el.opacity(metrics::DISABLED_OPACITY).cursor_not_allowed()

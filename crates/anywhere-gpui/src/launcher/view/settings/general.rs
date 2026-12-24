@@ -1,7 +1,11 @@
 use super::*;
 
 impl LauncherView {
-    pub(in crate::launcher::view) fn general_settings(&mut self, cx: &mut Context<Self>) -> Div {
+    pub(in crate::launcher::view) fn general_settings(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let login_error = self.settings_editor.model.login_item_error.clone();
         let login_controls = div()
             .row_centered(metrics::SPACE_SM)
@@ -20,7 +24,7 @@ impl LauncherView {
                 |preferences, enabled| preferences.launch_at_login = enabled,
                 cx,
             ));
-        let theme = self.theme_settings(cx);
+        let theme = self.theme_settings(window, cx);
         let language = self.language_settings(cx);
         let text_scale = self.text_scale_settings(cx);
         self.settings_rows_card([
@@ -132,80 +136,183 @@ impl LauncherView {
         }
     }
 
-    fn theme_settings(&self, cx: &Context<Self>) -> Div {
+    fn theme_settings(&self, window: &Window, cx: &Context<Self>) -> Div {
         const THEME_CARD_MIN_WIDTH: f32 = 100.0;
+        const COMPACT_SWATCH_WIDTH: f32 = 64.0;
+        const COMPACT_SWATCH_HEIGHT: f32 = 34.0;
         const SELECTED_BORDER_WIDTH: f32 = 2.0;
+        const TEXT_SCALE_CARD_CAP: f32 = 1.15;
+        const SIDEBAR_SCALE_CAP: f32 = 1.25;
         let locale = self.locale;
         let selected = self.settings_editor.draft.ui_theme;
+        let saving = self.settings_editor.model.saving;
         let scale = self.reading_scale();
+        let sidebar_w = if self.settings_show_sidebar(window) {
+            metrics::SETTINGS_SIDEBAR_WIDTH * scale.min(SIDEBAR_SCALE_CAP) + metrics::DIVIDER_WIDTH
+        } else {
+            0.0
+        };
+        let viewport_w = f32::from(window.viewport_size().width);
+        let available_cards_w = (viewport_w
+            - sidebar_w
+            - 2.0 * metrics::SPACE_XL
+            - 2.0 * metrics::SPACE_MD
+            - 2.0 * metrics::DIVIDER_WIDTH)
+            .max(0.0);
+        let required_cards_w =
+            3.0 * THEME_CARD_MIN_WIDTH * scale.min(TEXT_SCALE_CARD_CAP) + 2.0 * metrics::SPACE_SM;
+        let stacked_cards = available_cards_w < required_cards_w;
+        let controls = self.settings_editor.controls();
+
         let mut cards = div()
             .id("settings-theme")
             .test_support()
             .w_full()
-            .role(gpui_kit::Role::List)
+            .min_w_0()
+            .role(gpui_kit::Role::RadioGroup)
             .aria_label(l10n::theme(locale))
-            .flex()
-            .gap(px(metrics::SPACE_SM));
-        for value in UiTheme::ALL {
+            .when(!stacked_cards, |el| {
+                el.flex().flex_row().gap(px(metrics::SPACE_SM))
+            })
+            .when(stacked_cards, |el| {
+                el.flex().flex_col().gap(px(metrics::SPACE_XS))
+            });
+        for (idx, value) in UiTheme::ALL.into_iter().enumerate() {
             let active = value == selected;
             let card_id = match value {
                 UiTheme::System => "settings-theme-system",
                 UiTheme::Light => "settings-theme-light",
                 UiTheme::Dark => "settings-theme-dark",
             };
+            let check_id = format!("{card_id}-check");
             let label = value.label(locale);
-            cards = cards.child(
-                div()
-                    .id(card_id)
-                    .test_support()
-                    .role(gpui_kit::Role::Button)
-                    .aria_selected(active)
-                    .aria_label(label.clone())
-                    .flex_1()
-                    .min_w(px(THEME_CARD_MIN_WIDTH))
-                    .p(px(metrics::SPACE_XS))
-                    .rounded(px(metrics::CARD_RADIUS))
-                    .border(px(if active {
-                        SELECTED_BORDER_WIDTH
-                    } else {
-                        metrics::DIVIDER_WIDTH
-                    }))
-                    .border_color(if active {
-                        theme::accent()
-                    } else {
-                        theme::divider()
-                    })
-                    .bg(if active {
-                        theme::elevated_surface()
-                    } else {
-                        theme::transparent()
-                    })
-                    .cursor_pointer()
-                    .hover(|style| style.bg(theme::hover()))
-                    .on_click(cx.listener(move |this, _, _, cx| {
+            let swatch = Self::theme_preview_swatch(value);
+            let label_row = div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(metrics::SPACE_XS))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .caption_text_scaled(scale)
+                        .font_weight(if active {
+                            FontWeight::SEMIBOLD
+                        } else {
+                            FontWeight::MEDIUM
+                        })
+                        .text_color(if active {
+                            theme::accent()
+                        } else {
+                            theme::primary()
+                        })
+                        .child(label.clone()),
+                )
+                .when(active, |row| {
+                    row.child(
+                        div()
+                            .id(SharedString::from(check_id))
+                            .test_support()
+                            .flex_none()
+                            .child(
+                                Icon::new(IconName::Check)
+                                    .size(px(metrics::LABEL_SIZE))
+                                    .text_color(theme::accent()),
+                            ),
+                    )
+                });
+            let card = div()
+                .id(card_id)
+                .test_support()
+                .role(gpui_kit::Role::RadioButton)
+                .aria_selected(active)
+                .aria_label(label)
+                .track_focus(&controls.theme_focus[idx])
+                .tab_stop(!saving && active)
+                .p(px(metrics::SPACE_XS))
+                .rounded(px(metrics::CARD_RADIUS))
+                .overflow_hidden()
+                .border(px(if active {
+                    SELECTED_BORDER_WIDTH
+                } else {
+                    metrics::DIVIDER_WIDTH
+                }))
+                .border_color(if active {
+                    theme::accent()
+                } else {
+                    theme::divider()
+                })
+                .focus_visible(|style| {
+                    style
+                        .border(px(SELECTED_BORDER_WIDTH))
+                        .border_color(theme::primary())
+                })
+                .bg(if active {
+                    theme::elevated_surface()
+                } else {
+                    theme::transparent()
+                })
+                .when(!saving, |el| {
+                    el.cursor_pointer()
+                        .when(!active, |el| el.hover(|style| style.bg(theme::hover())))
+                })
+                .when(saving, |el| {
+                    el.opacity(metrics::DISABLED_OPACITY).cursor_not_allowed()
+                })
+                .on_key_down(cx.listener(
+                    move |this, event: &gpui_kit::KeyDownEvent, window, cx| {
+                        if this.settings_editor.model.saving {
+                            return;
+                        }
+                        let count = UiTheme::ALL.len();
+                        let next_idx = match event.keystroke.key.as_str() {
+                            "left" | "up" => (idx + count - 1) % count,
+                            "right" | "down" => (idx + 1) % count,
+                            "enter" | "return" | "space" | " " => idx,
+                            _ => return,
+                        };
+                        let next_val = UiTheme::ALL[next_idx];
+                        cx.stop_propagation();
+                        this.settings_editor.controls().theme_focus[next_idx].focus(window, cx);
                         this.save_instant_preferences(
-                            move |preferences| preferences.ui_theme = value,
+                            move |preferences| preferences.ui_theme = next_val,
                             cx,
                         );
-                    }))
-                    .stack_vertical(metrics::SPACE_XS)
-                    .child(Self::theme_preview_swatch(value))
+                    },
+                ))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if this.settings_editor.model.saving {
+                        return;
+                    }
+                    this.settings_editor.controls().theme_focus[idx].focus(window, cx);
+                    this.save_instant_preferences(
+                        move |preferences| preferences.ui_theme = value,
+                        cx,
+                    );
+                }));
+            let card = if stacked_cards {
+                card.w_full()
+                    .min_w_0()
+                    .row_centered(metrics::SPACE_SM)
                     .child(
                         div()
-                            .caption_text_scaled(scale)
-                            .font_weight(if active {
-                                FontWeight::SEMIBOLD
-                            } else {
-                                FontWeight::MEDIUM
-                            })
-                            .text_color(if active {
-                                theme::accent()
-                            } else {
-                                theme::primary()
-                            })
-                            .child(label),
-                    ),
-            );
+                            .w(px(COMPACT_SWATCH_WIDTH))
+                            .h(px(COMPACT_SWATCH_HEIGHT))
+                            .flex_none()
+                            .overflow_hidden()
+                            .child(swatch),
+                    )
+                    .child(div().flex_1().min_w_0().child(label_row))
+            } else {
+                card.flex_1()
+                    .min_w(px(THEME_CARD_MIN_WIDTH))
+                    .stack_vertical(metrics::SPACE_XS)
+                    .child(swatch)
+                    .child(label_row)
+            };
+            cards = cards.child(card);
         }
         self.settings_stack_row(l10n::theme(locale), l10n::theme_description(locale), cards)
     }

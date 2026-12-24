@@ -61,6 +61,20 @@ impl LauncherView {
             .map(|tool| (tool.handle, tool.view.clone()))
     }
 
+    #[cfg(test)]
+    pub(crate) fn register_tool_window_for_test(
+        &mut self,
+        key: impl Into<String>,
+        handle: AnyWindowHandle,
+        view: gpui_kit::WeakEntity<Self>,
+    ) {
+        self.tool_windows.open.push(OpenToolWindow {
+            key: key.into(),
+            handle,
+            view,
+        });
+    }
+
     pub(super) fn activate_existing_tool_window(
         &mut self,
         key: &str,

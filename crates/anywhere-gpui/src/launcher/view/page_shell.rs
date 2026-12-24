@@ -99,6 +99,8 @@ impl RenderOnce for WindowTitlebar {
                     close_view.update(cx, |this, cx| {
                         if is_settings {
                             this.request_dismiss_settings(window, cx);
+                        } else if this.screen == Screen::TextPad {
+                            this.request_leave_text_pad(window, cx);
                         } else {
                             this.go_back(window, cx);
                         }
@@ -378,6 +380,8 @@ impl LauncherView {
                 if this.page_actions_visible() {
                     this.handle_key("escape", KeyModifiers::default(), window, cx);
                     this.focus_active_editor(window, cx);
+                } else if this.screen == Screen::TextPad {
+                    this.request_leave_text_pad(window, cx);
                 } else {
                     this.go_back(window, cx);
                 }

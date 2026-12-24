@@ -173,7 +173,7 @@
  "desktop": {
   "light": {
    "window": "#fff6f6f6",
-   "windowTint": "#00000000",
+   "windowTint": "#f2f6f6f6",
    "sidebar": "#ffededee",
    "surface": "#ffffffff",
    "elevated": "#fffdfdfe",
@@ -191,7 +191,7 @@
    "controlBorder": "#28000000",
    "focusRing": "#ff0066cf",
    "textSelection": "#380066cf",
-   "warning": "#ffb25e09",
+   "warning": "#ff994d00",
    "danger": "#ffc62828",
    "success": "#ff137333",
    "keycapSurface": "#0f000000",
@@ -206,7 +206,7 @@
   },
   "dark": {
    "window": "#ff242424",
-   "windowTint": "#00000000",
+   "windowTint": "#eb242424",
    "sidebar": "#ff2b2b2b",
    "surface": "#ff242424",
    "elevated": "#ff2d2d30",

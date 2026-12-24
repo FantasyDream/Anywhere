@@ -4208,7 +4208,16 @@ fn launcher_search_header_has_no_inset_fill(cx: &mut TestAppContext) {
 
 #[cfg(target_os = "macos")]
 #[gpui_kit::test]
-fn macos_content_pages_leave_the_window_background_to_appkit(cx: &mut TestAppContext) {
+fn content_pages_paint_single_tinted_desktop_root_over_transparent_kit_root(
+    cx: &mut TestAppContext,
+) {
+    let _guard = crate::platform::test_material_lock();
+    crate::platform::set_material_environment_for_test(
+        crate::platform::WindowAppearance::Light,
+        false,
+        false,
+        false,
+    );
     let (window, view) = open_view(cx);
     cx.update(|cx| {
         crate::ui::component_theme::install_component_theme(cx);
@@ -4220,11 +4229,53 @@ fn macos_content_pages_leave_the_window_background_to_appkit(cx: &mut TestAppCon
     sync_test_viewport_to_desired(cx, window, &view);
     render_and_update(cx, window, |window, _cx| {
         let full_window = window.viewport_size().scale(window.scale_factor());
-        assert!(window
+        let full_quads: Vec<_> = window
             .painted_quads()
-            .iter()
-            .all(|quad| quad.bounds.size != full_window || quad.background.is_transparent()));
+            .into_iter()
+            .filter(|quad| quad.bounds.size == full_window && !quad.background.is_transparent())
+            .collect();
+        assert!(!full_quads.is_empty());
+        let distinct_orders: std::collections::BTreeSet<_> =
+            full_quads.iter().map(|quad| quad.order).collect();
+        assert_eq!(
+            distinct_orders.len(),
+            1,
+            "launcher-root should paint the tinted window backdrop once"
+        );
+        let expected_tint: gpui_kit::Background = theme::window_background(false).into();
+        for quad in &full_quads {
+            assert_eq!(quad.background, expected_tint);
+        }
     });
+
+    crate::platform::set_material_environment_for_test(
+        crate::platform::WindowAppearance::Light,
+        true,
+        false,
+        false,
+    );
+    render_and_update(cx, window, |window, _cx| {
+        let full_window = window.viewport_size().scale(window.scale_factor());
+        let full_quads: Vec<_> = window
+            .painted_quads()
+            .into_iter()
+            .filter(|quad| quad.bounds.size == full_window && !quad.background.is_transparent())
+            .collect();
+        assert!(!full_quads.is_empty());
+        let distinct_orders: std::collections::BTreeSet<_> =
+            full_quads.iter().map(|quad| quad.order).collect();
+        assert_eq!(distinct_orders.len(), 1);
+        let expected_opaque: gpui_kit::Background = theme::window_background(true).into();
+        for quad in &full_quads {
+            assert_eq!(quad.background, expected_opaque);
+        }
+    });
+    crate::platform::set_material_environment_for_test(
+        crate::platform::WindowAppearance::Light,
+        false,
+        false,
+        false,
+    );
 }
 
 #[gpui_kit::test]

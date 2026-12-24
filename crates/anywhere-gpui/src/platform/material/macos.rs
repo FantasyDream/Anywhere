@@ -1,6 +1,7 @@
 use super::{
-    plan_window_material, remember_material_plan, remember_native_surfaces, NativeSurfaces,
-    WindowAppearance, WindowMaterialEnvironment, WindowMaterialMode, WindowMaterialPlan,
+    plan_window_material, remember_material_plan, remember_native_surfaces, set_effect_unavailable,
+    NativeSurfaces, WindowAppearance, WindowMaterialEnvironment, WindowMaterialMode,
+    WindowMaterialPlan,
 };
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSAppearance, NSApplication, NSColor, NSColorSpace, NSWorkspace};
@@ -100,6 +101,7 @@ pub(super) fn prepare_window_material() {
     let Some(marker) = MainThreadMarker::new() else {
         return;
     };
+    set_effect_unavailable(false);
     let application = NSApplication::sharedApplication(marker);
     let appearance = application.effectiveAppearance();
     let environment = read_environment(&appearance);

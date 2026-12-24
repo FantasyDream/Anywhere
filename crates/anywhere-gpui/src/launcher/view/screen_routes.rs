@@ -63,7 +63,8 @@ impl LauncherView {
             self.reset_file_search_browsing(cx);
         }
         self.screen = screen;
-        self.tool_return_screen = None;
+        self.tool_return_origin = None;
+        self.clipboard.controls.pending_return_restore = None;
         self.notice = None;
         self.model.hide_object_actions();
         if screen == Screen::ApplicationHistory {
@@ -184,13 +185,24 @@ impl LauncherView {
         }
         if self.screen == Screen::PluginWorkspace {
             self.close_plugin_workspace(cx);
-            if self.tool_return_screen.take() == Some(Screen::Clipboard) {
-                self.screen = Screen::Clipboard;
-                self.notice = None;
-                self.request_clipboard_search(cx);
-                self.clipboard.focus_input(window, cx);
-                self.resize_window_for_screen(window, cx);
-                cx.notify();
+            if let Some(origin) = self.tool_return_origin.take() {
+                if matches!(origin.screen, Screen::Clipboard | Screen::ClipboardShelf) {
+                    self.restore_clipboard_return_origin(origin, window, cx);
+                    return;
+                }
+            } else if self.kind == ViewKind::ClipboardShelf {
+                self.restore_clipboard_return_origin(
+                    clipboard::WorkspaceReturnOrigin {
+                        screen: Screen::ClipboardShelf,
+                        query: self.clipboard.model.query.clone(),
+                        kind_filter: self.clipboard.model.kind_filter,
+                        item_id: self.clipboard.model.selected_id(),
+                        browsing: self.clipboard.model.browsing,
+                        scroll_offset_y: 0.0,
+                    },
+                    window,
+                    cx,
+                );
                 return;
             }
         }
@@ -217,6 +229,35 @@ impl LauncherView {
         self.request_application_icons(cx);
         self.notice = None;
         self.focus_launcher_input(window, cx);
+        self.resize_window_for_screen(window, cx);
+        cx.notify();
+    }
+
+    fn restore_clipboard_return_origin(
+        &mut self,
+        origin: clipboard::WorkspaceReturnOrigin,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.screen = origin.screen;
+        self.notice = None;
+        self.clipboard.model.query = origin.query.clone();
+        if self
+            .clipboard
+            .editor()
+            .is_some_and(|input| input.read(cx).value().as_str() != origin.query.as_str())
+        {
+            self.clipboard.controls.suppress_next_input_change = true;
+            self.clipboard.set_input_value(&origin.query, window, cx);
+        }
+        self.clipboard.model.set_kind_filter(origin.kind_filter);
+        self.clipboard
+            .model
+            .restore_origin_selection(origin.item_id, origin.browsing);
+        self.restore_clipboard_scroll_offset(&origin);
+        self.clipboard.controls.pending_return_restore = Some(origin);
+        self.request_clipboard_search(cx);
+        self.clipboard.focus_input(window, cx);
         self.resize_window_for_screen(window, cx);
         cx.notify();
     }

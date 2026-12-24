@@ -295,7 +295,7 @@ impl LauncherView {
 
     pub(in crate::launcher::view) fn save_instant_preferences(
         &mut self,
-        change: impl FnOnce(&mut HostPreferences),
+        change: impl FnOnce(&mut HostPreferences) + Copy,
         cx: &mut Context<Self>,
     ) {
         if self.settings_editor.model.saving {
@@ -314,6 +314,7 @@ impl LauncherView {
             cx.notify();
             return;
         }
+        change(&mut self.settings_editor.draft);
         self.begin_settings_operation();
         self.settings_editor.saving_instant_preferences = true;
         self.save_preferences(preferences, cx);
@@ -522,7 +523,10 @@ impl LauncherView {
         );
     }
 
-    fn poll_settings_save<Reply: 'static, Failure: Into<crate::host::SettingsFailure> + 'static>(
+    pub(in crate::launcher::view) fn poll_settings_save<
+        Reply: 'static,
+        Failure: Into<crate::host::SettingsFailure> + 'static,
+    >(
         &mut self,
         request: crate::host::HostRequest<Reply, Failure>,
         operation_id: u64,
@@ -546,11 +550,23 @@ impl LauncherView {
                         if let Some(snapshot) = failure.snapshot {
                             this.settings_editor.model.apply_snapshot(snapshot);
                         }
+                        if this.settings_editor.saving_instant_preferences {
+                            sync_instant_preference_fields(
+                                &mut this.settings_editor.draft,
+                                &this.preferences,
+                            );
+                        }
                         this.settings_editor.model.error = Some(failure.message.clone());
                         this.set_notice(failure.message, components::NoticeKind::Error);
                         tracing::warn!(operation_id, "settings_save_failed");
                     }
                     Err(_) => {
+                        if this.settings_editor.saving_instant_preferences {
+                            sync_instant_preference_fields(
+                                &mut this.settings_editor.draft,
+                                &this.preferences,
+                            );
+                        }
                         let error = l10n::settings_save_failed(this.locale);
                         this.settings_editor.model.error = Some(error.clone());
                         this.set_notice(error, components::NoticeKind::Error);
@@ -961,19 +977,7 @@ impl LauncherView {
         };
         let instant = std::mem::take(&mut self.settings_editor.saving_instant_preferences);
         if instant {
-            let draft = &mut self.settings_editor.draft;
-            draft.ui_theme = preferences.ui_theme;
-            draft.ui_text_scale = preferences.ui_text_scale;
-            draft.ui_language = preferences.ui_language;
-            draft.launch_at_login = preferences.launch_at_login;
-            draft.capture_finder_selection = preferences.capture_finder_selection;
-            draft.capture_selected_text = preferences.capture_selected_text;
-            draft.capture_browser_current_page = preferences.capture_browser_current_page;
-            draft.capture_clipboard = preferences.capture_clipboard;
-            draft.file_search_enabled = preferences.file_search_enabled;
-            draft.home_search_files = preferences.home_search_files;
-            draft.file_search_engine = preferences.file_search_engine;
-            draft.file_search_include_hidden = preferences.file_search_include_hidden;
+            sync_instant_preference_fields(&mut self.settings_editor.draft, &preferences);
         }
         let current_draft = self.preferences_from_editors(cx);
         let draft_matches_saved = current_draft == preferences;
@@ -1020,6 +1024,21 @@ impl LauncherView {
             self.finish_settings_exit_after_save(cx);
         }
     }
+}
+
+fn sync_instant_preference_fields(target: &mut HostPreferences, source: &HostPreferences) {
+    target.ui_theme = source.ui_theme;
+    target.ui_text_scale = source.ui_text_scale;
+    target.ui_language = source.ui_language;
+    target.launch_at_login = source.launch_at_login;
+    target.capture_finder_selection = source.capture_finder_selection;
+    target.capture_selected_text = source.capture_selected_text;
+    target.capture_browser_current_page = source.capture_browser_current_page;
+    target.capture_clipboard = source.capture_clipboard;
+    target.file_search_enabled = source.file_search_enabled;
+    target.home_search_files = source.home_search_files;
+    target.file_search_engine = source.file_search_engine;
+    target.file_search_include_hidden = source.file_search_include_hidden;
 }
 
 impl LauncherView {

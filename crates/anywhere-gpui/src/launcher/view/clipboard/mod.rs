@@ -9,7 +9,7 @@ mod shelf;
 
 pub use model::{
     clipboard_actions_for, item_supports_json_workspace, ClipboardActionKind, ClipboardKindFilter,
-    ClipboardPageModel,
+    ClipboardPageModel, WorkspaceReturnOrigin,
 };
 
 use gpui_kit::UniformListScrollHandle;
@@ -25,6 +25,8 @@ pub(super) struct ClipboardControls {
     pub(super) delete_cancel_focus: Option<FocusHandle>,
     pub(super) delete_confirm_focus: Option<FocusHandle>,
     pub(super) delete_return_focus: Option<FocusHandle>,
+    pub(super) suppress_next_input_change: bool,
+    pub(super) pending_return_restore: Option<WorkspaceReturnOrigin>,
     _input_edits: Option<Subscription>,
 }
 
@@ -33,6 +35,8 @@ impl SearchTool<ClipboardPageModel, ClipboardControls> {
         self.pending.cancel();
         self.controls.inspector = None;
         self.controls.confirmation = None;
+        self.controls.suppress_next_input_change = false;
+        self.controls.pending_return_restore = None;
         self.model = ClipboardPageModel {
             query_generation: self.model.query_generation,
             operation_generation: self.model.operation_generation,
@@ -63,6 +67,10 @@ impl SearchTool<ClipboardPageModel, ClipboardControls> {
                     return;
                 }
                 if matches!(event, InputEvent::Change) {
+                    if this.clipboard.controls.suppress_next_input_change {
+                        this.clipboard.controls.suppress_next_input_change = false;
+                        return;
+                    }
                     if let Some((restored_value, cursor)) = this.clipboard.model.space_edit.take() {
                         let input = input.clone();
                         let window_handle = this.window_handle;
@@ -77,6 +85,7 @@ impl SearchTool<ClipboardPageModel, ClipboardControls> {
                         cx.notify();
                         return;
                     }
+                    this.clipboard.controls.pending_return_restore = None;
                     this.reset_clipboard_browsing(cx);
                     this.clipboard.model.query = input.read(cx).value().to_string();
                     this.schedule_clipboard_search(cx);

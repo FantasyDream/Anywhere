@@ -86,10 +86,13 @@ impl LauncherView {
         let categories = category.label(self.locale);
         let scale = self.reading_scale();
         let show_sidebar = self.settings_show_sidebar(window);
-        let category_picker = (!show_sidebar).then(|| self.settings_category_picker(category, cx));
+        let category_picker = (!show_sidebar).then(|| {
+            self.settings_category_picker(category, cx)
+                .into_any_element()
+        });
         let dirty = self.settings_dirty(cx);
         let detail = match self.settings_editor.model.selected {
-            SettingsCategory::General => self.general_settings(cx),
+            SettingsCategory::General => self.general_settings(window, cx),
             SettingsCategory::Shortcuts => self.shortcut_settings(cx),
             SettingsCategory::Context => self.context_settings(cx),
             SettingsCategory::Search => self.search_settings(cx),
@@ -133,135 +136,53 @@ impl LauncherView {
                     .pt(px(metrics::TITLE_BAR_INSET))
                     .flex()
                     .flex_col()
-                    .child(
-                        div()
-                            .h(px(metrics::SETTINGS_ACTION_HEIGHT * scale))
-                            .flex_shrink_0()
-                            .px(px(18.))
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap(px(metrics::SPACE_MD))
-                            .children(category_picker)
-                            .when(show_sidebar, |header| {
-                                header.child(
-                                    div()
-                                        .debug_selector(|| "settings-toolbar-title".into())
-                                        .flex_1()
-                                        .min_w(px(0.))
-                                        .overflow_hidden()
-                                        .text_size(px(metrics::BODY_SIZE * scale))
-                                        .line_height(px(metrics::BODY_SIZE * scale))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(theme::primary())
-                                        .truncate()
-                                        .child(categories),
-                                )
-                            })
-                            .child(
-                                div()
-                                    .debug_selector(|| "settings-toolbar-actions".into())
-                                    .flex_none()
-                                    .row_centered(metrics::SPACE_SM)
-                                    .when(self.settings_editor.model.saving, |element| {
-                                        element.child(
-                                            div()
-                                                .id("settings-saving")
-                                                .flex_none()
-                                                .aria_label(l10n::saving(self.locale))
-                                                .child(
-                                                    Spinner::new().xsmall().color(theme::accent()),
-                                                ),
-                                        )
-                                    })
-                                    .when(dirty, |element| {
-                                        element.child(
-                                            settings_ghost_button(
-                                                "discard-settings-draft",
-                                                l10n::discard_changes(self.locale),
-                                            )
-                                            .disabled(self.settings_editor.model.saving)
-                                            .on_click(
-                                                cx.listener(|this, _, window, cx| {
-                                                    this.revert_settings_draft(window, cx);
-                                                }),
-                                            ),
-                                        )
-                                    })
-                                    .when(dirty || self.hotkey_error.is_some(), |element| {
-                                        element.child(
-                                            Button::new("save-settings")
-                                                .when(dirty, |button| button.primary())
-                                                .when(!dirty, |button| button.secondary())
-                                                .when(dirty, |button| {
-                                                    button.child(components::keycap_scaled(
-                                                        crate::platform::primary_shortcut_label(
-                                                            "S",
-                                                        ),
-                                                        scale,
-                                                    ))
-                                                })
-                                                .label(if dirty {
-                                                    l10n::save_changes(self.locale)
-                                                } else {
-                                                    l10n::retry_shortcuts(self.locale)
-                                                })
-                                                .disabled(
-                                                    self.settings_editor.draft_save_queued
-                                                        || self.settings_editor.model.saving
-                                                            && !dirty,
-                                                )
-                                                .on_click(cx.listener(|this, _, _, cx| {
-                                                    this.save_settings(cx)
-                                                })),
-                                        )
-                                    })
-                                    .when(!self.settings_editor.dismiss_on_done, |actions| {
-                                        actions.child(
-                                            Button::new("settings-back-to-search")
-                                                .ghost()
-                                                .icon(IconName::ArrowLeft)
-                                                .accessibility_label(l10n::back_to_search(
-                                                    self.locale,
-                                                ))
-                                                .tooltip(l10n::back_to_search(self.locale))
-                                                .on_click(cx.listener(|this, _, window, cx| {
-                                                    this.request_close_settings(window, cx)
-                                                })),
-                                        )
-                                    }),
-                            ),
-                    )
+                    .child(self.render_settings_header(
+                        show_sidebar,
+                        categories,
+                        dirty,
+                        scale,
+                        category_picker,
+                        cx,
+                    ))
                     .child(div().h(px(0.5)).bg(theme::divider()))
-                    .when_some(self.render_settings_banners(), |container, banners| {
-                        container.child(banners)
-                    })
                     .child(
                         div()
-                            .id(SharedString::from(format!(
-                                "settings-content-scroll-{}",
-                                self.settings_editor.model.selected.id()
-                            )))
-                            .test_support()
                             .flex_1()
                             .min_w(px(0.))
                             .min_h(px(0.))
-                            .track_scroll(
-                                &self.settings_editor.controls().scrolls
-                                    [self.settings_editor.model.selected as usize],
-                            )
-                            .overflow_y_scroll()
-                            .overflow_x_hidden()
-                            .px(px(metrics::SPACE_XL))
-                            .pt(px(18.))
-                            .pb(px(metrics::SPACE_XL))
                             .flex()
                             .flex_col()
-                            .gap(px(12.))
-                            .child(detail)
-                            .vertical_scrollbar(
-                                &self.settings_editor.controls().scrolls
-                                    [self.settings_editor.model.selected as usize],
+                            .bg(theme::content_surface())
+                            .when_some(self.render_settings_banners(), |container, banners| {
+                                container.child(banners)
+                            })
+                            .child(
+                                div()
+                                    .id(SharedString::from(format!(
+                                        "settings-content-scroll-{}",
+                                        self.settings_editor.model.selected.id()
+                                    )))
+                                    .test_support()
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .min_h(px(0.))
+                                    .track_scroll(
+                                        &self.settings_editor.controls().scrolls
+                                            [self.settings_editor.model.selected as usize],
+                                    )
+                                    .overflow_y_scroll()
+                                    .overflow_x_hidden()
+                                    .px(px(metrics::SPACE_XL))
+                                    .pt(px(18.))
+                                    .pb(px(metrics::SPACE_XL))
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(12.))
+                                    .child(detail)
+                                    .vertical_scrollbar(
+                                        &self.settings_editor.controls().scrolls
+                                            [self.settings_editor.model.selected as usize],
+                                    ),
                             ),
                     ),
             )
@@ -278,6 +199,106 @@ impl LauncherView {
                 element.child(prompt)
             })
             .into_any_element()
+    }
+
+    fn render_settings_header(
+        &self,
+        show_sidebar: bool,
+        categories: String,
+        dirty: bool,
+        scale: f32,
+        category_picker: Option<AnyElement>,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        const HEADER_PADDING_X: f32 = 18.0;
+        div()
+            .h(px(metrics::SETTINGS_ACTION_HEIGHT * scale))
+            .flex_shrink_0()
+            .px(px(HEADER_PADDING_X))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(metrics::SPACE_MD))
+            .children(category_picker)
+            .when(show_sidebar, |header| {
+                header.child(
+                    div()
+                        .debug_selector(|| "settings-toolbar-title".into())
+                        .flex_1()
+                        .min_w(px(0.))
+                        .overflow_hidden()
+                        .text_size(px(metrics::BODY_SIZE * scale))
+                        .line_height(px(metrics::BODY_SIZE * scale))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme::primary())
+                        .truncate()
+                        .child(categories),
+                )
+            })
+            .child(
+                div()
+                    .debug_selector(|| "settings-toolbar-actions".into())
+                    .flex_none()
+                    .row_centered(metrics::SPACE_SM)
+                    .when(self.settings_editor.model.saving, |element| {
+                        element.child(
+                            div()
+                                .id("settings-saving")
+                                .flex_none()
+                                .aria_label(l10n::saving(self.locale))
+                                .child(Spinner::new().xsmall().color(theme::accent())),
+                        )
+                    })
+                    .when(dirty, |element| {
+                        element.child(
+                            settings_ghost_button(
+                                "discard-settings-draft",
+                                l10n::discard_changes(self.locale),
+                            )
+                            .disabled(self.settings_editor.model.saving)
+                            .on_click(cx.listener(
+                                |this, _, window, cx| {
+                                    this.revert_settings_draft(window, cx);
+                                },
+                            )),
+                        )
+                    })
+                    .when(dirty || self.hotkey_error.is_some(), |element| {
+                        element.child(
+                            Button::new("save-settings")
+                                .when(dirty, |button| button.primary())
+                                .when(!dirty, |button| button.secondary())
+                                .when(dirty, |button| {
+                                    button.child(components::keycap_scaled(
+                                        crate::platform::primary_shortcut_label("S"),
+                                        scale,
+                                    ))
+                                })
+                                .label(if dirty {
+                                    l10n::save_changes(self.locale)
+                                } else {
+                                    l10n::retry_shortcuts(self.locale)
+                                })
+                                .disabled(
+                                    self.settings_editor.draft_save_queued
+                                        || self.settings_editor.model.saving && !dirty,
+                                )
+                                .on_click(cx.listener(|this, _, _, cx| this.save_settings(cx))),
+                        )
+                    })
+                    .when(!self.settings_editor.dismiss_on_done, |actions| {
+                        actions.child(
+                            Button::new("settings-back-to-search")
+                                .ghost()
+                                .icon(IconName::ArrowLeft)
+                                .accessibility_label(l10n::back_to_search(self.locale))
+                                .tooltip(l10n::back_to_search(self.locale))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.request_close_settings(window, cx)
+                                })),
+                        )
+                    }),
+            )
     }
 
     fn settings_save_banner(&self) -> Option<(String, components::NoticeKind)> {
@@ -489,6 +510,7 @@ impl LauncherView {
         let sidebar_scale = scale.min(1.25);
         div()
             .id("settings-sidebar")
+            .test_support()
             .track_focus(&self.settings_editor.controls().sidebar_focus)
             .tab_stop(true)
             .border(px(metrics::DIVIDER_WIDTH))
@@ -517,7 +539,9 @@ impl LauncherView {
                 }),
             )
             .w(px(metrics::SETTINGS_SIDEBAR_WIDTH * sidebar_scale))
+            .flex_shrink_0()
             .h_full()
+            .bg(theme::sidebar_surface())
             .px(px(metrics::LIST_PADDING_X))
             .pt(px(metrics::PAGE_HEADER_HEIGHT - metrics::SPACE_XL))
             .pb(px(metrics::SPACE_MD))

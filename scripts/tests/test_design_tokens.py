@@ -266,10 +266,37 @@ class DesignTokenTests(unittest.TestCase):
         self.assertEqual(set(desktop['light']), set(desktop['dark']))
         self.assertIn('selectionFill', roles)
         for mode_name, palette in desktop.items():
+            tint = _parse_argb(palette['windowTint'])
+            self.assertGreater(tint[0], 0.0, (mode_name, 'windowTint'))
+            self.assertLess(tint[0], 1.0, (mode_name, 'windowTint'))
+            backdrops = ('#ff000000', '#ffffffff', '#ffff0000', '#ff0066ff')
+            for raw_backdrop in backdrops:
+                composited = _blend(tint, _parse_argb(raw_backdrop))
+                for ink_role in ('primary', 'secondary', 'muted', 'accent',
+                                 'warning', 'danger', 'success'):
+                    self.assertGreaterEqual(
+                        _contrast_ratio(_parse_argb(palette[ink_role]),
+                                        composited),
+                        4.5,
+                        (mode_name, 'windowTint', raw_backdrop, ink_role),
+                    )
+                hovered = _blend(_parse_argb(palette['hover']), composited)
+                self.assertGreaterEqual(
+                    _contrast_ratio(_parse_argb(palette['primary']), hovered),
+                    4.5,
+                    (mode_name, 'hover', raw_backdrop),
+                )
+                self.assertGreaterEqual(
+                    _contrast_ratio(_parse_argb(palette['focusRing']),
+                                    composited),
+                    3.0,
+                    (mode_name, 'focusRing', raw_backdrop),
+                )
             for surface_role in ('window', 'surface', 'elevated', 'field'):
                 bg = _parse_argb(palette[surface_role])
                 self.assertEqual(bg[0], 1.0, (mode_name, surface_role))
-                for ink_role in ('primary', 'secondary', 'muted', 'accent'):
+                for ink_role in ('primary', 'secondary', 'muted', 'accent',
+                                 'warning', 'danger', 'success'):
                     self.assertGreaterEqual(
                         _contrast_ratio(_parse_argb(palette[ink_role]), bg),
                         4.5,
