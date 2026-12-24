@@ -43,7 +43,7 @@ pub(crate) const PRODUCT_FONTS: &[(&str, &[u8])] = &[
     product_font!("FiraMono-Regular.ttf"),
 ];
 
-/// Convert Flutter's ARGB token format to GPUI's packed RGBA format.
+/// Convert generated ARGB design tokens to GPUI's packed RGBA format.
 pub fn argb(value: u32) -> u32 {
     ((value & 0x00ff_ffff) << 8) | (value >> 24)
 }

@@ -24,6 +24,8 @@ use std::{
 /// Offset between Chromium's WebKit epoch (`1601-01-01T00:00:00Z`) and Unix epoch (`1970-01-01`).
 const WEBKIT_EPOCH_OFFSET_MS: i64 = 11_644_473_600_000;
 const RECENT_MATCH_SCAN_LIMIT: usize = 2_000;
+const RECENT_ROW_READ_BUDGET: usize = 4_000;
+const OLDER_MATCH_SCAN_LIMIT: usize = 20_000;
 const MAX_QUERY_LIMIT: usize = 256;
 const MAX_URL_BYTES: usize = 16 * 1024;
 
@@ -80,10 +82,17 @@ pub fn query_browser_history(
             continue;
         };
         match query_single_profile(profile, history_path, &parsed_query, limit, &cancelled) {
-            Ok((mut profile_hits, profile_truncated)) => {
+            Ok((mut profile_hits, profile_truncated, coverage_warning)) => {
                 read_any_profile = true;
                 hits.append(&mut profile_hits);
                 truncated |= profile_truncated;
+                if let Some(warning) = coverage_warning {
+                    warnings.push(format!(
+                        "{} history ({}): {warning}",
+                        profile.browser.display_name(),
+                        profile.display_name
+                    ));
+                }
             }
             Err(error) => {
                 if cancelled.load(Ordering::Relaxed) {
@@ -194,7 +203,7 @@ fn query_single_profile(
     query: &Query,
     limit: usize,
     cancelled: &Arc<AtomicBool>,
-) -> Result<(Vec<BrowserHistoryHit>, bool)> {
+) -> Result<(Vec<BrowserHistoryHit>, bool, Option<String>)> {
     ensure!(
         !cancelled.load(Ordering::Relaxed),
         "browser history cancelled"
@@ -210,13 +219,14 @@ fn query_single_profile(
     let mut scan_stmt = db.prepare(
         "SELECT id, url, COALESCE(title, ''), visit_count, last_visit_time
          FROM urls
-         ORDER BY last_visit_time DESC
+         ORDER BY last_visit_time DESC, id DESC
          LIMIT ?1",
     )?;
     let fetch_limit = (RECENT_MATCH_SCAN_LIMIT + 1) as i64;
     let mut rows = scan_stmt.query([fetch_limit])?;
     let mut scanned = 0usize;
     let mut has_more_older = false;
+    let mut truncated = false;
 
     while let Some(row) = rows.next()? {
         ensure!(
@@ -243,6 +253,10 @@ fn query_single_profile(
         if fields.matched(query).is_none() {
             continue;
         }
+        if matched.len() >= limit {
+            truncated = true;
+            break;
+        }
         seen_ids.insert(id);
         matched.push(BrowserHistoryHit {
             browser: profile.browser,
@@ -253,35 +267,32 @@ fn query_single_profile(
             visit_count: row.get(3)?,
             last_visit_unix_ms: webkit_us_to_unix_ms(row.get(4)?),
         });
-        if matched.len() >= limit {
-            break;
-        }
     }
 
-    let mut truncated = matched.len() >= limit && (has_more_older || rows.next()?.is_some());
     drop(rows);
     drop(scan_stmt);
 
-    // Search older history via SQL LIKE when recent scan has not saturated `limit`.
-    if has_more_older && matched.len() < limit && !query.tokens.is_empty() {
-        let remaining = limit - matched.len();
-        let older_hits = query_sql_older_rows(
-            &db,
-            profile,
-            &query.tokens,
-            remaining + 1,
-            &seen_ids,
-            cancelled,
-        )?;
+    let mut coverage_warning = None;
+    // Search older history via SQL LIKE when recent scan did not prove truncation.
+    if has_more_older && !truncated && !query.is_empty() {
+        let terms: Vec<&str> = query.tokens().collect();
+        let remaining = limit.saturating_sub(matched.len());
+        let (older_hits, older_budget_exhausted) =
+            query_sql_older_rows(&db, profile, &terms, remaining + 1, &seen_ids, cancelled)?;
         if older_hits.len() > remaining {
             truncated = true;
             matched.extend(older_hits.into_iter().take(remaining));
         } else {
             matched.extend(older_hits);
+            if older_budget_exhausted {
+                coverage_warning = Some(format!(
+                    "older history scan budget ({OLDER_MATCH_SCAN_LIMIT} entries) reached; coverage may be incomplete"
+                ));
+            }
         }
     }
 
-    Ok((matched, truncated))
+    Ok((matched, truncated, coverage_warning))
 }
 
 fn read_recent_rows(
@@ -289,21 +300,44 @@ fn read_recent_rows(
     profile: &BrowserProfile,
     limit: usize,
     cancelled: &Arc<AtomicBool>,
-) -> Result<(Vec<BrowserHistoryHit>, bool)> {
+) -> Result<(Vec<BrowserHistoryHit>, bool, Option<String>)> {
+    read_recent_rows_with_budget(
+        connection,
+        profile,
+        limit,
+        RECENT_ROW_READ_BUDGET,
+        cancelled,
+    )
+}
+
+fn read_recent_rows_with_budget(
+    connection: &Connection,
+    profile: &BrowserProfile,
+    limit: usize,
+    read_budget: usize,
+    cancelled: &Arc<AtomicBool>,
+) -> Result<(Vec<BrowserHistoryHit>, bool, Option<String>)> {
     let mut statement = connection.prepare(
         "SELECT url, COALESCE(title, ''), visit_count, last_visit_time
          FROM urls
-         ORDER BY last_visit_time DESC
+         ORDER BY last_visit_time DESC, id DESC
          LIMIT ?1",
     )?;
-    let mut rows = statement.query([(limit + 1) as i64])?;
+    let mut rows = statement.query([(read_budget + 1) as i64])?;
     let mut hits = Vec::new();
+    let mut scanned = 0usize;
     let mut truncated = false;
+    let mut budget_exhausted = false;
     while let Some(row) = rows.next()? {
         ensure!(
             !cancelled.load(Ordering::Relaxed),
             "browser history cancelled"
         );
+        if scanned >= read_budget {
+            budget_exhausted = true;
+            break;
+        }
+        scanned += 1;
         let raw_url: String = row.get(0)?;
         let Some(url) = validate_browser_url(&raw_url) else {
             continue;
@@ -328,34 +362,48 @@ fn read_recent_rows(
             last_visit_unix_ms: webkit_us_to_unix_ms(row.get(3)?),
         });
     }
-    Ok((hits, truncated))
+    let warning = (budget_exhausted && !truncated).then(|| {
+        format!("recent history read budget ({read_budget} entries) reached; coverage may be incomplete")
+    });
+    Ok((hits, truncated, warning))
 }
 
 fn query_sql_older_rows(
     connection: &Connection,
     profile: &BrowserProfile,
-    terms: &[String],
+    terms: &[&str],
     limit: usize,
     seen_ids: &HashSet<i64>,
     cancelled: &Arc<AtomicBool>,
-) -> Result<Vec<BrowserHistoryHit>> {
+) -> Result<(Vec<BrowserHistoryHit>, bool)> {
     let Some(first_term) = terms.first() else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), false));
     };
     let mut statement = connection.prepare(
         "SELECT id, url, COALESCE(title, ''), visit_count, last_visit_time
          FROM urls
          WHERE (lower(url) LIKE ?1 ESCAPE '\\' OR lower(COALESCE(title, '')) LIKE ?1 ESCAPE '\\')
-         ORDER BY last_visit_time DESC, id DESC",
+         ORDER BY last_visit_time DESC, id DESC
+         LIMIT ?2",
     )?;
     let first_pattern = format!("%{}%", escape_like(first_term));
-    let mut rows = statement.query([first_pattern])?;
+    let mut rows = statement.query(rusqlite::params![
+        first_pattern,
+        (OLDER_MATCH_SCAN_LIMIT + 1) as i64
+    ])?;
     let mut output = Vec::new();
+    let mut scanned = 0usize;
+    let mut budget_exhausted = false;
     while let Some(row) = rows.next()? {
         ensure!(
             !cancelled.load(Ordering::Relaxed),
             "browser history cancelled"
         );
+        if scanned >= OLDER_MATCH_SCAN_LIMIT {
+            budget_exhausted = true;
+            break;
+        }
+        scanned += 1;
         let id: i64 = row.get(0)?;
         if seen_ids.contains(&id) {
             continue;
@@ -372,9 +420,10 @@ fn query_sql_older_rows(
         };
         let haystack_url = url.to_lowercase();
         let haystack_title = title.to_lowercase();
-        if !terms.iter().all(|needle| {
-            haystack_url.contains(needle.as_str()) || haystack_title.contains(needle.as_str())
-        }) {
+        if !terms
+            .iter()
+            .all(|needle| haystack_url.contains(needle) || haystack_title.contains(needle))
+        {
             continue;
         }
         output.push(BrowserHistoryHit {
@@ -390,7 +439,7 @@ fn query_sql_older_rows(
             break;
         }
     }
-    Ok(output)
+    Ok((output, budget_exhausted))
 }
 
 fn escape_like(input: &str) -> String {
@@ -617,5 +666,111 @@ mod tests {
             result.hits[0].url,
             "https://ancient.example.org/rust-nomicon"
         );
+    }
+
+    #[test]
+    fn empty_and_keyword_queries_count_valid_matches_and_report_budget_exhaustion() {
+        let dir = tempfile::tempdir().unwrap();
+        let profile_dir = dir.path().join("Default");
+        std::fs::create_dir_all(&profile_dir).unwrap();
+        let db_path = profile_dir.join("History");
+
+        // 1. Empty query with limit=150: 2 internal URLs before 150 valid URLs returns all 150 without truncation.
+        let mut entries = Vec::new();
+        entries.push((
+            "chrome://settings".to_owned(),
+            "Settings".to_owned(),
+            1_i64,
+            unix_ms_to_webkit_us(1_720_000_200_000),
+        ));
+        entries.push((
+            "about:blank".to_owned(),
+            "Blank".to_owned(),
+            1_i64,
+            unix_ms_to_webkit_us(1_720_000_199_000),
+        ));
+        for i in 0..150 {
+            entries.push((
+                format!("https://valid.example.org/{i}"),
+                format!("Valid {i}"),
+                1,
+                unix_ms_to_webkit_us(1_720_000_000_000 + (150 - i) as i64 * 1000),
+            ));
+        }
+        let borrowed: Vec<_> = entries
+            .iter()
+            .map(|(u, t, v, ts)| (u.as_str(), t.as_str(), *v, *ts))
+            .collect();
+        create_history_db(&db_path, &borrowed, false);
+
+        let profile = BrowserProfile {
+            browser: BrowserKind::Chrome,
+            id: "Default".into(),
+            display_name: "Default".into(),
+            directory: profile_dir.clone(),
+            bookmarks_path: None,
+            history_path: Some(db_path.clone()),
+        };
+
+        let empty_res = query_browser_history(
+            std::slice::from_ref(&profile),
+            "",
+            150,
+            Arc::new(AtomicBool::new(false)),
+        )
+        .unwrap();
+        assert_eq!(empty_res.hits.len(), 150);
+        assert!(!empty_res.truncated);
+        assert!(empty_res.warnings.is_empty());
+
+        // 2. Keyword query matching exactly 150 rows followed by 1 non-matching row does not falsely report truncated.
+        let db_kw = profile_dir.join("HistoryKeyword");
+        let mut kw_entries = Vec::new();
+        for i in 0..150 {
+            kw_entries.push((
+                format!("https://target.example.org/{i}"),
+                format!("Target {i}"),
+                1_i64,
+                unix_ms_to_webkit_us(1_720_000_000_000 + (150 - i) as i64 * 1000),
+            ));
+        }
+        kw_entries.push((
+            "https://unrelated.example.net/other".to_owned(),
+            "Unrelated".to_owned(),
+            1,
+            unix_ms_to_webkit_us(1_710_000_000_000),
+        ));
+        let borrowed_kw: Vec<_> = kw_entries
+            .iter()
+            .map(|(u, t, v, ts)| (u.as_str(), t.as_str(), *v, *ts))
+            .collect();
+        create_history_db(&db_kw, &borrowed_kw, false);
+        let profile_kw = BrowserProfile {
+            history_path: Some(db_kw),
+            ..profile
+        };
+        let kw_res = query_browser_history(
+            std::slice::from_ref(&profile_kw),
+            "target",
+            150,
+            Arc::new(AtomicBool::new(false)),
+        )
+        .unwrap();
+        assert_eq!(kw_res.hits.len(), 150);
+        assert!(!kw_res.truncated);
+
+        // 3. Exhausting read budget emits an incomplete-coverage warning.
+        let conn = open_history_connection(&db_path, &Arc::new(AtomicBool::new(false))).unwrap();
+        let (hits, truncated, warning) = read_recent_rows_with_budget(
+            &conn,
+            &profile_kw,
+            150,
+            10,
+            &Arc::new(AtomicBool::new(false)),
+        )
+        .unwrap();
+        assert_eq!(hits.len(), 8);
+        assert!(!truncated);
+        assert!(warning.is_some());
     }
 }

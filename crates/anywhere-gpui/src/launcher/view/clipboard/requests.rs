@@ -10,19 +10,19 @@ impl LauncherView {
         let query_generation = self.clipboard.model.query_generation;
         let generation = self.live_state.generation;
         let screen = self.screen;
-        self.clipboard.controls.search_task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(80))
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                if query_generation == this.clipboard.model.query_generation
+        self.clipboard.pending.schedule(
+            Duration::from_millis(80),
+            cx,
+            move |this, pending_rev, cx| {
+                if this.clipboard.pending.take_if_current(pending_rev)
+                    && query_generation == this.clipboard.model.query_generation
                     && generation == this.live_state.generation
                     && screen == this.screen
                 {
                     this.request_clipboard_search(cx);
                 }
-            });
-        }));
+            },
+        );
     }
 
     pub(in crate::launcher::view) fn sync_clipboard_inspector(&mut self, cx: &mut Context<Self>) {
@@ -111,6 +111,8 @@ impl LauncherView {
         receiver: HostRequest<ClipboardSnapshot>,
         cx: &mut Context<Self>,
     ) {
+        self.clipboard.pending.cancel();
+        self.clipboard.pending.record_dispatched();
         self.clipboard.model.query_generation =
             self.clipboard.model.query_generation.wrapping_add(1);
         self.clipboard.model.loading();
@@ -125,22 +127,22 @@ impl LauncherView {
     ) {
         let screen = self.screen;
         let generation = self.live_state.generation;
-        cx.spawn(async move |this, cx| {
-            let event = receiver.await;
-            let _ = this.update(cx, |this, cx| {
-                if request_id != this.clipboard.model.query_generation
-                    || screen != this.screen
-                    || generation != this.live_state.generation
-                {
-                    return;
-                }
+        self.poll_tool_request(
+            receiver,
+            move |this| {
+                request_id == this.clipboard.model.query_generation
+                    && screen == this.screen
+                    && generation == this.live_state.generation
+            },
+            move |this, event, _| {
+                this.clipboard.pending.record_accepted();
                 match event {
-                    Ok(Ok(snapshot)) => this.clipboard.model.apply(snapshot),
-                    Ok(Err(error)) => {
+                    Ok(snapshot) => this.clipboard.model.apply(snapshot),
+                    Err(Some(error)) => {
                         this.clipboard.model.loading = false;
                         this.set_notice(error, components::NoticeKind::Error);
                     }
-                    Err(_) => {
+                    Err(None) => {
                         this.clipboard.model.loading = false;
                         let message = if screen == Screen::Settings {
                             l10n::clipboard_settings_failed(this.locale)
@@ -150,10 +152,9 @@ impl LauncherView {
                         this.set_notice(message, components::NoticeKind::Error);
                     }
                 }
-                cx.notify();
-            });
-        })
-        .detach();
+            },
+            cx,
+        );
     }
 
     pub(in crate::launcher::view) fn poll_clipboard_operation(
@@ -275,6 +276,29 @@ impl LauncherView {
         self.copy_selected_clipboard_with_destination(true, cx);
     }
 
+    fn begin_clipboard_operation(
+        &mut self,
+        receiver: HostRequest<ClipboardSnapshot>,
+        copied_item: Option<i64>,
+        return_to_application: bool,
+        failure: ClipboardOperationFailure,
+        cx: &mut Context<Self>,
+    ) {
+        self.clipboard.model.operation_generation =
+            self.clipboard.model.operation_generation.wrapping_add(1);
+        let operation_id = self.clipboard.model.operation_generation;
+        self.poll_clipboard_operation(
+            receiver,
+            operation_id,
+            copied_item,
+            return_to_application,
+            failure,
+            cx,
+        );
+        self.clipboard.model.loading();
+        cx.notify();
+    }
+
     pub(in crate::launcher::view) fn copy_selected_clipboard_with_destination(
         &mut self,
         return_to_application: bool,
@@ -286,20 +310,14 @@ impl LauncherView {
         let Some(item_id) = self.clipboard.model.selected_item().map(|item| item.id) else {
             return;
         };
-        self.clipboard.model.operation_generation =
-            self.clipboard.model.operation_generation.wrapping_add(1);
-        let operation_id = self.clipboard.model.operation_generation;
         let receiver = live.copy_clipboard(item_id, self.clipboard.model.query.clone());
-        self.poll_clipboard_operation(
+        self.begin_clipboard_operation(
             receiver,
-            operation_id,
             Some(item_id),
             return_to_application,
             ClipboardOperationFailure::Copy,
             cx,
         );
-        self.clipboard.model.loading();
-        cx.notify();
     }
 
     pub(in crate::launcher::view) fn preview_selected_clipboard(&mut self, cx: &mut Context<Self>) {
@@ -317,20 +335,14 @@ impl LauncherView {
         let Some(item_id) = self.clipboard.model.selected_item().map(|item| item.id) else {
             return;
         };
-        self.clipboard.model.operation_generation =
-            self.clipboard.model.operation_generation.wrapping_add(1);
-        let operation_id = self.clipboard.model.operation_generation;
         let receiver = live.delete_clipboard(item_id, self.clipboard.model.query.clone());
-        self.poll_clipboard_operation(
+        self.begin_clipboard_operation(
             receiver,
-            operation_id,
             None,
             false,
             ClipboardOperationFailure::Delete,
             cx,
         );
-        self.clipboard.model.loading();
-        cx.notify();
     }
 
     pub(in crate::launcher::view) fn run_clipboard_command(
@@ -338,18 +350,12 @@ impl LauncherView {
         receiver: HostRequest<ClipboardSnapshot>,
         cx: &mut Context<Self>,
     ) {
-        self.clipboard.model.operation_generation =
-            self.clipboard.model.operation_generation.wrapping_add(1);
-        let operation_id = self.clipboard.model.operation_generation;
-        self.poll_clipboard_operation(
+        self.begin_clipboard_operation(
             receiver,
-            operation_id,
             None,
             false,
             ClipboardOperationFailure::Settings,
             cx,
         );
-        self.clipboard.model.loading();
-        cx.notify();
     }
 }

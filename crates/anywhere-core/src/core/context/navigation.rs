@@ -3,17 +3,19 @@ use super::ResolvedContext;
 use anywhere_protocol::APPLICATION;
 
 pub fn key(context: &ResolvedContext) -> String {
+    key_with_fingerprint(context, context.value.identity_fingerprint())
+}
+
+fn key_with_fingerprint(context: &ResolvedContext, fingerprint: u64) -> String {
     format!(
         "context:{:?}:{}:{:016x}",
-        context.source,
-        context.type_id,
-        context.value.identity_fingerprint()
+        context.source, context.type_id, fingerprint
     )
 }
 
 /// One bounded parent/key projection shared by all rows in a snapshot.
 pub struct RootIndex {
-    keys: Vec<String>,
+    keys: Vec<(String, u64)>,
     roots: Vec<usize>,
 }
 impl RootIndex {
@@ -64,18 +66,27 @@ impl RootIndex {
             }
         }
         Self {
-            keys: contexts.iter().map(key).collect(),
+            keys: contexts
+                .iter()
+                .map(|context| {
+                    let fingerprint = context.value.identity_fingerprint();
+                    (key_with_fingerprint(context, fingerprint), fingerprint)
+                })
+                .collect(),
             roots,
         }
     }
     pub fn key(&self, index: usize) -> &str {
-        &self.keys[index]
+        &self.keys[index].0
+    }
+    pub(crate) fn fingerprint(&self, index: usize) -> u64 {
+        self.keys[index].1
     }
     pub fn root(&self, index: usize) -> usize {
         self.roots[index]
     }
     pub fn root_key(&self, index: usize) -> &str {
-        &self.keys[self.roots[index]]
+        self.key(self.root(index))
     }
 }
 

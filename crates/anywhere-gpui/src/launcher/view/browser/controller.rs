@@ -94,24 +94,24 @@ impl LauncherView {
 
     pub(in crate::launcher::view) fn schedule_browser_query(&mut self, cx: &mut Context<Self>) {
         let revision = self.browser.model.next_query_revision();
-        cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(90))
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                if this.screen != Screen::BrowserWorkbench
+        self.browser.pending.schedule(
+            Duration::from_millis(90),
+            cx,
+            move |this, pending_rev, cx| {
+                if !this.browser.pending.take_if_current(pending_rev)
+                    || this.screen != Screen::BrowserWorkbench
                     || !this.presence.presented
                     || this.browser.model.revision != revision
                 {
                     return;
                 }
                 this.query_browser_revision(revision, cx);
-            });
-        })
-        .detach();
+            },
+        );
     }
 
     pub(in crate::launcher::view) fn request_browser_query(&mut self, cx: &mut Context<Self>) {
+        self.browser.pending.cancel();
         let revision = self.browser.model.next_query_revision();
         self.query_browser_revision(revision, cx);
     }
@@ -123,12 +123,15 @@ impl LauncherView {
         let Some(session) = self.browser.model.session_id else {
             return;
         };
+        self.browser.pending.record_dispatched();
         let request = BrowserWorkbenchQueryRequest {
             session,
             revision,
             browser: self.browser.model.browser,
             mode: self.browser.model.mode,
-            profile_id: self.browser.model.profile_id.clone(),
+            profile_id: (self.browser.model.mode != BrowserWorkbenchMode::Tabs)
+                .then(|| self.browser.model.profile_id.clone())
+                .flatten(),
             query: self.browser.model.query.clone(),
         };
         let receiver = live.query_browser_workbench(request);
@@ -141,17 +144,15 @@ impl LauncherView {
         revision: u64,
         cx: &mut Context<Self>,
     ) {
-        cx.spawn(async move |this, cx| {
-            let result = receiver
-                .await
-                .unwrap_or_else(|_| Err("browser workbench query closed".into()));
-            let _ = this.update(cx, |this, cx| {
-                if this.screen != Screen::BrowserWorkbench
-                    || !this.presence.presented
-                    || this.browser.model.revision != revision
-                {
-                    return;
-                }
+        self.poll_tool_request(
+            receiver,
+            move |this| {
+                this.screen == Screen::BrowserWorkbench
+                    && this.presence.presented
+                    && this.browser.model.revision == revision
+            },
+            move |this, result, _| {
+                this.browser.pending.record_accepted();
                 match result {
                     Ok(snapshot) => {
                         if this.browser.model.apply_snapshot(snapshot) {
@@ -160,13 +161,14 @@ impl LauncherView {
                         }
                     }
                     Err(error) => {
-                        this.browser.model.fail(revision, error);
+                        let message =
+                            error.unwrap_or_else(|| "browser workbench query closed".into());
+                        this.browser.model.fail(revision, message);
                     }
                 }
-                cx.notify();
-            });
-        })
-        .detach();
+            },
+            cx,
+        );
     }
 
     pub(in crate::launcher::view) fn run_browser_primary_action(&mut self, cx: &mut Context<Self>) {
@@ -243,47 +245,42 @@ impl LauncherView {
         cx: &mut Context<Self>,
     ) {
         let session = self.browser.model.session_id;
-        cx.spawn(async move |this, cx| {
-            let result = receiver
-                .await
-                .unwrap_or_else(|_| Err("browser workbench action closed".into()));
-            let _ = this.update(cx, |this, cx| {
-                if this.screen != Screen::BrowserWorkbench
-                    || !this.presence.presented
-                    || this.browser.model.session_id != session
-                {
-                    return;
+        self.poll_tool_request(
+            receiver,
+            move |this| {
+                this.screen == Screen::BrowserWorkbench
+                    && this.presence.presented
+                    && this.browser.model.session_id == session
+            },
+            |this, result, cx| match result {
+                Ok(BrowserActionResult::Copied) => {
+                    this.show_hud_toast(
+                        l10n::browser_url_copied(this.locale),
+                        IconName::Copy,
+                        components::NoticeKind::Success,
+                        cx,
+                    );
                 }
-                match result {
-                    Ok(BrowserActionResult::Copied) => {
-                        this.show_hud_toast(
-                            l10n::browser_url_copied(this.locale),
-                            IconName::Copy,
-                            components::NoticeKind::Success,
-                            cx,
-                        );
-                    }
-                    Ok(BrowserActionResult::Opened) => {
-                        this.finish_native_list(Screen::BrowserWorkbench, cx)
-                    }
-                    Ok(BrowserActionResult::Closed(id)) => {
-                        this.browser.model.remove_closed_tab(&id);
-                        this.show_hud_toast(
-                            l10n::browser_tab_closed(this.locale),
-                            IconName::Check,
-                            components::NoticeKind::Success,
-                            cx,
-                        );
-                        this.request_browser_query(cx);
-                    }
-                    Err(error) => {
-                        this.set_notice(error, components::NoticeKind::Error);
-                    }
+                Ok(BrowserActionResult::Opened) => {
+                    this.finish_native_list(Screen::BrowserWorkbench, cx)
                 }
-                cx.notify();
-            });
-        })
-        .detach();
+                Ok(BrowserActionResult::Closed(id)) => {
+                    this.browser.model.remove_closed_tab(&id);
+                    this.show_hud_toast(
+                        l10n::browser_tab_closed(this.locale),
+                        IconName::Check,
+                        components::NoticeKind::Success,
+                        cx,
+                    );
+                    this.request_browser_query(cx);
+                }
+                Err(error) => {
+                    let message = error.unwrap_or_else(|| "browser workbench action closed".into());
+                    this.set_notice(message, components::NoticeKind::Error);
+                }
+            },
+            cx,
+        );
     }
 
     pub(in crate::launcher::view) fn toggle_browser_actions(&mut self, cx: &mut Context<Self>) {
@@ -318,30 +315,20 @@ impl LauncherView {
         if !self.browser.model.actions_open {
             return KeyFlow::Continue;
         }
-        match input.key {
-            "down" => {
-                self.browser.model.select_action_next();
-                self.browser
-                    .actions_scroll
-                    .scroll_to_item(self.browser.model.action_selected);
-            }
-            "up" => {
-                self.browser.model.select_action_previous();
-                self.browser
-                    .actions_scroll
-                    .scroll_to_item(self.browser.model.action_selected);
-            }
-            "enter" | "return" => {
-                if let Some(action) = self.browser.model.selected_action() {
-                    self.execute_browser_row_action(action, cx);
-                    return KeyFlow::Handled;
+        let scroll = self.browser.actions_scroll.clone();
+        self.handle_action_menu_key(
+            input.key,
+            &scroll,
+            |this, down| this.browser.model.step_action(down),
+            |this, cx| {
+                if let Some(action) = this.browser.model.selected_action() {
+                    this.execute_browser_row_action(action, cx);
                 }
-            }
-            "escape" => self.browser.model.close_actions(),
-            _ => return KeyFlow::Handled,
-        }
-        cx.notify();
-        KeyFlow::Handled
+                false
+            },
+            |this| this.browser.model.close_actions(),
+            cx,
+        )
     }
 
     pub(in crate::launcher::view) fn handle_browser_key(
@@ -354,15 +341,8 @@ impl LauncherView {
             return;
         }
         match input.key {
-            "down" if !input.modifiers.modified => {
-                self.browser.model.select_next();
-                self.reveal_result_row(self.browser.model.selected);
-                cx.notify();
-            }
-            "up" if !input.modifiers.modified => {
-                self.browser.model.select_previous();
-                self.reveal_result_row(self.browser.model.selected);
-                cx.notify();
+            "down" | "up" if !input.modifiers.modified => {
+                self.select_and_reveal(|this| this.browser.model.step_row(input.key == "down"), cx);
             }
             "tab" if !input.modifiers.modified => {
                 self.cycle_browser_mode(false, cx);
@@ -370,16 +350,16 @@ impl LauncherView {
             "enter" | "return" if !input.modifiers.modified => {
                 self.run_browser_primary_action(cx);
             }
-            "escape" => {
-                if !self.browser.model.query.is_empty() {
-                    self.browser.clear_input(window, cx);
-                    self.browser.model.set_query(String::new());
-                    self.schedule_browser_query(cx);
-                    cx.notify();
-                } else {
-                    self.go_back(window, cx);
-                }
-            }
+            "escape" => self.clear_query_or_go_back(
+                !self.browser.model.query.is_empty(),
+                |this, window, cx| {
+                    this.browser.clear_input(window, cx);
+                    this.browser.model.set_query(String::new());
+                    this.schedule_browser_query(cx);
+                },
+                window,
+                cx,
+            ),
             _ => {}
         }
     }

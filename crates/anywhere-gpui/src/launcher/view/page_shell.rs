@@ -4,6 +4,28 @@ use gpui_kit::component::ActiveTheme as _;
 const CAPTION_BUTTON_WIDTH: f32 = 40.0;
 const CAPTION_ICON_SIZE: f32 = 12.0;
 
+fn titlebar_caption_button(
+    id: &'static str,
+    icon: IconName,
+    tooltip: String,
+) -> gpui_kit::Stateful<Div> {
+    div()
+        .id(id)
+        .w(px(CAPTION_BUTTON_WIDTH))
+        .h_full()
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_color(theme::secondary())
+        .tooltip(components::text_tooltip(tooltip))
+        .on_mouse_down(MouseButton::Left, |_, window, cx| {
+            window.prevent_default();
+            cx.stop_propagation();
+        })
+        .child(Icon::new(icon).size(px(CAPTION_ICON_SIZE)))
+}
+
 #[derive(IntoElement)]
 struct WindowTitlebar {
     view: Entity<LauncherView>,
@@ -55,57 +77,34 @@ impl RenderOnce for WindowTitlebar {
         let close_view = self.view.clone();
         let is_settings = self.is_settings;
 
-        let minimize_button = div()
-            .id("product-window-minimize")
-            .test_support()
-            .w(px(CAPTION_BUTTON_WIDTH))
-            .h_full()
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .text_color(theme::secondary())
-            .hover(|style| style.bg(theme::hover()).text_color(theme::primary()))
-            .active(|style| style.bg(theme::selected()).text_color(theme::primary()))
-            .tooltip(components::text_tooltip(minimize_label))
-            .on_mouse_down(MouseButton::Left, |_, window, cx| {
-                window.prevent_default();
-                cx.stop_propagation();
-            })
-            .on_click(|_, window, cx| {
-                cx.stop_propagation();
-                window.minimize_window();
-            })
-            .child(Icon::new(IconName::WindowMinimize).size(px(CAPTION_ICON_SIZE)));
+        let minimize_button = titlebar_caption_button(
+            "product-window-minimize",
+            IconName::WindowMinimize,
+            minimize_label,
+        )
+        .hover(|style| style.bg(theme::hover()).text_color(theme::primary()))
+        .active(|style| style.bg(theme::selected()).text_color(theme::primary()))
+        .on_click(|_, window, cx| {
+            cx.stop_propagation();
+            window.minimize_window();
+        })
+        .test_support();
 
-        let close_button = div()
-            .id("product-window-close")
-            .test_support()
-            .w(px(CAPTION_BUTTON_WIDTH))
-            .h_full()
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .text_color(theme::secondary())
-            .hover(move |style| style.bg(close_hover_bg).text_color(close_hover_fg))
-            .active(move |style| style.bg(close_active_bg).text_color(close_hover_fg))
-            .tooltip(components::text_tooltip(close_label))
-            .on_mouse_down(MouseButton::Left, |_, window, cx| {
-                window.prevent_default();
-                cx.stop_propagation();
-            })
-            .on_click(move |_, window, cx| {
-                cx.stop_propagation();
-                close_view.update(cx, |this, cx| {
-                    if is_settings {
-                        this.request_dismiss_settings(window, cx);
-                    } else {
-                        this.go_back(window, cx);
-                    }
-                });
-            })
-            .child(Icon::new(IconName::WindowClose).size(px(CAPTION_ICON_SIZE)));
+        let close_button =
+            titlebar_caption_button("product-window-close", IconName::WindowClose, close_label)
+                .hover(move |style| style.bg(close_hover_bg).text_color(close_hover_fg))
+                .active(move |style| style.bg(close_active_bg).text_color(close_hover_fg))
+                .on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    close_view.update(cx, |this, cx| {
+                        if is_settings {
+                            this.request_dismiss_settings(window, cx);
+                        } else {
+                            this.go_back(window, cx);
+                        }
+                    });
+                })
+                .test_support();
 
         let mut controls = div()
             .flex_shrink_0()
@@ -114,28 +113,15 @@ impl RenderOnce for WindowTitlebar {
             .items_center()
             .child(minimize_button);
         if resizable {
-            let resize_button = div()
-                .id("product-window-resize")
-                .test_support()
-                .w(px(CAPTION_BUTTON_WIDTH))
-                .h_full()
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_color(theme::secondary())
-                .hover(|style| style.bg(theme::hover()).text_color(theme::primary()))
-                .active(|style| style.bg(theme::selected()).text_color(theme::primary()))
-                .tooltip(components::text_tooltip(resize_label))
-                .on_mouse_down(MouseButton::Left, |_, window, cx| {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                })
-                .on_click(|_, window, cx| {
-                    cx.stop_propagation();
-                    crate::platform::toggle_window_size(window);
-                })
-                .child(Icon::new(resize_icon).size(px(CAPTION_ICON_SIZE)));
+            let resize_button =
+                titlebar_caption_button("product-window-resize", resize_icon, resize_label)
+                    .hover(|style| style.bg(theme::hover()).text_color(theme::primary()))
+                    .active(|style| style.bg(theme::selected()).text_color(theme::primary()))
+                    .on_click(|_, window, cx| {
+                        cx.stop_propagation();
+                        crate::platform::toggle_window_size(window);
+                    })
+                    .test_support();
             controls = controls.child(resize_button);
         }
         bar = bar.child(controls.child(close_button));
@@ -420,9 +406,7 @@ impl LauncherView {
                     * metrics::PAGE_HEADING_LINE_HEIGHT))
             .flex_shrink_0()
             .px(px(metrics::SPACE_XL))
-            .flex()
-            .items_center()
-            .gap(px(metrics::SPACE_MD))
+            .row_centered(metrics::SPACE_MD)
             .children(leading)
             .child(header_title)
             .children(trailing)
@@ -477,5 +461,140 @@ impl LauncherView {
                 this.resize_current_window(cx);
                 cx.notify();
             }))
+    }
+
+    pub(super) fn render_tool_surface(
+        &self,
+        id: &'static str,
+        key_context: &'static str,
+        page: AnyElement,
+        panel: Option<AnyElement>,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::Stateful<Div> {
+        div()
+            .id(id)
+            .key_context(key_context)
+            .track_focus(&self.surface_focus_handle)
+            .on_action(cx.listener(Self::on_action_toggle_object_actions))
+            .on_action(cx.listener(Self::on_action_refresh_page))
+            .on_action(cx.listener(Self::on_action_focus_search))
+            .size_full()
+            .relative()
+            .child(page)
+            .when_some(panel, |page, panel| {
+                page.child(self.render_action_overlay(panel, cx))
+            })
+    }
+
+    pub(super) fn render_scrollable_uniform_list(
+        &self,
+        id: &'static str,
+        count: usize,
+        padding_x: f32,
+        scroll: &gpui_kit::UniformListScrollHandle,
+        cx: &mut Context<Self>,
+        render_row: impl Fn(&mut Self, usize, &mut Context<Self>) -> AnyElement + 'static,
+    ) -> Div {
+        div()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .relative()
+            .child(
+                gpui_kit::uniform_list(
+                    id,
+                    count,
+                    cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                        range
+                            .map(|index| render_row(this, index, cx))
+                            .collect::<Vec<_>>()
+                    }),
+                )
+                .size_full()
+                .px(px(padding_x))
+                .track_scroll(scroll),
+            )
+            .vertical_scrollbar(&ScrollHandles::base(scroll))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn render_scrollable_action_popover(
+        &self,
+        panel_id: &'static str,
+        list_id: &'static str,
+        title: impl Into<SharedString>,
+        row_count: usize,
+        scroll: &ScrollHandle,
+        status: Option<AnyElement>,
+        rows: Vec<AnyElement>,
+    ) -> AnyElement {
+        let available = metrics::POPOVER_MAX_HEIGHT
+            - metrics::MENU_HEADER_HEIGHT
+            - 2. * metrics::CONTROL_BORDER_WIDTH;
+        let list_height = (row_count as f32 * metrics::MENU_ROW_HEIGHT).min(available);
+        let list = div()
+            .id(list_id)
+            .test_support()
+            .size_full()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .overflow_y_scroll()
+            .track_scroll(scroll)
+            .children(rows);
+        components::action_popover_scaled(panel_id, title, self.reading_scale())
+            .debug_selector(move || panel_id.into())
+            .when_some(status, |panel, status| panel.child(status))
+            .child(
+                div()
+                    .relative()
+                    .h(px(list_height))
+                    .flex_none()
+                    .child(list)
+                    .vertical_scrollbar(scroll),
+            )
+            .into_any_element()
+    }
+
+    pub(super) fn render_row_primary_action(
+        &self,
+        id: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        on_click: impl Fn(&mut Self, &gpui_kit::ClickEvent, &mut Window, &mut Context<Self>) + 'static,
+        cx: &Context<Self>,
+    ) -> Div {
+        div().pl(px(metrics::SPACE_XS)).flex().items_center().child(
+            components::primary_row_action_at(id, label, self.reading_scale())
+                .test_support()
+                .on_click(cx.listener(move |this, event, window, cx| {
+                    cx.stop_propagation();
+                    on_click(this, event, window, cx);
+                })),
+        )
+    }
+
+    pub(super) fn render_row_icon_action(
+        &self,
+        id: impl Into<SharedString>,
+        label: String,
+        tooltip: String,
+        icon: IconName,
+        on_click: impl Fn(&mut Self, &gpui_kit::ClickEvent, &mut Window, &mut Context<Self>) + 'static,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let scale = self.reading_scale();
+        components::row_action_button_scaled(id, label, scale)
+            .test_support()
+            .tooltip(components::text_tooltip(tooltip))
+            .on_click(cx.listener(move |this, event, window, cx| {
+                cx.stop_propagation();
+                on_click(this, event, window, cx);
+            }))
+            .child(
+                Icon::new(icon)
+                    .size(px(metrics::ICON_SIZE * scale))
+                    .text_color(theme::result_ink(true)),
+            )
+            .into_any_element()
     }
 }

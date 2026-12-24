@@ -5,6 +5,14 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{div, px, Div, InteractiveElement, ParentElement, Styled};
 
 pub trait AppStyle: Styled + Sized {
+    fn stack_vertical(self, gap: f32) -> Self {
+        self.flex().flex_col().gap(px(gap))
+    }
+
+    fn row_centered(self, gap: f32) -> Self {
+        self.flex().items_center().gap(px(gap))
+    }
+
     fn body_text(self) -> Self {
         self.body_text_scaled(1.0)
     }
@@ -20,9 +28,6 @@ pub trait AppStyle: Styled + Sized {
         let size = metrics::CAPTION_SIZE * scale;
         self.text_size(px(size))
             .line_height(px(size * metrics::CAPTION_LINE_HEIGHT))
-    }
-    fn label_text(self) -> Self {
-        self.label_text_scaled(1.0)
     }
     fn label_text_scaled(self, scale: f32) -> Self {
         let size = metrics::LABEL_SIZE * scale;

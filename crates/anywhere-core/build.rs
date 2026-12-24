@@ -22,15 +22,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if !package.file_type()?.is_dir() {
             continue;
         }
-        let manifest = package.path().join("source.json");
-        let script = package.path().join("transform.js");
-        assert!(manifest.is_file(), "history source requires source.json");
-        let script = if script.is_file() {
-            format!("Some(include_str!({script:?}))")
+        // Cargo may reuse the output after the checkout has moved.
+        let name = package
+            .file_name()
+            .into_string()
+            .map_err(|_| "invalid history package name")?;
+        let resource = |file: &str| {
+            let path = format!("/resources/application-history/{name}/{file}");
+            format!(r#"include_str!(concat!(env!("CARGO_MANIFEST_DIR"), {path:?}))"#)
+        };
+        let manifest = resource("source.json");
+        let script = if package.path().join("transform.js").is_file() {
+            format!("Some({})", resource("transform.js"))
         } else {
             "None".into()
         };
-        embedded.push_str(&format!("(include_str!({manifest:?}), {script}),\n"));
+        embedded.push_str(&format!("({manifest}, {script}),\n"));
     }
     embedded.push_str("];\n");
     std::fs::write(output.join("history_sources.rs"), embedded)?;

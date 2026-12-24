@@ -39,12 +39,7 @@ fn update_web_storage(
 
 impl Application {
     pub fn clear_web_storage_namespace(&self, namespace: &str) -> anyhow::Result<()> {
-        let storage = self
-            .web_plugins
-            .lock()
-            .map_err(|_| anyhow::anyhow!("Web service unavailable"))?
-            .storage
-            .clone();
+        let storage = self.web_plugins.service()?.storage.clone();
         // SQLite can wait for another connection. Never hold document lifecycle
         // coordination while doing disk I/O.
         if let Some(storage) = storage {
@@ -54,10 +49,7 @@ impl Application {
     }
     /// Host composition attaches the persistent database. JS never receives a factory.
     pub fn configure_web_storage(&self, storage: ModuleStorageHost) -> anyhow::Result<()> {
-        let mut web = self
-            .web_plugins
-            .lock()
-            .map_err(|_| anyhow::anyhow!("Web service unavailable"))?;
+        let mut web = self.web_plugins.service()?;
         web.invalidate();
         web.storage = Some(storage);
         Ok(())
@@ -124,8 +116,7 @@ impl Application {
     ) -> (WebResult<Reply>, Option<WebHostAction>) {
         let admitted = self
             .web_plugins
-            .lock()
-            .map_err(|_| error(WebErrorCode::HostFailure))
+            .rpc_service()
             .and_then(|mut web| web.admit_request(binding, &source, call));
         let (request, call) = match admitted {
             Ok(admitted) => admitted,
@@ -151,14 +142,10 @@ impl Application {
         let (result, committed) = self
             .execute_queued_web_request(binding, &source, &request, call)
             .await;
-        let result = self
-            .web_plugins
-            .lock()
-            .map_err(|_| error(WebErrorCode::HostFailure))
-            .and_then(|mut web| {
-                web.clear_handoff_request(binding, &request.id);
-                web.finish_call(binding, &source, &request, result, committed, reply)
-            });
+        let result = self.web_plugins.rpc_service().and_then(|mut web| {
+            web.clear_handoff_request(binding, &request.id);
+            web.finish_call(binding, &source, &request, result, committed, reply)
+        });
         (result, None)
     }
 
@@ -195,10 +182,12 @@ impl Application {
         let worker_request = request.clone();
         let worker = tokio::task::spawn_blocking(move || {
             let _permit = permit; // Retained until actual I/O ends, including after a timeout.
-            let plan = web
-                .lock()
-                .map_err(|_| error(WebErrorCode::HostFailure))?
-                .prepare_call(&worker_binding, &worker_source, &worker_request, call)?;
+            let plan = web.rpc_service()?.prepare_call(
+                &worker_binding,
+                &worker_source,
+                &worker_request,
+                call,
+            )?;
             worker_request.control.check()?;
             let value = match plan {
                 Plan::Value(value) => value,
@@ -255,8 +244,7 @@ impl Application {
                 }
                 Plan::Ready => {
                     let usage = web
-                        .lock()
-                        .map_err(|_| error(WebErrorCode::HostFailure))?
+                        .rpc_service()?
                         .ready(&worker_binding, worker_source.get())
                         .map_err(|_| error(WebErrorCode::Expired))?;
                     if let Some(usage) = usage {
@@ -333,8 +321,7 @@ impl Application {
         reply: impl FnOnce(&mut RpcState, &str, Value) -> WebResult<Reply>,
     ) -> WebResult<Reply> {
         self.web_plugins
-            .lock()
-            .map_err(|_| error(WebErrorCode::HostFailure))?
+            .rpc_service()?
             .dispatch_immediate_call(binding, source, request, call, reply)
     }
 }

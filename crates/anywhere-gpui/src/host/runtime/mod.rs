@@ -1,14 +1,14 @@
 use super::runtime_support::{
     app_history_object_action, app_history_sources_from, apply_preferences,
     clipboard_snapshot_from, execution_detail, execution_row, reconcile_access_at_startup,
-    settings_snapshot_from, web_document, web_packages_from, web_permission_label,
+    settings_snapshot_from, web_document, web_packages_from,
 };
 use super::{
     directory_access::DirectoryAccess,
     dto::{
         ActivationInput, AppHistoryItem, AppHistoryObjectAction, AppHistorySnapshot,
-        AppHistorySource, ClipboardSnapshot, ExecutionDetail, ExecutionRow, PreviewFile,
-        ShortcutCatalogAction, WebDocument, WebPackage, WebPackageReview,
+        AppHistorySource, ClipboardSnapshot, ExecutionDetail, ExecutionRow, NativePackage,
+        PreviewFile, ShortcutCatalogAction, WebDocument, WebPackage, WebPackageReview,
     },
     login_item, ActionShortcutBinding, HostPreferences, ProductPaths,
 };
@@ -19,6 +19,8 @@ use anywhere_core::application::{BindingResolution, ShortcutRoute};
 use anywhere_core::features::application_history::model::{SourceMode, Target};
 use anywhere_protocol::{ActionResult, GroupId, InputMode, LauncherState, Revision, SessionId};
 use std::path::PathBuf;
+#[cfg(test)]
+use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{
     atomic::{AtomicU32, Ordering},
     Arc, Mutex,
@@ -29,14 +31,49 @@ mod app_history;
 mod browser;
 mod clipboard;
 mod launcher;
+mod native;
+mod plugin_workspace;
 mod settings;
 mod tasks;
 mod web;
+
+pub use native::InspectedPackage;
+pub(crate) use plugin_workspace::PluginWorkspacePasteDelivery;
 
 pub type HostRequest<Reply, Failure = String> =
     tokio::sync::oneshot::Receiver<Result<Reply, Failure>>;
 
 pub use settings::SettingsFailure;
+
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct SettingsDiagnosticsSnapshot {
+    pub snapshot_reads: u64,
+    pub snapshot_builds: u64,
+    pub preferences_reads: u64,
+    pub presentation_reads: u64,
+}
+
+#[cfg(test)]
+#[derive(Default)]
+struct SettingsDiagnostics {
+    snapshot_reads: AtomicU64,
+    snapshot_builds: AtomicU64,
+    preferences_reads: AtomicU64,
+    presentation_reads: AtomicU64,
+}
+
+#[cfg(test)]
+impl SettingsDiagnostics {
+    fn snapshot(&self) -> SettingsDiagnosticsSnapshot {
+        SettingsDiagnosticsSnapshot {
+            snapshot_reads: self.snapshot_reads.load(Ordering::Relaxed),
+            snapshot_builds: self.snapshot_builds.load(Ordering::Relaxed),
+            preferences_reads: self.preferences_reads.load(Ordering::Relaxed),
+            presentation_reads: self.presentation_reads.load(Ordering::Relaxed),
+        }
+    }
+}
 
 pub enum BrowserActionResult {
     Opened,
@@ -50,6 +87,7 @@ pub struct LiveLauncher {
     runtime: Option<tokio::runtime::Runtime>,
     runtime_owner: Option<Arc<LiveLauncher>>,
     application: Arc<ApplicationRuntime>,
+    native_application: Option<Arc<anywhere_core::application::Application>>,
     session_id: AtomicU32,
     preferences_path: PathBuf,
     explicit_data_directory: bool,
@@ -58,6 +96,10 @@ pub struct LiveLauncher {
     preferences_write: Arc<tokio::sync::Mutex<()>>,
     preferences_cache: Arc<Mutex<HostPreferences>>,
     settings_cache: Arc<Mutex<SettingsSnapshot>>,
+    #[cfg(test)]
+    settings_diagnostics: Arc<SettingsDiagnostics>,
+    #[cfg(test)]
+    synchronous_requests: Arc<AtomicBool>,
 }
 
 impl LiveLauncher {
@@ -98,6 +140,11 @@ impl LiveLauncher {
     }
 
     #[cfg(test)]
+    pub(crate) fn enable_synchronous_requests_for_test(&self) {
+        self.synchronous_requests.store(true, Ordering::Release);
+    }
+
+    #[cfg(test)]
     pub(crate) fn enter_runtime_for_test<Output>(
         &self,
         operation: impl FnOnce() -> Output,
@@ -130,11 +177,18 @@ impl LiveLauncher {
             let _entered = runtime.enter();
             configure_application_search_paths(&application, &preferences);
         }
+        #[cfg(test)]
+        let settings_diagnostics = Arc::new(SettingsDiagnostics::default());
         let settings_cache = settings_snapshot_from(&application)?;
+        #[cfg(test)]
+        settings_diagnostics
+            .snapshot_builds
+            .fetch_add(1, Ordering::Relaxed);
         Ok(Self {
             runtime: Some(runtime),
             runtime_owner: None,
             application,
+            native_application: None,
             session_id: AtomicU32::new(0),
             preferences_path,
             explicit_data_directory,
@@ -143,6 +197,10 @@ impl LiveLauncher {
             preferences_write: Arc::new(tokio::sync::Mutex::new(())),
             preferences_cache: Arc::new(Mutex::new(preferences)),
             settings_cache: Arc::new(Mutex::new(settings_cache)),
+            #[cfg(test)]
+            settings_diagnostics,
+            #[cfg(test)]
+            synchronous_requests: Arc::new(AtomicBool::new(false)),
         })
     }
 
@@ -151,11 +209,22 @@ impl LiveLauncher {
         handle: &str,
     ) -> Result<(Arc<Self>, Arc<LauncherState>, String)> {
         let (application, state, invocation) = self.application.tool_window(handle)?;
-        let window = Arc::new(Self {
+        let window = self.fork_child(application, None, state.session_id);
+        Ok((window, state, invocation))
+    }
+
+    pub(super) fn fork_child(
+        self: &Arc<Self>,
+        application: Arc<ApplicationRuntime>,
+        native_application: Option<Arc<anywhere_core::Application>>,
+        session_id: SessionId,
+    ) -> Arc<Self> {
+        Arc::new(Self {
             runtime: None,
             runtime_owner: Some(self.clone()),
             application,
-            session_id: AtomicU32::new(state.session_id),
+            native_application,
+            session_id: AtomicU32::new(session_id),
             preferences_path: self.preferences_path.clone(),
             explicit_data_directory: self.explicit_data_directory,
             directory_access: self.directory_access.clone(),
@@ -163,8 +232,11 @@ impl LiveLauncher {
             preferences_write: self.preferences_write.clone(),
             preferences_cache: self.preferences_cache.clone(),
             settings_cache: self.settings_cache.clone(),
-        });
-        Ok((window, state, invocation))
+            #[cfg(test)]
+            settings_diagnostics: self.settings_diagnostics.clone(),
+            #[cfg(test)]
+            synchronous_requests: self.synchronous_requests.clone(),
+        })
     }
 
     pub fn session_id(&self) -> SessionId {
@@ -184,8 +256,26 @@ impl LiveLauncher {
     }
 
     pub fn preferences(&self) -> Result<HostPreferences> {
+        #[cfg(test)]
+        self.settings_diagnostics
+            .preferences_reads
+            .fetch_add(1, Ordering::Relaxed);
         anywhere_core::core::sync::lock_state(&self.preferences_cache, "preferences_cache")
             .map(|preferences| preferences.clone())
+    }
+
+    pub fn presentation_preferences(&self) -> Result<super::PresentationPreferences> {
+        #[cfg(test)]
+        self.settings_diagnostics
+            .presentation_reads
+            .fetch_add(1, Ordering::Relaxed);
+        anywhere_core::core::sync::lock_state(&self.preferences_cache, "preferences_cache")
+            .map(|preferences| preferences.presentation())
+    }
+
+    #[cfg(test)]
+    pub fn settings_diagnostics(&self) -> SettingsDiagnosticsSnapshot {
+        self.settings_diagnostics.snapshot()
     }
 
     pub fn search_access_error(&self) -> Option<String> {
@@ -209,6 +299,21 @@ impl LiveLauncher {
         &self,
         operation: impl FnOnce() -> anyhow::Result<Reply> + Send + 'static,
     ) -> HostRequest<Reply> {
+        #[cfg(test)]
+        if self.synchronous_requests.load(Ordering::Acquire) {
+            let result = operation().map_err(|error| {
+                let locale = anywhere_core::core::sync::lock_state(
+                    &self.preferences_cache,
+                    "preferences_cache",
+                )
+                .map(|preferences| preferences.ui_language.locale())
+                .unwrap_or(crate::l10n::Locale::En);
+                super::directory_access::localized_error(&error, locale)
+            });
+            let (sender, receiver) = tokio::sync::oneshot::channel();
+            let _ = sender.send(result);
+            return receiver;
+        }
         let (sender, receiver) = tokio::sync::oneshot::channel();
         let preferences = self.preferences_cache.clone();
         self.runtime().spawn_blocking(move || {

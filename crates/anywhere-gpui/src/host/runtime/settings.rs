@@ -17,8 +17,25 @@ impl From<String> for SettingsFailure {
 
 impl LiveLauncher {
     pub fn settings_snapshot(&self) -> Result<SettingsSnapshot> {
+        #[cfg(test)]
+        self.settings_diagnostics
+            .snapshot_reads
+            .fetch_add(1, Ordering::Relaxed);
         anywhere_core::core::sync::lock_state(&self.settings_cache, "settings_cache")
             .map(|snapshot| snapshot.clone())
+    }
+
+    pub fn is_feature_enabled(&self, key: &str) -> bool {
+        anywhere_core::core::sync::lock_state(&self.settings_cache, "settings_cache")
+            .ok()
+            .and_then(|snapshot| {
+                snapshot
+                    .features
+                    .iter()
+                    .find(|feature| feature.key == key)
+                    .map(|feature| feature.enabled)
+            })
+            .unwrap_or(true)
     }
 
     pub fn set_clipboard_recording(
@@ -83,6 +100,8 @@ impl LiveLauncher {
         let preferences_write = self.preferences_write.clone();
         let preferences_cache = self.preferences_cache.clone();
         let settings_cache = self.settings_cache.clone();
+        #[cfg(test)]
+        let settings_diagnostics = self.settings_diagnostics.clone();
         self.request(async move {
             let _guard = preferences_write.lock().await;
             let event = tokio::task::spawn_blocking(move || {
@@ -128,6 +147,10 @@ impl LiveLauncher {
                     None
                 };
                 let snapshot = settings_snapshot_from(&application)?;
+                #[cfg(test)]
+                settings_diagnostics
+                    .snapshot_builds
+                    .fetch_add(1, Ordering::Relaxed);
                 *anywhere_core::core::sync::lock_state(&preferences_cache, "preferences_cache")? =
                     preferences.clone();
                 *anywhere_core::core::sync::lock_state(&settings_cache, "settings_cache")? =
@@ -186,10 +209,16 @@ impl LiveLauncher {
         let (sender, receiver) = tokio::sync::oneshot::channel();
         let application = self.application.clone();
         let settings_cache = self.settings_cache.clone();
+        #[cfg(test)]
+        let settings_diagnostics = self.settings_diagnostics.clone();
         self.runtime().spawn_blocking(move || {
             let result = match operation() {
                 Ok(()) => settings_snapshot_from(&application)
                     .inspect(|snapshot| {
+                        #[cfg(test)]
+                        settings_diagnostics
+                            .snapshot_builds
+                            .fetch_add(1, Ordering::Relaxed);
                         if let Ok(mut cached) =
                             anywhere_core::core::sync::lock_state(&settings_cache, "settings_cache")
                         {
@@ -197,10 +226,19 @@ impl LiveLauncher {
                         }
                     })
                     .map_err(|error| SettingsFailure::from(format!("{error:#}"))),
-                Err(error) => Err(SettingsFailure {
-                    message: format!("{error:#}"),
-                    snapshot: settings_snapshot_from(&application).ok(),
-                }),
+                Err(error) => {
+                    let snapshot = settings_snapshot_from(&application).ok();
+                    #[cfg(test)]
+                    if snapshot.is_some() {
+                        settings_diagnostics
+                            .snapshot_builds
+                            .fetch_add(1, Ordering::Relaxed);
+                    }
+                    Err(SettingsFailure {
+                        message: format!("{error:#}"),
+                        snapshot,
+                    })
+                }
             };
             let _ = sender.send(result);
         });

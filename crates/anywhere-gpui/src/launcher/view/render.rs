@@ -39,6 +39,7 @@ impl Render for LauncherView {
         }
         if self.screen != Screen::WebPackages {
             self.web_surface.uninstall_target = None;
+            self.web_surface.native.uninstall_target = None;
         }
         if !self.model.object_actions_active && self.object_panel.is_some() {
             cx.defer_in(window, |this, window, cx| {
@@ -59,6 +60,7 @@ impl Render for LauncherView {
                 Screen::WebPackages => self.render_web_packages(cx),
                 Screen::WebTool => self.render_web_tool(window, cx),
                 Screen::WebList => self.render_web_list(cx),
+                Screen::PluginWorkspace => self.render_plugin_workspace(window, cx),
                 Screen::UnsupportedTool => self.render_unsupported_tool(cx),
                 Screen::Settings => self.render_settings(window, cx),
             }
@@ -163,6 +165,7 @@ impl Render for LauncherView {
                         | Screen::WebPackages
                         | Screen::WebTool
                         | Screen::WebList
+                        | Screen::PluginWorkspace
                         | Screen::UnsupportedTool
                 ),
                 |element| element.h_full(),

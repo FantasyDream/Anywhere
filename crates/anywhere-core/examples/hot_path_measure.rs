@@ -2,34 +2,21 @@
 use anyhow::Result;
 use anywhere_core::{
     core::{
-        action::{
-            availability::AvailabilityRule,
-            descriptor::{ActionDefinition, ActionExecutor, ActionRegistry},
-            handler::{ActionHandler, ActionHandlerRef, ExecutionOutput},
-            matcher::ActionMatcher,
-        },
+        action::matcher::ActionMatcher,
         context::{ContextValue, ResolvedContext},
-        search::query::Query,
+        search::{candidate::deduplicate_actions, engine::ActionSearch, query::Query},
         session::facts::SessionFacts,
     },
     features::clipboard::history::HistoryRepository,
     persistence::clipboard::SqliteHistoryRepository,
 };
 use anywhere_platform::clipboard::{ClipboardFormat, ClipboardPayload};
-use anywhere_protocol::{ContextMatcher, ContextSource, APPLICATION};
+use anywhere_protocol::ContextSource;
 use serde_json::{json, Value};
 use std::time::Instant;
 
-struct BenchHandler;
-impl ActionHandler for BenchHandler {
-    fn execute(
-        &self,
-        _: &ResolvedContext,
-        _: &dyn anywhere_platform::Platform,
-    ) -> Result<ExecutionOutput> {
-        Ok(ExecutionOutput::dismiss())
-    }
-}
+#[path = "support/actions.rs"]
+mod actions;
 
 fn measure(mut operation: impl FnMut() -> Result<()>) -> Result<Value> {
     let mut samples = Vec::new();
@@ -41,42 +28,15 @@ fn measure(mut operation: impl FnMut() -> Result<()>) -> Result<Value> {
         }
     }
     samples.sort_unstable();
-    Ok(json!({"samples":100,"p50_us":samples[50] as f64/1000.,"p95_us":samples[94] as f64/1000.}))
+    Ok(json!({
+        "samples": samples.len(),
+        "max_us": samples[99] as f64 / 1000.,
+        "p50_us": samples[50] as f64 / 1000.,
+        "p95_us": samples[94] as f64 / 1000.,
+    }))
 }
 fn main() -> Result<()> {
-    let mut registry = ActionRegistry::default();
-    for index in 0..1000 {
-        registry.register(ActionDefinition {
-            id: format!("bench.menu.{index}"),
-            title: format!("Operation {index}"),
-            localized_titles: Default::default(),
-            subtitle: None,
-            shortcut: None,
-            accepts: vec![ContextMatcher {
-                type_id: APPLICATION.into(),
-            }],
-            executor: ActionExecutor::Native(ActionHandlerRef::Static(&BenchHandler)),
-            availability: AvailabilityRule::Enabled,
-            base_priority: 0,
-            icon: "menu".into(),
-            group_id: "bench".into(),
-            aliases: vec![],
-            keywords: vec![],
-            owning_app: Some("dev.example.editor".into()),
-            menu_path: vec![],
-            primary_action: true,
-            search_title: None,
-        })?;
-    }
-    let contexts = [ResolvedContext::new(
-        APPLICATION,
-        ContextValue::Application {
-            bundle_id: "dev.example.editor".into(),
-            name: "Example Editor".into(),
-        },
-        ContextSource::ForegroundApplication,
-        "synthetic",
-    )];
+    let (registry, contexts) = actions::menu()?;
     let facts = SessionFacts::default();
     let usage = |_: &str, _: &str| Default::default();
     let matcher = ActionMatcher::new(&registry, &usage, &facts, 1000, |_| 0);
@@ -92,6 +52,41 @@ fn main() -> Result<()> {
         })?;
         matching.push(json!({"query":text,"timing":timing}));
     }
+    let clipboard = [ResolvedContext::new(
+        anywhere_protocol::TEXT,
+        ContextValue::Text("x".repeat(128 * 1024).into()),
+        ContextSource::Clipboard,
+        "synthetic",
+    )];
+    let empty = Query::default();
+    let large_text = measure(|| {
+        let rows = matcher.match_actions(&empty, &clipboard);
+        anyhow::ensure!(rows.len() == 1000);
+        std::hint::black_box(rows);
+        Ok(())
+    })?;
+    let mut distinct = matcher.match_actions(&empty, &contexts);
+    let measure_distinct = |rows: &mut Vec<_>| {
+        measure(|| {
+            deduplicate_actions(std::hint::black_box(rows));
+            anyhow::ensure!(rows.len() == 1000);
+            Ok(())
+        })
+    };
+    let distinct_actions = measure_distinct(&mut distinct)?;
+    // Simulate nonuniform usage ranks, independent of registry iteration order.
+    for i in 0..distinct.len() {
+        distinct.swap(i, (i * 137 + 53) % 1000);
+    }
+    let shuffled = measure_distinct(&mut distinct)?;
+    let search = ActionSearch::new(&registry, &usage, &facts, 1000, |_| 0);
+    let query = Query::parse("operation");
+    let ranked = measure(|| {
+        let rows = search.search(&query, &contexts, &[]).candidates;
+        anyhow::ensure!(rows.len() == 1000);
+        std::hint::black_box(rows);
+        Ok(())
+    })?;
     let root = tempfile::tempdir()?;
     let mut history = SqliteHistoryRepository::open(&root.path().join("fixture.sqlite3"))?;
     let payload = ClipboardPayload {
@@ -111,7 +106,9 @@ fn main() -> Result<()> {
             "scope":"Release Rust matcher and isolated SQLite duplicate capture; excludes OS, GPUI, GPU and process memory",
             "os":std::env::consts::OS,"arch":std::env::consts::ARCH,
             "menu_actions":1000,"clipboard_bytes":2*1024*1024,
-            "matching":matching,"duplicate_clipboard":duplicate,
+            "deduplicate_distinct": distinct_actions,
+            "deduplicate_shuffled": shuffled, "ranked_with_text_fallback": ranked,
+            "text_bytes":128*1024,"large_text":large_text,"matching":matching,"duplicate_clipboard":duplicate,
         }))?
     );
     Ok(())

@@ -244,6 +244,9 @@ pub trait ResourceOpener: Send + Sync {
     fn open_url_in_application(&self, _application: &Path, _url: &str) -> Result<()> {
         bail!("opening a URL in a specific application is unsupported")
     }
+    fn supports_obsidian_vault_open(&self) -> bool {
+        true
+    }
 }
 
 /// Accessibility and menu-bar discovery and activation.

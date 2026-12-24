@@ -11,7 +11,7 @@ Each open editor window writes only a bounded local session JSON file under the 
 - Declared local `file://` workspace root paths, optional `.code-workspace` path, and active editor file path (for multi-root folder disambiguation only)
 - Remote environment name (`remoteName`, causing Anywhere to ignore remote workspaces as local directories)
 
-No file contents, git diffs, secrets, prompts, or chat transcripts are ever collected or transmitted. See [developer-actions.md](../../docs/developer-actions.md) and [editor-agent-bridge.md](../../docs/research/editor-agent-bridge.md).
+No file contents, git diffs, secrets, prompts, or chat transcripts are ever collected or transmitted. See [architecture](../../docs/architecture.md).
 
 ## Local Development & Sideloading
 

@@ -239,10 +239,7 @@ impl Application {
         url: Url,
     ) -> WebResult<Value> {
         let background = {
-            let mut web = self
-                .web_plugins
-                .lock()
-                .map_err(|_| error(WebErrorCode::HostFailure))?;
+            let mut web = self.web_plugins.rpc_service()?;
             web.is_background(binding, source.get())
                 .map_err(|_| error(WebErrorCode::UntrustedDocument))?
         };
@@ -275,7 +272,7 @@ impl Application {
         tokio::task::spawn_blocking(move || {
             control.check()?;
             {
-                let mut web = web.lock().map_err(|_| error(WebErrorCode::HostFailure))?;
+                let mut web = web.rpc_service()?;
                 // The binding also qualifies the installed package, its digest
                 // and grants. Revalidate at the commit point after consent.
                 let (invocation, entry) = web
@@ -312,10 +309,7 @@ impl Application {
     ) -> WebResult<()> {
         request.control.check()?;
         let (sender, _guard, background) = {
-            let mut web = self
-                .web_plugins
-                .lock()
-                .map_err(|_| error(WebErrorCode::HostFailure))?;
+            let mut web = self.web_plugins.rpc_service()?;
             let guard = web
                 .interactions
                 .gate
@@ -376,12 +370,9 @@ impl super::WebPluginService {
         source: Option<WebMessageSource<'_>>,
         next: BackgroundState,
     ) -> WebResult<()> {
-        self.authorize(binding, source)
-            .map_err(|_| error(WebErrorCode::UntrustedDocument))?;
         let invocation = self
-            .invocations
-            .get_mut(&binding.invocation_id)
-            .ok_or_else(|| error(WebErrorCode::Inactive))?;
+            .authorize(binding, source)
+            .map_err(|_| error(WebErrorCode::UntrustedDocument))?;
         let RuntimeLifecycle::Background { state } = &mut invocation.lifecycle else {
             return Err(error(WebErrorCode::PermissionDenied));
         };

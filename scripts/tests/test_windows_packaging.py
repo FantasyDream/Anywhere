@@ -62,12 +62,10 @@ class WindowsPackagingTests(unittest.TestCase):
         for relative in ('LICENSE', 'crates/anywhere-gpui/macos/Info.plist',
                          'crates/anywhere-gpui/windows/Anywhere.wxs',
                          'resources/licenses/noto-sans-sc.txt',
-                         'docs/windows.md', 'docs/test-acceptance-windows.md',
-                         'scripts/test-package/WINDOWS.md',
+                         'docs/windows.md', 'scripts/test-package/WINDOWS.md',
                          'scripts/test-package/fixtures.py',
                          'scripts/test-package/self_test.py',
-                         'scripts/test-package/run-app.py',
-                         'scripts/desktop-acceptance/run.py'):
+                         'scripts/test-package/run-app.py'):
             destination = self.root / relative
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_bytes((ROOT / relative).read_bytes())
@@ -103,7 +101,9 @@ class WindowsPackagingTests(unittest.TestCase):
             self.assertFalse(
                 any(name.endswith('.msi') for name in bundle.namelist()))
             bundle.extractall(destination)
-        return destination / 'Anywhere/QA'
+        qa = destination / 'Anywhere/QA'
+        self.assertFalse((qa / 'desktop-acceptance').exists())
+        return qa
 
     def test_zip_payload_manifest_checksum_and_standalone_self_test(self):
         qa = self.unpack()

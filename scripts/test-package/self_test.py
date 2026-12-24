@@ -34,12 +34,10 @@ def validate(qa: Path) -> dict:
         qa / 'README.md',
         qa / 'fixtures.py',
         qa / ('run-app.sh' if macos else 'run-app.py'),
-        qa / 'desktop-acceptance/run.py',
-        qa / f'docs/test-acceptance-{system}.md',
     ]
     if macos:
         required += [
-            app / 'Contents/Info.plist',
+            app / 'Contents/Info.plist', qa / 'desktop-acceptance/run.py',
             qa / 'desktop-acceptance/MacDesktop.swift'
         ]
     missing = [str(path) for path in required if not path.is_file()]
@@ -95,13 +93,8 @@ def validate(qa: Path) -> dict:
 
 def main() -> int:
     manifest = validate(QA)
-    run(
-        sys.executable,
-        str(QA / 'desktop-acceptance/run.py'),
-        'list',
-        '--platform',
-        manifest['platform'],
-    )
+    if manifest['platform'] == 'macos':
+        run(sys.executable, str(QA / 'desktop-acceptance/run.py'), 'list')
     with tempfile.TemporaryDirectory(prefix='anywhere-fixtures-') as directory:
         run(
             sys.executable,

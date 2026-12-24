@@ -41,11 +41,3 @@ pub(crate) fn primary_shortcut_label(key: &str) -> String {
         format!("Ctrl+{key}")
     }
 }
-
-pub(crate) fn settings_save_shortcut() -> &'static str {
-    if cfg!(target_os = "macos") {
-        "meta+KeyS"
-    } else {
-        "control+KeyS"
-    }
-}

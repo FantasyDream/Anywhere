@@ -8,20 +8,8 @@ impl LauncherView {
         live: Arc<LiveLauncher>,
         locale: Locale,
     ) -> Self {
-        let locale = live
-            .preferences()
-            .map(|preferences| locale_for_language(preferences.ui_language))
-            .unwrap_or(locale);
-        let mut view = Self::build(
-            window,
-            cx,
-            LauncherModel::preview(locale),
-            locale,
-            Some(live),
-            None,
-            ViewKind::Tasks,
-        );
-        view.screen = Screen::Tasks;
+        let mut view =
+            Self::build_standalone(window, cx, live, locale, ViewKind::Tasks, Screen::Tasks);
         view.presence.presented = true;
         view.surface_focus_handle.focus(window, cx);
         view.resize_window_for_screen(window, cx);
@@ -106,40 +94,35 @@ impl LauncherView {
         task_id: String,
         cx: &mut Context<Self>,
     ) {
-        cx.spawn(async move |this, cx| {
-            let event = receiver
-                .await
-                .unwrap_or_else(|_| Err("task detail request closed".to_owned()));
-            let _ = this.update(cx, |this, cx| {
-                if !this.tasks.model.finish_detail_request(request_id)
-                    || this.screen != Screen::Tasks
-                    || !this.presence.presented
-                    || !this
+        self.poll_tool_request(
+            receiver,
+            move |this| {
+                this.tasks.model.finish_detail_request(request_id)
+                    && this.screen == Screen::Tasks
+                    && this.presence.presented
+                    && this
                         .tasks
                         .model
                         .selected_row()
                         .is_some_and(|row| row.id == task_id)
-                {
-                    return;
-                }
-                match event {
-                    Ok(detail) => {
-                        this.tasks.model.apply_detail(detail);
-                        if this.tasks.model.follow_output {
-                            this.tasks.model.request_follow_output();
-                        }
-                        // The list may have advanced while the detail was loading.
-                        this.refresh_selected_task_detail(cx);
+            },
+            |this, event, cx| match event {
+                Ok(detail) => {
+                    this.tasks.model.apply_detail(detail);
+                    if this.tasks.model.follow_output {
+                        this.tasks.model.request_follow_output();
                     }
-                    Err(error) => {
-                        this.tasks.model.clear_detail();
-                        this.set_notice(error, components::NoticeKind::Error);
-                    }
+                    // The list may have advanced while the detail was loading.
+                    this.refresh_selected_task_detail(cx);
                 }
-                cx.notify();
-            });
-        })
-        .detach();
+                Err(error) => {
+                    this.tasks.model.clear_detail();
+                    let message = error.unwrap_or_else(|| "task detail request closed".to_owned());
+                    this.set_notice(message, components::NoticeKind::Error);
+                }
+            },
+            cx,
+        );
     }
 
     pub(in crate::launcher::view) fn stop_selected_execution(&mut self, cx: &mut Context<Self>) {
@@ -170,21 +153,29 @@ impl LauncherView {
         }
     }
 
+    fn save_tasks_return_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.page_actions_visible() {
+            self.tasks.controls.actions_return_focus = window.focused(cx);
+        }
+    }
+
+    fn activate_tasks_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.tasks.model.tool_option_selected = 0;
+        self.notice = None;
+        self.surface_focus_handle.focus(window, cx);
+        cx.notify();
+    }
+
     pub(in crate::launcher::view) fn open_tool_options(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.page_actions_visible() {
-            self.tasks.controls.actions_return_focus = window.focused(cx);
-        }
+        self.save_tasks_return_focus(window, cx);
         self.tasks.model.tool_options_open = true;
-        self.tasks.model.tool_option_selected = 0;
         self.tasks.model.task_actions_open = false;
         self.tasks.model.task_action_selected = 0;
-        self.notice = None;
-        self.surface_focus_handle.focus(window, cx);
-        cx.notify();
+        self.activate_tasks_overlay(window, cx);
     }
 
     pub(in crate::launcher::view) fn close_tool_options(&mut self, cx: &mut Context<Self>) {
@@ -243,15 +234,10 @@ impl LauncherView {
                 .task_action_selected
                 .min(Self::task_action_count(detail.row.status) - 1);
         }
-        if !self.page_actions_visible() {
-            self.tasks.controls.actions_return_focus = window.focused(cx);
-        }
+        self.save_tasks_return_focus(window, cx);
         self.tasks.model.task_actions_open = true;
         self.tasks.model.tool_options_open = false;
-        self.tasks.model.tool_option_selected = 0;
-        self.notice = None;
-        self.surface_focus_handle.focus(window, cx);
-        cx.notify();
+        self.activate_tasks_overlay(window, cx);
     }
 
     pub(in crate::launcher::view) fn close_task_actions(&mut self, cx: &mut Context<Self>) {
@@ -375,16 +361,10 @@ impl LauncherView {
         let previous_selection = self.tasks.model.selected_row().map(|row| row.id.clone());
         self.tasks.model.apply_rows(rows);
         if had_tasks && self.tasks.model.rows.is_empty() {
-            let window_handle = self.window_handle;
-            let view = cx.weak_entity();
-            cx.defer(move |cx| {
-                let _ = window_handle.update(cx, |_, window, cx| {
-                    let _ = view.update(cx, |this, cx| {
-                        if this.screen == Screen::Tasks && this.tasks.model.rows.is_empty() {
-                            this.surface_focus_handle.focus(window, cx);
-                        }
-                    });
-                });
+            self.defer_on_window(cx, |this, window, cx| {
+                if this.screen == Screen::Tasks && this.tasks.model.rows.is_empty() {
+                    this.surface_focus_handle.focus(window, cx);
+                }
             });
         }
         let reveal_selection = self.apply_pending_task_selection(cx);
@@ -414,19 +394,13 @@ impl LauncherView {
         if !self.tasks.model.visible_indices().contains(&index) {
             self.tasks.model.set_filter(String::new());
             let previous_input = self.tasks.input_value(cx);
-            let window_handle = self.window_handle;
-            let view = cx.weak_entity();
-            cx.defer(move |cx| {
-                let _ = window_handle.update(cx, |_, window, cx| {
-                    let _ = view.update(cx, |this, cx| {
-                        if this.screen == Screen::Tasks
-                            && this.tasks.model.filter.is_empty()
-                            && this.tasks.input_value(cx) == previous_input
-                        {
-                            this.tasks.clear_input(window, cx);
-                        }
-                    });
-                });
+            self.defer_on_window(cx, move |this, window, cx| {
+                if this.screen == Screen::Tasks
+                    && this.tasks.model.filter.is_empty()
+                    && this.tasks.input_value(cx) == previous_input
+                {
+                    this.tasks.clear_input(window, cx);
+                }
             });
         }
         self.tasks.model.selected = index;
@@ -497,28 +471,16 @@ impl LauncherView {
         cx: &mut Context<Self>,
     ) {
         match key {
-            "down" => {
+            "down" | "up" => {
+                let down = key == "down";
                 self.tasks.model.pending_selection = None;
                 if !self.tasks.model.visible_indices().is_empty() {
                     let previous = self.tasks.model.selected;
-                    self.tasks.model.select_next_visible();
-                    self.reveal_result_row(self.tasks.model.selected);
-                    if self.tasks.model.selected != previous {
-                        self.tasks.model.clear_detail();
-                        if let Some(task_id) =
-                            self.tasks.model.selected_row().map(|row| row.id.clone())
-                        {
-                            self.request_task_detail(task_id, cx);
-                        }
+                    if down {
+                        self.tasks.model.select_next_visible();
+                    } else {
+                        self.tasks.model.select_previous_visible();
                     }
-                    cx.notify();
-                }
-            }
-            "up" => {
-                self.tasks.model.pending_selection = None;
-                if !self.tasks.model.visible_indices().is_empty() {
-                    let previous = self.tasks.model.selected;
-                    self.tasks.model.select_previous_visible();
                     self.reveal_result_row(self.tasks.model.selected);
                     if self.tasks.model.selected != previous {
                         self.tasks.model.clear_detail();
@@ -532,12 +494,14 @@ impl LauncherView {
                 }
             }
             "enter" | "return" => {
-                if window.viewport_size().width
-                    < px(metrics::TASKS_SIDEBAR_WIDTH + metrics::TASK_OUTPUT_MIN_WIDTH)
+                if self.tasks_is_narrow(window)
                     && !self.tasks.controls.show_narrow_detail
                     && !self.tasks.model.visible_indices().is_empty()
                 {
                     self.tasks.controls.show_narrow_detail = true;
+                    if self.tasks.model.follow_output {
+                        self.tasks.model.request_follow_output();
+                    }
                     self.surface_focus_handle.focus(window, cx);
                     cx.notify();
                     return;
@@ -549,10 +513,7 @@ impl LauncherView {
                 }
             }
             "escape" => {
-                if self.tasks.controls.show_narrow_detail
-                    && window.viewport_size().width
-                        < px(metrics::TASKS_SIDEBAR_WIDTH + metrics::TASK_OUTPUT_MIN_WIDTH)
-                {
+                if self.tasks.controls.show_narrow_detail && self.tasks_is_narrow(window) {
                     self.tasks.controls.show_narrow_detail = false;
                     self.tasks.focus_input(window, cx);
                     cx.notify();

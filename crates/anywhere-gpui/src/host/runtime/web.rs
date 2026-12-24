@@ -22,70 +22,7 @@ impl LiveLauncher {
                 let _ = application.cancel_web_review(&review.token);
                 return Ok(None);
             }
-            use anywhere_protocol::web_plugin::WebPermission;
-            let origins = review.permissions.iter().find_map(|permission| {
-                if let WebPermission::UrlOpen { origins } = permission {
-                    Some(origins)
-                } else {
-                    None
-                }
-            });
-            let data_to_url = origins.is_some()
-                && review.permissions.iter().any(|permission| {
-                    matches!(
-                        permission,
-                        WebPermission::ResourcesRead {} | WebPermission::ClipboardReadText {}
-                    )
-                });
-            let details = crate::host::WebReviewDetails {
-                command_count: review.command_count,
-                commands: review
-                    .commands
-                    .into_iter()
-                    .map(|command| (command.title, command.localized_titles))
-                    .collect(),
-                resolver_count: review.resolver_count,
-                background_actions: review.background_action_count,
-                added: review
-                    .permissions_added
-                    .iter()
-                    .map(web_permission_label)
-                    .collect(),
-                removed: review
-                    .permissions_removed
-                    .iter()
-                    .map(web_permission_label)
-                    .collect(),
-                scope_changes: review
-                    .permission_scopes
-                    .iter()
-                    .map(|(old, new)| (web_permission_label(old), web_permission_label(new)))
-                    .collect(),
-                data_to_url,
-                any_origin: origins.is_some_and(|origins| origins == &["*"]),
-                insecure_http: origins.is_some_and(|origins| {
-                    origins.iter().any(|origin| {
-                        origin
-                            .split_once("://")
-                            .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("http"))
-                    })
-                }),
-            };
-            Ok(Some(WebPackageReview {
-                token: review.token,
-                id: review.id,
-                name: review.name,
-                version: review.version,
-                digest: review.digest,
-                permissions: review
-                    .permissions
-                    .iter()
-                    .map(web_permission_label)
-                    .collect(),
-                updating: review.updating,
-                same_version: review.same_version,
-                details,
-            }))
+            Ok(Some(review))
         })
     }
 
@@ -103,12 +40,15 @@ impl LiveLauncher {
 
     pub fn change_web_package(
         &self,
-        id: String,
+        package: &WebPackage,
         operation: crate::host::WebPackageOperation,
     ) -> HostRequest<Vec<WebPackage>> {
         let application = self.application.clone();
+        let id = package.id.clone();
+        let source_id = package.source_id.clone();
+        let digest = package.digest.clone();
         self.blocking_request(move || {
-            application.change_web_package(&id, operation)?;
+            application.change_web_package(&id, &source_id, &digest, operation)?;
             web_packages_from(&application)
         })
     }

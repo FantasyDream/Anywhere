@@ -12,13 +12,55 @@ use std::{
     sync::Arc,
 };
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SourceCaptureState {
+    Pending,
+    Empty,
+    Captured { truncated: bool },
+    Failed(CaptureStatus),
+}
+
 #[derive(Default)]
 pub struct SessionIdentity {
     pub clipboard_age_ms: Option<u64>,
     pub frontmost: Option<ApplicationInfo>,
+    pub frontmost_capture_status: Option<CaptureStatus>,
     pub source_app: String,
     /// One-shot activation reads. They survive query revisions but never a new session.
     pub captures: Vec<ActivationCapture>,
+    /// Per-source lifecycle state (`Pending` -> `Empty` / `Captured` / `Failed(status)`).
+    pub capture_states: HashMap<ContextSource, SourceCaptureState>,
+}
+
+impl SessionIdentity {
+    pub fn begin_capture(&mut self, source: ContextSource) {
+        self.capture_states
+            .insert(source, SourceCaptureState::Pending);
+    }
+
+    pub fn finish_capture(
+        &mut self,
+        source: ContextSource,
+        status: CaptureStatus,
+        truncated: bool,
+    ) {
+        let state = match status {
+            CaptureStatus::Empty => SourceCaptureState::Empty,
+            CaptureStatus::Captured => SourceCaptureState::Captured { truncated },
+            other => SourceCaptureState::Failed(other),
+        };
+        self.capture_states.insert(source, state);
+    }
+
+    pub fn cancel_pending_capture(&mut self, source: ContextSource) {
+        if self.capture_states.get(&source) == Some(&SourceCaptureState::Pending) {
+            self.capture_states.remove(&source);
+        }
+    }
+
+    pub fn capture_state(&self, source: ContextSource) -> Option<SourceCaptureState> {
+        self.capture_states.get(&source).copied()
+    }
 }
 
 pub use anywhere_protocol::ContextCaptureStatus as CaptureStatus;
@@ -28,6 +70,7 @@ pub struct ActivationCapture {
     pub source: ContextSource,
     pub captured_at_ms: i64,
     pub status: CaptureStatus,
+    pub truncated: bool,
     pub contexts: Vec<ResolvedContext>,
 }
 
@@ -39,12 +82,14 @@ pub struct SessionResolution {
     /// Incremental deduplication set for displayed file paths so pagination never
     /// rescans and clones every displayed `PathBuf` on each page append.
     pub displayed_file_paths: HashSet<PathBuf>,
-    pub object_actions: Vec<Candidate>,
+    pub file_displayed_seeded_query: Option<u64>,
+    pub object_actions: Arc<Vec<Candidate>>,
     pub last_object_selection: u64,
     pub object_action_epoch: Arc<std::sync::atomic::AtomicU64>,
     pub source_candidates: BTreeMap<String, Vec<Candidate>>,
     pub search_sources: Vec<SearchSourcePresentation>,
     pub file_search: Option<FileSearchProgress>,
+    pub file_search_seq: Option<u64>,
     pub file_results_frozen: bool,
     pub context_cache: Vec<ResolvedContext>,
     pub committed_revision: Option<Revision>,
@@ -88,6 +133,8 @@ pub struct LauncherSession {
     pub actions: Arc<crate::core::action::descriptor::ActionRegistry>,
     /// Clipboard, git availability and history are applied after the first snapshot.
     pub supplemental_pending: bool,
+    /// In-flight one-shot activation context captures (Finder, browser page, selection).
+    pub pending_context_captures: usize,
 }
 
 impl LauncherSession {
@@ -123,10 +170,14 @@ impl LauncherSession {
         self.execution.file_candidates = Vec::new();
         self.execution.file_candidate_indices.clear();
         self.resolution.displayed_file_paths.clear();
-        self.resolution.object_actions.clear();
+        self.resolution.file_displayed_seeded_query = None;
+        if !self.resolution.object_actions.is_empty() {
+            self.resolution.object_actions = Arc::default();
+        }
         self.resolution.source_candidates.clear();
         self.resolution.search_sources.clear();
         self.resolution.file_search = None;
+        self.resolution.file_search_seq = None;
         self.resolution.file_results_frozen = false;
         let state = self.state_mut();
         state.revision = revision;
@@ -153,6 +204,8 @@ impl LauncherSession {
     }
 
     pub fn record_capture(&mut self, capture: ActivationCapture) {
+        self.identity
+            .finish_capture(capture.source, capture.status, capture.truncated);
         self.identity
             .captures
             .retain(|held| held.source != capture.source);

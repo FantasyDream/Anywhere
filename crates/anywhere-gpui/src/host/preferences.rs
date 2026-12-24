@@ -3,6 +3,13 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::{io::Read as _, path::Path};
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct PresentationPreferences {
+    pub ui_language: UiLanguage,
+    pub ui_theme: UiTheme,
+    pub ui_text_scale: UiTextScale,
+}
+
 const MAX_PREFERENCES_BYTES: usize = 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -155,6 +162,25 @@ pub struct HostPreferences {
     pub file_search_excluded_names: Vec<String>,
     #[serde(deserialize_with = "deserialize_action_shortcuts")]
     pub action_shortcuts: Vec<ActionShortcutBinding>,
+}
+
+impl HostPreferences {
+    pub fn presentation(&self) -> PresentationPreferences {
+        PresentationPreferences {
+            ui_language: self.ui_language,
+            ui_theme: self.ui_theme,
+            ui_text_scale: self.ui_text_scale,
+        }
+    }
+
+    pub fn from_presentation(presentation: PresentationPreferences) -> Self {
+        Self {
+            ui_language: presentation.ui_language,
+            ui_theme: presentation.ui_theme,
+            ui_text_scale: presentation.ui_text_scale,
+            ..Self::default()
+        }
+    }
 }
 
 impl Default for HostPreferences {

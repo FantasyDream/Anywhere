@@ -1,9 +1,8 @@
 # Local AccessKit Windows patch
 
-This directory vendors `accesskit_windows` 0.34.0 from crates.io. The source
-came from AccessKit commit `c88605b96d04431f9c3c792464a0f2f253480e94`,
-under `platforms/windows`. `LICENSE-MIT` and `LICENSE-APACHE` are copied from
-that commit.
+This directory vendors `accesskit_windows` 0.35.3 from crates.io. The original
+`LICENSE-MIT` and `LICENSE-APACHE` files are retained here alongside the
+patched source.
 
 The only source changes make UIA calls non-fatal when a client still queries a
 provider after its HWND has been destroyed:

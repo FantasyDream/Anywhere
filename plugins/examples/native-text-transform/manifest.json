@@ -1,0 +1,91 @@
+{
+  "schemaVersion": 1,
+  "id": "dev.example.native-text-transform",
+  "name": "Text Transform",
+  "version": "0.1.0",
+  "apiVersion": "1",
+  "platforms": [
+    "macos",
+    "windows"
+  ],
+  "entry": "dist/plugin.js",
+  "permissions": [
+    {
+      "name": "context.read",
+      "types": [
+        "core.text"
+      ]
+    },
+    {
+      "name": "clipboard.writeText"
+    }
+  ],
+  "storageKeys": [],
+  "resolvers": [],
+  "commands": [
+    {
+      "id": "transform",
+      "title": "Text Transform",
+      "localizedTitles": {
+        "en": "Text Transform",
+        "zh": "文本转换"
+      },
+      "keywords": [
+        "text",
+        "uppercase",
+        "lowercase",
+        "transform",
+        "大小写"
+      ],
+      "accepts": [
+        "core.text"
+      ],
+      "inputPolicy": "optional",
+      "entrypoint": "transform",
+      "runtime": "workspace",
+      "page": {
+        "modes": [
+          {
+            "id": "upper",
+            "title": "UPPERCASE",
+            "localizedTitles": {
+              "en": "UPPERCASE",
+              "zh": "大写"
+            },
+            "prefix": ""
+          },
+          {
+            "id": "lower",
+            "title": "lowercase",
+            "localizedTitles": {
+              "en": "lowercase",
+              "zh": "小写"
+            },
+            "prefix": ""
+          }
+        ],
+        "actions": [
+          {
+            "id": "copy-upper",
+            "title": "Copy uppercase",
+            "localizedTitles": {
+              "en": "Copy uppercase",
+              "zh": "复制大写结果"
+            },
+            "kind": "plugin"
+          },
+          {
+            "id": "copy-result",
+            "title": "Copy result",
+            "localizedTitles": {
+              "en": "Copy result",
+              "zh": "复制结果"
+            },
+            "kind": "copyResult"
+          }
+        ],
+        "debounceMs": 300
+      }
+    }
+  ]
+}

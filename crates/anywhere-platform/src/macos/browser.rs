@@ -279,31 +279,30 @@ fn verified_running_target(target: &crate::BrowserTabTarget) -> Result<Applicati
         .ok_or_else(|| anyhow::anyhow!("browser instance restarted or exited"))
 }
 
-pub(super) fn activate_tab(target: &crate::BrowserTabTarget) -> Result<()> {
+fn run_tab_action(
+    target: &crate::BrowserTabTarget,
+    subroutine: &'static str,
+) -> Result<ApplicationInfo> {
     let application = verified_running_target(target)?;
     let reply = super::automation::run_subroutine(
         tabs_script(target.browser),
-        "activate_tab",
+        subroutine,
         &[&target.window_id, &target.tab_id],
         &application,
         TAB_TIMEOUT,
         TAB_ACTION_CAPACITY,
     )?;
     anyhow::ensure!(reply.trim() == "1", "browser tab no longer exists");
+    Ok(application)
+}
+
+pub(super) fn activate_tab(target: &crate::BrowserTabTarget) -> Result<()> {
+    let application = run_tab_action(target, "activate_tab")?;
     super::application::activate_running_application(&application)
 }
 
 pub(super) fn close_tab(target: &crate::BrowserTabTarget) -> Result<()> {
-    let application = verified_running_target(target)?;
-    let reply = super::automation::run_subroutine(
-        tabs_script(target.browser),
-        "close_tab",
-        &[&target.window_id, &target.tab_id],
-        &application,
-        TAB_TIMEOUT,
-        TAB_ACTION_CAPACITY,
-    )?;
-    anyhow::ensure!(reply.trim() == "1", "browser tab no longer exists");
+    run_tab_action(target, "close_tab")?;
     Ok(())
 }
 

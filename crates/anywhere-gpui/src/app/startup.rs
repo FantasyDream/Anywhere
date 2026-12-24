@@ -1,12 +1,14 @@
 //! Load local services outside GPUI and attach them after the shell opens.
-use super::{events::install_global_hotkeys, ProductShell};
+use super::{
+    events::{install_global_hotkeys, present_main_window, MainWindowPresentation, PostShowFocus},
+    ProductShell,
+};
 use crate::{
     host::{HotKeyController, LiveLauncher},
     launcher::locale_for_language,
-    PRODUCT_NAME,
 };
 use gpui_kit::{AnyWindowHandle, App as GpuiApp, Entity};
-use std::sync::Arc;
+use std::sync::{atomic::AtomicU64, Arc};
 
 use tokio::sync::oneshot;
 
@@ -16,6 +18,7 @@ pub(super) fn spawn_runtime_startup(
     startup: std::io::Result<Startup>,
     window: AnyWindowHandle,
     shell: Entity<ProductShell>,
+    activation_epoch: Arc<AtomicU64>,
     packages: tokio::sync::mpsc::Receiver<std::path::PathBuf>,
     cx: &mut GpuiApp,
 ) {
@@ -80,8 +83,8 @@ pub(super) fn spawn_runtime_startup(
             });
         });
         if attached.is_ok() {
-            install_global_hotkeys(cx, window, &shell);
-            spawn_package_open_loop(packages, window, shell.downgrade(), cx);
+            install_global_hotkeys(cx, window, &shell, activation_epoch.clone());
+            spawn_package_open_loop(packages, window, shell, activation_epoch, cx);
         }
     })
     .detach();
@@ -90,9 +93,12 @@ pub(super) fn spawn_runtime_startup(
 fn spawn_package_open_loop(
     mut packages: tokio::sync::mpsc::Receiver<std::path::PathBuf>,
     window: AnyWindowHandle,
-    shell: gpui_kit::WeakEntity<ProductShell>,
+    shell: Entity<ProductShell>,
+    activation_epoch: Arc<AtomicU64>,
     cx: &mut gpui_kit::AsyncApp,
 ) {
+    let launcher = shell.read_with(cx, |shell, _| shell.launcher.clone());
+    let shell = shell.downgrade();
     cx.spawn(async move |cx| {
         while let Some(path) = packages.recv().await {
             let opened = window.update(cx, |_, window, cx| {
@@ -106,13 +112,16 @@ fn spawn_package_open_loop(
             });
             match opened {
                 Ok(true) => {
-                    cx.background_executor()
-                        .timer(std::time::Duration::from_millis(80))
-                        .await;
-                    if !crate::platform::configure_settings_window(PRODUCT_NAME) {
-                        tracing::warn!("settings_window_configuration_failed");
-                    }
-                    crate::platform::show_main_window();
+                    present_main_window(
+                        window,
+                        &launcher,
+                        &activation_epoch,
+                        std::time::Duration::from_millis(80),
+                        MainWindowPresentation::Settings,
+                        PostShowFocus::None,
+                        cx,
+                    )
+                    .await;
                 }
                 Ok(false) => {}
                 Err(_) => break,

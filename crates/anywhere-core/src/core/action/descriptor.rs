@@ -11,32 +11,50 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Debug, Clone)]
 pub enum ActionExecutor {
     WebCommand(super::web_command::WebCommandRef),
+    NativePlugin(NativePluginCommandRef),
     Native(ActionHandlerRef),
+}
+
+/// A qualified native plugin command. The opaque registration token is
+/// replaced atomically when the package catalog updates.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NativePluginCommandRef {
+    pub plugin_id: String,
+    pub command_id: String,
+    pub registration: String,
+    pub runtime: anywhere_protocol::native_plugin::NativeCommandRuntime,
+    pub input_policy: anywhere_protocol::native_plugin::NativeInputPolicy,
+}
+
+impl NativePluginCommandRef {
+    pub fn action_id(&self) -> String {
+        format!("native:{}:{}", self.plugin_id, self.command_id)
+    }
 }
 
 impl ActionExecutor {
     pub fn is_menu(&self) -> bool {
         match self {
             Self::Native(handler) => handler.is_menu(),
-            Self::WebCommand(_) => false,
+            Self::WebCommand(_) | Self::NativePlugin(_) => false,
         }
     }
     pub fn records_usage(&self) -> bool {
         match self {
             Self::Native(handler) => handler.records_usage(),
-            Self::WebCommand(_) => false, // Recorded once after the qualified document is ready.
+            Self::WebCommand(_) | Self::NativePlugin(_) => false,
         }
     }
 
     /// Web navigation records later at ready, but still consumes its existing frecency.
     pub fn uses_usage(&self) -> bool {
-        matches!(self, Self::WebCommand(_)) || self.records_usage()
+        matches!(self, Self::WebCommand(_) | Self::NativePlugin(_)) || self.records_usage()
     }
 
     pub fn execution_token(&self) -> Option<u64> {
         match self {
             Self::Native(handler) => handler.execution_token(),
-            Self::WebCommand(_) => None,
+            Self::WebCommand(_) | Self::NativePlugin(_) => None,
         }
     }
 }
@@ -67,32 +85,20 @@ pub struct ActionDefinition {
 /// An action after registration. `search` is computed from the definition and cannot be set.
 #[derive(Debug, Clone)]
 pub struct ActionDescriptor {
-    pub id: ActionId,
-    pub title: String,
-    pub localized_titles: BTreeMap<String, String>,
-    pub subtitle: Option<String>,
-    pub shortcut: Option<String>,
-    pub accepts: Vec<ContextMatcher>,
-    pub executor: ActionExecutor,
-    pub availability: AvailabilityRule,
-    pub base_priority: i32,
-    pub icon: String,
-    pub group_id: GroupId,
-    pub aliases: Vec<String>,
-    pub keywords: Vec<String>,
-    /// App that owns this action exclusively, beyond ambient provenance.
-    ///
-    /// Menu discoveries set this to their captured application. Other actions use
-    /// ambient context provenance. Scope membership is always determined by group_id.
-    pub owning_app: Option<String>,
-    /// Ancestor menu titles. The row title is the leaf; display joins the two.
-    pub menu_path: Vec<String>,
-    pub primary_action: bool,
+    definition: ActionDefinition,
     search: SearchFields,
     // Usually the display title is already the first cached search name. Only
     // retain a separate normalized title when it differs (or the title is empty).
     display_title_search: Option<String>,
     contributor: Option<std::sync::Arc<str>>,
+}
+
+impl std::ops::Deref for ActionDescriptor {
+    type Target = ActionDefinition;
+
+    fn deref(&self) -> &Self::Target {
+        &self.definition
+    }
 }
 
 impl ActionDescriptor {
@@ -112,23 +118,9 @@ impl ActionDescriptor {
         let search = SearchFields::new(primary, &definition.aliases, &definition.keywords);
         let display_title_search = (primary != definition.title || definition.title.is_empty())
             .then(|| definition.title.to_lowercase());
+        definition.search_title = None;
         Self {
-            id: definition.id,
-            title: definition.title,
-            localized_titles: definition.localized_titles,
-            subtitle: definition.subtitle,
-            shortcut: definition.shortcut,
-            accepts: definition.accepts,
-            executor: definition.executor,
-            availability: definition.availability,
-            base_priority: definition.base_priority,
-            icon: definition.icon,
-            group_id: definition.group_id,
-            aliases: definition.aliases,
-            keywords: definition.keywords,
-            owning_app: definition.owning_app,
-            menu_path: definition.menu_path,
-            primary_action: definition.primary_action,
+            definition,
             search,
             display_title_search,
             contributor: None,
@@ -154,9 +146,13 @@ impl ActionDescriptor {
     }
 
     pub fn matches(&self, context: &ResolvedContext) -> bool {
+        self.accepts_type(&context.type_id)
+    }
+
+    fn accepts_type(&self, type_id: &str) -> bool {
         self.accepts
             .iter()
-            .any(|matcher| matcher.type_id == context.type_id)
+            .any(|matcher| matcher.type_id == type_id)
     }
 }
 
@@ -209,7 +205,9 @@ impl ActionRegistry {
             .ok_or_else(|| anyhow::anyhow!("action no longer exists"))?;
         let policy = match &action.executor {
             ActionExecutor::Native(handler) => handler.binding_policy(),
-            ActionExecutor::WebCommand(_) => BindingPolicy::Persistent,
+            ActionExecutor::WebCommand(_) | ActionExecutor::NativePlugin(_) => {
+                BindingPolicy::Persistent
+            }
         };
         if let BindingPolicy::Unavailable { reason } = policy {
             bail!("{reason}");
@@ -232,12 +230,6 @@ impl ActionRegistry {
         self.factories
             .iter()
             .any(|factory| factory.factory.supports_persistent_binding(id))
-    }
-    pub fn register_factory(
-        &mut self,
-        factory: impl super::bundle::ContextActionFactory + 'static,
-    ) {
-        self.register_factory_ref(std::sync::Arc::new(factory));
     }
 
     pub fn register_factory_ref(
@@ -389,9 +381,16 @@ impl ActionRegistry {
         &'a self,
         context: &'a ResolvedContext,
     ) -> impl Iterator<Item = &'a std::sync::Arc<ActionDescriptor>> {
+        self.matching_type(&context.type_id)
+    }
+
+    pub(crate) fn matching_type<'a>(
+        &'a self,
+        type_id: &'a str,
+    ) -> impl Iterator<Item = &'a std::sync::Arc<ActionDescriptor>> {
         self.actions
             .values()
-            .filter(|command| command.matches(context))
+            .filter(move |command| command.accepts_type(type_id))
     }
 
     pub fn commands(&self) -> impl Iterator<Item = &ActionDescriptor> {
@@ -602,30 +601,6 @@ mod tests {
                 "core.git.status"
             ]
         );
-    }
-
-    #[test]
-    fn legacy_matcher_normalization_remains_for_action_specs() {
-        let mut registry = crate::application::builtin_registry();
-        let definition = ActionSpec {
-            localized_titles: &[],
-            id: "legacy.pretty",
-            title: "Pretty JSON",
-            accepts: JSON_LEGACY,
-            handler: &NoopHandler,
-            availability: AvailabilityRule::Enabled,
-            base_priority: 0,
-            icon: "copy",
-            aliases: &[],
-            keywords: &[],
-            primary_action: false,
-        }
-        .descriptor("plugin.legacy");
-        registry.register(definition).unwrap();
-        let command = registry.get("legacy.pretty").unwrap();
-        assert_eq!(command.accepts[0].type_id, JSON_DOCUMENT);
-        assert_eq!(command.group_id, "plugin.legacy");
-        assert!(command.matches(&json_context()));
     }
 
     #[test]

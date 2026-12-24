@@ -499,24 +499,42 @@ pub(crate) fn shortcut_action_title(action: &ShortcutCatalogAction, locale: Loca
         .unwrap_or_else(|| action.title.clone())
 }
 
-pub(crate) fn web_permission_label(permission: &str, locale: Locale) -> String {
-    if let Some(types) = permission.strip_prefix("context.read:") {
-        return l10n::permission_context_read(locale, types);
-    }
-    if let Some(origins) = permission.strip_prefix("url.open:") {
-        return l10n::permission_open_url(locale, origins);
-    }
+pub(crate) fn web_permission_label(
+    permission: &anywhere_protocol::web_plugin::WebPermission,
+    locale: Locale,
+) -> String {
+    use anywhere_protocol::web_plugin::WebPermission::*;
     match permission {
-        "current-app" => l10n::permission_current_app(locale),
-        "clipboard.read-text" => l10n::permission_read_clipboard(locale),
-        "clipboard.write-text" => l10n::permission_write_clipboard(locale),
-        "local-storage" => l10n::permission_local_storage(locale),
-        "input.read" => l10n::permission_input_read(locale),
-        "input.write" => l10n::permission_input_write(locale),
-        "frontmost-app" => l10n::permission_frontmost_app(locale),
-        "resources.read" => l10n::permission_read_selection(locale),
-        "preview.open" => l10n::permission_preview_selection(locale),
-        _ => permission.to_owned(),
+        ContextRead { types } => l10n::permission_context_read(locale, &types.join(",")),
+        UrlOpen { origins } => l10n::permission_open_url(locale, &origins.join(", ")),
+        CurrentApp {} => l10n::permission_current_app(locale),
+        ClipboardReadText {} => l10n::permission_read_clipboard(locale),
+        ClipboardWriteText {} => l10n::permission_write_clipboard(locale),
+        LocalStorage {} => l10n::permission_local_storage(locale),
+        InputRead {} => l10n::permission_input_read(locale),
+        InputWrite {} => l10n::permission_input_write(locale),
+        FrontmostApp {} => l10n::permission_frontmost_app(locale),
+        ResourcesRead {} => l10n::permission_read_selection(locale),
+        PreviewOpen {} => l10n::permission_preview_selection(locale),
+    }
+}
+
+pub(crate) fn native_permission_label(
+    permission: &crate::host::NativePackagePermission,
+    locale: Locale,
+) -> String {
+    use crate::host::NativePackagePermission as Permission;
+    match permission {
+        Permission::ContextRead { types } => {
+            l10n::permission_context_read(locale, &types.join(", "))
+        }
+        Permission::ClipboardWriteText {} => l10n::permission_write_clipboard(locale),
+        Permission::LocalStorage { keys } if keys.is_empty() => {
+            l10n::permission_local_storage(locale)
+        }
+        Permission::LocalStorage { keys } => {
+            l10n::native_permission_storage(locale, &keys.join(", "))
+        }
     }
 }
 

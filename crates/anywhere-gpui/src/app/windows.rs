@@ -54,36 +54,48 @@ impl ProductShell {
             }
             self.shelf = None;
         }
+        if self.shelf_opening {
+            return;
+        }
         let Some(live) = self.launcher.read(cx).live_launcher() else {
             return;
         };
         let locale = self.launcher.read(cx).locale();
-        let opened = gpui_kit::open_window(shelf_window_options(cx), cx, |window, cx| {
+        let live = live.clone();
+        let opened = gpui_kit::open_window(shelf_window_options(cx), cx, move |window, cx| {
             crate::platform::bind_window_identity(window, CLIPBOARD_SHELF_TITLE);
             let launcher =
                 cx.new(|cx| LauncherView::clipboard_shelf(window, cx, live.clone(), locale));
             cx.new(|cx| ClipboardShelfView::new(launcher, window, cx))
         });
-        match opened {
-            Ok((window, shell)) => {
-                crate::platform::configure_clipboard_shelf_window_after_update(
-                    CLIPBOARD_SHELF_TITLE,
-                );
-                crate::platform::activate_window_after_update(CLIPBOARD_SHELF_TITLE);
-                let launcher = shell.read(cx).launcher.clone();
-                let shelf = AuxiliaryWindow { window, launcher };
-                shelf.on_next_frame(cx, |launcher, cx| launcher.initialize_clipboard_shelf(cx));
-                self.shelf = Some(shelf);
+        self.shelf_opening = true;
+        cx.spawn(async move |shell, cx| match opened.await {
+            Ok((window, opened_shell)) => {
+                let _ = shell.update(cx, |shell, cx| {
+                    shell.shelf_opening = false;
+                    crate::platform::configure_clipboard_shelf_window_after_update(
+                        CLIPBOARD_SHELF_TITLE,
+                    );
+                    crate::platform::activate_window_after_update(CLIPBOARD_SHELF_TITLE);
+                    let launcher = opened_shell.read(cx).launcher.clone();
+                    let shelf = AuxiliaryWindow { window, launcher };
+                    shelf.on_next_frame(cx, |launcher, cx| launcher.initialize_clipboard_shelf(cx));
+                    shell.shelf = Some(shelf);
+                });
             }
-            Err(error) => tracing::error!(%error, "clipboard_shelf_open_failed"),
-        }
+            Err(error) => {
+                tracing::error!(%error, "clipboard_shelf_open_failed");
+                let _ = shell.update(cx, |shell, _| shell.shelf_opening = false);
+            }
+        })
+        .detach();
     }
 
     pub(super) fn open_tasks_window(
         &mut self,
         selected_task_id: Option<String>,
         cx: &mut Context<Self>,
-    ) -> bool {
+    ) -> gpui_kit::Task<bool> {
         if let Some(tasks) = &self.tasks {
             if crate::platform::window_exists(TASKS_WINDOW_TITLE) {
                 if let Some(task_id) = selected_task_id {
@@ -91,39 +103,63 @@ impl ProductShell {
                         .launcher
                         .update(cx, |launcher, cx| launcher.select_execution(task_id, cx));
                 }
-                return true;
+                return gpui_kit::Task::ready(true);
             }
             self.tasks = None;
         }
+        let (waiter_sender, waiter_receiver) = tokio::sync::oneshot::channel();
+        if self.tasks_opening {
+            if let Some(task_id) = selected_task_id {
+                self.pending_tasks_selection = Some(task_id);
+            }
+            self.tasks_open_waiters.push(waiter_sender);
+            return cx.spawn(async move |_, _| waiter_receiver.await.unwrap_or(false));
+        }
         let Some(live) = self.launcher.read(cx).live_launcher() else {
-            return false;
+            return gpui_kit::Task::ready(false);
         };
         let locale = self.launcher.read(cx).locale();
+        let live = live.clone();
         let main_launcher = self.launcher.downgrade();
-        let opened = gpui_kit::open_window(tasks_window_options(cx), cx, |window, cx| {
+        let open_task = gpui_kit::open_window(tasks_window_options(cx), cx, move |window, cx| {
             crate::platform::bind_window_identity(window, TASKS_WINDOW_TITLE);
             let launcher =
                 cx.new(|cx| LauncherView::tasks_window(window, cx, live.clone(), locale));
             cx.new(|cx| ToolWindowView::new(launcher, main_launcher, window, cx))
         });
-        match opened {
-            Ok((window, shell)) => {
-                crate::platform::configure_tasks_window_after_update(TASKS_WINDOW_TITLE);
-                let tasks = AuxiliaryWindow {
-                    window,
-                    launcher: shell.read(cx).launcher.clone(),
-                };
-                tasks.on_next_frame(cx, |launcher, cx| {
-                    launcher.initialize_tasks_window(selected_task_id, cx);
+        self.tasks_opening = true;
+        self.pending_tasks_selection = selected_task_id;
+        self.tasks_open_waiters.push(waiter_sender);
+        cx.spawn(async move |shell, cx| match open_task.await {
+            Ok((window, opened_shell)) => {
+                let _ = shell.update(cx, |shell, cx| {
+                    shell.tasks_opening = false;
+                    let selected_task_id = shell.pending_tasks_selection.take();
+                    crate::platform::configure_tasks_window_after_update(TASKS_WINDOW_TITLE);
+                    let launcher = opened_shell.read(cx).launcher.clone();
+                    let tasks = AuxiliaryWindow { window, launcher };
+                    tasks.on_next_frame(cx, |launcher, cx| {
+                        launcher.initialize_tasks_window(selected_task_id, cx);
+                    });
+                    shell.tasks = Some(tasks);
+                    for waiter in shell.tasks_open_waiters.drain(..) {
+                        let _ = waiter.send(true);
+                    }
                 });
-                self.tasks = Some(tasks);
-                true
             }
             Err(error) => {
                 tracing::error!(%error, "tasks_window_open_failed");
-                false
+                let _ = shell.update(cx, |shell, _| {
+                    shell.tasks_opening = false;
+                    shell.pending_tasks_selection = None;
+                    for waiter in shell.tasks_open_waiters.drain(..) {
+                        let _ = waiter.send(false);
+                    }
+                });
             }
-        }
+        })
+        .detach();
+        cx.spawn(async move |_, _| waiter_receiver.await.unwrap_or(false))
     }
 }
 
@@ -151,7 +187,7 @@ fn launcher_window_bounds(
 ) -> WindowBounds {
     let window_size = constrained_window_size(window_size, cx);
     let Some(display) = cx.primary_display() else {
-        return WindowBounds::centered(window_size, cx);
+        return WindowBounds::centered(None, window_size, cx);
     };
     let visible = display.visible_bounds();
     let max_x = visible.origin.x + (visible.size.width - window_size.width).max(Pixels::default());
@@ -233,6 +269,7 @@ fn auxiliary_window_options(
 ) -> WindowOptions {
     WindowOptions {
         window_bounds: Some(WindowBounds::centered(
+            None,
             constrained_window_size(requested, cx),
             cx,
         )),

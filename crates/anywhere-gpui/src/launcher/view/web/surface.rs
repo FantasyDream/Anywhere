@@ -1,4 +1,4 @@
-use super::{components, visibility_script, LauncherView, Screen};
+use super::{components, visibility_script, LauncherView, NativePackagesState, PackageTab, Screen};
 use crate::host::{HostRequest, WebDocument, WebPackageReview};
 use crate::l10n;
 use gpui_kit::Context;
@@ -17,9 +17,28 @@ pub(in crate::launcher::view) struct ActiveWebBinding {
     pub origin: String,
 }
 
+pub(in crate::launcher::view) struct WebPackageFocus {
+    pub package_more_focus: gpui_kit::FocusHandle,
+    pub confirm_cancel_focus: gpui_kit::FocusHandle,
+    pub confirm_accept_focus: gpui_kit::FocusHandle,
+}
+
+impl WebPackageFocus {
+    fn new(cx: &mut Context<LauncherView>) -> Self {
+        Self {
+            package_more_focus: cx.focus_handle(),
+            confirm_cancel_focus: cx.focus_handle(),
+            confirm_accept_focus: cx.focus_handle(),
+        }
+    }
+}
+
 #[derive(Default)]
 pub(in crate::launcher::view) struct WebSurfaceState {
     pub opaque_canvas: bool,
+    pub package_tab: PackageTab,
+    pub native: NativePackagesState,
+    pub(in crate::launcher::view) package_focus: Option<Box<WebPackageFocus>>,
     pub(in crate::launcher::view) interaction:
         Option<anywhere_core::application::web_plugins::HostInteraction>,
     pub(in crate::launcher::view) interaction_expanded: bool,
@@ -53,6 +72,39 @@ pub(in crate::launcher::view) struct WebSurfaceState {
 }
 
 impl WebSurfaceState {
+    pub(super) fn package_review_pending(&self) -> bool {
+        self.review_loading
+            || self.review_approving
+            || self.review.is_some()
+            || self.native.review.is_some()
+    }
+
+    pub(super) fn uninstall_target(&self, tab: PackageTab) -> Option<&str> {
+        match tab {
+            PackageTab::Web => self.uninstall_target.as_deref(),
+            PackageTab::Native => self.native.uninstall_target.as_deref(),
+        }
+    }
+
+    pub(super) fn uninstall_target_mut(&mut self, tab: PackageTab) -> &mut Option<String> {
+        match tab {
+            PackageTab::Web => &mut self.uninstall_target,
+            PackageTab::Native => &mut self.native.uninstall_target,
+        }
+    }
+
+    pub(in crate::launcher::view) fn ensure_package_focus(
+        &mut self,
+        cx: &mut Context<LauncherView>,
+    ) -> &WebPackageFocus {
+        self.package_focus
+            .get_or_insert_with(|| Box::new(WebPackageFocus::new(cx)))
+    }
+
+    pub(in crate::launcher::view) fn package_focus(&self) -> Option<&WebPackageFocus> {
+        self.package_focus.as_deref()
+    }
+
     pub(in crate::launcher::view) fn retire_document(&mut self) {
         self.document = None;
         self.view = None;

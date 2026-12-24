@@ -281,65 +281,42 @@ impl LauncherView {
     ) -> Div {
         let index = binding.index;
         let preview_space = self.file_search.browsing || self.model.query.trim().is_empty();
-        let mut row_actions = div()
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap(px(metrics::SPACE_XS));
-        let scale = self.reading_scale();
+        let mut row_actions = div().flex_none().row_centered(metrics::SPACE_XS);
         if show_preview {
             let target = binding.clone();
-            row_actions = row_actions.child(
-                components::row_action_button_scaled(
-                    format!("candidate-{index}-preview"),
-                    l10n::preview(self.locale),
-                    scale,
-                )
-                .test_support()
-                .tooltip(components::text_tooltip(if preview_space {
-                    l10n::shortcut_hint(self.locale, &l10n::preview(self.locale), "␣")
-                } else {
-                    l10n::preview(self.locale)
-                }))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
+            let tooltip = if preview_space {
+                l10n::shortcut_hint(self.locale, &l10n::preview(self.locale), "␣")
+            } else {
+                l10n::preview(self.locale)
+            };
+            row_actions = row_actions.child(self.render_row_icon_action(
+                format!("candidate-{index}-preview"),
+                l10n::preview(self.locale),
+                tooltip,
+                IconName::Eye,
+                move |this, _, _, cx| {
                     if target.is_selected(this) {
                         this.request_preview(cx);
                     }
-                }))
-                .child(
-                    Icon::new(IconName::Eye)
-                        .size(px(metrics::ICON_SIZE * scale))
-                        .text_color(theme::result_ink(true)),
-                ),
-            );
+                },
+                cx,
+            ));
         }
         if show_actions {
             let shortcut = crate::platform::primary_shortcut_label("K");
-            row_actions = row_actions.child(
-                components::row_action_button_scaled(
-                    format!("candidate-{index}-actions"),
-                    l10n::actions(self.locale),
-                    scale,
-                )
-                .test_support()
-                .tooltip(components::text_tooltip(l10n::shortcut_hint(
-                    self.locale,
-                    &l10n::actions(self.locale),
-                    &shortcut,
-                )))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    cx.stop_propagation();
+            let label = l10n::actions(self.locale);
+            row_actions = row_actions.child(self.render_row_icon_action(
+                format!("candidate-{index}-actions"),
+                label.clone(),
+                l10n::shortcut_hint(self.locale, &label, &shortcut),
+                IconName::Ellipsis,
+                move |this, _, window, cx| {
                     if binding.is_selected(this) {
                         this.show_object_actions(window, cx);
                     }
-                }))
-                .child(
-                    Icon::new(IconName::Ellipsis)
-                        .size(px(metrics::ICON_SIZE * scale))
-                        .text_color(theme::result_ink(true)),
-                ),
-            );
+                },
+                cx,
+            ));
         }
         row_actions.pl(px(metrics::SPACE_XS))
     }

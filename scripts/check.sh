@@ -25,7 +25,10 @@ python3 scripts/generate-runtime-policies.py --check
 cargo run -p anywhere-core --example generate_feature_catalog --locked -- --check
 cargo run -p anywhere-protocol --features web-schema --example generate_web_plugin_schema --locked -- --check
 cargo run -p anywhere-protocol --features web-schema --example generate_web_sdk_contract --locked -- --check
+cargo run -p anywhere-protocol --features web-schema --example generate_native_plugin_schema --locked -- --check
+cargo run -p anywhere-protocol --features web-schema --example generate_native_sdk_contract --locked -- --check
 cargo run -p anywhere-plugin --example generate_web_path_folding --locked -- --check
+python3 scripts/generate-docs.py --check
 python3 scripts/check-docs.py
 python3 -m unittest discover -s scripts/tests -p test_docs.py
 scripts/check-macos-menu.sh
@@ -34,4 +37,5 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo clippy --workspace --lib --bins --locked -- -W clippy::too_many_lines -D warnings
 scripts/check-web-sdk.sh
 ANYWHERE_SDK_READY=1 scripts/check-web-examples.sh
+ANYWHERE_EXAMPLES_READY=1 scripts/check-native-examples.sh
 python3 scripts/check-architecture.py

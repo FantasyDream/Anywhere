@@ -34,21 +34,17 @@ fn assert_queued_reload_rejected(
         .build()
         .unwrap();
     runtime.block_on(async {
-        let temp = tempfile::tempdir().unwrap();
-        let platform = Arc::new(TestPlatform::new(temp.path().canonicalize().unwrap(), true));
+        let temp = temp_dir();
+        let platform = test_platform(temp.path().canonicalize().unwrap(), true);
         let application = Application::new(
             platform.clone(),
             original,
             Box::<MemoryUsage>::default(),
             vec![],
         );
-        let session = application.activate().await.unwrap().unwrap().session_id;
+        let session = activate(&application).await.session_id;
         let _ = settled(&application, session, 0).await;
-        let initial = application
-            .update_input(session, query.into(), 1)
-            .await
-            .unwrap()
-            .unwrap();
+        let initial = update_input(&application, session, query.into(), 1).await;
         let state = settled(&application, session, initial.revision).await;
         let id = candidate(&state, command);
         let gate = CaptureGate::new();

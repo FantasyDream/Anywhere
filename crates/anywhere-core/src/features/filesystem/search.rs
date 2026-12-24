@@ -215,6 +215,11 @@ impl FileSearchSource {
         drop(self.take_cancelled_scan());
     }
 
+    #[cfg(test)]
+    pub(crate) fn set_active_store_for_test(&self, store: Arc<super::scan::ScanStore>) {
+        *crate::core::sync::lock_for_revoke(&self.active, "file_search_active") = Some(store);
+    }
+
     pub(crate) fn take_cancelled_scan(&self) -> Option<Arc<super::scan::ScanStore>> {
         let store =
             crate::core::sync::lock_for_revoke(&self.active, "file_search_active").take()?;
@@ -231,6 +236,45 @@ impl FileSearchSource {
         }
     }
 
+    pub(crate) fn needs_displayed_seed(&self, query_id: u64) -> bool {
+        crate::core::sync::lock_state(&self.active, "file_search_active")
+            .ok()
+            .and_then(|guard| guard.clone())
+            .is_none_or(|store| store.query_id != query_id || store.needs_displayed_seed())
+    }
+
+    pub(crate) fn read_page_incremental(
+        &self,
+        query_id: u64,
+        seed: Option<&std::collections::HashSet<std::path::PathBuf>>,
+        execution: &ExecutionContext,
+    ) -> Result<AsyncCandidateBatch> {
+        let store = crate::core::sync::lock_state(&self.active, "file_search_active")?
+            .clone()
+            .ok_or_else(|| anyhow::anyhow!("search expired"))?;
+        if store.query_id != query_id || !execution.is_current() {
+            anyhow::bail!("search expired");
+        }
+        let page = match store.more_incremental(seed, &|| !execution.is_current()) {
+            Ok(page) => page,
+            Err(error) => {
+                if store.cancelled.load(Ordering::Acquire) || !execution.is_current() {
+                    return Err(error);
+                }
+                let (mut progress, seq) = store.progress_with_seq();
+                progress.next_cursor = None;
+                progress.needs_refresh = false;
+                super::scan::ScanPage {
+                    hits: Vec::new(),
+                    progress,
+                    seq,
+                }
+            }
+        };
+        Ok(scan_batch(page, &self.actions, &store))
+    }
+
+    #[cfg(test)]
     pub(crate) fn read_page(
         &self,
         query_id: u64,
@@ -439,12 +483,16 @@ impl AsyncCandidateSource for FileSearchSource {
             })
             .await?;
             // A late index batch must never replace confirmed traversal results.
-            let progress = store.progress();
+            let (progress, seq) = store.progress_with_seq();
             if !current() && progress.scanned_entries == 0 && !progress.finished {
                 if let Ok(hits) = result {
                     let _ = sender
                         .send(scan_batch(
-                            super::scan::ScanPage { hits, progress },
+                            super::scan::ScanPage {
+                                hits,
+                                progress,
+                                seq,
+                            },
                             &self.actions,
                             &store,
                         ))
@@ -506,6 +554,11 @@ impl AsyncCandidateSource for FileSearchSource {
     }
 }
 
+pub(crate) struct FileSearchBatchState {
+    pub progress: FileSearchProgress,
+    pub seq: u64,
+}
+
 fn scan_batch(
     page: super::scan::ScanPage,
     actions: &ActionRegistry,
@@ -549,7 +602,10 @@ fn scan_batch(
         } else {
             SearchSourceState::Ready
         },
-        metadata: Some(Arc::new(page.progress)),
+        metadata: Some(Arc::new(FileSearchBatchState {
+            progress: page.progress,
+            seq: page.seq,
+        })),
     }
 }
 

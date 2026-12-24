@@ -45,11 +45,16 @@ pub(super) fn package_named(
     package_manifest(manifest, body)
 }
 pub(super) fn package_manifest(manifest: serde_json::Value, body: &str) -> VerifiedWebPackage {
+    verified_package(manifest, &[("index.html", body.as_bytes())])
+}
+pub(super) fn verified_package(
+    manifest: serde_json::Value,
+    assets: &[(&str, &[u8])],
+) -> VerifiedWebPackage {
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
-    for (name, bytes) in [
-        ("manifest.json", serde_json::to_vec(&manifest).unwrap()),
-        ("index.html", body.as_bytes().to_vec()),
-    ] {
+    for (name, bytes) in std::iter::once(("manifest.json", serde_json::to_vec(&manifest).unwrap()))
+        .chain(assets.iter().map(|(name, bytes)| (*name, bytes.to_vec())))
+    {
         zip.start_file(
             name,
             SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored),

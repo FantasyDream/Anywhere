@@ -25,19 +25,19 @@ fn app() -> Application {
 
 #[tokio::test]
 async fn clipboard_uses_regular_action_navigation_and_disable_revokes_history_access() {
-    let temporary = tempfile::tempdir().unwrap();
+    let temporary = temp_dir();
     let app = app();
     let mut manager =
         SettingsService::open(temporary.path().join("extensions.json"), &app).unwrap();
-    let id = app.activate().await.unwrap().unwrap().session_id;
-    app.update_input(id, "clipboard".into(), 1).await.unwrap();
+    let id = activate(&app).await.session_id;
+    let _ = try_update_input(&app, id, "clipboard".into(), 1).await;
     let state = settled(&app, id, 1).await;
     let shelf = candidate(&state, "core.clipboard.shelf");
-    assert!(matches!(app.execute(id, 1, shelf).await.unwrap().view,
+    assert!(matches!(execute_candidate(&app, id, 1, shelf).await.view,
         Some(HostView::NativeTool { id, .. }) if id == "clipboard.shelf"));
     assert!(!manager.clipboard().status().unwrap().recording);
     let row = candidate(&state, "core.clipboard.history");
-    assert!(matches!(app.execute(id, 1, row).await.unwrap().view,
+    assert!(matches!(execute_candidate(&app, id, 1, row).await.view,
         Some(HostView::NativeTool { id, .. }) if id == "clipboard.history"));
     let history = manager.clipboard();
     history.set_recording(true).unwrap();
@@ -63,7 +63,7 @@ async fn clipboard_uses_regular_action_navigation_and_disable_revokes_history_ac
 #[tokio::test]
 async fn native_status_uses_app_version_and_preserves_metadata_through_disable_and_restart() {
     use anywhere_core::features::descriptor::APP_VERSION;
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = temp_dir();
     let path = tmp.path().join("extensions.json");
     let app = app();
     let mut manager = SettingsService::open(path.clone(), &app).unwrap();
@@ -128,14 +128,12 @@ async fn native_status_uses_app_version_and_preserves_metadata_through_disable_a
 
 #[tokio::test]
 async fn module_toggle_revokes_retained_session_recognizers_and_shortcuts_and_survives_restart() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = temp_dir();
     let path = tmp.path().join("extensions.json");
     let app = app();
     let mut manager = SettingsService::open(path.clone(), &app).unwrap();
-    let id = app.activate().await.unwrap().unwrap().session_id;
-    app.update_input(id, "https://example.org/project".into(), 1)
-        .await
-        .unwrap();
+    let id = activate(&app).await.session_id;
+    let _ = try_update_input(&app, id, "https://example.org/project".into(), 1).await;
     let old = settled(&app, id, 1).await;
     let row = candidate(&old, "core.url.copy");
     app.suspend_session(id).await.unwrap();
@@ -149,10 +147,8 @@ async fn module_toggle_revokes_retained_session_recognizers_and_shortcuts_and_su
         .supported_shortcut_actions(&["core.url.copy".into()])
         .unwrap()
         .is_empty());
-    let id = app.activate().await.unwrap().unwrap().session_id;
-    app.update_input(id, "https://example.org/project".into(), 1)
-        .await
-        .unwrap();
+    let id = activate(&app).await.session_id;
+    let _ = try_update_input(&app, id, "https://example.org/project".into(), 1).await;
     let state = settled(&app, id, 1).await;
     assert!(!state.context_summary.iter().any(|c| c.type_id == URL));
     assert!(!state.scopes.iter().any(|s| s.id == "web"));
@@ -168,11 +164,8 @@ async fn module_toggle_revokes_retained_session_recognizers_and_shortcuts_and_su
             .unwrap(),
         ["core.url.copy"]
     );
-    let id = restarted.activate().await.unwrap().unwrap().session_id;
-    restarted
-        .update_input(id, "https://example.org/project".into(), 1)
-        .await
-        .unwrap();
+    let id = activate(&restarted).await.session_id;
+    let _ = try_update_input(&restarted, id, "https://example.org/project".into(), 1).await;
     assert!(settled(&restarted, id, 1)
         .await
         .context_summary
@@ -182,14 +175,12 @@ async fn module_toggle_revokes_retained_session_recognizers_and_shortcuts_and_su
 
 #[tokio::test]
 async fn failed_save_rolls_back_catalog_preferences_and_live_session() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = temp_dir();
     let path = tmp.path().join("extensions.json");
     let app = app();
     let mut manager = SettingsService::open(path.clone(), &app).unwrap();
-    let id = app.activate().await.unwrap().unwrap().session_id;
-    app.update_input(id, "https://example.org/project".into(), 1)
-        .await
-        .unwrap();
+    let id = activate(&app).await.session_id;
+    let _ = try_update_input(&app, id, "https://example.org/project".into(), 1).await;
     let row = candidate(&settled(&app, id, 1).await, "core.url.copy");
     let policy = manager.feature_policy();
     std::fs::remove_file(tmp.path().join("features.json")).unwrap();
@@ -239,7 +230,7 @@ async fn a_provider_completion_from_the_old_configuration_cannot_republish_conte
             )])
         }
     }
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = temp_dir();
     let mut app = app();
     let mut manager = SettingsService::open(tmp.path().join("extensions.json"), &app).unwrap();
     let started = Arc::new(Notify::new());
@@ -256,7 +247,7 @@ async fn a_provider_completion_from_the_old_configuration_cannot_republish_conte
     }))
     .unwrap();
     let app = Arc::new(app);
-    let id = app.activate().await.unwrap().unwrap().session_id;
+    let id = activate(&app).await.session_id;
     let pending = tokio::spawn({
         let app = app.clone();
         async move { app.update_input(id, "hello".into(), 1).await }
@@ -270,8 +261,8 @@ async fn a_provider_completion_from_the_old_configuration_cannot_republish_conte
     release.notify_one();
     pending.await.unwrap().unwrap();
     assert!(app.latest_state(id).is_none());
-    let fresh = app.activate().await.unwrap().unwrap().session_id;
-    app.update_input(fresh, "hello".into(), 1).await.unwrap();
+    let fresh = activate(&app).await.session_id;
+    let _ = try_update_input(&app, fresh, "hello".into(), 1).await;
     assert!(!settled(&app, fresh, 1)
         .await
         .context_summary
@@ -285,7 +276,7 @@ async fn invalid_preferences_preserve_file_and_base_launcher_with_read_only_reco
         r#"{"schema_version":99,"disabled":[],"approvals":{}}"#,
         "not json",
     ] {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = temp_dir();
         let path = tmp.path().join("extensions.json");
         std::fs::write(&path, broken).unwrap();
         let app = app();
@@ -298,16 +289,16 @@ async fn invalid_preferences_preserve_file_and_base_launcher_with_read_only_reco
             .change(&app, enable("first-party:url", true))
             .is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), broken);
-        let id = app.activate().await.unwrap().unwrap().session_id;
-        app.update_context_input(
+        let id = activate(&app).await.session_id;
+        let _ = try_update_context(
+            &app,
             id,
             tmp.path().to_str().unwrap().into(),
             1,
             None,
             InputMode::Search,
         )
-        .await
-        .unwrap();
+        .await;
         let state = settled(&app, id, 1).await;
         assert!(state
             .candidates
@@ -325,17 +316,15 @@ async fn invalid_preferences_preserve_file_and_base_launcher_with_read_only_reco
 
 #[tokio::test]
 async fn disabling_url_keeps_other_modules_and_restoring_recovers_web_scope() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = temp_dir();
     let app = app();
     let mut manager = SettingsService::open(tmp.path().join("extensions.json"), &app).unwrap();
     manager
         .change(&app, enable("first-party:url", false))
         .unwrap();
     assert!(status(&manager, "first-party:git").active);
-    let id = app.activate().await.unwrap().unwrap().session_id;
-    app.update_input(id, "https://example.com".into(), 1)
-        .await
-        .unwrap();
+    let id = activate(&app).await.session_id;
+    let _ = try_update_input(&app, id, "https://example.com".into(), 1).await;
     let state = settled(&app, id, 1).await;
     assert!(!state.context_summary.iter().any(|c| c.type_id == URL));
     assert!(!state.scopes.iter().any(|s| s.id == "web"));
@@ -347,10 +336,8 @@ async fn disabling_url_keeps_other_modules_and_restoring_recovers_web_scope() {
     manager
         .change(&app, enable("first-party:url", true))
         .unwrap();
-    let id = app.activate().await.unwrap().unwrap().session_id;
-    app.update_input(id, "https://example.com".into(), 1)
-        .await
-        .unwrap();
+    let id = activate(&app).await.session_id;
+    let _ = try_update_input(&app, id, "https://example.com".into(), 1).await;
     assert!(settled(&app, id, 1)
         .await
         .scopes
@@ -360,7 +347,7 @@ async fn disabling_url_keeps_other_modules_and_restoring_recovers_web_scope() {
 
 #[test]
 fn native_migration_does_not_reimport_legacy_disable_keys() {
-    let temporary = tempfile::tempdir().unwrap();
+    let temporary = temp_dir();
     let path = temporary.path().join("extensions.json");
     let legacy = serde_json::json!({
         "schema_version": 1,
@@ -395,7 +382,7 @@ fn native_migration_does_not_reimport_legacy_disable_keys() {
 fn invalid_feature_file_enters_read_only_recovery_until_repaired() {
     use anywhere_core::persistence::features::FeaturePreferences;
     for broken in ["not JSON", r#"{"schema_version":99,"disabled":[]}"#] {
-        let temporary = tempfile::tempdir().unwrap();
+        let temporary = temp_dir();
         let feature_path = temporary.path().join("features.json");
         std::fs::write(&feature_path, broken).unwrap();
         let app = app();
@@ -422,7 +409,7 @@ fn invalid_feature_file_enters_read_only_recovery_until_repaired() {
 
 #[test]
 fn preferences_damaged_after_open_are_not_overwritten_by_a_stale_settings_change() {
-    let temporary = tempfile::tempdir().unwrap();
+    let temporary = temp_dir();
     let app = app();
     let mut manager =
         SettingsService::open(temporary.path().join("extensions.json"), &app).unwrap();

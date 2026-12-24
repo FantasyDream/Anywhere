@@ -1,5 +1,5 @@
 use crate::ApplicationInfo;
-use anyhow::{ensure, Result};
+use anyhow::{bail, ensure, Result};
 use std::{
     ffi::{OsStr, OsString},
     os::windows::ffi::{OsStrExt, OsStringExt},
@@ -64,31 +64,12 @@ pub(super) fn window_application(window: HWND) -> Option<ApplicationInfo> {
     if thread == 0 || pid == 0 {
         return None;
     }
-    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
-    if process.is_null() {
-        return None;
-    }
-    let process = Process(process);
-    let mut path = vec![0; 32_768];
-    let mut length = u32::try_from(path.len()).ok()?;
-    if unsafe { QueryFullProcessImageNameW(process.0, 0, path.as_mut_ptr(), &mut length) } == 0 {
-        return None;
-    }
-    let path = PathBuf::from(OsString::from_wide(path.get(..length as usize)?));
-    let mut created = FILETIME::default();
-    let mut exited = FILETIME::default();
-    let mut kernel = FILETIME::default();
-    let mut user = FILETIME::default();
-    if unsafe { GetProcessTimes(process.0, &mut created, &mut exited, &mut kernel, &mut user) } == 0
-    {
-        return None;
-    }
+    let (path, created, _) = query_process_identity(pid)?;
     let mut current_pid = 0;
     if unsafe { GetWindowThreadProcessId(window, &mut current_pid) } != thread || current_pid != pid
     {
         return None;
     }
-    let created = (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime);
     let bundle_id = match super::applications::canonical_bundle_id(&path) {
         Some(id) => id.to_owned(),
         None => format!("windows.exe:{}", path.to_str()?.to_lowercase()),
@@ -133,37 +114,37 @@ pub(super) fn process_matches_editor_app(
     else {
         return false;
     };
-    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, child_pid) };
-    if process.is_null() {
+    let Some((image_path, ext_created, alive)) = query_process_identity(child_pid) else {
         return false;
+    };
+    super::applications::canonical_bundle_id(&image_path) == Some(application.bundle_id.as_str())
+        && alive
+        && ext_created >= expected_created
+}
+
+fn query_process_identity(pid: u32) -> Option<(PathBuf, u64, bool)> {
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if process.is_null() {
+        return None;
     }
     let process = Process(process);
     let mut path = vec![0_u16; 32_768];
-    let Ok(mut length) = u32::try_from(path.len()) else {
-        return false;
-    };
+    let mut length = u32::try_from(path.len()).ok()?;
     if unsafe { QueryFullProcessImageNameW(process.0, 0, path.as_mut_ptr(), &mut length) } == 0 {
-        return false;
+        return None;
     }
-    let Some(wide_path) = path.get(..length as usize) else {
-        return false;
-    };
-    let image_path = PathBuf::from(OsString::from_wide(wide_path));
-    if super::applications::canonical_bundle_id(&image_path) != Some(application.bundle_id.as_str())
-    {
-        return false;
-    }
+    let path = PathBuf::from(OsString::from_wide(path.get(..length as usize)?));
     let mut created = FILETIME::default();
     let mut exited = FILETIME::default();
     let mut kernel = FILETIME::default();
     let mut user = FILETIME::default();
     if unsafe { GetProcessTimes(process.0, &mut created, &mut exited, &mut kernel, &mut user) } == 0
     {
-        return false;
+        return None;
     }
     let alive = exited.dwLowDateTime == 0 && exited.dwHighDateTime == 0;
-    let ext_created = (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime);
-    alive && ext_created >= expected_created
+    let created = (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime);
+    Some((path, created, alive))
 }
 
 pub(super) fn wide(value: &OsStr) -> Result<Vec<u16>> {
@@ -278,7 +259,10 @@ pub(super) fn open_url_in_application(application: &Path, url_value: &str) -> Re
         "unsupported application URL scheme"
     );
     if parsed.scheme() == "obsidian" {
-        return open(parsed.as_str().as_ref());
+        // Obsidian on Windows registers a global protocol handler; launching it
+        // via the shell ignores the configured installation and can open a
+        // different copy. Refuse until exact-instance delivery is verified.
+        bail!("Opening an Obsidian vault in a specific installation is not supported on Windows");
     }
     let executable = super::applications::resolve_launch_executable(application)?;
     Command::new(&executable).arg(parsed.as_str()).spawn()?;

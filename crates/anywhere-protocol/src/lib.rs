@@ -5,6 +5,8 @@ mod execution;
 pub mod extension;
 mod identifiers;
 mod launcher;
+pub mod native_bridge;
+pub mod native_plugin;
 pub mod policy;
 pub mod web_bridge;
 pub mod web_plugin;
@@ -14,9 +16,9 @@ pub use candidate::{
     IconDescriptor, Scope, ScopeEntry,
 };
 pub use context::{
-    canonical_context_type, is_json_context, ContextCapturePresentation, ContextCaptureStatus,
-    ContextMatcher, ContextPresentation, ContextSource, InputMode, APPLICATION, DIRECTORY, FILE,
-    FILE_SELECTION, GIT_REPOSITORY, JSON_DOCUMENT, JSON_LEGACY, LAUNCHER_ENTRY_CONTEXT, TEXT, URL,
+    ContextCapturePresentation, ContextCaptureStatus, ContextMatcher, ContextPresentation,
+    ContextSource, InputMode, APPLICATION, DIRECTORY, FILE, FILE_SELECTION, GIT_REPOSITORY,
+    JSON_DOCUMENT, LAUNCHER_ENTRY_CONTEXT, TEXT, URL,
 };
 pub use execution::{
     ActionResult, ActionStatus, ExecutionSessionDetail, ExecutionSessionStatus,
@@ -28,7 +30,7 @@ pub use identifiers::{
     PROJECT_RUST,
 };
 pub use launcher::{
-    FileSearchProgress, LauncherState, SearchSourcePresentation, SearchSourceState,
+    CandidateList, FileSearchProgress, LauncherState, SearchSourcePresentation, SearchSourceState,
 };
 
 mod file_filter;
@@ -53,15 +55,6 @@ mod tests {
             state,
             serde_json::from_str(&serde_json::to_string(&state).unwrap()).unwrap()
         );
-    }
-
-    #[test]
-    fn legacy_json_type_normalizes_to_the_canonical_document_type() {
-        assert_eq!(canonical_context_type(JSON_LEGACY), JSON_DOCUMENT);
-        assert_eq!(canonical_context_type(JSON_DOCUMENT), JSON_DOCUMENT);
-        assert_eq!(canonical_context_type(URL), URL);
-        assert!(is_json_context(JSON_LEGACY) && is_json_context(JSON_DOCUMENT));
-        assert!(!is_json_context(TEXT));
     }
 
     #[test]
@@ -290,5 +283,43 @@ mod tests {
         let mut future_state = old_state;
         future_state["future_optional_field"] = serde_json::json!(true);
         assert!(serde_json::from_value::<LauncherState>(future_state).is_ok());
+    }
+
+    #[test]
+    fn candidate_list_append_page_round_trips_and_tracks_extension() {
+        let make = |id: &str| CandidatePresentation {
+            id: id.into(),
+            kind: CandidateKind::File,
+            is_menu: false,
+            file_kind: Some(FileObjectKind::File),
+            title: id.into(),
+            localized_titles: BTreeMap::new(),
+            subtitle: None,
+            shortcut: None,
+            icon: IconDescriptor { key: "file".into() },
+            score: 1.0,
+            group_id: "files".into(),
+            availability: Availability::enabled(),
+            command_id: Some("core.file.open".into()),
+            bundle_id: None,
+            owning_app: None,
+            menu_path: Vec::new(),
+            context_keys: Vec::new(),
+            execution_context_id: None,
+            execution_target_label: None,
+            primary_action: true,
+            section_label: None,
+        };
+        let base = CandidateList::from(vec![make("a"), make("b")]);
+        let mut extended = base.clone();
+        extended.append_page(vec![make("c")]);
+        assert!(CandidateList::extends(&extended, &base));
+        assert!(extended.starts_with(&base));
+        assert!(!CandidateList::ptr_eq(&extended, &base));
+        assert_eq!(extended.len(), 3);
+        assert_eq!(extended[2].id, "c");
+        let decoded: CandidateList =
+            serde_json::from_str(&serde_json::to_string(&extended).unwrap()).unwrap();
+        assert_eq!(decoded, extended);
     }
 }

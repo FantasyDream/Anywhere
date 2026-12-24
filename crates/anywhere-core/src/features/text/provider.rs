@@ -41,11 +41,6 @@ impl ContextProvider for TextProvider {
     }
 }
 
-/// Convenience for callers that need the text seed without the full engine.
-pub fn text_provider_contexts(raw: &str) -> Vec<ResolvedContext> {
-    text_context(raw).into_iter().collect()
-}
-
 /// Always emit the raw text for a non-empty input.
 pub fn text_context(input: &str) -> Option<ResolvedContext> {
     if input.trim().is_empty() {

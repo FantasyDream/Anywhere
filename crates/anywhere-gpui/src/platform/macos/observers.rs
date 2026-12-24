@@ -13,99 +13,63 @@ pub(in crate::platform) fn install_platform_observers() -> tokio::sync::mpsc::Re
     let center = NSNotificationCenter::defaultCenter();
     let workspace_center = NSWorkspace::sharedWorkspace().notificationCenter();
 
-    let lost_sender = sender.clone();
-    let lost_key = RcBlock::new(move |_: NonNull<NSNotification>| {
-        tracing::debug!("launcher_lost_key_notification");
-        if lost_sender
-            .try_send(PlatformEvent::LauncherLostKey)
-            .is_err()
-        {
-            tracing::warn!("platform_event_queue_full");
+    let observe_event = |target_center: &NSNotificationCenter,
+                         name: Option<&objc2_foundation::NSNotificationName>,
+                         object: Option<&objc2::runtime::AnyObject>,
+                         event: PlatformEvent,
+                         label: &'static str| {
+        let sender = sender.clone();
+        let block = RcBlock::new(move |_: NonNull<NSNotification>| {
+            if !label.is_empty() {
+                tracing::debug!("{label}");
+            }
+            if sender.try_send(event).is_err() {
+                tracing::warn!("platform_event_queue_full");
+            }
+        });
+        unsafe {
+            retain_observer(
+                target_center
+                    .addObserverForName_object_queue_usingBlock(name, object, None, &block),
+            );
         }
-    });
-    unsafe {
-        retain_observer(center.addObserverForName_object_queue_usingBlock(
-            Some(NSWindowDidResignKeyNotification),
+    };
+
+    for (name, object, event, label) in [
+        (
+            unsafe { Some(NSWindowDidResignKeyNotification) },
             Some(window.as_ref()),
-            None,
-            &lost_key,
-        ));
-    }
-
-    let key_sender = sender.clone();
-    let became_key = RcBlock::new(move |_: NonNull<NSNotification>| {
-        tracing::debug!("launcher_became_key_notification");
-        if key_sender
-            .try_send(PlatformEvent::LauncherBecameKey)
-            .is_err()
-        {
-            tracing::warn!("platform_event_queue_full");
-        }
-    });
-    unsafe {
-        retain_observer(center.addObserverForName_object_queue_usingBlock(
-            Some(NSWindowDidBecomeKeyNotification),
+            PlatformEvent::LauncherLostKey,
+            "launcher_lost_key_notification",
+        ),
+        (
+            unsafe { Some(NSWindowDidBecomeKeyNotification) },
             Some(window.as_ref()),
-            None,
-            &became_key,
-        ));
-    }
-
-    let inactive_sender = sender.clone();
-    let lost_active = RcBlock::new(move |_: NonNull<NSNotification>| {
-        tracing::debug!("launcher_application_lost_active_notification");
-        if inactive_sender
-            .try_send(PlatformEvent::ApplicationLostActive)
-            .is_err()
-        {
-            tracing::warn!("platform_event_queue_full");
-        }
-    });
-    unsafe {
-        retain_observer(center.addObserverForName_object_queue_usingBlock(
-            Some(NSApplicationDidResignActiveNotification),
+            PlatformEvent::LauncherBecameKey,
+            "launcher_became_key_notification",
+        ),
+        (
+            unsafe { Some(NSApplicationDidResignActiveNotification) },
             Some(application.as_ref()),
-            None,
-            &lost_active,
-        ));
-    }
-
-    let active_sender = sender.clone();
-    let became_active = RcBlock::new(move |_: NonNull<NSNotification>| {
-        tracing::debug!("launcher_application_became_active_notification");
-        if active_sender
-            .try_send(PlatformEvent::ApplicationBecameActive)
-            .is_err()
-        {
-            tracing::warn!("platform_event_queue_full");
-        }
-    });
-    unsafe {
-        retain_observer(center.addObserverForName_object_queue_usingBlock(
-            Some(NSApplicationDidBecomeActiveNotification),
+            PlatformEvent::ApplicationLostActive,
+            "launcher_application_lost_active_notification",
+        ),
+        (
+            unsafe { Some(NSApplicationDidBecomeActiveNotification) },
             Some(application.as_ref()),
-            None,
-            &became_active,
-        ));
+            PlatformEvent::ApplicationBecameActive,
+            "launcher_application_became_active_notification",
+        ),
+    ] {
+        observe_event(&center, name, object, event, label);
     }
-
-    let accessibility_sender = sender.clone();
-    let accessibility_changed = RcBlock::new(move |_: NonNull<NSNotification>| {
-        if accessibility_sender
-            .try_send(PlatformEvent::AccessibilityDisplayChanged)
-            .is_err()
-        {
-            tracing::warn!("platform_event_queue_full");
-        }
-    });
-    unsafe {
-        retain_observer(workspace_center.addObserverForName_object_queue_usingBlock(
-            Some(NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification),
-            None,
-            None,
-            &accessibility_changed,
-        ));
-    }
+    observe_event(
+        &workspace_center,
+        unsafe { Some(NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification) },
+        None,
+        PlatformEvent::AccessibilityDisplayChanged,
+        "",
+    );
 
     let destination_block = RcBlock::new(move |_: NonNull<NSNotification>| {
         if let Some(application) = NSWorkspace::sharedWorkspace().frontmostApplication() {

@@ -267,39 +267,33 @@ impl LauncherView {
         generation: u64,
         cx: &mut Context<Self>,
     ) {
-        let view = cx.weak_entity();
-        let window_handle = self.window_handle;
-        cx.defer(move |cx| {
-            let _ = window_handle.update(cx, |_, window, cx| {
-                let _ = view.update(cx, |this, cx| {
-                    if !this.presence.presented
-                        || this.screen != Screen::WebTool
-                        || this.web_surface.needs_resume
-                        || this.web_surface.opening
-                        || this.live_state.generation != generation
-                        || !event_handle_matches(this, &action.handle)
-                        || this.live.as_ref().is_none_or(|live| {
-                            live.web_runtime()
-                                .validate_web_host_action(&action)
-                                .is_err()
-                        })
-                    {
-                        return;
-                    }
-                    if action.kind == WebHostActionKind::Back || this.kind == ViewKind::ToolWindow {
-                        this.go_back(window, cx);
-                    } else {
-                        this.close_preview(cx);
-                        this.close_web_surface(cx);
-                        this.screen = Screen::Launcher;
-                        this.restore_parent_workspace(window, cx);
-                        this.notice = None;
-                        this.prepare_hide(cx);
-                        crate::platform::hide_main_window();
-                        cx.notify();
-                    }
-                });
-            });
+        self.defer_on_window(cx, move |this, window, cx| {
+            if !this.presence.presented
+                || this.screen != Screen::WebTool
+                || this.web_surface.needs_resume
+                || this.web_surface.opening
+                || this.live_state.generation != generation
+                || !event_handle_matches(this, &action.handle)
+                || this.live.as_ref().is_none_or(|live| {
+                    live.web_runtime()
+                        .validate_web_host_action(&action)
+                        .is_err()
+                })
+            {
+                return;
+            }
+            if action.kind == WebHostActionKind::Back || this.kind == ViewKind::ToolWindow {
+                this.go_back(window, cx);
+            } else {
+                this.close_preview(cx);
+                this.close_web_surface(cx);
+                this.screen = Screen::Launcher;
+                this.restore_parent_workspace(window, cx);
+                this.notice = None;
+                this.prepare_hide(cx);
+                crate::platform::hide_main_window();
+                cx.notify();
+            }
         });
     }
 
@@ -326,9 +320,7 @@ impl LauncherView {
         };
         let body = div()
             .p(px(metrics::SPACE_LG))
-            .flex()
-            .flex_col()
-            .gap(px(metrics::SPACE_SM))
+            .stack_vertical(metrics::SPACE_SM)
             .child(
                 div()
                     .font_weight(FontWeight::SEMIBOLD)

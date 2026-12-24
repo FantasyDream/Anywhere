@@ -5,6 +5,7 @@ use anywhere_protocol::web_plugin::{WebInvocation, WebPlatform};
 
 impl Application {
     pub fn replace_registry(&self, registry: crate::core::action::descriptor::ActionRegistry) {
+        let excluded = self.native_plugins.installed_ids().unwrap_or_default();
         let session_id = {
             let Ok(mut session) = self.session() else {
                 let mut web = self.web_plugins.lock_for_revoke();
@@ -21,7 +22,7 @@ impl Application {
                     return;
                 }
             };
-            let registry = match web.restore_actions(&registry) {
+            let registry = match web.restore_actions(&registry, &excluded) {
                 Ok(registry) => registry,
                 Err(error) => {
                     tracing::error!(%error, "replace_registry_restore_web_actions_failed");
@@ -47,16 +48,15 @@ impl Application {
         mut selection: crate::application::catalog::features::CatalogSelection,
         persist: impl FnOnce() -> Result<()>,
     ) -> Result<()> {
+        let excluded = self.native_plugins.installed_ids()?;
         let mut session = self.session()?;
-        let mut web = self
-            .web_plugins
-            .lock()
-            .map_err(|_| anyhow::anyhow!("Web service unavailable"))?;
-        selection.registry = web.restore_actions(&selection.registry)?;
+        let mut web = self.web_plugins.service()?;
+        selection.registry = web.restore_actions(&selection.registry, &excluded)?;
         selection.providers = web.restore_providers(
             &selection.providers,
             self.resolver.session.clone(),
             self.platform.clone(),
+            &excluded,
         )?;
         let retired = self
             .resolver
@@ -134,12 +134,11 @@ impl Application {
     /// Trusted Host composition boundary. No bridge exposes package approval/registration.
     /// Prepare every definition before swapping either catalog; errors leave both unchanged.
     pub fn publish_web_catalog(&self, mut catalog: WebPluginCatalog) -> Result<()> {
+        let excluded = self.native_plugins.installed_ids()?;
+        catalog.retain_entries(|id| !excluded.contains(id));
         let (session_id, restart) = {
             let mut session = self.session()?;
-            let mut web = self
-                .web_plugins
-                .lock()
-                .map_err(|_| anyhow::anyhow!("Web service unavailable"))?;
+            let mut web = self.web_plugins.service()?;
             web.preserve_matching(&mut catalog);
             let registry = web.prepare_registry(&catalog, &self.resolver.base_registry())?;
             let mut providers = self
@@ -193,70 +192,9 @@ impl Application {
             self.resolver.session.advance_execution();
             session.actions = self.resolver.base_registry();
             session.execution = Default::default();
-            if restart {
-                session
-                    .resolution
-                    .committed_contexts
-                    .retain(|context| !context.type_id.starts_with("plugin."));
-                session
-                    .resolution
-                    .context_cache
-                    .retain(|context| !context.type_id.starts_with("plugin."));
-            }
-            let restart = if let Some(revision) = revision {
-                let input = session.state.input.clone();
-                let selected_scope = session.state.selected_scope.clone();
-                let input_mode = session.input_mode;
-                self.file_search_source.clear();
-                session.begin_revision(revision, input.clone());
-                self.resolver
-                    .mark_current(session.state.session_id, revision);
-                Some((
-                    revision,
-                    input.clone(),
-                    selected_scope,
-                    input_mode,
-                    crate::application::session::resolver::seeds_from(&session, &input),
-                ))
-            } else {
-                None
-            };
-            (session.state.session_id, restart)
+            self.prepare_plugin_catalog_restart(&mut session, restart, revision)
         };
-        if let Some((revision, input, selected_scope, input_mode, seeds)) = restart {
-            if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-                self.spawn_search_sources(
-                    session_id,
-                    revision,
-                    &input,
-                    selected_scope.as_deref(),
-                    input_mode,
-                );
-                let resolver = self.resolver.clone();
-                runtime.spawn(async move {
-                    let started = std::time::Instant::now();
-                    let run = resolver.build_run(&resolver.execution(session_id, revision), seeds);
-                    if let Some(resolution) = resolver.resolve_until(session_id, run, started).await
-                    {
-                        let _ = resolver.commit(
-                            session_id,
-                            revision,
-                            resolution.contexts,
-                            resolution.diagnostics,
-                            resolution.complete,
-                            started,
-                        );
-                    }
-                });
-            } else {
-                // Synchronous embedders without a scheduler must reactivate rather
-                // than reuse a graph whose third-party authority has changed.
-                self.resolver.abandon_session();
-            }
-        } else {
-            self.resolver.recompute_current(session_id);
-        }
-        self.refresh_app_actions(session_id, None);
+        self.finish_plugin_catalog_publish(session_id, restart);
         Ok(())
     }
 
@@ -288,10 +226,7 @@ impl Application {
             "Launcher is not interactive"
         );
         let binding = {
-            let mut web = self
-                .web_plugins
-                .lock()
-                .map_err(|_| anyhow::anyhow!("Web service unavailable"))?;
+            let mut web = self.web_plugins.service()?;
             web.ensure_document_bindable(invocation_id)?;
             match old {
                 Some(old) => web.resume(old, platform)?,

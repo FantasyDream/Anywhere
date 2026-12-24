@@ -20,5 +20,10 @@ required-features = ["web-schema"]
 name = "generate_web_sdk_contract"
 required-features = ["web-schema"]
 
-[dev-dependencies]
+[[example]]
+name = "generate_native_plugin_schema"
+required-features = ["web-schema"]
 
+[[example]]
+name = "generate_native_sdk_contract"
+required-features = ["web-schema"]

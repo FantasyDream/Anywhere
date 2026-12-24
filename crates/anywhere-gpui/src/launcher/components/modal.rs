@@ -1,26 +1,5 @@
 use super::*;
 
-pub fn modal_shell(
-    id: &'static str,
-    icon: IconName,
-    badge_tint: gpui_kit::Hsla,
-    title: String,
-    description: String,
-    extra: Option<AnyElement>,
-    actions: Div,
-) -> AnyElement {
-    modal_shell_scaled(
-        id,
-        icon,
-        badge_tint,
-        title,
-        description,
-        extra,
-        actions,
-        1.0,
-    )
-}
-
 #[allow(clippy::too_many_arguments)]
 pub fn modal_shell_scaled(
     id: &'static str,

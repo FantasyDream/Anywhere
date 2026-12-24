@@ -7,12 +7,12 @@ use super::descriptor::{ActionDescriptor, ActionRegistry};
 use super::group::{groups, GroupMeta};
 use crate::core::context::{ContextSource, ContextValue, ResolvedContext};
 use crate::core::ranking::score::{self, UsageStats};
-use crate::core::search::candidate::{action_execution_candidate_id, Candidate};
+use crate::core::search::candidate::{execution_id, Candidate, CandidateTarget};
 use crate::core::search::candidate_source::{CandidateSource, SearchContext};
 use crate::core::search::query::{MatchLevel, Query, SearchFields};
 use crate::core::session::facts::{context_ownership, Ownership, SessionFacts};
 use anywhere_protocol::*;
-use std::cell::OnceCell;
+use std::{cell::OnceCell, sync::Arc};
 
 pub struct ActionMatcher<'a> {
     registry: &'a ActionRegistry,
@@ -52,21 +52,27 @@ impl CandidateSource for ActionMatcher<'_> {
     }
 
     fn candidates(&self, search: &SearchContext<'_>) -> Vec<Candidate> {
-        self.match_scoped_actions(search.query, search.contexts, search.scope_id)
+        self.match_scoped_actions_until(
+            search.query,
+            search.contexts,
+            search.scope_id,
+            search.should_continue,
+        )
     }
 }
 
 impl ActionMatcher<'_> {
     /// Every action the contexts make applicable, scored but not yet ordered.
     pub fn match_actions(&self, query: &Query, contexts: &[ResolvedContext]) -> Vec<Candidate> {
-        self.match_scoped_actions(query, contexts, None)
+        self.match_scoped_actions_until(query, contexts, None, None)
     }
 
-    fn match_scoped_actions(
+    fn match_scoped_actions_until(
         &self,
         query: &Query,
         contexts: &[ResolvedContext],
         scope_id: Option<&str>,
+        should_continue: Option<&(dyn Fn() -> bool + Sync)>,
     ) -> Vec<Candidate> {
         let searching = !query.is_empty();
         let group_filter =
@@ -78,6 +84,9 @@ impl ActionMatcher<'_> {
         let roots = crate::core::context::navigation::RootIndex::new(contexts);
         let mut candidates = Vec::new();
         for (context_index, context) in contexts.iter().enumerate() {
+            if should_continue.is_some_and(|check| !check()) {
+                return Vec::new();
+            }
             let text = match &context.value {
                 ContextValue::Text(text) => text.as_ref(),
                 _ => "",
@@ -102,14 +111,21 @@ impl ActionMatcher<'_> {
             // The qualifier depends on the context and query, not on each menu.
             // Compute it only if a title did not directly match.
             let qualified_query = OnceCell::new();
-            for action in self.registry.matching(context) {
+            let projection = OnceCell::new();
+            let app_group = OnceCell::new();
+            for (action_index, action) in self.registry.matching(context).enumerate() {
+                if action_index & 31 == 0 && should_continue.is_some_and(|check| !check()) {
+                    return Vec::new();
+                }
                 let group_id = match &context.value {
                     ContextValue::Application { bundle_id, .. }
                         if action.group_id == groups::APP =>
                     {
-                        groups::for_app(bundle_id)
+                        app_group
+                            .get_or_init(|| groups::for_app(bundle_id))
+                            .as_str()
                     }
-                    _ => action.group_id.clone(),
+                    _ => &action.group_id,
                 };
                 // The boundary is applied before query matching, availability and scoring.
                 if group_filter.is_some_and(|scope| scope != group_id) {
@@ -188,23 +204,30 @@ impl ActionMatcher<'_> {
                     stats,
                     self.now,
                 );
+                // Only visible rows need an owned target. Share it within this context and revision.
+                let (target, detail) = projection
+                    .get_or_init(|| (Arc::new(context.clone()), context.display_detail()));
                 candidates.push(Candidate {
                     guard: None,
                     usage: stats,
                     presentation: CandidatePresentation {
                         localized_titles: action.localized_titles.clone(),
-                        id: action_execution_candidate_id(action, context),
+                        id: execution_id(
+                            action,
+                            &context.type_id,
+                            roots.fingerprint(context_index),
+                        ),
                         kind: CandidateKind::Action,
                         is_menu: action.executor.is_menu(),
                         file_kind: None,
                         title: action.title.clone(),
-                        subtitle: Some(subtitle(action, context)),
+                        subtitle: Some(subtitle(action, context, detail)),
                         shortcut: action.shortcut.clone(),
                         icon: IconDescriptor {
                             key: action.icon.clone(),
                         },
                         score,
-                        group_id,
+                        group_id: group_id.to_owned(),
                         availability,
                         command_id: Some(action.id.clone()),
                         bundle_id: None,
@@ -216,7 +239,7 @@ impl ActionMatcher<'_> {
                         menu_path: action.menu_path.clone(),
                         context_keys: vec![roots.root_key(context_index).to_owned()],
                         execution_context_id: Some(context.id.clone()),
-                        execution_target_label: Some(context.display_detail()),
+                        execution_target_label: Some(detail.clone()),
                         primary_action: action.primary_action,
                         section_label: Some(match &context.value {
                             ContextValue::Application { name, .. }
@@ -227,10 +250,10 @@ impl ActionMatcher<'_> {
                             _ => self.registry.label(&action.group_id),
                         }),
                     },
-                    target: crate::core::search::candidate::CandidateTarget::from_shared_action(
-                        action.clone(),
-                        context.clone(),
-                    ),
+                    target: CandidateTarget::Action {
+                        action: action.clone(),
+                        context: Arc::clone(target),
+                    },
                 });
             }
         }
@@ -238,11 +261,7 @@ impl ActionMatcher<'_> {
     }
 }
 
-/// Home-only weighting: the ambient object leads, so its actions come first.
-///
-/// There is deliberately no per-group term here: Git actions only ever accept a
-/// `git.repository` context, so a rule keyed on a directory could never apply.
-fn subtitle(action: &ActionDescriptor, context: &ResolvedContext) -> String {
+fn subtitle(action: &ActionDescriptor, context: &ResolvedContext, detail: &str) -> String {
     if !action.menu_path.is_empty() {
         return action.menu_path.join(" › ");
     }
@@ -250,11 +269,10 @@ fn subtitle(action: &ActionDescriptor, context: &ResolvedContext) -> String {
     if matches!(&context.value, ContextValue::Extension(_)) {
         return action.subtitle.clone().unwrap_or_default();
     }
-    let detail = context.display_detail();
     match &action.subtitle {
         Some(subtitle) if detail.trim().is_empty() => subtitle.clone(),
         Some(subtitle) => format!("{subtitle} · {detail}"),
-        None => detail,
+        None => detail.to_owned(),
     }
 }
 
@@ -275,29 +293,124 @@ fn qualified_app_query(query: &Query, value: &ContextValue) -> Option<Query> {
             bundle_id.rsplit('.').next().unwrap_or(bundle_id).into(),
         ],
     );
-    let mut qualified = false;
-    let remaining: Vec<_> = query
-        .tokens
-        .iter()
-        .filter(|token| {
-            if matches!(
-                fields.matched(&Query::parse(token)),
-                Some(MatchLevel::Exact | MatchLevel::Prefix | MatchLevel::WordPrefix)
-            ) {
-                qualified = true;
-                false
-            } else {
-                true
+    let mut qualifying = std::collections::HashSet::new();
+    let check = |token: &str| {
+        matches!(
+            fields.matched(&Query::parse(token)),
+            Some(MatchLevel::Exact | MatchLevel::Prefix | MatchLevel::WordPrefix)
+        )
+    };
+    for token in query.dedup_tokens() {
+        if check(token) {
+            qualifying.insert(token);
+        }
+    }
+    if let Some(tail_start) = query.overflow_tail_start() {
+        let mut tail_seen = std::collections::HashSet::new();
+        for token in query.normalized_query[tail_start..].split_whitespace() {
+            if !qualifying.contains(token) && tail_seen.insert(token) && check(token) {
+                qualifying.insert(token);
             }
-        })
-        .cloned()
-        .collect();
-    if !qualified {
+        }
+    }
+    if qualifying.is_empty() {
         return Some(query.clone());
     }
+    let remaining: Vec<&str> = query
+        .tokens()
+        .filter(|token| !qualifying.contains(token))
+        .collect();
     if remaining.is_empty() {
         None
     } else {
         Some(Query::parse(&remaining.join(" ")))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::action::availability::AvailabilityRule;
+    use crate::core::action::bundle::ActionSpec;
+    use crate::core::action::handler::{ActionHandler, ExecutionOutput};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct Noop;
+    impl ActionHandler for Noop {
+        fn execute(
+            &self,
+            _: &ResolvedContext,
+            _: &dyn anywhere_platform::Platform,
+        ) -> anyhow::Result<ExecutionOutput> {
+            Ok(ExecutionOutput::dismiss())
+        }
+    }
+
+    #[test]
+    fn action_matcher_aborts_when_cancelled_mid_matching() {
+        let mut registry = ActionRegistry::default();
+        for index in 0..80 {
+            let id = Box::leak(format!("test.action.{index}").into_boxed_str());
+            let title = Box::leak(format!("Run Action {index}").into_boxed_str());
+            registry
+                .register(
+                    ActionSpec {
+                        localized_titles: &[],
+                        id,
+                        title,
+                        accepts: TEXT,
+                        handler: &Noop,
+                        availability: AvailabilityRule::Enabled,
+                        base_priority: 0,
+                        icon: "copy",
+                        aliases: &[],
+                        keywords: &[],
+                        primary_action: false,
+                    }
+                    .descriptor("test"),
+                )
+                .unwrap();
+        }
+        let context = ResolvedContext::new(
+            TEXT,
+            ContextValue::Text("hello".into()),
+            ContextSource::UserInput,
+            "fixture",
+        );
+        let facts = SessionFacts::default();
+        let no_usage = |_: &str, _: &str| UsageStats::default();
+        let matcher = ActionMatcher::new(&registry, &no_usage, &facts, 0, |_| 0);
+        let checks = std::sync::atomic::AtomicUsize::new(0);
+        let cancelled = AtomicBool::new(false);
+        let candidates = matcher.match_scoped_actions_until(
+            &Query::parse("action"),
+            &[context],
+            None,
+            Some(&|| {
+                if checks.fetch_add(1, Ordering::Relaxed) >= 2 {
+                    cancelled.store(true, Ordering::Relaxed);
+                    false
+                } else {
+                    true
+                }
+            }),
+        );
+        assert!(cancelled.load(Ordering::Relaxed));
+        assert!(candidates.is_empty());
+    }
+
+    #[test]
+    fn qualified_app_query_deduplicates_repeated_tokens() {
+        let app = ContextValue::Application {
+            name: "Safari".into(),
+            bundle_id: "com.apple.Safari".into(),
+        };
+        let repeated_miss = Query::parse(&"copy ".repeat(500));
+        let unchanged = qualified_app_query(&repeated_miss, &app).unwrap();
+        assert_eq!(unchanged.normalized_query, repeated_miss.normalized_query);
+
+        let repeated_app = Query::parse(&format!("{} reload {}", "safari ".repeat(100), "safari"));
+        let filtered = qualified_app_query(&repeated_app, &app).unwrap();
+        assert_eq!(filtered.normalized_query, "reload");
     }
 }

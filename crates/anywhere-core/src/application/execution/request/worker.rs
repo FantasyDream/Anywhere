@@ -1,6 +1,7 @@
 //! Blocking execution and handoff to independent Web/process lifetimes.
 use super::{ExecutionOutcome, ExecutionRequest};
 use anyhow::{bail, Context, Result};
+use std::sync::Arc;
 
 impl ExecutionRequest {
     pub fn spawn(self) -> tokio::task::JoinHandle<Result<ExecutionOutcome>> {
@@ -69,6 +70,45 @@ impl ExecutionRequest {
                 crate::features::applications::launch::execute(path, self.platform.as_ref())?
             }
         };
+        let mut native_usage = None;
+        if let Some(command) = output.native_command.take() {
+            candidate.validate()?;
+            let context = candidate
+                .context()
+                .context("native action has no invocation input")?;
+            let runtime = command.runtime;
+            let current: crate::application::native_plugins::NativeCurrent = Arc::new({
+                let resolver = self.resolver.clone();
+                let validity = self.validity.clone();
+                move || validity.is_current(&resolver)
+            });
+            let execution = match runtime {
+                anywhere_protocol::native_plugin::NativeCommandRuntime::Background => {
+                    self.native_plugins.start_background(
+                        &command,
+                        context,
+                        session_id,
+                        revision,
+                        &self.source_app,
+                        current,
+                    )?
+                }
+                anywhere_protocol::native_plugin::NativeCommandRuntime::Workspace => {
+                    self.native_plugins.start_workspace(
+                        &command,
+                        context,
+                        session_id,
+                        revision,
+                        &self.source_app,
+                        current,
+                    )?
+                }
+            };
+            output.view = execution.view;
+            output.close_window = execution.close_window;
+            output.text = execution.message;
+            native_usage = execution.usage;
+        }
         if let Some(command) = output.web_command.take() {
             candidate.validate()?;
             // Mint the invocation under the same lock used by hide/activation/catalog
@@ -107,7 +147,9 @@ impl ExecutionRequest {
         // needs, and report "expired" for an action the user watched succeed. Currency
         // is enforced before the side effect: once when the request arrives, once when
         // the worker starts.
-        let history_result = if self.records_usage {
+        let history_result = if let Some(usage) = native_usage {
+            resolver.record_usage(&usage.action_id, &usage.context_type, &usage.source_app)
+        } else if self.records_usage {
             resolver.record_usage(
                 self.record_id.as_str(),
                 &self.context_type,

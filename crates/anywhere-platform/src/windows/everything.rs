@@ -219,7 +219,7 @@ pub(super) fn search(
     }
     let roots: Vec<_> = roots
         .iter()
-        .map(|root| (root.as_path(), index_path(root)))
+        .map(|root| (root.as_path(), normalized_scope_path(root)))
         .collect();
     let search_roots = roots
         .iter()
@@ -276,7 +276,7 @@ pub(super) fn search(
     })
 }
 
-fn index_path(path: &Path) -> Cow<'_, Path> {
+pub(super) fn normalized_scope_path(path: &Path) -> Cow<'_, Path> {
     let Some(Component::Prefix(prefix)) = path.components().next() else {
         return Cow::Borrowed(path);
     };
@@ -295,8 +295,8 @@ fn index_path(path: &Path) -> Cow<'_, Path> {
     }
 }
 
-fn scoped_path(path: &Path, roots: &[(&Path, Cow<'_, Path>)]) -> Option<PathBuf> {
-    let path = index_path(path);
+pub(super) fn scoped_path(path: &Path, roots: &[(&Path, Cow<'_, Path>)]) -> Option<PathBuf> {
+    let path = normalized_scope_path(path);
     roots.iter().find_map(|(root, indexed)| {
         let mut remaining = path.components();
         for expected in indexed.components() {
@@ -330,7 +330,7 @@ mod tests {
             ),
         ] {
             let root = Path::new(root);
-            let roots = [(root, index_path(root))];
+            let roots = [(root, normalized_scope_path(root))];
             assert_eq!(
                 scoped_path(Path::new(child), &roots),
                 Some(root.join("报告.txt"))
@@ -341,7 +341,7 @@ mod tests {
         assert_eq!(
             scoped_path(
                 Path::new(r"C:\Data\..\outside.txt"),
-                &[(root, index_path(root))]
+                &[(root, normalized_scope_path(root))]
             ),
             None
         );

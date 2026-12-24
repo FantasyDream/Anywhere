@@ -171,6 +171,9 @@ impl LauncherView {
                 "browser.workbench" => {
                     self.open_browser_workbench(&input, window, cx);
                 }
+                "plugin.workspace" => {
+                    self.open_plugin_workspace(input, window, cx);
+                }
                 _ => {
                     self.web_surface.unsupported_tool = Some((id, input));
                     self.open_screen(Screen::UnsupportedTool, window, cx);

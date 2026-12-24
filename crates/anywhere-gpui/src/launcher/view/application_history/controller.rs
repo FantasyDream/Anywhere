@@ -99,6 +99,7 @@ impl LauncherView {
         force_refresh: bool,
         cx: &mut Context<Self>,
     ) {
+        self.app_history.pending.cancel();
         self.app_history.model.query_generation =
             self.app_history.model.query_generation.wrapping_add(1);
         let request_id = self.app_history.model.query_generation;
@@ -139,6 +140,7 @@ impl LauncherView {
             force_refresh,
             "application_history_search_started"
         );
+        self.app_history.pending.record_dispatched();
         let receiver = live.search_app_history(
             session_id,
             request_id,
@@ -158,21 +160,20 @@ impl LauncherView {
         let generation = self.app_history.model.query_generation;
         self.app_history.model.close_object_actions();
         self.app_history.model.loading = true;
-        cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(120))
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                if generation != this.app_history.model.query_generation
+        self.app_history.pending.schedule(
+            Duration::from_millis(120),
+            cx,
+            move |this, pending_rev, cx| {
+                if !this.app_history.pending.take_if_current(pending_rev)
+                    || generation != this.app_history.model.query_generation
                     || this.screen != Screen::ApplicationHistory
                 {
                     return;
                 }
                 this.request_app_history_search(cx);
                 cx.notify();
-            });
-        })
-        .detach();
+            },
+        );
     }
 
     pub(in crate::launcher::view) fn poll_app_history_search(
@@ -183,11 +184,9 @@ impl LauncherView {
         query: String,
         cx: &mut Context<Self>,
     ) {
-        cx.spawn(async move |this, cx| {
-            let event = receiver
-                .await
-                .unwrap_or_else(|error| Err(error.to_string()));
-            let _ = this.update(cx, |this, cx| {
+        self.poll_tool_request(
+            receiver,
+            move |this| {
                 tracing::debug!(
                     request_id,
                     current_request = this.app_history.model.query_generation,
@@ -196,13 +195,13 @@ impl LauncherView {
                     current_query = %this.app_history.model.query,
                     "application_history_search_event"
                 );
-                if request_id != this.app_history.model.query_generation
-                    || this.screen != Screen::ApplicationHistory
-                    || this.app_history.model.selected_source.as_deref() != Some(source_id.as_str())
-                    || this.app_history.model.query != query
-                {
-                    return;
-                }
+                request_id == this.app_history.model.query_generation
+                    && this.screen == Screen::ApplicationHistory
+                    && this.app_history.model.selected_source.as_deref() == Some(source_id.as_str())
+                    && this.app_history.model.query == query
+            },
+            |this, event, _| {
+                this.app_history.pending.record_accepted();
                 match event {
                     Ok(snapshot) => {
                         this.app_history.model.apply(snapshot);
@@ -214,6 +213,7 @@ impl LauncherView {
                         }
                     }
                     Err(error) => {
+                        let error = error.unwrap_or_else(|| "host request closed".to_owned());
                         tracing::warn!(%error, "app_history_search_failed");
                         this.app_history.model.fail();
                         this.set_notice(
@@ -222,10 +222,9 @@ impl LauncherView {
                         );
                     }
                 }
-                cx.notify();
-            });
-        })
-        .detach();
+            },
+            cx,
+        );
     }
 
     pub(in crate::launcher::view) fn release_app_history_session(&mut self) {
@@ -259,7 +258,14 @@ impl LauncherView {
             (self.live.clone(), self.app_history.model.item_for_action())
         {
             if !item.can_open {
+                let unsupported_vault = item.kind == "directory";
                 self.copy_selected_history_item(cx);
+                if unsupported_vault {
+                    self.set_notice(
+                        "Opening an Obsidian vault in a specific installation is not supported on Windows.",
+                        components::NoticeKind::Warning,
+                    );
+                }
                 return;
             }
             let session_generation = self.app_history.model.session_generation;
@@ -373,40 +379,39 @@ impl LauncherView {
         cx.notify();
     }
 
+    fn set_app_history_menu_flags(
+        &mut self,
+        page_actions: bool,
+        fallback_actions: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.app_history.model.close_object_actions();
+        self.app_history.model.page_actions_open = page_actions;
+        self.app_history.model.fallback_actions_open = fallback_actions;
+        self.app_history.model.fallback_action_selected = 0;
+        self.notice = None;
+        cx.notify();
+    }
+
     pub(in crate::launcher::view) fn toggle_app_history_page_actions(
         &mut self,
         cx: &mut Context<Self>,
     ) {
-        self.app_history.model.close_object_actions();
-        self.app_history.model.fallback_actions_open = false;
-        self.app_history.model.page_actions_open = !self.app_history.model.page_actions_open;
-        self.notice = None;
-        cx.notify();
+        self.set_app_history_menu_flags(!self.app_history.model.page_actions_open, false, cx);
     }
 
     pub(in crate::launcher::view) fn open_fallback_app_history_actions(
         &mut self,
         cx: &mut Context<Self>,
     ) {
-        self.app_history.model.close_object_actions();
-        self.app_history.model.page_actions_open = false;
-        self.app_history.model.fallback_actions_open = true;
-        self.app_history.model.fallback_action_selected = 0;
-        self.notice = None;
-        cx.notify();
+        self.set_app_history_menu_flags(false, true, cx);
     }
 
     pub(in crate::launcher::view) fn toggle_fallback_app_history_actions(
         &mut self,
         cx: &mut Context<Self>,
     ) {
-        let open = !self.app_history.model.fallback_actions_open;
-        self.app_history.model.close_object_actions();
-        self.app_history.model.page_actions_open = false;
-        self.app_history.model.fallback_actions_open = open;
-        self.app_history.model.fallback_action_selected = 0;
-        self.notice = None;
-        cx.notify();
+        self.set_app_history_menu_flags(false, !self.app_history.model.fallback_actions_open, cx);
     }
 
     pub(in crate::launcher::view) fn execute_fallback_app_history_action(
@@ -523,23 +528,25 @@ impl LauncherView {
             return KeyFlow::Handled;
         }
         if self.app_history.model.object_actions_active {
-            match input.key {
-                "down" | "up" => {
-                    if input.key == "down" {
-                        self.app_history.model.select_object_action_next();
+            let scroll = self.app_history.actions_scroll.clone();
+            return self.handle_action_menu_key(
+                input.key,
+                &scroll,
+                |this, down| {
+                    if down {
+                        this.app_history.model.select_object_action_next();
                     } else {
-                        self.app_history.model.select_object_action_previous();
+                        this.app_history.model.select_object_action_previous();
                     }
-                    self.app_history
-                        .actions_scroll
-                        .scroll_to_item(self.app_history.model.object_action_selected);
-                }
-                "enter" | "return" => self.execute_selected_app_history_action(cx),
-                "escape" => self.app_history.model.close_object_actions(),
-                _ => return KeyFlow::Handled,
-            }
-            cx.notify();
-            return KeyFlow::Handled;
+                    this.app_history.model.object_action_selected
+                },
+                |this, cx| {
+                    this.execute_selected_app_history_action(cx);
+                    true
+                },
+                |this| this.app_history.model.close_object_actions(),
+                cx,
+            );
         }
         KeyFlow::Continue
     }
@@ -565,31 +572,39 @@ impl LauncherView {
                         .min(count.saturating_sub(1))
                 };
                 self.app_history.model.close_object_actions();
-                self.app_history.model.selected = target;
-                self.reveal_result_row(target);
-                cx.notify();
+                self.select_and_reveal(
+                    |this| {
+                        this.app_history.model.selected = target;
+                        target
+                    },
+                    cx,
+                );
             }
-            "down" => {
-                self.app_history.model.select_next();
-                self.reveal_result_row(self.app_history.model.selected);
-                cx.notify();
-            }
-            "up" => {
-                self.app_history.model.select_previous();
-                self.reveal_result_row(self.app_history.model.selected);
-                cx.notify();
+            "down" | "up" => {
+                let down = input.key == "down";
+                self.select_and_reveal(
+                    |this| {
+                        if down {
+                            this.app_history.model.select_next();
+                        } else {
+                            this.app_history.model.select_previous();
+                        }
+                        this.app_history.model.selected
+                    },
+                    cx,
+                );
             }
             "enter" | "return" => self.use_selected_history_item(cx),
-            "escape" => {
-                if !self.app_history.model.query.is_empty() {
-                    self.app_history.clear_input(window, cx);
-                    self.app_history.model.set_query(String::new());
-                    self.schedule_app_history_search(cx);
-                    cx.notify();
-                } else {
-                    self.go_back(window, cx);
-                }
-            }
+            "escape" => self.clear_query_or_go_back(
+                !self.app_history.model.query.is_empty(),
+                |this, window, cx| {
+                    this.app_history.clear_input(window, cx);
+                    this.app_history.model.set_query(String::new());
+                    this.schedule_app_history_search(cx);
+                },
+                window,
+                cx,
+            ),
             _ => {}
         }
     }

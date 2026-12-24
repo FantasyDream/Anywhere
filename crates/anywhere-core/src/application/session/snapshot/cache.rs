@@ -91,17 +91,20 @@ pub(super) fn prepare(
         });
         offers
     });
-    let current: HashMap<_, _> = input
+    let mut current: HashMap<_, (&ResolvedContext, Option<Arc<ResolvedContext>>)> = input
         .contexts
         .iter()
-        .map(|context| (&context.id, context))
+        .map(|context| (context.id.as_str(), (context, None)))
         .collect();
     for candidate in &mut offers.candidates {
         if let CandidateTarget::Action { context, .. } = &mut candidate.target {
             // Cached offers carry no authority across revisions. Rebind their
-            // execution payload to this request's exact captured context.
-            if let Some(latest) = current.get(&context.id) {
-                *context = Arc::new((*latest).clone());
+            // execution payload to this request's exact captured context,
+            // sharing one Arc per Context ID within this rebind call.
+            if let Some((latest, shared)) = current.get_mut(context.id.as_str()) {
+                *context = shared
+                    .get_or_insert_with(|| Arc::new((*latest).clone()))
+                    .clone();
             }
         }
     }
@@ -150,6 +153,7 @@ mod tests {
                     search_candidates: &[],
                     object_actions: &[],
                     now: 1,
+                    should_continue: None,
                 }
             };
         }

@@ -10,6 +10,7 @@ mod packages;
 mod settings;
 
 use crate::application::{
+    native_plugins::NativePackageStore,
     settings_service::SettingsService,
     web_plugins::{WebDocumentBinding, WebPackageStore},
     Application,
@@ -18,13 +19,13 @@ use crate::features::{
     application_history::service::HistoryService, browser::service::BrowserWorkbenchService,
     clipboard::service::HistoryService as ClipboardService,
 };
-use anyhow::{Context, Result};
+use anyhow::Result;
 use anywhere_protocol::web_plugin::WebPlatform;
 pub use documents::WebDocumentView;
 pub use error::{RuntimeError, RuntimeErrorKind, RuntimeResult};
-pub use packages::WebPackageOperation;
+pub use packages::{NativePackageOperation, WebPackageOperation};
 use std::{
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{Arc, Mutex},
 };
 
@@ -54,6 +55,7 @@ struct SharedServices {
     history: Arc<HistoryService>,
     browser: Arc<BrowserWorkbenchService>,
     web_packages: Mutex<Option<WebPackageStore>>,
+    native_packages: Mutex<Option<NativePackageStore>>,
     web_platform: Option<WebPlatform>,
     paths: RuntimePaths,
 }
@@ -110,12 +112,6 @@ impl ApplicationRuntime {
     pub fn application(&self) -> &Arc<Application> {
         &self.application
     }
-}
-
-pub fn canonical_existing(path: impl AsRef<Path>) -> Result<PathBuf> {
-    let path = path.as_ref();
-    path.canonicalize()
-        .with_context(|| format!("path does not exist: {}", path.display()))
 }
 
 #[cfg(test)]

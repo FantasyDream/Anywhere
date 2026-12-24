@@ -27,9 +27,7 @@ impl LauncherView {
         let title = l10n::unsupported_tool(self.locale);
         let description = l10n::unsupported_tool_description(self.locale);
         let mut sections = div()
-            .flex()
-            .flex_col()
-            .gap(px(metrics::SPACE_MD))
+            .stack_vertical(metrics::SPACE_MD)
             .p(px(metrics::SPACE_LG))
             .child(
                 div()
@@ -41,9 +39,7 @@ impl LauncherView {
                 div()
                     .rounded(px(metrics::CONTROL_RADIUS))
                     .p(px(metrics::SPACE_MD))
-                    .flex()
-                    .flex_col()
-                    .gap(px(metrics::SPACE_SM))
+                    .stack_vertical(metrics::SPACE_SM)
                     .child(
                         div()
                             .text_size(px(metrics::CAPTION_SIZE))
@@ -65,9 +61,7 @@ impl LauncherView {
                 div()
                     .rounded(px(metrics::CONTROL_RADIUS))
                     .p(px(metrics::SPACE_MD))
-                    .flex()
-                    .flex_col()
-                    .gap(px(metrics::SPACE_SM))
+                    .stack_vertical(metrics::SPACE_SM)
                     .child(
                         div()
                             .text_size(px(metrics::CAPTION_SIZE))

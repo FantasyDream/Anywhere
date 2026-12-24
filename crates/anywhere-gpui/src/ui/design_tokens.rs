@@ -615,6 +615,11 @@ pub mod metrics {
     pub const ROW_KEYCAP_ICON_SIZE: f32 = 12.0;
     pub const SETTINGS_ACTION_HEIGHT: f32 = 36.0;
     pub const EMPTY_STATE_MIN_HEIGHT: f32 = 180.0;
+    pub const PLUGIN_WORKSPACE_FORMULA_MIN_WIDTH: f32 = 120.0;
+    pub const PLUGIN_WORKSPACE_CONTROLS_MIN_WIDTH: f32 = 220.0;
+    pub const PLUGIN_WORKSPACE_HEADER_HEIGHT: f32 = 34.0;
+    pub const PLUGIN_WORKSPACE_NARROW_WIDTH: f32 = 680.0;
+    pub const BADGE_RADIUS: f32 = 5.0;
 }
 
 pub mod fonts {

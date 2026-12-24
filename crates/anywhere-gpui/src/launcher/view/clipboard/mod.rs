@@ -22,13 +22,12 @@ pub(super) struct ClipboardControls {
     pub(super) delete_cancel_focus: Option<FocusHandle>,
     pub(super) delete_confirm_focus: Option<FocusHandle>,
     pub(super) delete_return_focus: Option<FocusHandle>,
-    pub(super) search_task: Option<gpui_kit::Task<()>>,
     _input_edits: Option<Subscription>,
 }
 
 impl SearchTool<ClipboardPageModel, ClipboardControls> {
     pub(super) fn release_workspace(&mut self) {
-        self.controls.search_task = None;
+        self.pending.cancel();
         self.controls.inspector = None;
         self.controls.confirmation = None;
         self.model = ClipboardPageModel {

@@ -106,7 +106,7 @@ impl AsyncCandidateSource for StreamingFiles {
 #[tokio::test]
 async fn streaming_completion_and_failure_preserve_the_frozen_selection_and_report_coverage() {
     for (fail, freeze) in [(false, false), (false, true), (true, false), (true, true)] {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = temp_dir();
         let make = |name: &str| {
             let path = temp.path().join(name);
             std::fs::write(&path, "").unwrap();
@@ -123,7 +123,7 @@ async fn streaming_completion_and_failure_preserve_the_frozen_selection_and_repo
         });
         let mut app = app(Arc::new(TestPlatform::default()));
         app.register_async_candidate_source(source.clone()).unwrap();
-        let id = app.activate().await.unwrap().unwrap().session_id;
+        let id = activate(&app).await.session_id;
         app.update_file_search_input(id, "report".into(), 1, FileSearchFilter::All)
             .await
             .unwrap();
@@ -204,7 +204,7 @@ async fn file_search_entry_is_a_real_action_without_context_or_scope_and_support
         Box::new(SharedHistory(history.clone())),
         vec![],
     );
-    let id = app.activate().await.unwrap().unwrap().session_id;
+    let id = activate(&app).await.session_id;
     let actions = app.shortcut_actions().unwrap();
     let action = actions
         .iter()
@@ -213,9 +213,7 @@ async fn file_search_entry_is_a_real_action_without_context_or_scope_and_support
     assert_eq!(action.context_types, ["core.launcher"]);
     let ids = std::slice::from_ref(&action.action_id);
     assert_eq!(app.supported_shortcut_actions(ids).unwrap(), ids);
-    app.update_context_input(id, "".into(), 1, None, InputMode::Search)
-        .await
-        .unwrap();
+    let _ = try_update_context(&app, id, "".into(), 1, None, InputMode::Search).await;
     let state = settled(&app, id, 1).await;
     assert!(state.context_summary.is_empty());
     assert!(state.scopes.is_empty());
@@ -232,27 +230,20 @@ async fn file_search_entry_is_a_real_action_without_context_or_scope_and_support
         "hidden entry still supports Action shortcuts"
     );
     assert_eq!(
-        app.execute(id, 1, binding[0].id.clone())
+        execute_candidate(&app, id, 1, binding[0].id.clone())
             .await
-            .unwrap()
             .view,
         Some(HostView::FileSearch)
     );
-    app.update_context_input(id, "文件搜索".into(), 2, None, InputMode::Search)
-        .await
-        .unwrap();
+    let _ = try_update_context(&app, id, "文件搜索".into(), 2, None, InputMode::Search).await;
     let state = settled(&app, id, 2).await;
-    let entry = state
-        .candidates
-        .iter()
-        .find(|c| c.command_id.as_deref() == Some("core.files.search"))
-        .unwrap();
+    let entry = candidate_row(&state, "core.files.search");
     assert!(state
         .context_summary
         .iter()
         .all(|c| c.type_id != "core.launcher"));
     assert!(state.scopes.iter().all(|s| s.id != "tools"));
-    let output = app.execute(id, 2, entry.id.clone()).await.unwrap();
+    let output = execute_candidate(&app, id, 2, entry.id.clone()).await;
     assert_eq!(output.view, Some(HostView::FileSearch));
     assert!(!output.close_window && output.output_text.is_none());
     assert!(platform.calls.lock().unwrap().is_empty());
@@ -265,15 +256,15 @@ async fn file_search_entry_is_a_real_action_without_context_or_scope_and_support
         .execute_count,
         2
     );
-    app.update_context_input(
+    let _ = try_update_context(
+        &app,
         id,
         "unrelated".into(),
         3,
         Some("folder".into()),
         InputMode::Environment,
     )
-    .await
-    .unwrap();
+    .await;
     let state = settled(&app, id, 3).await;
     assert!(!state
         .candidates
@@ -284,9 +275,8 @@ async fn file_search_entry_is_a_real_action_without_context_or_scope_and_support
         .unwrap();
     assert_eq!(binding.len(), 1);
     assert_eq!(
-        app.execute(id, 3, binding[0].id.clone())
+        execute_candidate(&app, id, 3, binding[0].id.clone())
             .await
-            .unwrap()
             .view,
         Some(HostView::FileSearch)
     );
@@ -300,7 +290,7 @@ async fn workspace_entry_requires_a_matching_name_or_explicit_alias() {
         Box::new(MemoryUsage::default()),
         vec![],
     );
-    let id = app.activate().await.unwrap().unwrap().session_id;
+    let id = activate(&app).await.session_id;
     let cases = [
         ("File Search", true),
         ("files", true),
@@ -315,9 +305,8 @@ async fn workspace_entry_requires_a_matching_name_or_explicit_alias() {
     ];
     for (index, (query, expected)) in cases.iter().enumerate() {
         let revision = index as Revision + 1;
-        app.update_context_input(id, (*query).into(), revision, None, InputMode::Search)
-            .await
-            .unwrap();
+        let _ =
+            try_update_context(&app, id, (*query).into(), revision, None, InputMode::Search).await;
         let state = settled(&app, id, revision).await;
         assert_eq!(
             state
@@ -339,7 +328,7 @@ async fn workspace_entry_requires_a_matching_name_or_explicit_alias() {
 
 #[tokio::test]
 async fn preview_requires_a_current_file_row_and_never_executes_or_records_usage() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = temp_dir();
     let path = temp.path().canonicalize().unwrap().join("report.txt");
     std::fs::write(&path, "hello").unwrap();
     let platform = Arc::new(TestPlatform::default());
@@ -358,10 +347,8 @@ async fn preview_requires_a_current_file_row_and_never_executes_or_records_usage
         false,
     ))
     .unwrap();
-    let id = app.activate().await.unwrap().unwrap().session_id;
-    app.update_context_input(id, "report".into(), 1, None, InputMode::FileSearch)
-        .await
-        .unwrap();
+    let id = activate(&app).await.session_id;
+    let _ = try_update_context(&app, id, "report".into(), 1, None, InputMode::FileSearch).await;
     let state = files_ready(&app, id, 1).await;
     assert!(
         state.context_summary.is_empty()
@@ -400,21 +387,15 @@ async fn preview_requires_a_current_file_row_and_never_executes_or_records_usage
         .is_empty());
     std::fs::remove_file(path).unwrap();
     assert!(app.preview_file(id, 1, row.clone()).await.is_err());
-    app.update_context_input(id, "files".into(), 2, None, InputMode::Search)
-        .await
-        .unwrap();
+    let _ = try_update_context(&app, id, "files".into(), 2, None, InputMode::Search).await;
     assert!(app.preview_file(id, 1, row).await.is_err());
 }
 
 #[tokio::test]
 async fn a_platform_without_a_file_source_reports_unavailable_in_the_workspace() {
     let app = app(Arc::new(TestPlatform::default()));
-    let id = app.activate().await.unwrap().unwrap().session_id;
-    let state = app
-        .update_context_input(id, "report".into(), 1, None, InputMode::FileSearch)
-        .await
-        .unwrap()
-        .unwrap();
+    let id = activate(&app).await.session_id;
+    let state = update_context(&app, id, "report".into(), 1, None, InputMode::FileSearch).await;
     assert!(state.candidates.is_empty());
     assert_eq!(
         state.search_sources,
@@ -426,13 +407,12 @@ async fn a_platform_without_a_file_source_reports_unavailable_in_the_workspace()
 }
 #[tokio::test]
 async fn async_files_open_current_targets_and_record_only_business_usage() {
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let (_temp, root) = canonical_temp_dir();
     let file = root.join("report.txt");
     std::fs::write(&file, "report").unwrap();
     let folder = root.join("report folder");
     std::fs::create_dir(&folder).unwrap();
-    let platform = Arc::new(TestPlatform::new(root.clone(), false));
+    let platform = test_platform(root.clone(), false);
     let history = Arc::new(Mutex::new(MemoryUsage::default()));
     let mut app = Application::new(
         platform.clone(),
@@ -454,19 +434,17 @@ async fn async_files_open_current_targets_and_record_only_business_usage() {
         false,
     );
     app.register_async_candidate_source(files.clone()).unwrap();
-    let initial = settled(&app, app.activate().await.unwrap().unwrap().session_id, 0).await;
+    let initial = settled(&app, activate(&app).await.session_id, 0).await;
     assert_eq!(files.calls.load(Ordering::Acquire), 0);
-    let immediate = app
-        .update_context_input(
-            initial.session_id,
-            "report".into(),
-            1,
-            None,
-            InputMode::FileSearch,
-        )
-        .await
-        .unwrap()
-        .unwrap();
+    let immediate = update_context(
+        &app,
+        initial.session_id,
+        "report".into(),
+        1,
+        None,
+        InputMode::FileSearch,
+    )
+    .await;
     assert!(immediate
         .candidates
         .iter()
@@ -482,10 +460,8 @@ async fn async_files_open_current_targets_and_record_only_business_usage() {
         .iter()
         .filter(|c| c.kind == CandidateKind::File)
     {
-        let result = app
-            .execute(state.session_id, state.revision, candidate.id.clone())
-            .await
-            .unwrap();
+        let result =
+            execute_candidate(&app, state.session_id, state.revision, candidate.id.clone()).await;
         assert!(result.succeeded() && result.close_window);
     }
     let calls = platform.calls.lock().unwrap();
@@ -509,13 +485,12 @@ async fn async_files_open_current_targets_and_record_only_business_usage() {
 }
 #[tokio::test]
 async fn new_query_and_dismissal_cancel_old_search_and_reject_old_execution() {
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let (_temp, root) = canonical_temp_dir();
     let old = root.join("old.txt");
     let new = root.join("new.txt");
     std::fs::write(&old, "old").unwrap();
     std::fs::write(&new, "new").unwrap();
-    let platform = Arc::new(TestPlatform::new(root, false));
+    let platform = test_platform(root, false);
     let mut app = app(platform.clone());
     let files = source(
         vec![
@@ -531,26 +506,26 @@ async fn new_query_and_dismissal_cancel_old_search_and_reject_old_execution() {
         false,
     );
     app.register_async_candidate_source(files.clone()).unwrap();
-    let initial = settled(&app, app.activate().await.unwrap().unwrap().session_id, 0).await;
-    app.update_context_input(
+    let initial = settled(&app, activate(&app).await.session_id, 0).await;
+    let _ = try_update_context(
+        &app,
         initial.session_id,
         "old".into(),
         1,
         None,
         InputMode::FileSearch,
     )
-    .await
-    .unwrap();
+    .await;
     files.started.notified().await;
-    app.update_context_input(
+    let _ = try_update_context(
+        &app,
         initial.session_id,
         "new".into(),
         2,
         None,
         InputMode::FileSearch,
     )
-    .await
-    .unwrap();
+    .await;
     files.release.notify_one();
     let latest = files_ready(&app, initial.session_id, 2).await;
     assert!(latest
@@ -565,15 +540,15 @@ async fn new_query_and_dismissal_cancel_old_search_and_reject_old_execution() {
         .unwrap()
         .id
         .clone();
-    app.update_context_input(
+    let _ = try_update_context(
+        &app,
         initial.session_id,
         "other".into(),
         3,
         None,
         InputMode::FileSearch,
     )
-    .await
-    .unwrap();
+    .await;
     assert!(app.execute(initial.session_id, 2, id).await.is_err());
     app.deactivate(initial.session_id).unwrap();
     tokio::time::sleep(Duration::from_millis(180)).await;
@@ -582,11 +557,11 @@ async fn new_query_and_dismissal_cancel_old_search_and_reject_old_execution() {
 }
 #[tokio::test]
 async fn scopes_content_empty_and_short_queries_do_not_query_file_index() {
-    let temp = tempfile::tempdir().unwrap();
-    let mut app = app(Arc::new(TestPlatform::new(temp.path().into(), true)));
+    let temp = temp_dir();
+    let mut app = app(test_platform(temp.path().into(), true));
     let files = source(vec![], false);
     app.register_async_candidate_source(files.clone()).unwrap();
-    let id = app.activate().await.unwrap().unwrap().session_id;
+    let id = activate(&app).await.session_id;
     for (revision, input, scope, mode) in [
         (
             1,
@@ -600,16 +575,14 @@ async fn scopes_content_empty_and_short_queries_do_not_query_file_index() {
         (5, "report", None, InputMode::Search),
         (6, "report", None, InputMode::Environment),
     ] {
-        app.update_context_input(id, input.into(), revision, scope, mode)
-            .await
-            .unwrap();
+        let _ = try_update_context(&app, id, input.into(), revision, scope, mode).await;
     }
     tokio::time::sleep(Duration::from_millis(180)).await;
     assert_eq!(files.calls.load(Ordering::Acquire), 0);
 }
 #[tokio::test]
 async fn removed_file_fails_without_side_effect_or_usage() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = temp_dir();
     let path = temp.path().canonicalize().unwrap().join("report.txt");
     std::fs::write(&path, "report").unwrap();
     let platform = Arc::new(TestPlatform::default());
@@ -628,10 +601,8 @@ async fn removed_file_fails_without_side_effect_or_usage() {
         false,
     ))
     .unwrap();
-    let id = app.activate().await.unwrap().unwrap().session_id;
-    app.update_context_input(id, "report".into(), 1, None, InputMode::FileSearch)
-        .await
-        .unwrap();
+    let id = activate(&app).await.session_id;
+    let _ = try_update_context(&app, id, "report".into(), 1, None, InputMode::FileSearch).await;
     let state = files_ready(&app, id, 1).await;
     let row = state
         .candidates
@@ -688,18 +659,15 @@ fn file_results_are_limited_deduplicated_and_ignore_unrelated_names() {
 
 #[tokio::test]
 async fn unavailable_workspace_does_not_change_normal_context_actions() {
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let (_temp, root) = canonical_temp_dir();
     std::fs::create_dir(root.join(".git")).unwrap();
-    let mut app = app(Arc::new(TestPlatform::new(root, true)));
+    let mut app = app(test_platform(root, true));
     app.register_async_candidate_source(source(vec![], true))
         .unwrap();
-    let id = settled(&app, app.activate().await.unwrap().unwrap().session_id, 0)
+    let id = settled(&app, activate(&app).await.session_id, 0)
         .await
         .session_id;
-    app.update_context_input(id, "git".into(), 1, None, InputMode::FileSearch)
-        .await
-        .unwrap();
+    let _ = try_update_context(&app, id, "git".into(), 1, None, InputMode::FileSearch).await;
     let failed = tokio::time::timeout(Duration::from_secs(2), async {
         loop {
             let state = app.latest_state(id).unwrap();
@@ -718,9 +686,7 @@ async fn unavailable_workspace_does_not_change_normal_context_actions() {
     assert!(failed.candidates.is_empty());
     assert!(failed.context_summary.is_empty());
     assert!(failed.scopes.is_empty());
-    app.update_context_input(id, "git".into(), 2, None, InputMode::Environment)
-        .await
-        .unwrap();
+    let _ = try_update_context(&app, id, "git".into(), 2, None, InputMode::Environment).await;
     let state = settled(&app, id, 2).await;
     assert!(state
         .candidates
@@ -731,7 +697,7 @@ async fn unavailable_workspace_does_not_change_normal_context_actions() {
 
 #[tokio::test]
 async fn registry_revocation_removes_cached_file_rows_and_old_execution() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = temp_dir();
     let path = temp.path().canonicalize().unwrap().join("report.txt");
     std::fs::write(&path, "report").unwrap();
     let mut app = app(Arc::new(TestPlatform::default()));
@@ -743,10 +709,8 @@ async fn registry_revocation_removes_cached_file_rows_and_old_execution() {
         false,
     ))
     .unwrap();
-    let id = app.activate().await.unwrap().unwrap().session_id;
-    app.update_context_input(id, "report".into(), 1, None, InputMode::FileSearch)
-        .await
-        .unwrap();
+    let id = activate(&app).await.session_id;
+    let _ = try_update_context(&app, id, "report".into(), 1, None, InputMode::FileSearch).await;
     let state = files_ready(&app, id, 1).await;
     let row = state
         .candidates
@@ -766,7 +730,7 @@ async fn registry_revocation_removes_cached_file_rows_and_old_execution() {
 #[test]
 fn file_type_changes_and_redirected_paths_are_rejected() {
     use anywhere_core::features::filesystem::search::validate_target;
-    let temp = tempfile::tempdir().unwrap();
+    let temp = temp_dir();
     let path = temp.path().canonicalize().unwrap().join("report.txt");
     std::fs::write(&path, "report").unwrap();
     let context = ResolvedContext::new(
@@ -799,18 +763,16 @@ async fn file_search_reports_loading_ready_empty_and_failure_separately() {
         let mut app = app(Arc::new(TestPlatform::default()));
         app.register_async_candidate_source(source(vec![], fail))
             .unwrap();
-        let initial = app.activate().await.unwrap().unwrap();
-        let state = app
-            .update_context_input(
-                initial.session_id,
-                "nothing".into(),
-                1,
-                None,
-                InputMode::FileSearch,
-            )
-            .await
-            .unwrap()
-            .unwrap();
+        let initial = activate(&app).await;
+        let state = update_context(
+            &app,
+            initial.session_id,
+            "nothing".into(),
+            1,
+            None,
+            InputMode::FileSearch,
+        )
+        .await;
         assert_eq!(state.search_sources[0].state, SearchSourceState::Loading);
         let state = tokio::time::timeout(Duration::from_secs(2), async {
             loop {
@@ -840,8 +802,7 @@ async fn file_search_reports_loading_ready_empty_and_failure_separately() {
 
 #[tokio::test]
 async fn reconfiguration_revokes_rows_actions_and_pending_publication() {
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let (_temp, root) = canonical_temp_dir();
     let path = root.join("old.txt");
     std::fs::write(&path, "old").unwrap();
     let mut app = app(Arc::new(TestPlatform::default()));
@@ -853,16 +814,16 @@ async fn reconfiguration_revokes_rows_actions_and_pending_publication() {
         false,
     );
     app.register_async_candidate_source(files.clone()).unwrap();
-    let initial = app.activate().await.unwrap().unwrap();
-    app.update_context_input(
+    let initial = activate(&app).await;
+    let _ = try_update_context(
+        &app,
         initial.session_id,
         "old".into(),
         1,
         None,
         InputMode::FileSearch,
     )
-    .await
-    .unwrap();
+    .await;
     files.started.notified().await;
     app.set_file_search(false, vec![], vec![]).unwrap();
     files.release.notify_one();
@@ -873,27 +834,27 @@ async fn reconfiguration_revokes_rows_actions_and_pending_publication() {
         .candidates
         .iter()
         .all(|c| c.kind != CandidateKind::File));
-    app.update_context_input(
+    let _ = try_update_context(
+        &app,
         initial.session_id,
         "old".into(),
         2,
         None,
         InputMode::FileSearch,
     )
-    .await
-    .unwrap();
+    .await;
     tokio::time::sleep(Duration::from_millis(180)).await;
     assert_eq!(files.calls.load(Ordering::Acquire), 1);
     app.set_file_search(true, vec![], vec![]).unwrap();
-    app.update_context_input(
+    let _ = try_update_context(
+        &app,
         initial.session_id,
         "old".into(),
         3,
         None,
         InputMode::FileSearch,
     )
-    .await
-    .unwrap();
+    .await;
     files.started.notified().await;
     files.release.notify_one();
     let state = files_ready(&app, initial.session_id, 3).await;
@@ -926,15 +887,15 @@ async fn reconfiguration_revokes_rows_actions_and_pending_publication() {
         (4, anywhere_platform::FileSearchEngine::Combined, false),
         (5, anywhere_platform::FileSearchEngine::Combined, true),
     ] {
-        app.update_context_input(
+        let _ = try_update_context(
+            &app,
             initial.session_id,
             "old".into(),
             revision,
             None,
             InputMode::FileSearch,
         )
-        .await
-        .unwrap();
+        .await;
         files.started.notified().await;
         files.release.notify_one();
         let state = files_ready(&app, initial.session_id, revision).await;
@@ -974,11 +935,10 @@ async fn reconfiguration_revokes_rows_actions_and_pending_publication() {
 
 #[tokio::test]
 async fn file_secondary_actions_copy_reveal_and_reject_deleted_targets() {
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let (_temp, root) = canonical_temp_dir();
     let path = root.join("report.txt");
     std::fs::write(&path, "report").unwrap();
-    let platform = Arc::new(TestPlatform::new(root, false));
+    let platform = test_platform(root, false);
     let mut app = Application::new(
         platform.clone(),
         registry(),
@@ -993,16 +953,16 @@ async fn file_secondary_actions_copy_reveal_and_reject_deleted_targets() {
         false,
     ))
     .unwrap();
-    let initial = app.activate().await.unwrap().unwrap();
-    app.update_context_input(
+    let initial = activate(&app).await;
+    let _ = try_update_context(
+        &app,
         initial.session_id,
         "report".into(),
         1,
         None,
         InputMode::FileSearch,
     )
-    .await
-    .unwrap();
+    .await;
     let state = files_ready(&app, initial.session_id, 1).await;
     let primary = state
         .candidates
@@ -1048,17 +1008,17 @@ async fn file_secondary_actions_copy_reveal_and_reject_deleted_targets() {
         .find(|c| c.command_id.as_deref() == Some("core.file.copy"))
         .unwrap();
     let count = platform.calls.lock().unwrap().len();
-    assert!(!app
-        .execute(initial.session_id, 1, copy.id.clone())
-        .await
-        .unwrap()
-        .succeeded());
+    assert!(
+        !execute_candidate(&app, initial.session_id, 1, copy.id.clone())
+            .await
+            .succeeded()
+    );
     assert_eq!(platform.calls.lock().unwrap().len(), count);
 }
 
 #[test]
 fn search_configuration_is_bounded_and_keeps_unavailable_roots_for_recovery() {
-    let fixture = tempfile::tempdir().unwrap();
+    let fixture = temp_dir();
     let unavailable = fixture.path().join("missing");
     let app = app(Arc::new(TestPlatform::default()));
     assert!(app
@@ -1079,8 +1039,8 @@ fn search_configuration_is_bounded_and_keeps_unavailable_roots_for_recovery() {
 #[test]
 fn directory_links_are_listed_without_recursion_and_changed_targets_are_rejected() {
     use anywhere_core::features::filesystem::{scan::ScanStore, search::validate_target};
-    let temp = tempfile::tempdir().unwrap();
-    let outside = tempfile::tempdir().unwrap();
+    let temp = temp_dir();
+    let outside = temp_dir();
     let root = temp.path().canonicalize().unwrap();
     let link = root.join("report-link");
     std::fs::write(outside.path().join("report-must-not-be-scanned.txt"), "").unwrap();
@@ -1122,8 +1082,7 @@ fn directory_links_are_listed_without_recursion_and_changed_targets_are_rejected
 fn non_unicode_parents_do_not_merge_valid_children_and_are_reported_as_partial() {
     use anywhere_core::features::filesystem::{scan::ScanStore, search::validate_target};
     use std::os::unix::ffi::OsStringExt;
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let (_temp, root) = canonical_temp_dir();
     let parents: Vec<_> = [0xfe, 0xff]
         .into_iter()
         .map(|byte| root.join(std::ffi::OsString::from_vec(vec![byte])))
@@ -1304,8 +1263,8 @@ fn slow_index(path: PathBuf) -> Arc<SlowIndex> {
 }
 #[tokio::test]
 async fn changing_authorized_roots_retires_an_in_flight_home_index_batch() {
-    let old_root = tempfile::tempdir().unwrap();
-    let new_root = tempfile::tempdir().unwrap();
+    let old_root = temp_dir();
+    let new_root = temp_dir();
     let path = old_root.path().canonicalize().unwrap().join("old.txt");
     std::fs::write(&path, "old location").unwrap();
     let index = slow_index(path);
@@ -1322,10 +1281,8 @@ async fn changing_authorized_roots_retires_an_in_flight_home_index_batch() {
     };
     app.configure_file_search_with_home(true, true, options(old_root.path()))
         .unwrap();
-    let session = app.activate().await.unwrap().unwrap().session_id;
-    app.update_context_input(session, "old".into(), 1, None, InputMode::Search)
-        .await
-        .unwrap();
+    let session = activate(&app).await.session_id;
+    let _ = try_update_context(&app, session, "old".into(), 1, None, InputMode::Search).await;
     tokio::time::timeout(Duration::from_secs(2), index.started.notified())
         .await
         .unwrap();
@@ -1355,7 +1312,7 @@ async fn changing_authorized_roots_retires_an_in_flight_home_index_batch() {
 
 #[tokio::test]
 async fn rapid_revisions_keep_the_os_worker_serial_even_when_a_cancelled_call_is_slow() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = temp_dir();
     let path = temp.path().canonicalize().unwrap().join("report.txt");
     std::fs::write(&path, "report").unwrap();
     let index = slow_index(path);
@@ -1374,39 +1331,39 @@ async fn rapid_revisions_keep_the_os_worker_serial_even_when_a_cancelled_call_is
         },
     )
     .unwrap();
-    let first = app.activate().await.unwrap().unwrap();
-    app.update_context_input(
+    let first = activate(&app).await;
+    let _ = try_update_context(
+        &app,
         first.session_id,
         "old".into(),
         1,
         None,
         InputMode::FileSearch,
     )
-    .await
-    .unwrap();
+    .await;
     tokio::time::timeout(Duration::from_secs(1), index.started.notified())
         .await
         .unwrap();
     for revision in 2..=20 {
-        app.update_context_input(
+        let _ = try_update_context(
+            &app,
             first.session_id,
             format!("report {revision}"),
             revision,
             None,
             InputMode::FileSearch,
         )
-        .await
-        .unwrap();
+        .await;
     }
-    app.update_context_input(
+    let _ = try_update_context(
+        &app,
         first.session_id,
         "report".into(),
         21,
         None,
         InputMode::FileSearch,
     )
-    .await
-    .unwrap();
+    .await;
     tokio::time::sleep(Duration::from_millis(180)).await;
     assert_eq!(
         index.calls.load(Ordering::Acquire),
@@ -1440,7 +1397,7 @@ async fn rapid_revisions_keep_the_os_worker_serial_even_when_a_cancelled_call_is
 }
 #[tokio::test]
 async fn new_activation_cannot_receive_the_previous_sessions_file_batch() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = temp_dir();
     let path = temp.path().canonicalize().unwrap().join("report.txt");
     std::fs::write(&path, "report").unwrap();
     let index = slow_index(path);
@@ -1459,30 +1416,30 @@ async fn new_activation_cannot_receive_the_previous_sessions_file_batch() {
         },
     )
     .unwrap();
-    let first = app.activate().await.unwrap().unwrap();
-    app.update_context_input(
+    let first = activate(&app).await;
+    let _ = try_update_context(
+        &app,
         first.session_id,
         "old".into(),
         1,
         None,
         InputMode::FileSearch,
     )
-    .await
-    .unwrap();
+    .await;
     tokio::time::timeout(Duration::from_secs(1), index.started.notified())
         .await
         .unwrap();
-    let next = app.activate().await.unwrap().unwrap();
+    let next = activate(&app).await;
     assert_ne!(next.session_id, first.session_id);
-    app.update_context_input(
+    let _ = try_update_context(
+        &app,
         next.session_id,
         "report".into(),
         1,
         None,
         InputMode::FileSearch,
     )
-    .await
-    .unwrap();
+    .await;
     index.hold_old.store(false, Ordering::Release);
     let state = files_ready(&app, next.session_id, 1).await;
     assert_eq!(state.session_id, next.session_id);
@@ -1496,8 +1453,7 @@ async fn new_activation_cannot_receive_the_previous_sessions_file_batch() {
 async fn file_search_quick_batch_uses_the_configured_engine() {
     use anywhere_platform::{FileSearchEngine, FileSearchOptions};
 
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let (_temp, root) = canonical_temp_dir();
     let path = root.join("report.txt");
     std::fs::write(&path, "").unwrap();
     let index = slow_index(path);
@@ -1507,7 +1463,7 @@ async fn file_search_quick_batch_uses_the_configured_engine() {
         Box::<MemoryUsage>::default(),
         vec![],
     );
-    let id = app.activate().await.unwrap().unwrap().session_id;
+    let id = activate(&app).await.session_id;
     let engines = [
         FileSearchEngine::SystemIndex,
         FileSearchEngine::Ripgrep,
@@ -1541,8 +1497,7 @@ async fn file_search_quick_batch_uses_the_configured_engine() {
 
 #[tokio::test]
 async fn complete_engine_appends_all_unindexed_matches_and_retains_execution_targets() {
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let (_temp, root) = canonical_temp_dir();
     let unrelated = root.join("unrelated.txt");
     std::fs::write(&unrelated, "").unwrap();
     let index = slow_index(unrelated);
@@ -1571,7 +1526,7 @@ async fn complete_engine_appends_all_unindexed_matches_and_retains_execution_tar
         },
     )
     .unwrap();
-    let id = app.activate().await.unwrap().unwrap().session_id;
+    let id = activate(&app).await.session_id;
     app.update_file_search_input(id, "report".into(), 1, FileSearchFilter::Pdf)
         .await
         .unwrap();
@@ -1609,8 +1564,10 @@ async fn complete_engine_appends_all_unindexed_matches_and_retains_execution_tar
     assert_eq!(first.candidates.len(), 128);
     assert_eq!(state.candidates.len(), expected.len());
     assert_eq!(
-        first.candidates[..64]
+        first
+            .candidates
             .iter()
+            .take(64)
             .map(|row| &row.id)
             .collect::<Vec<_>>(),
         original_ids.iter().collect::<Vec<_>>(),
@@ -1618,7 +1575,7 @@ async fn complete_engine_appends_all_unindexed_matches_and_retains_execution_tar
     assert!(first
         .candidates
         .iter()
-        .zip(&state.candidates[..128])
+        .zip(state.candidates.iter().take(128))
         .all(|(before, after)| before.id == after.id));
     assert!(first.file_search.as_ref().unwrap().next_cursor.is_some());
     assert!(state.file_search.as_ref().unwrap().next_cursor.is_none());
@@ -1637,7 +1594,7 @@ async fn complete_engine_appends_all_unindexed_matches_and_retains_execution_tar
                 && c.command_id.as_deref() == Some("core.file.copy")
         })
         .unwrap();
-    let copied = app.execute(id, 1, earlier.id.clone()).await.unwrap();
+    let copied = execute_candidate(&app, id, 1, earlier.id.clone()).await;
     assert_eq!(
         copied.status,
         anywhere_protocol::ActionStatus::Succeeded,
@@ -1719,7 +1676,7 @@ impl AsyncCandidateSource for ConcurrentSource {
 }
 #[tokio::test]
 async fn independent_sources_start_concurrently_and_replace_only_their_own_rows() {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = temp_dir();
     let source = |id, name: &str, held| {
         let path = directory.path().join(name);
         std::fs::write(&path, "").unwrap();
@@ -1743,11 +1700,16 @@ async fn independent_sources_start_concurrently_and_replace_only_their_own_rows(
     application
         .register_async_candidate_source(fast.clone())
         .unwrap();
-    let id = application.activate().await.unwrap().unwrap().session_id;
-    application
-        .update_context_input(id, "report".into(), 1, None, InputMode::Search)
-        .await
-        .unwrap();
+    let id = activate(&application).await.session_id;
+    let _ = try_update_context(
+        &application,
+        id,
+        "report".into(),
+        1,
+        None,
+        InputMode::Search,
+    )
+    .await;
     tokio::time::timeout(Duration::from_secs(1), fast.started.notified())
         .await
         .expect("fast source must start while alpha is still streaming");
@@ -1782,7 +1744,7 @@ async fn duplicate_source_registration_is_rejected_without_replacing_the_first()
     assert!(app
         .register_async_candidate_source(source(vec![], false))
         .is_err());
-    let id = app.activate().await.unwrap().unwrap().session_id;
+    let id = activate(&app).await.session_id;
     app.update_file_search_input(id, "report".into(), 1, FileSearchFilter::All)
         .await
         .unwrap();
@@ -1860,8 +1822,7 @@ async fn home_search_files_are_opt_in_bounded_ranked_below_apps_and_revalidated_
     impl GitHost for HomePlatform {}
     impl anywhere_platform::BrowserWorkbenchHost for HomePlatform {}
 
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let (_temp, root) = canonical_temp_dir();
     let exact_file = root.join("notes");
     std::fs::write(&exact_file, "exact").unwrap();
     let mut hits = vec![FileSearchHit {
@@ -1876,7 +1837,7 @@ async fn home_search_files_are_opt_in_bounded_ranked_below_apps_and_revalidated_
             is_directory: false,
         });
     }
-    let outside_dir = tempfile::tempdir().unwrap();
+    let outside_dir = temp_dir();
     let outside = outside_dir
         .path()
         .canonicalize()
@@ -1940,10 +1901,8 @@ async fn home_search_files_are_opt_in_bounded_ranked_below_apps_and_revalidated_
 
     // Opt-in default is false: normal Search must not query fast index or return file candidates.
     app.configure_file_search(true, options.clone()).unwrap();
-    let session = app.activate().await.unwrap().unwrap().session_id;
-    app.update_context_input(session, "notes".into(), 1, None, InputMode::Search)
-        .await
-        .unwrap();
+    let session = activate(&app).await.session_id;
+    let _ = try_update_context(&app, session, "notes".into(), 1, None, InputMode::Search).await;
     let off = settled(&app, session, 1).await;
     assert_eq!(platform.index_calls.load(Ordering::Acquire), 0);
     assert!(off.candidates.iter().all(|c| c.kind != CandidateKind::File));
@@ -1951,9 +1910,7 @@ async fn home_search_files_are_opt_in_bounded_ranked_below_apps_and_revalidated_
     // Opting in enables fast-batch file hits capped at 5, below the matched "Notes" app.
     app.configure_file_search_with_home(true, true, options)
         .unwrap();
-    app.update_context_input(session, "notes".into(), 2, None, InputMode::Search)
-        .await
-        .unwrap();
+    let _ = try_update_context(&app, session, "notes".into(), 2, None, InputMode::Search).await;
     let on = tokio::time::timeout(Duration::from_secs(2), async {
         loop {
             let state = app.latest_state(session).unwrap();
@@ -2008,10 +1965,7 @@ async fn home_search_files_are_opt_in_bounded_ranked_below_apps_and_revalidated_
         .iter()
         .find(|c| c.title == "notes")
         .expect("exact regular file in bounded top 5");
-    let ok = app
-        .execute(session, on.revision, target.id.clone())
-        .await
-        .unwrap();
+    let ok = execute_candidate(&app, session, on.revision, target.id.clone()).await;
     assert!(ok.succeeded());
     assert_eq!(
         platform.opened.lock().unwrap().as_slice(),
@@ -2021,17 +1975,13 @@ async fn home_search_files_are_opt_in_bounded_ranked_below_apps_and_revalidated_
     std::fs::remove_file(&exact_file).unwrap();
     #[cfg(unix)]
     std::os::unix::fs::symlink(root.join("notes-0.md"), &exact_file).unwrap();
-    let blocked = app
-        .execute(session, on.revision, target.id.clone())
-        .await
-        .unwrap();
+    let blocked = execute_candidate(&app, session, on.revision, target.id.clone()).await;
     assert_eq!(blocked.status, anywhere_protocol::ActionStatus::Failed);
 }
 
 #[tokio::test]
 async fn home_file_search_accepts_single_character_queries_when_platform_returns_hits() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let (_dir, root) = canonical_temp_dir();
     let single = root.join("报.md");
     std::fs::write(&single, "single cjk").unwrap();
 
@@ -2053,12 +2003,8 @@ async fn home_file_search_accepts_single_character_queries_when_platform_returns
         },
     )
     .unwrap();
-    let session = app.activate().await.unwrap().unwrap().session_id;
-    let state = app
-        .update_context_input(session, "报".into(), 1, None, InputMode::Search)
-        .await
-        .unwrap()
-        .unwrap();
+    let session = activate(&app).await.session_id;
+    let state = update_context(&app, session, "报".into(), 1, None, InputMode::Search).await;
     let ready = tokio::time::timeout(Duration::from_secs(2), async {
         loop {
             let state = app.latest_state(session).unwrap();

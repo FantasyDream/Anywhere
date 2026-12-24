@@ -35,6 +35,10 @@ impl LauncherView {
         keyboard: bool,
         cx: &mut Context<Self>,
     ) {
+        let previous_issues = self
+            .model
+            .file_search_progress()
+            .map_or(0, |progress| progress.issue_count);
         self.file_search.page_generation = self.file_search.page_generation.wrapping_add(1);
         let generation = self.file_search.page_generation;
         self.file_search.page_in_flight = true;
@@ -74,8 +78,20 @@ impl LauncherView {
                             .as_mut()
                             .is_some_and(|gate| gate.accept(&state))
                         {
-                            this.apply_shared_state(state, cx);
+                            this.apply_shared_state(state.clone(), cx);
                             this.resize_current_window(cx);
+                        }
+                        if let Some(progress) = state.file_search.as_deref() {
+                            if progress.issue_count > previous_issues
+                                && progress.next_cursor.is_none()
+                            {
+                                let message = progress
+                                    .issue_examples
+                                    .last()
+                                    .cloned()
+                                    .unwrap_or_else(|| l10n::partial_results(this.locale));
+                                this.set_notice(message, components::NoticeKind::Warning);
+                            }
                         }
                         // The follow stream can publish the appended rows before
                         // this reply. Use the current rows in either delivery order.

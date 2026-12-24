@@ -49,6 +49,14 @@ pub struct WebPluginCatalog {
 }
 
 impl WebPluginCatalog {
+    pub fn ids(&self) -> impl Iterator<Item = &str> {
+        self.entries.keys().map(String::as_str)
+    }
+
+    pub fn retain_entries(&mut self, mut keep: impl FnMut(&str) -> bool) {
+        self.entries.retain(|id, _| keep(id));
+    }
+
     /// Pure preparation: failure changes neither installed definitions nor the registry.
     /// Only bounded metadata survives; compressed package bytes are not cached here.
     pub fn prepare<'a>(
@@ -94,12 +102,7 @@ impl WebPluginCatalog {
             );
         }
         ensure!(
-            entries
-                .values()
-                .filter_map(|entry| entry.manifest.background.as_ref())
-                .map(|background| background.resolvers.len())
-                .sum::<usize>()
-                <= 64,
+            resolver_count(entries.values()) <= 64,
             "too many background Context resolvers"
         );
         Ok(Self { entries })
@@ -115,14 +118,10 @@ impl WebPluginCatalog {
             next.entries.keys().all(|id| !self.entries.contains_key(id)),
             "duplicate Web package id"
         );
-        let resolvers: usize = self
-            .entries
-            .values()
-            .chain(next.entries.values())
-            .filter_map(|entry| entry.manifest.background.as_ref())
-            .map(|background| background.resolvers.len())
-            .sum();
-        ensure!(resolvers <= 64, "too many background Context resolvers");
+        ensure!(
+            resolver_count(self.entries.values().chain(next.entries.values())) <= 64,
+            "too many background Context resolvers"
+        );
         self.entries.extend(next.entries);
         Ok(())
     }
@@ -199,4 +198,12 @@ impl WebPluginCatalog {
         }
         Ok(next)
     }
+}
+
+fn resolver_count<'a>(entries: impl IntoIterator<Item = &'a Registration>) -> usize {
+    entries
+        .into_iter()
+        .filter_map(|entry| entry.manifest.background.as_ref())
+        .map(|background| background.resolvers.len())
+        .sum()
 }

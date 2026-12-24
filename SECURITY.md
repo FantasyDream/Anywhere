@@ -17,4 +17,4 @@
 - 剪贴板历史默认关闭，开启后保存在本机明文数据库；插件 KV 不适合保存 Secrets。
 - 本机代码签名维持开发包身份，不等于公开发行的签名、公证或安全认证。
 
-权限、更新 / 撤销与生命周期设计见 [Web 插件设计](docs/web-plugin-design.md)和[架构](docs/architecture.md)。普通使用问题见 [SUPPORT](SUPPORT.md)。
+权限、更新 / 撤销与生命周期设计见 [插件开发指南](docs/plugin-development.md)和[架构](docs/architecture.md)。普通使用问题见 [SUPPORT](SUPPORT.md)。

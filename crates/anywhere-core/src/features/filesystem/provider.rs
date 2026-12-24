@@ -201,6 +201,39 @@ impl DirectoryMemo {
         &self.bundle_id
     }
 
+    pub fn capture_status(&self) -> Option<anywhere_protocol::ContextCaptureStatus> {
+        let borrowed = self.rx.borrow();
+        let settled = borrowed.as_ref()?;
+        Some(match settled {
+            Ok(Some(_)) => anywhere_protocol::ContextCaptureStatus::Captured,
+            Ok(None) => anywhere_protocol::ContextCaptureStatus::Empty,
+            Err(error) => match error.downcast_ref::<ContextReadError>() {
+                Some(ContextReadError::PermissionDenied) => {
+                    anywhere_protocol::ContextCaptureStatus::PermissionDenied
+                }
+                Some(ContextReadError::Unsupported) => {
+                    anywhere_protocol::ContextCaptureStatus::Unsupported
+                }
+                Some(ContextReadError::ApplicationChanged) => {
+                    anywhere_protocol::ContextCaptureStatus::ApplicationChanged
+                }
+                Some(ContextReadError::Unavailable) => {
+                    anywhere_protocol::ContextCaptureStatus::Unavailable
+                }
+                Some(ContextReadError::TimedOut) => {
+                    anywhere_protocol::ContextCaptureStatus::TimedOut
+                }
+                Some(ContextReadError::TooLarge) => {
+                    anywhere_protocol::ContextCaptureStatus::TooLarge
+                }
+                Some(ContextReadError::TooManyItems) => {
+                    anywhere_protocol::ContextCaptureStatus::TooManyItems
+                }
+                None => anywhere_protocol::ContextCaptureStatus::Failed,
+            },
+        })
+    }
+
     /// Wait for the capture. A second caller shares the same result.
     ///
     /// The wait is abandoned as soon as this call's session or revision is superseded.

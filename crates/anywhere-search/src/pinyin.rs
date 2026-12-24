@@ -7,10 +7,18 @@ const MAX_TOKEN_BYTES: usize = 256;
 
 /// Inputs use the same lowercase normalization as the caller's literal fields.
 pub fn matches(name: &str, tokens: &[String]) -> bool {
-    if name.is_ascii() || tokens.is_empty() {
+    matches_iter(name, tokens.iter().map(String::as_str))
+}
+
+/// Streaming variant that avoids materializing per-token `String` allocations.
+pub fn matches_iter<'a>(name: &str, mut tokens: impl Iterator<Item = &'a str>) -> bool {
+    if name.is_ascii() {
         return false;
     }
-    tokens.iter().all(|token| {
+    let Some(first) = tokens.next() else {
+        return false;
+    };
+    std::iter::once(first).chain(tokens).all(|token| {
         !token.is_empty()
             && token.len() <= MAX_TOKEN_BYTES
             && (name.contains(token)

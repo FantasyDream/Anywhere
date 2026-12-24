@@ -7,7 +7,7 @@ const root = fileURLToPath(new URL('../../', import.meta.url));
 export default [
   ...gts,
   {
-    files: ['**/*.{js,mjs,ts,jsx}'],
+    files: ['**/*.{js,mjs,ts}'],
     languageOptions: {globals: globals.browser},
     rules: {'prettier/prettier': ['error', {}, {usePrettierrc: true}]},
   },

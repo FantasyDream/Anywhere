@@ -6,6 +6,9 @@ for (const name of [
   'web-plugin-manifest.schema.json',
   'web-plugin-manifest-editor.schema.json',
   'web-plugin-bridge.schema.json',
+  'native-plugin-manifest.schema.json',
+  'native-plugin-manifest-editor.schema.json',
+  'native-plugin-bridge.schema.json',
 ]) {
   await copyFile(
     new URL(`../../../resources/${name}`, import.meta.url),

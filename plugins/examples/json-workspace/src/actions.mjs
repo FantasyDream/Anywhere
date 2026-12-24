@@ -1,21 +1,7 @@
-import {jsonInputText} from './input.mjs';
 import {utf8Length} from './text.mjs';
 import {validate, transform, MAX_BYTES, JsonToolError} from './json.mjs';
 
-export const JSON_ACTIONS = [
-  {
-    id: 'copy-format',
-    icon: 'format',
-  },
-  {
-    id: 'copy-minify',
-    icon: 'minify',
-  },
-  {
-    id: 'copy-escaped',
-    icon: 'escape',
-  },
-];
+const JSON_ACTIONS = new Set(['copy-format', 'copy-minify', 'copy-escaped']);
 
 function bounded(text) {
   if (utf8Length(text) > MAX_BYTES)
@@ -61,29 +47,12 @@ export function decodeDocument(text) {
 }
 
 export function prepareJsonAction(text, id, spaces = 2) {
-  if (!JSON_ACTIONS.some(action => action.id === id))
-    throw new JsonToolError('Unknown JSON action');
+  if (!JSON_ACTIONS.has(id)) throw new JsonToolError('Unknown JSON action');
   let result = transform(
     text,
     id === 'copy-format' ? 'format' : 'minify',
     spaces,
   );
   if (id === 'copy-escaped') result = bounded(JSON.stringify(result));
-  return {
-    text: result,
-    message: {
-      'copy-format': 'copiedFormat',
-      'copy-minify': 'copiedMinify',
-      'copy-escaped': 'copiedEscaped',
-    }[id],
-  };
-}
-/** The sole UI route consumes normalized Context; native paste also accepts escaping. */
-export function prepareJsonLaunch(invocation) {
-  const source = jsonInputText(invocation.input);
-  if (source === null) return null;
-  if (invocation.entrypoint !== 'workspace')
-    throw new JsonToolError('Unknown workspace route');
-  const document = decodeDocument(source);
-  return {input: document.text, message: document.escaped ? 'decoded' : null};
+  return result;
 }

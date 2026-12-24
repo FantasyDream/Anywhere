@@ -152,7 +152,28 @@ pub struct WebPluginService {
     pub(super) storage: Option<crate::persistence::module_storage::ModuleStorageHost>,
 }
 
+fn preserve_registration(
+    previous: &WebPluginCatalog,
+    entry: &mut super::catalog::Registration,
+) -> bool {
+    let Some(old) = previous.entries.get(&entry.manifest.id) else {
+        return false;
+    };
+    if !old.same_package_state(entry) || !old.active.load(std::sync::atomic::Ordering::Acquire) {
+        return false;
+    }
+    entry.token.clone_from(&old.token);
+    entry.active = old.active.clone();
+    true
+}
+
 impl WebPluginService {
+    fn cancel_background(&mut self, runtime_id: &str) {
+        if let Some(job) = self.backgrounds.remove(runtime_id) {
+            job.cancel();
+        }
+    }
+
     /// An explicitly opened window gets its own document, origin, RPC state and
     /// cancellation. Only the previously approved invocation input is copied,
     /// and standalone windows are available for all active Web plugins (built-in
@@ -227,9 +248,7 @@ impl WebPluginService {
             .is_some_and(|invocation| invocation.document_epoch == binding.document_epoch)
         {
             self.invocations.remove(&binding.invocation_id);
-            if let Some(job) = self.backgrounds.remove(binding.runtime_id()) {
-                job.cancel();
-            }
+            self.cancel_background(binding.runtime_id());
         }
     }
 
@@ -240,17 +259,13 @@ impl WebPluginService {
                 invocation.rpc = Default::default();
             }
         }
-        if let Some(job) = self.backgrounds.remove(binding.runtime_id()) {
-            job.cancel();
-        }
+        self.cancel_background(binding.runtime_id());
     }
 
     pub fn close_invocation(&mut self, invocation_id: &str) {
         if let Some(invocation) = self.invocations.remove(invocation_id) {
             if let Some(binding) = invocation.binding {
-                if let Some(job) = self.backgrounds.remove(binding.runtime_id()) {
-                    job.cancel();
-                }
+                self.cancel_background(binding.runtime_id());
             }
         }
     }
@@ -259,12 +274,20 @@ impl WebPluginService {
         providers: &crate::core::context::registry::ContextProviderRegistry,
         session: std::sync::Arc<crate::application::session::coordinator::SessionCoordinator>,
         platform: std::sync::Arc<dyn anywhere_platform::Platform>,
+        excluded: &std::collections::BTreeSet<String>,
     ) -> Result<crate::core::context::registry::ContextProviderRegistry> {
-        self.catalog
-            .append_providers(providers, session, platform, &self.diagnostics)
+        let mut catalog = self.catalog.clone();
+        catalog.retain_entries(|id| !excluded.contains(id));
+        catalog.append_providers(providers, session, platform, &self.diagnostics)
     }
-    pub(crate) fn restore_actions(&self, base: &ActionRegistry) -> Result<ActionRegistry> {
-        self.catalog.append_to(base)
+    pub(crate) fn restore_actions(
+        &self,
+        base: &ActionRegistry,
+        excluded: &std::collections::BTreeSet<String>,
+    ) -> Result<ActionRegistry> {
+        let mut catalog = self.catalog.clone();
+        catalog.retain_entries(|id| !excluded.contains(id));
+        catalog.append_to(base)
     }
     pub(super) fn prepare_registry(
         &self,
@@ -283,15 +306,8 @@ impl WebPluginService {
     }
 
     pub(super) fn preserve_matching(&self, next: &mut WebPluginCatalog) {
-        for (id, entry) in &mut next.entries {
-            if let Some(old) = self.catalog.entries.get(id) {
-                if old.same_package_state(entry)
-                    && old.active.load(std::sync::atomic::Ordering::Acquire)
-                {
-                    entry.token.clone_from(&old.token);
-                    entry.active = old.active.clone();
-                }
-            }
+        for entry in next.entries.values_mut() {
+            preserve_registration(&self.catalog, entry);
         }
     }
 
@@ -302,15 +318,9 @@ impl WebPluginService {
         mut catalog: WebPluginCatalog,
     ) -> BTreeMap<String, String> {
         let mut preserved = BTreeMap::new();
-        for (id, entry) in &mut catalog.entries {
-            if let Some(old) = self.catalog.entries.get(id) {
-                if old.same_package_state(entry)
-                    && old.active.load(std::sync::atomic::Ordering::Acquire)
-                {
-                    entry.token.clone_from(&old.token);
-                    entry.active = old.active.clone();
-                    preserved.insert(id.clone(), entry.digest.clone());
-                }
+        for entry in catalog.entries.values_mut() {
+            if preserve_registration(&self.catalog, entry) {
+                preserved.insert(entry.manifest.id.clone(), entry.digest.clone());
             }
         }
         for (id, old) in &self.catalog.entries {
@@ -507,6 +517,15 @@ impl WebPluginService {
         invocation_id: &str,
         platform: WebPlatform,
     ) -> Result<WebDocumentBinding> {
+        self.bind_with_origin(invocation_id, platform, None)
+    }
+
+    fn bind_with_origin(
+        &mut self,
+        invocation_id: &str,
+        platform: WebPlatform,
+        origin: Option<String>,
+    ) -> Result<WebDocumentBinding> {
         self.prune();
         let invocation = self
             .invocations
@@ -530,7 +549,8 @@ impl WebPluginService {
             .context("Web document epoch exhausted")?;
         let binding = WebDocumentBinding {
             invocation_id: invocation_id.into(),
-            origin: format!("anywhere-plugin://{runtime_id}.plugin.local"),
+            origin: origin
+                .unwrap_or_else(|| format!("anywhere-plugin://{runtime_id}.plugin.local")),
             runtime_id,
             document_epoch,
             content_digest: entry.digest.clone(),
@@ -544,9 +564,7 @@ impl WebPluginService {
         let previous = invocation.binding.replace(binding.clone());
         invocation.hidden_at = None;
         if let Some(old) = previous {
-            if let Some(job) = self.backgrounds.remove(old.runtime_id()) {
-                job.cancel();
-            }
+            self.cancel_background(old.runtime_id());
         }
         Ok(binding)
     }
@@ -574,13 +592,7 @@ impl WebPluginService {
                 .is_some_and(|r| r.digest == old.content_digest),
             "Web package changed"
         );
-        let mut next = self.bind(&old.invocation_id, platform)?;
-        next.origin = old.origin.clone();
-        self.invocations
-            .get_mut(&old.invocation_id)
-            .context("Web invocation expired")?
-            .binding = Some(next.clone());
-        Ok(next)
+        self.bind_with_origin(&old.invocation_id, platform, Some(old.origin.clone()))
     }
 
     pub fn invocation<'src>(

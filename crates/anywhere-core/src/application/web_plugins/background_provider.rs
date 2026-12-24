@@ -89,20 +89,11 @@ impl WebPluginCatalog {
                             id: provider.descriptor.id.clone(),
                             priority: -100,
                             recognize: Arc::new(move |text| {
-                                let (id, revision, epoch) = {
-                                    let session = recognizer.session.access().ok()?;
-                                    (
-                                        session.state.session_id,
-                                        session.state.revision,
-                                        recognizer.session.execution_epoch(),
-                                    )
-                                };
-                                let epoch_guard = recognizer.session.epoch_guard();
-                                let mut execution = ExecutionContext::detached(id, revision);
-                                execution.guard = Some(Arc::new(move || {
-                                    epoch_guard.load(Ordering::Acquire) == epoch
-                                }));
-                                let input = crate::features::text::provider::text_context(text)?;
+                                let (execution, input) =
+                                    crate::application::js_sandbox::detached_text_execution(
+                                        &recognizer.session,
+                                        text,
+                                    )?;
                                 recognizer
                                     .resolve_job_with_query(
                                         &input,
@@ -248,25 +239,22 @@ impl BackgroundProvider {
             }
         })?;
         ensure!(check(), "resolver expired");
-        let output: Vec<Derived> = serde_json::from_value(output).map_err(|_| {
+        let invalid = || {
             let error = BackgroundFailure::InvalidReturn;
             self.diagnostics
                 .record(&self.package, &self.entrypoint, error);
             error
-        })?;
+        };
+        let output: Vec<Derived> = serde_json::from_value(output).map_err(|_| invalid())?;
         if output.len() > 16 {
-            let error = BackgroundFailure::InvalidReturn;
-            self.diagnostics
-                .record(&self.package, &self.entrypoint, error);
+            invalid();
             anyhow::bail!("too many derived contexts");
         }
         output
             .into_iter()
             .map(|derived| {
                 if !self.descriptor.produces.contains(&derived.type_id) {
-                    let error = BackgroundFailure::InvalidReturn;
-                    self.diagnostics
-                        .record(&self.package, &self.entrypoint, error);
+                    invalid();
                     anyhow::bail!("resolver returned undeclared context type");
                 }
                 Ok(ResolvedContext::new(

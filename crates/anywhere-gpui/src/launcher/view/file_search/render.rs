@@ -27,29 +27,22 @@ impl LauncherView {
         } else if self.model.rows.is_empty() {
             let has_issue = progress.is_some_and(|progress| progress.issue_count > 0);
             let idle = self.model.query.trim().is_empty();
-            let title = if idle {
-                l10n::find_files_folders(self.locale)
+            let (icon, title, detail) = if idle {
+                (
+                    IconName::Search,
+                    l10n::find_files_folders(self.locale),
+                    Some(l10n::type_file_name(self.locale)),
+                )
             } else if has_issue {
-                l10n::no_results(self.locale)
+                (
+                    IconName::TriangleAlert,
+                    l10n::no_results(self.locale),
+                    Some(l10n::file_search_incomplete_help(self.locale)),
+                )
             } else {
-                l10n::no_matching_files(self.locale)
+                (IconName::Search, l10n::no_matching_files(self.locale), None)
             };
-            let detail = if idle {
-                Some(l10n::type_file_name(self.locale))
-            } else if has_issue {
-                Some(l10n::file_search_incomplete_help(self.locale))
-            } else {
-                None
-            };
-            let empty = components::empty_state(
-                if has_issue {
-                    IconName::TriangleAlert
-                } else {
-                    IconName::Search
-                },
-                title,
-                detail,
-            );
+            let empty = components::empty_state(icon, title, detail);
             let offer_all_types = !idle
                 && self.file_search.filter != FileSearchFilter::All
                 && !self.model.object_actions_active
@@ -230,9 +223,7 @@ impl LauncherView {
             .h(px(metrics::MENU_ROW_HEIGHT))
             .flex_shrink_0()
             .px(px(metrics::SPACE_XL))
-            .flex()
-            .items_center()
-            .gap(px(metrics::SPACE_SM))
+            .row_centered(metrics::SPACE_SM)
             .child(
                 div()
                     .id("file-search-summary")
@@ -241,9 +232,7 @@ impl LauncherView {
                     .aria_label(label)
                     .flex_1()
                     .min_w_0()
-                    .flex()
-                    .items_center()
-                    .gap(px(metrics::SPACE_SM))
+                    .row_centered(metrics::SPACE_SM)
                     .child(leading_indicator)
                     .child(
                         div()

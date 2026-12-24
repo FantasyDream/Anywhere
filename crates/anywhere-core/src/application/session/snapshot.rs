@@ -45,12 +45,16 @@ pub struct SnapshotInput<'a> {
     pub search_candidates: &'a [crate::core::search::candidate::Candidate],
     pub object_actions: &'a [crate::core::search::candidate::Candidate],
     pub now: i64,
+    pub should_continue: Option<&'a (dyn Fn() -> bool + Sync)>,
 }
 
 pub fn prepare(
     input: SnapshotInput<'_>,
     cache: &std::sync::Mutex<Option<cache::OfferCache>>,
-) -> PreparedSnapshot {
+) -> Option<PreparedSnapshot> {
+    if input.should_continue.is_some_and(|check| !check()) {
+        return None;
+    }
     let usage_of = |command: &str, kind: &str| lookup_usage(input.usage, command, kind);
     let offers = cache::prepare(&input, cache, &usage_of);
     let SnapshotInput {
@@ -70,6 +74,7 @@ pub fn prepare(
         search_candidates,
         object_actions,
         now,
+        should_continue,
     } = input;
     let action_diagnostics = offers.diagnostics;
     let actions = &offers.actions;
@@ -116,7 +121,7 @@ pub fn prepare(
     } else if query.is_empty() {
         search.search_cached_empty(contexts, &extra, selected_scope, &offers.candidates)
     } else {
-        search.search_scoped(&query, contexts, &extra, selected_scope)
+        search.search_scoped_until(&query, contexts, &extra, selected_scope, should_continue)?
     };
     let mut diagnostics = prior_diagnostics.to_vec();
     for diagnostic in action_diagnostics {
@@ -176,7 +181,7 @@ pub fn prepare(
     let summary = crate::application::session::projection::build(contexts, &context_candidates);
     let preferred_context_key = crate::application::session::projection::preferred(&summary);
     let shortcut_catalog = offers.shortcuts;
-    PreparedSnapshot {
+    Some(PreparedSnapshot {
         shortcut_catalog,
         set,
         diagnostics,
@@ -186,7 +191,7 @@ pub fn prepare(
         result_actions,
         host_actions,
         scopes,
-    }
+    })
 }
 
 fn revalidate_object_actions(

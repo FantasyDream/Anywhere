@@ -314,7 +314,8 @@ mod tests {
                         query: &query,
                         contexts: &[],
                         scope_id: None,
-                        ranking: Default::default()
+                        ranking: Default::default(),
+                        should_continue: None,
                     })
                     .len(),
                 LIMIT
@@ -329,7 +330,8 @@ mod tests {
                 query: &Query::parse(""),
                 contexts: &[],
                 scope_id: None,
-                ranking: Default::default()
+                ranking: Default::default(),
+                should_continue: None,
             })
             .is_empty());
         assert!(source
@@ -337,7 +339,8 @@ mod tests {
                 query: &query,
                 contexts: &[],
                 scope_id: Some("app:any"),
-                ranking: Default::default()
+                ranking: Default::default(),
+                should_continue: None,
             })
             .is_empty());
     }

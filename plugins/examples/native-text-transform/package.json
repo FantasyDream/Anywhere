@@ -1,0 +1,16 @@
+{
+  "name": "@anywhere/example-native-text-transform",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --disallow-code-generation-from-strings --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@anywhere/sdk": "file:../../plugin-sdk"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

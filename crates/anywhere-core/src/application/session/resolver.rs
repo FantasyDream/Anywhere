@@ -95,6 +95,13 @@ impl Resolver {
         *crate::core::sync::lock_cache(&self.directory, "directory_memo") = directory;
     }
 
+    pub(in crate::application) fn directory_capture_state(
+        &self,
+    ) -> Option<Option<anywhere_protocol::ContextCaptureStatus>> {
+        let directory = crate::core::sync::lock_cache(&self.directory, "directory_memo").clone()?;
+        Some(directory.capture_status())
+    }
+
     pub(in crate::application) fn clear_directory(&self) {
         self.set_directory(None);
         *crate::core::sync::lock_cache(&self.offer_cache, "offer_cache") = None;
@@ -418,7 +425,8 @@ impl Resolver {
             };
             let index = self.application_index.snapshot()?;
             let sources = self.catalog.synchronous_sources()?;
-            let prepared = crate::application::session::snapshot::prepare(
+            let still_current = || self.is_current(session_id, revision);
+            let Some(prepared) = crate::application::session::snapshot::prepare(
                 crate::application::session::snapshot::SnapshotInput {
                     action_catalog_version,
                     input: &input,
@@ -436,9 +444,12 @@ impl Resolver {
                     search_candidates: &search_candidates,
                     object_actions: &object_actions,
                     now: now(),
+                    should_continue: Some(&still_current),
                 },
                 &self.offer_cache,
-            );
+            ) else {
+                return Ok(None);
+            };
 
             let mut session = self
                 .session

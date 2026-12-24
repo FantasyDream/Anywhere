@@ -28,9 +28,7 @@ impl LauncherView {
             cx,
         );
         div()
-            .flex()
-            .flex_col()
-            .gap(px(metrics::SPACE_LG))
+            .stack_vertical(metrics::SPACE_LG)
             .child(self.settings_rows_card(vec![
                 self.settings_row_bare(
                     l10n::record_clipboard_history(self.locale),
@@ -55,43 +53,34 @@ impl LauncherView {
                             format!("{usage} · {retention_label}")
                         })
                         .unwrap_or_else(|| l10n::clipboard_history(self.locale)),
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(metrics::SPACE_SM))
+                    div().row_centered(metrics::SPACE_SM)
                         .child(retention_menu)
                         .child(pause_menu),
                 ),
             ]))
-            .child(
-                div()
-                    .text_size(px(metrics::CAPTION_SIZE))
-                    .text_color(theme::muted())
-                    .child(l10n::text_images_rich_text_and_file_references(self.locale)),
-            )
+            .child(self.settings_caption(
+                l10n::text_images_rich_text_and_file_references(self.locale),
+                theme::muted(),
+            ))
             .child(components::section_heading(
                 l10n::when_opening_launcher(self.locale),
                 IconName::Search,
             ))
-            .child(self.settings_rows_card(vec![
-                    self.context_capture_row(
-                        ContextSource::Clipboard,
-                        l10n::clipboard_text(self.locale),
-                        l10n::auto_fill_supported_content_copied_within_the(self.locale),
-                        self.settings_editor.draft.capture_clipboard,
-                        Switch::new("capture-clipboard")
-                            .disabled(self.settings_editor.model.saving)
-                            .checked(self.settings_editor.draft.capture_clipboard)
-                            .accessibility_label(l10n::clipboard_text(self.locale))
-                            .on_change(cx.listener(|this, checked, _, cx| {
-                                this.save_instant_preferences(
-                                    |preferences| preferences.capture_clipboard = *checked,
-                                    cx,
-                                );
-                            })),
-                        cx,
-                    ),
-                ]))
+            .child(self.settings_rows_card(vec![self.context_capture_row(
+                ContextSource::Clipboard,
+                l10n::clipboard_text(self.locale),
+                l10n::auto_fill_supported_content_copied_within_the(self.locale),
+                self.settings_editor.draft.capture_clipboard,
+                self.settings_preference_switch(
+                    "capture-clipboard",
+                    l10n::clipboard_text(self.locale),
+                    self.settings_editor.draft.capture_clipboard,
+                    false,
+                    |preferences, enabled| preferences.capture_clipboard = enabled,
+                    cx,
+                ),
+                cx,
+            )]))
     }
 
     fn clipboard_settings_choice_button(

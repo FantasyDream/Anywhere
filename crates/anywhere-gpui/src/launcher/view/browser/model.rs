@@ -58,24 +58,19 @@ impl Default for BrowserPageModel {
 }
 
 impl BrowserPageModel {
-    pub fn begin_open(&mut self, browser: BrowserKind, mode: BrowserWorkbenchMode) {
-        self.session_id = None;
-        self.browser = browser;
-        self.mode = mode;
-        self.profile_id = None;
-        self.profiles.clear();
-        self.query.clear();
-        self.revision = self.revision.wrapping_add(1);
-        self.loading = true;
-        self.availability = BrowserWorkbenchAvailability::Ready;
-        self.truncated = false;
-        self.warnings.clear();
-        self.error = None;
-        self.items.clear();
-        self.selected = 0;
-        self.actions_open = false;
-        self.action_selected = 0;
+    fn reset_overlays(&mut self) {
+        self.close_actions();
         self.close_confirmation = None;
+    }
+
+    pub fn begin_open(&mut self, browser: BrowserKind, mode: BrowserWorkbenchMode) {
+        *self = Self {
+            browser,
+            mode,
+            revision: self.revision.wrapping_add(1),
+            loading: true,
+            ..Self::default()
+        };
     }
 
     pub fn close(&mut self) {
@@ -87,16 +82,12 @@ impl BrowserPageModel {
         self.profiles.clear();
         self.warnings.clear();
         self.selected = 0;
-        self.actions_open = false;
-        self.action_selected = 0;
-        self.close_confirmation = None;
+        self.reset_overlays();
     }
 
     pub fn next_query_revision(&mut self) -> u64 {
         self.revision = self.revision.wrapping_add(1);
-        self.actions_open = false;
-        self.action_selected = 0;
-        self.close_confirmation = None;
+        self.reset_overlays();
         self.loading = true;
         self.error = None;
         self.revision
@@ -105,9 +96,7 @@ impl BrowserPageModel {
     pub fn set_query(&mut self, query: String) {
         if self.query != query {
             self.query = query;
-            self.actions_open = false;
-            self.action_selected = 0;
-            self.close_confirmation = None;
+            self.reset_overlays();
         }
     }
 
@@ -120,10 +109,16 @@ impl BrowserPageModel {
         self.profiles.clear();
         self.items.clear();
         self.selected = 0;
-        self.actions_open = false;
-        self.action_selected = 0;
-        self.close_confirmation = None;
+        self.reset_overlays();
         true
+    }
+
+    fn reset_results(&mut self) {
+        self.items.clear();
+        self.truncated = false;
+        self.warnings.clear();
+        self.selected = 0;
+        self.reset_overlays();
     }
 
     pub fn set_mode(&mut self, mode: BrowserWorkbenchMode) -> bool {
@@ -131,11 +126,7 @@ impl BrowserPageModel {
             return false;
         }
         self.mode = mode;
-        self.items.clear();
-        self.selected = 0;
-        self.actions_open = false;
-        self.action_selected = 0;
-        self.close_confirmation = None;
+        self.reset_results();
         true
     }
 
@@ -144,9 +135,7 @@ impl BrowserPageModel {
             return false;
         }
         self.profile_id = profile_id;
-        self.actions_open = false;
-        self.action_selected = 0;
-        self.close_confirmation = None;
+        self.reset_results();
         true
     }
 
@@ -160,21 +149,21 @@ impl BrowserPageModel {
         if matches!(snapshot.availability, BrowserWorkbenchAvailability::Stale) {
             return false;
         }
-        let previous = self.selected_item().map(|item| item.id.clone());
+        self.selected = super::super::page_state::preserve_selected_id(
+            &snapshot.items,
+            self.selected_item().map(|item| item.id.as_str()),
+            |item| &item.id,
+        );
         self.availability = snapshot.availability;
         self.truncated = snapshot.truncated;
         self.warnings = snapshot.warnings;
-        self.profiles = snapshot.profiles;
-        self.profile_id = snapshot.selected_profile_id;
+        if snapshot.mode != BrowserWorkbenchMode::Tabs {
+            self.profiles = snapshot.profiles;
+            self.profile_id = snapshot.selected_profile_id;
+        }
         self.items = snapshot.items;
         self.loading = false;
         self.error = None;
-        self.selected = previous
-            .and_then(|id| self.items.iter().position(|item| item.id == id))
-            .unwrap_or(0);
-        if self.selected >= self.items.len() {
-            self.selected = self.items.len().saturating_sub(1);
-        }
         self.action_selected = 0;
         true
     }
@@ -197,9 +186,7 @@ impl BrowserPageModel {
         if self.selected >= self.items.len() {
             self.selected = self.items.len().saturating_sub(1);
         }
-        self.close_confirmation = None;
-        self.actions_open = false;
-        self.action_selected = 0;
+        self.reset_overlays();
         true
     }
 
@@ -211,20 +198,13 @@ impl BrowserPageModel {
         self.items.get(self.selected)
     }
 
-    pub fn select_next(&mut self) {
-        if !self.items.is_empty() && self.selected + 1 < self.items.len() {
-            self.selected += 1;
-            self.actions_open = false;
-            self.action_selected = 0;
+    pub fn step_row(&mut self, down: bool) -> usize {
+        let next = super::super::page_state::step_clamped(self.selected, self.items.len(), down);
+        if next != self.selected {
+            self.selected = next;
+            self.close_actions();
         }
-    }
-
-    pub fn select_previous(&mut self) {
-        if self.selected > 0 {
-            self.selected -= 1;
-            self.actions_open = false;
-            self.action_selected = 0;
-        }
+        next
     }
 
     pub fn select_rendered_item(&mut self, revision: u64, index: usize, id: &str) -> bool {
@@ -244,23 +224,16 @@ impl BrowserPageModel {
         let Some(item) = self.selected_item() else {
             return Vec::new();
         };
-        let mut actions = Vec::new();
-        let has_http_url = item.url.starts_with("http://") || item.url.starts_with("https://");
-        match item.kind {
-            BrowserWorkbenchEntryKind::Tab => {
-                actions.push(BrowserRowAction::ActivateTab);
-                actions.push(BrowserRowAction::CloseTab);
-                if has_http_url {
-                    actions.push(BrowserRowAction::CopyUrl);
-                }
-            }
+        use BrowserRowAction::*;
+        let mut actions = Vec::with_capacity(3);
+        actions.extend(match item.kind {
+            BrowserWorkbenchEntryKind::Tab => [ActivateTab, CloseTab],
             BrowserWorkbenchEntryKind::Bookmark | BrowserWorkbenchEntryKind::History => {
-                actions.push(BrowserRowAction::OpenInProfile);
-                actions.push(BrowserRowAction::OpenInDefault);
-                if has_http_url {
-                    actions.push(BrowserRowAction::CopyUrl);
-                }
+                [OpenInProfile, OpenInDefault]
             }
+        });
+        if item.url.starts_with("http://") || item.url.starts_with("https://") {
+            actions.push(CopyUrl);
         }
         actions
     }
@@ -289,22 +262,11 @@ impl BrowserPageModel {
         self.action_selected = 0;
     }
 
-    pub fn select_action_next(&mut self) {
-        let len = self.actions_for_selected().len();
-        if len > 0 {
-            self.action_selected = (self.action_selected + 1) % len;
-        }
-    }
-
-    pub fn select_action_previous(&mut self) {
-        let len = self.actions_for_selected().len();
-        if len > 0 {
-            self.action_selected = if self.action_selected == 0 {
-                len - 1
-            } else {
-                self.action_selected - 1
-            };
-        }
+    pub fn step_action(&mut self, down: bool) -> usize {
+        let count = self.actions_for_selected().len();
+        self.action_selected =
+            super::super::page_state::step_wrapped(self.action_selected, count, down);
+        self.action_selected
     }
 }
 

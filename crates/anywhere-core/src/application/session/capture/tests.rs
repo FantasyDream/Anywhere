@@ -88,6 +88,7 @@ async fn reenabled_sources_reject_old_capture_publications() {
                     source,
                     captured_at_ms: now_ms(),
                     status: CaptureStatus::PermissionDenied,
+                    truncated: false,
                     contexts: vec![],
                 },
             )

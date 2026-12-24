@@ -20,12 +20,7 @@ async fn history_load_errors_remain_visible_without_preventing_activation() {
         Box::new(BrokenHistory),
         vec![],
     );
-    let state = settled(
-        &application,
-        application.activate().await.unwrap().unwrap().session_id,
-        0,
-    )
-    .await;
+    let state = settled(&application, activate(&application).await.session_id, 0).await;
     assert!(state
         .diagnostics
         .iter()
@@ -100,12 +95,12 @@ async fn slow_history_does_not_block_async_cancellation() {
 /// A new first-party action needs a bundle and handler, not a central dispatch arm.
 #[tokio::test]
 async fn launching_an_application_records_usage_under_the_ranked_id() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = temp_dir();
     let home = dir.path().join("Applications");
     for name in ["Google Chrome", "Notes"] {
         std::fs::create_dir_all(home.join(format!("{name}.app/Contents"))).unwrap();
     }
-    let platform = Arc::new(TestPlatform::new(home, false));
+    let platform = test_platform(home, false);
     let history = Arc::new(Mutex::new(MemoryUsage::default()));
     let app = Application::new(
         platform,
@@ -113,23 +108,18 @@ async fn launching_an_application_records_usage_under_the_ranked_id() {
         Box::new(SharedHistory(history.clone())),
         vec![],
     );
-    let state = app.activate().await.unwrap().unwrap();
+    let state = activate(&app).await;
     app.catalog_ready().await;
-    let searched = app
-        .update_input(state.session_id, "chrome".into(), 1)
-        .await
-        .unwrap()
-        .unwrap();
+    let searched = update_input(&app, state.session_id, "chrome".into(), 1).await;
     assert_eq!(searched.candidates[0].title, "Google Chrome");
-    assert!(app
-        .execute(
-            state.session_id,
-            searched.revision,
-            searched.candidates[0].id.clone()
-        )
-        .await
-        .unwrap()
-        .succeeded());
+    assert!(execute_candidate(
+        &app,
+        state.session_id,
+        searched.revision,
+        searched.candidates[0].id.clone()
+    )
+    .await
+    .succeeded());
     app.deactivate(state.session_id).unwrap();
 
     let usage = history.lock().unwrap();
@@ -152,8 +142,8 @@ async fn launching_an_application_records_usage_under_the_ranked_id() {
 /// empty one, which is why every usage term silently read as zero.
 #[tokio::test]
 async fn activation_loads_history_scoped_to_the_foreground_application() {
-    let dir = tempfile::tempdir().unwrap();
-    let platform = Arc::new(TestPlatform::new(dir.path().canonicalize().unwrap(), true));
+    let dir = temp_dir();
+    let platform = test_platform(dir.path().canonicalize().unwrap(), true);
     let history = Arc::new(Mutex::new(MemoryUsage::default()));
     for _ in 0..12 {
         history
@@ -173,8 +163,7 @@ async fn activation_loads_history_scoped_to_the_foreground_application() {
         Box::new(SharedHistory(history)),
         vec![],
     );
-    let state = app.activate().await.unwrap().unwrap();
-    let state = settled(&app, state.session_id, state.revision).await;
+    let state = activate_settled(&app).await;
     assert_eq!(
         state.candidates.first().unwrap().command_id.as_deref(),
         Some("core.directory.copy"),
@@ -186,8 +175,7 @@ async fn activation_loads_history_scoped_to_the_foreground_application() {
 /// Finder-scoped repository directory where `Copy Path` was used many times.
 #[tokio::test]
 async fn real_sqlite_history_lifts_a_repeatedly_used_action_to_the_top() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let (dir, root) = canonical_temp_dir();
     std::fs::create_dir(root.join(".git")).unwrap();
     let database = dir.path().join("usage.sqlite3");
     let now = 1789445000i64;
@@ -206,15 +194,14 @@ async fn real_sqlite_history_lifts_a_repeatedly_used_action_to_the_top() {
             }
         }
     }
-    let platform = Arc::new(TestPlatform::new(root, true));
+    let platform = test_platform(root, true);
     let app = Application::new(
         platform,
         registry(),
         Box::new(SqliteUsageRepository::open(&database).unwrap()),
         vec![],
     );
-    let state = app.activate().await.unwrap().unwrap();
-    let state = settled(&app, state.session_id, state.revision).await;
+    let state = activate_settled(&app).await;
     let ranked = state
         .candidates
         .iter()
@@ -239,9 +226,8 @@ async fn real_sqlite_history_lifts_a_repeatedly_used_action_to_the_top() {
 /// the session still being current, or the actions that work best would never rank up.
 #[tokio::test]
 async fn usage_is_recorded_even_when_the_action_ends_its_own_session() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
-    let platform = Arc::new(TestPlatform::new(root, true));
+    let (_dir, root) = canonical_temp_dir();
+    let platform = test_platform(root, true);
     let history = Arc::new(Mutex::new(MemoryUsage::default()));
     let app = Arc::new(Application::new(
         platform.clone(),
@@ -249,7 +235,7 @@ async fn usage_is_recorded_even_when_the_action_ends_its_own_session() {
         Box::new(SharedHistory(history.clone())),
         vec![],
     ));
-    let state = settled(&app, app.activate().await.unwrap().unwrap().session_id, 0).await;
+    let state = settled(&app, activate(&app).await.session_id, 0).await;
     let copy_id = candidate(&state, "core.directory.copy");
 
     // The action ends its own session: the host hides the launcher while it is in flight.
@@ -297,24 +283,23 @@ async fn successful_action_with_history_failure_reports_a_warning() {
             bail!("disk full")
         }
     }
-    let dir = tempfile::tempdir().unwrap();
-    let platform = Arc::new(TestPlatform::new(dir.path().into(), false));
+    let dir = temp_dir();
+    let platform = test_platform(dir.path().into(), false);
     let app = Application::new(
         platform.clone(),
         registry(),
         Box::new(UnwritableHistory),
         vec![],
     );
-    let session = app.activate().await.unwrap().unwrap().session_id;
-    let state = app
-        .update_input(session, "https://github.com".into(), 1)
-        .await
-        .unwrap()
-        .unwrap();
-    let result = app
-        .execute(session, state.revision, candidate(&state, "core.url.copy"))
-        .await
-        .unwrap();
+    let session = activate(&app).await.session_id;
+    let state = update_input(&app, session, "https://github.com".into(), 1).await;
+    let result = execute_candidate(
+        &app,
+        session,
+        state.revision,
+        candidate(&state, "core.url.copy"),
+    )
+    .await;
     assert!(result.succeeded());
     assert!(!result.close_window);
     assert!(result.notice().contains("disk full"));

@@ -39,6 +39,7 @@ fn sources_of(contexts: &[ResolvedContext], registry: &ActionRegistry) -> Vec<Ca
         ranking: Default::default(),
         query: &anywhere_core::core::search::query::Query::parse("copy"),
         contexts,
+        should_continue: None,
     })
 }
 

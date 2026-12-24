@@ -3,6 +3,7 @@ use anywhere_platform::FileSearchEngine;
 
 pub(crate) const DESKTOP_CONTEXT_CAPTURE: bool = cfg!(any(target_os = "macos", windows));
 pub(crate) const WEB_TOOLS: bool = cfg!(any(target_os = "macos", windows));
+pub(crate) const NATIVE_PLUGINS: bool = cfg!(any(target_os = "macos", windows));
 pub(crate) const FILE_SEARCH_PRIVACY_SETTINGS: bool = cfg!(target_os = "macos");
 
 pub(crate) const DEFAULT_UNIVERSAL_SHORTCUT: &str = if cfg!(windows) {

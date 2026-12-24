@@ -288,16 +288,15 @@ impl LauncherView {
         let modified = input.modifiers.modified;
         if self.clipboard.model.delete_pending.is_some() {
             match input.key {
-                "left" if !modified => {
-                    self.clipboard.model.delete_confirm_selected = false;
-                    if let Some(focus) = &self.clipboard.controls.delete_cancel_focus {
-                        focus.focus(window, cx);
-                    }
-                    cx.notify();
-                }
-                "right" if !modified => {
-                    self.clipboard.model.delete_confirm_selected = true;
-                    if let Some(focus) = &self.clipboard.controls.delete_confirm_focus {
+                "left" | "right" if !modified => {
+                    let confirm = input.key == "right";
+                    self.clipboard.model.delete_confirm_selected = confirm;
+                    let target = if confirm {
+                        &self.clipboard.controls.delete_confirm_focus
+                    } else {
+                        &self.clipboard.controls.delete_cancel_focus
+                    };
+                    if let Some(focus) = target {
                         focus.focus(window, cx);
                     }
                     cx.notify();
@@ -408,18 +407,11 @@ impl LauncherView {
                 return KeyFlow::Handled;
             }
         }
-        if key == "up" {
-            if !self.clipboard.model.items().is_empty() {
+        if matches!(key, "up" | "down") {
+            let count = self.clipboard.model.items().len();
+            if count > 0 {
                 self.clipboard.model.browsing = true;
-                self.clipboard.model.selected = 0;
-                self.refresh_clipboard_selection(cx);
-            }
-            return KeyFlow::Handled;
-        }
-        if key == "down" {
-            if !self.clipboard.model.items().is_empty() {
-                self.clipboard.model.browsing = true;
-                self.clipboard.model.selected = self.clipboard.model.items().len() - 1;
+                self.clipboard.model.selected = if key == "up" { 0 } else { count - 1 };
                 self.refresh_clipboard_selection(cx);
             }
             return KeyFlow::Handled;

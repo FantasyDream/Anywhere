@@ -3,40 +3,23 @@ use super::*;
 
 impl LauncherView {
     pub(super) fn desired_window_size(&self) -> gpui_kit::Size<gpui_kit::Pixels> {
-        match self.screen {
-            Screen::Settings => {
-                return gpui_kit::size(px(LAUNCHER_WIDTH), px(SETTINGS_HEIGHT));
+        let fixed = match self.screen {
+            Screen::Settings | Screen::BrowserWorkbench | Screen::WebList => {
+                Some((LAUNCHER_WIDTH, SETTINGS_HEIGHT))
             }
-            Screen::Clipboard => return gpui_kit::size(px(LAUNCHER_WIDTH), px(600.)),
-            Screen::ApplicationHistory => return gpui_kit::size(px(760.), px(520.)),
-            Screen::BrowserWorkbench => {
-                return gpui_kit::size(px(LAUNCHER_WIDTH), px(SETTINGS_HEIGHT));
-            }
-            Screen::WebList => {
-                return gpui_kit::size(px(LAUNCHER_WIDTH), px(SETTINGS_HEIGHT));
-            }
-            Screen::WebTool => {
-                return gpui_kit::size(
-                    px(crate::ui::TASKS_WINDOW_WIDTH),
-                    px(crate::ui::TASKS_WINDOW_HEIGHT),
-                );
-            }
-            Screen::WebPackages | Screen::UnsupportedTool => {
-                return gpui_kit::size(px(LAUNCHER_WIDTH), px(480.));
-            }
-            Screen::ClipboardShelf => {
-                return gpui_kit::size(px(480.), px(520.));
-            }
-            Screen::Tasks => {
-                return gpui_kit::size(
-                    px(crate::ui::TASKS_WINDOW_WIDTH),
-                    px(crate::ui::TASKS_WINDOW_HEIGHT),
-                );
-            }
-            Screen::FileSearch => {
-                return gpui_kit::size(px(LAUNCHER_WIDTH), px(600.));
-            }
-            Screen::Launcher => {}
+            Screen::Clipboard | Screen::FileSearch => Some((LAUNCHER_WIDTH, 600.)),
+            Screen::ApplicationHistory => Some((760., 520.)),
+            Screen::PluginWorkspace => Some((900., 640.)),
+            Screen::WebTool | Screen::Tasks => Some((
+                crate::ui::TASKS_WINDOW_WIDTH,
+                crate::ui::TASKS_WINDOW_HEIGHT,
+            )),
+            Screen::WebPackages | Screen::UnsupportedTool => Some((LAUNCHER_WIDTH, 480.)),
+            Screen::ClipboardShelf => Some((480., 520.)),
+            Screen::Launcher => None,
+        };
+        if let Some((width, height)) = fixed {
+            return gpui_kit::size(px(width), px(height));
         }
         if self.root_navigation_open {
             return gpui_kit::size(

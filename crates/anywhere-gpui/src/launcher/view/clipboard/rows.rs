@@ -94,26 +94,24 @@ impl LauncherView {
     }
 
     fn shelf_more_button(&self, item_id: i64, cx: &Context<Self>) -> impl IntoElement {
-        let scale = self.reading_scale();
         let label = l10n::actions(self.locale);
-        components::row_action_button_scaled(format!("shelf-more-{item_id}"), label.clone(), scale)
-            .test_support()
-            .tooltip(components::text_tooltip(l10n::shortcut_hint(
-                self.locale,
-                &label,
-                &crate::platform::primary_shortcut_label("K"),
-            )))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                cx.stop_propagation();
+        let tooltip = l10n::shortcut_hint(
+            self.locale,
+            &label,
+            &crate::platform::primary_shortcut_label("K"),
+        );
+        self.render_row_icon_action(
+            format!("shelf-more-{item_id}"),
+            label,
+            tooltip,
+            IconName::Ellipsis,
+            move |this, _, _, cx| {
                 if this.screen == Screen::ClipboardShelf {
                     this.open_clipboard_actions(item_id, cx);
                 }
-            }))
-            .child(
-                Icon::new(IconName::Ellipsis)
-                    .size(px(metrics::ICON_SIZE * scale))
-                    .text_color(theme::result_ink(true)),
-            )
+            },
+            cx,
+        )
     }
 
     fn clipboard_copy_button(

@@ -51,11 +51,13 @@ impl LauncherView {
         request: HostRequest<Option<Arc<LauncherState>>>,
         cx: &mut Context<Self>,
     ) {
+        self.shortcuts.cancel_resolving();
         let (generation, cancelled) = self.live_state.begin_stream();
         self.poll_launcher_snapshot(request, generation, Some(cancelled), cx);
     }
 
     pub(super) fn cancel_stream(&mut self) {
+        self.shortcuts.cancel_resolving();
         self.live_state.cancel_stream();
     }
 
@@ -283,14 +285,24 @@ impl LauncherView {
 
     pub(super) fn apply_shortcut_resolution(
         &mut self,
+        resolve_generation: u64,
         action_id: String,
         result: Result<anywhere_core::application::BindingResolution, String>,
         cx: &mut Context<Self>,
     ) {
-        if self.shortcuts.resolving.as_deref() != Some(action_id.as_str()) {
+        if resolve_generation != self.shortcuts.resolve_generation
+            || self.shortcuts.resolving.as_deref() != Some(action_id.as_str())
+        {
             return;
         }
         self.shortcuts.resolving = None;
+        let resolving_screen = self.shortcuts.resolving_screen.take();
+        if self.is_settings_surface()
+            || resolving_screen.is_some_and(|screen| screen != self.screen)
+            || (self.live.is_some() && !self.presence.presented)
+        {
+            return;
+        }
         let resolution = match result {
             Ok(resolution) => resolution,
             Err(message) => {
@@ -301,8 +313,11 @@ impl LauncherView {
                 return;
             }
         };
+        if self.live.is_some() && self.live_state.session_id != Some(resolution.state.session_id) {
+            return;
+        }
         match resolution.candidates.as_slice() {
-            [candidate] => {
+            [candidate] if !resolution.requires_choice => {
                 self.set_notice(
                     l10n::running_action(self.locale, &candidate.title),
                     components::NoticeKind::Info,
@@ -316,10 +331,16 @@ impl LauncherView {
                 l10n::no_matching_actions(self.locale),
                 components::NoticeKind::Warning,
             ),
-            _ => self.set_notice(
-                l10n::choose_another_action(self.locale),
-                components::NoticeKind::Info,
-            ),
+            _ => {
+                self.model
+                    .show_shortcut_choices(resolution.state, resolution.candidates);
+                self.reveal_result_row(self.model.selected);
+                self.set_notice(
+                    l10n::choose_another_action(self.locale),
+                    components::NoticeKind::Info,
+                );
+                self.resize_current_window(cx);
+            }
         }
     }
 

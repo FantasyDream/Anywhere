@@ -222,11 +222,12 @@ impl AppHistoryPageModel {
         true
     }
 
-    pub fn select_object_action_next(&mut self) {
+    fn step_object_action(&mut self, forward: bool) {
         let count =
             self.object_actions.len() + 1 + usize::from(self.object_actions_fallback_copy());
         for _ in 0..count {
-            self.object_action_selected = (self.object_action_selected + 1) % count;
+            self.object_action_selected =
+                super::super::page_state::step_wrapped(self.object_action_selected, count, forward);
             if self.object_action_selected >= self.object_actions.len()
                 || self.object_actions[self.object_action_selected].enabled
             {
@@ -235,21 +236,12 @@ impl AppHistoryPageModel {
         }
     }
 
+    pub fn select_object_action_next(&mut self) {
+        self.step_object_action(true);
+    }
+
     pub fn select_object_action_previous(&mut self) {
-        let count =
-            self.object_actions.len() + 1 + usize::from(self.object_actions_fallback_copy());
-        for _ in 0..count {
-            self.object_action_selected = if self.object_action_selected == 0 {
-                count - 1
-            } else {
-                self.object_action_selected - 1
-            };
-            if self.object_action_selected >= self.object_actions.len()
-                || self.object_actions[self.object_action_selected].enabled
-            {
-                return;
-            }
-        }
+        self.step_object_action(false);
     }
 
     pub fn object_actions_fallback_copy(&self) -> bool {

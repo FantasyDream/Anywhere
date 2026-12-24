@@ -223,7 +223,7 @@ jobs:
                   '.channel == "test" and .commit == $sha and .architecture == "x64"
                     and .source_dirty == false and .version == $version
                     and .executable_sha256 == $executable_hash
-                    and ((.features | index("desktop-acceptance-inventory")) != null)' \
+                    and ((.features | index("deterministic-fixtures")) != null)' \
                   >/dev/null
               gh run download "$PORTABLE_RUN" \
                 --name "Anywhere-Preview-Windows-x64-$SOURCE_SHA" --dir windows-preview

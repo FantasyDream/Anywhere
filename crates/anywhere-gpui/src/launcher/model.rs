@@ -3,9 +3,9 @@ pub use rows::LauncherRows;
 
 use crate::l10n::Locale;
 use anywhere_protocol::{
-    AvailabilityState, CandidateKind, CandidatePresentation, ContextCapturePresentation,
-    ContextPresentation, ContextSource, FileObjectKind, FileSearchProgress, LauncherState, Scope,
-    DIRECTORY, FILE,
+    AvailabilityState, CandidateKind, CandidateList, CandidatePresentation,
+    ContextCapturePresentation, ContextPresentation, ContextSource, FileObjectKind,
+    FileSearchProgress, LauncherState, Scope, DIRECTORY, FILE,
 };
 use gpui_kit::SharedString;
 use std::{collections::HashSet, sync::Arc};
@@ -214,6 +214,7 @@ pub struct LauncherModel {
     locale: Locale,
     object_action_parent: Option<String>,
     source: Option<Arc<LauncherState>>,
+    shortcut_choices: Option<Vec<CandidatePresentation>>,
     preview_rows: Vec<LauncherRow>,
     rows_awaiting_snapshot: bool,
 }
@@ -251,8 +252,41 @@ impl LauncherModel {
             locale,
             object_action_parent: None,
             source: None,
+            shortcut_choices: None,
             preview_rows: Vec::new(),
             rows_awaiting_snapshot: false,
+        }
+    }
+
+    pub fn has_session_snapshot(&self, session_id: anywhere_protocol::SessionId) -> bool {
+        self.source
+            .as_ref()
+            .is_some_and(|state| state.session_id == session_id)
+    }
+
+    pub fn show_shortcut_choices(
+        &mut self,
+        state: Arc<LauncherState>,
+        choices: Vec<CandidatePresentation>,
+    ) {
+        self.object_actions_active = false;
+        self.object_action_parent = None;
+        self.object_action_query.clear();
+        self.menu_path = None;
+        self.loading = false;
+        self.revision = state.revision;
+        self.source = Some(state);
+        self.shortcut_choices = Some(choices);
+        self.selected = 0;
+        self.rebuild_rows();
+    }
+
+    pub fn clear_shortcut_choices(&mut self) -> bool {
+        if self.shortcut_choices.take().is_some() {
+            self.rebuild_rows();
+            true
+        } else {
+            false
         }
     }
 
@@ -317,6 +351,9 @@ impl LauncherModel {
     }
 
     pub fn set_query(&mut self, query: String) {
+        if self.query != query {
+            self.shortcut_choices = None;
+        }
         self.query = query;
         if self.source.is_none() {
             self.refresh_preview();
@@ -329,6 +366,7 @@ impl LauncherModel {
     }
 
     pub fn select_scope(&mut self, scope: Option<String>) {
+        self.shortcut_choices = None;
         self.selected_scope = scope;
         self.menu_path = None;
         self.selected = 0;
@@ -377,13 +415,6 @@ impl LauncherModel {
             self.selected = 0;
         }
         self.skip_disabled(1);
-    }
-
-    pub fn select_last(&mut self) {
-        if !self.rows.is_empty() {
-            self.selected = self.rows.len() - 1;
-        }
-        self.skip_disabled(-1);
     }
 
     pub fn select_next(&mut self) {
@@ -548,6 +579,11 @@ impl LauncherModel {
     }
 
     pub fn apply_shared(&mut self, state: Arc<LauncherState>) -> LauncherApply {
+        if self.source.as_ref().is_some_and(|current| {
+            current.session_id != state.session_id || current.revision != state.revision
+        }) {
+            self.shortcut_choices = None;
+        }
         let input_changed = self.query != state.input;
         let scopes_changed = self.scopes.len() != state.scopes.len()
             || self
@@ -567,7 +603,7 @@ impl LauncherModel {
                         && state.input.trim().is_empty()
                         && state.selected_scope.is_some())
                     || self.selected_scope != state.selected_scope
-                    || !Arc::ptr_eq(&current.candidates, &state.candidates)
+                    || !CandidateList::ptr_eq(&current.candidates, &state.candidates)
                     || current.file_search.is_some() != state.file_search.is_some()
                     || (!Arc::ptr_eq(&current.context_candidates, &state.context_candidates)
                         && current.context_candidates != state.context_candidates)
@@ -575,6 +611,27 @@ impl LauncherModel {
                         && !Arc::ptr_eq(&current.result_actions, &state.result_actions)
                         && current.result_actions != state.result_actions)
                     || current.context_summary != state.context_summary
+            });
+        let can_extend_files = rows_changed
+            && !self.rows_awaiting_snapshot
+            && !self.object_actions_active
+            && self.shortcut_choices.is_none()
+            && self.menu_path.is_none()
+            && !input_changed
+            && !scopes_changed
+            && self.selected_scope == state.selected_scope
+            && !(state.input.trim().is_empty() && state.selected_scope.is_some())
+            && self.source.as_ref().is_some_and(|current| {
+                current.session_id == state.session_id
+                    && current.revision == state.revision
+                    && current.candidate_list_version == state.candidate_list_version
+                    && current.file_search.is_some()
+                    && state.file_search.is_some()
+                    && current.input.trim().is_empty() == state.input.trim().is_empty()
+                    && !CandidateList::ptr_eq(&current.candidates, &state.candidates)
+                    && CandidateList::extends(&state.candidates, &current.candidates)
+                    && Arc::ptr_eq(&current.context_candidates, &state.context_candidates)
+                    && current.context_summary == state.context_summary
             });
         let previous_id = rows_changed
             .then(|| self.selection_id().map(str::to_owned))
@@ -597,15 +654,18 @@ impl LauncherModel {
                 .collect();
         }
         self.diagnostics = state.diagnostics.clone();
+        let extended = can_extend_files && self.rows.extend_files(&state.candidates, self.locale);
         self.source = Some(state);
-        if rows_changed {
+        if rows_changed && !extended {
             self.rebuild_rows();
         }
-        if let Some(id) = previous_id.as_deref() {
-            if self.selection_id() != Some(id) {
-                if let Some(index) = self.rows.position(id) {
-                    self.selected = index;
-                    self.skip_disabled(1);
+        if !extended {
+            if let Some(id) = previous_id.as_deref() {
+                if self.selection_id() != Some(id) {
+                    if let Some(index) = self.rows.position(id) {
+                        self.selected = index;
+                        self.skip_disabled(1);
+                    }
                 }
             }
         }
@@ -635,6 +695,8 @@ impl LauncherModel {
                         LauncherRow::from_protocol(candidate, Some(source), self.locale)
                     })
                     .collect()
+            } else if let Some(choices) = &self.shortcut_choices {
+                project_rows(choices.iter(), source, self.locale, usize::MAX)
             } else if self.query.trim().is_empty() && self.menu_path.is_some() {
                 menu_rows(
                     source,
@@ -740,101 +802,100 @@ fn project_rows<'a>(
         .collect()
 }
 
+fn basic_row(
+    id: impl Into<SharedString>,
+    title: impl Into<SharedString>,
+    subtitle: Option<SharedString>,
+    icon: &str,
+    shortcut: Option<SharedString>,
+    enabled: bool,
+    menu_path: Option<Vec<String>>,
+) -> LauncherRow {
+    LauncherRow {
+        id: id.into(),
+        title: title.into(),
+        subtitle,
+        subtitle_is_path: false,
+        shortcut,
+        icon: icon.to_owned(),
+        kind: CandidateKind::Action,
+        enabled,
+        is_menu: menu_path.is_some(),
+        menu_path: menu_path.unwrap_or_default(),
+        command_id: None,
+        file_kind: None,
+        source_label: None,
+        icon_identity: None,
+        execution_context_id: None,
+        primary_action: false,
+    }
+}
+
 fn preview_rows(locale: Locale) -> Vec<LauncherRow> {
-    let values = match locale {
-        Locale::En => [
-            (
-                "open-finder",
-                "Open in Finder",
-                "Selected folder",
-                "folder",
-                Some("⌘↩"),
-                true,
-            ),
-            (
-                "git-status",
-                "Git Status",
-                "Anywhere repository",
-                "git",
-                None,
-                true,
-            ),
-            (
-                "file-search",
-                "File Search",
-                "Search files and folders",
-                "search",
-                None,
-                true,
-            ),
-            (
-                "current-menu",
-                "Browse Menus…",
-                "Current App",
-                "menu",
-                None,
-                true,
-            ),
-            (
-                "clipboard",
-                "Clipboard History",
-                "Unavailable until recorded",
-                "clipboard",
-                None,
-                false,
-            ),
-        ],
-        Locale::Zh => [
-            (
-                "open-finder",
-                "在 Finder 中打开",
-                "所选文件夹",
-                "folder",
-                Some("⌘↩"),
-                true,
-            ),
-            ("git-status", "Git 状态", "Anywhere 仓库", "git", None, true),
-            (
-                "file-search",
-                "文件搜索",
-                "搜索文件和文件夹",
-                "search",
-                None,
-                true,
-            ),
-            ("current-menu", "浏览菜单…", "当前应用", "menu", None, true),
-            (
-                "clipboard",
-                "剪贴板历史",
-                "开始记录后可用",
-                "clipboard",
-                None,
-                false,
-            ),
-        ],
-    };
-    values
+    struct Entry(
+        &'static str,
+        [&'static str; 2],
+        [&'static str; 2],
+        &'static str,
+        Option<&'static str>,
+        bool,
+    );
+    const ENTRIES: [Entry; 5] = [
+        Entry(
+            "open-finder",
+            ["Open in Finder", "在 Finder 中打开"],
+            ["Selected folder", "所选文件夹"],
+            "folder",
+            Some("⌘↩"),
+            true,
+        ),
+        Entry(
+            "git-status",
+            ["Git Status", "Git 状态"],
+            ["Anywhere repository", "Anywhere 仓库"],
+            "git",
+            None,
+            true,
+        ),
+        Entry(
+            "file-search",
+            ["File Search", "文件搜索"],
+            ["Search files and folders", "搜索文件和文件夹"],
+            "search",
+            None,
+            true,
+        ),
+        Entry(
+            "current-menu",
+            ["Browse Menus…", "浏览菜单…"],
+            ["Current App", "当前应用"],
+            "menu",
+            None,
+            true,
+        ),
+        Entry(
+            "clipboard",
+            ["Clipboard History", "剪贴板历史"],
+            ["Unavailable until recorded", "开始记录后可用"],
+            "clipboard",
+            None,
+            false,
+        ),
+    ];
+    let lang = usize::from(locale == Locale::Zh);
+    ENTRIES
         .into_iter()
-        .map(
-            |(id, title, subtitle, icon, shortcut, enabled)| LauncherRow {
-                id: SharedString::from(id),
-                title: SharedString::from(title),
-                subtitle: Some(SharedString::from(subtitle)),
-                subtitle_is_path: false,
-                shortcut: shortcut.map(SharedString::from),
-                icon: icon.to_owned(),
-                kind: CandidateKind::Action,
-                enabled,
-                is_menu: false,
-                menu_path: Vec::new(),
-                command_id: None,
-                file_kind: None,
-                source_label: None,
-                icon_identity: None,
-                execution_context_id: None,
-                primary_action: false,
-            },
-        )
+        .map(|entry| {
+            basic_row(
+                entry.0,
+                entry.1[lang],
+                Some(SharedString::from(entry.2[lang])),
+                entry.3,
+                entry.4.map(SharedString::from),
+                entry.5,
+                None,
+            )
+        })
         .collect()
 }
 
@@ -876,23 +937,16 @@ fn menu_rows(
     }
     folders
         .into_iter()
-        .map(|(title, menu_path)| LauncherRow {
-            id: SharedString::from(format!("menu:{}", title.to_ascii_lowercase())),
-            title: SharedString::from(title),
-            subtitle: None,
-            subtitle_is_path: false,
-            shortcut: None,
-            icon: "menu".to_owned(),
-            kind: CandidateKind::Action,
-            enabled: true,
-            is_menu: true,
-            menu_path,
-            command_id: None,
-            file_kind: None,
-            source_label: None,
-            icon_identity: None,
-            execution_context_id: None,
-            primary_action: false,
+        .map(|(title, menu_path)| {
+            basic_row(
+                format!("menu:{}", title.to_ascii_lowercase()),
+                title,
+                None,
+                "menu",
+                None,
+                true,
+                Some(menu_path),
+            )
         })
         .chain(
             actions
@@ -951,7 +1005,7 @@ mod tests {
         );
         let mut state = LauncherState {
             input: "query".into(),
-            candidates: candidates.clone(),
+            candidates: candidates.clone().into(),
             ..Default::default()
         };
         assert_eq!(
@@ -965,7 +1019,7 @@ mod tests {
         model.apply(state);
         model.show_object_actions();
         assert_eq!(model.rows.len(), 23);
-        let menu_candidates = candidates
+        let menu_candidates: Vec<_> = candidates
             .iter()
             .cloned()
             .map(|mut candidate| {
@@ -974,7 +1028,7 @@ mod tests {
             })
             .collect();
         let menus = LauncherState {
-            candidates: Arc::new(menu_candidates),
+            candidates: menu_candidates.into(),
             ..Default::default()
         };
         assert_eq!(menu_rows(&menus, None, &[], Locale::En).len(), 23);
@@ -987,7 +1041,7 @@ mod tests {
         two.group_id = "files".into();
         let mut model = LauncherModel::preview(Locale::En);
         model.apply(LauncherState {
-            candidates: std::sync::Arc::new(vec![one.clone(), two.clone()]),
+            candidates: vec![one.clone(), two.clone()].into(),
             context_candidates: vec![one, two].into(),
             scopes: vec![ScopeEntry {
                 id: "files".into(),
@@ -1014,7 +1068,7 @@ mod tests {
             .collect::<Vec<_>>();
         let state = LauncherState {
             input: "open".into(),
-            candidates: std::sync::Arc::new(matches),
+            candidates: matches.into(),
             context_candidates: offers.into(),
             scopes: vec![ScopeEntry {
                 id: "current-app".into(),
@@ -1039,7 +1093,7 @@ mod tests {
 
     #[test]
     fn metadata_only_updates_reuse_the_existing_rows() {
-        let candidates = Arc::new(vec![candidate("action:1", "One", true)]);
+        let candidates = CandidateList::from(vec![candidate("action:1", "One", true)]);
         let mut model = LauncherModel::preview(Locale::En);
         let initial = model.apply_shared(Arc::new(LauncherState {
             candidates: candidates.clone(),
@@ -1065,7 +1119,7 @@ mod tests {
     fn cleared_scope_rows_reappear_when_the_authoritative_candidates_are_shared() {
         let state = Arc::new(LauncherState {
             input: "one".into(),
-            candidates: Arc::new(vec![candidate("action:1", "One", true)]),
+            candidates: vec![candidate("action:1", "One", true)].into(),
             ..Default::default()
         });
         let mut model = LauncherModel::empty(Locale::En);
@@ -1098,7 +1152,7 @@ mod tests {
         let mut c = candidate("c", "Third", true);
         c.kind = CandidateKind::File;
         let state = LauncherState {
-            candidates: Arc::new(vec![hidden, a.clone(), a.clone(), b.clone(), c.clone()]),
+            candidates: vec![hidden, a.clone(), a.clone(), b.clone(), c.clone()].into(),
             input: "query".into(),
             file_search: Some(Default::default()),
             ..Default::default()
@@ -1113,7 +1167,7 @@ mod tests {
         assert_eq!(model.selection_id(), Some("c"));
         c.availability = Availability::disabled("moved");
         model.apply(LauncherState {
-            candidates: Arc::new(vec![b, c, a]),
+            candidates: vec![b, c, a].into(),
             ..state
         });
         assert_eq!(model.selection_id(), Some("a"));
@@ -1129,7 +1183,7 @@ mod tests {
                 .collect(),
         );
         let mut state = LauncherState {
-            candidates: offers.clone(),
+            candidates: offers.clone().into(),
             context_candidates: offers,
             selected_scope: Some("current".into()),
             scopes: vec![ScopeEntry {
@@ -1215,12 +1269,12 @@ mod tests {
     }
 
     #[test]
-    fn source_labels_follow_the_flutter_candidate_row_contract() {
+    fn source_labels_follow_the_candidate_row_contract() {
         let mut contextual = candidate("context-action", "Summarize", true);
         contextual.execution_context_id = Some("selected-text".into());
         contextual.context_keys = vec!["selected-text".into()];
         let state = LauncherState {
-            candidates: std::sync::Arc::new(vec![contextual]),
+            candidates: vec![contextual].into(),
             context_summary: vec![ContextPresentation {
                 id: "selected-text".into(),
                 type_id: "core.text".into(),
@@ -1248,7 +1302,7 @@ mod tests {
         menu.section_label = Some("Editor".into());
         let mut model = LauncherModel::preview(Locale::En);
         model.apply(LauncherState {
-            candidates: std::sync::Arc::new(vec![menu]),
+            candidates: vec![menu].into(),
             ..Default::default()
         });
         assert_eq!(
@@ -1261,7 +1315,7 @@ mod tests {
         file.file_kind = Some(FileObjectKind::File);
         let mut model = LauncherModel::preview(Locale::En);
         model.apply(LauncherState {
-            candidates: std::sync::Arc::new(vec![file]),
+            candidates: vec![file].into(),
             ..Default::default()
         });
         assert_eq!(
@@ -1304,7 +1358,7 @@ mod tests {
             offer
         };
         let state = LauncherState {
-            candidates: Arc::new(vec![offer(&selected), offer(&current)]),
+            candidates: vec![offer(&selected), offer(&current)].into(),
             context_summary: vec![current, selected],
             ..Default::default()
         };
@@ -1331,7 +1385,7 @@ mod tests {
         application.command_id = None;
         let mut model = LauncherModel::preview(Locale::En);
         model.apply(LauncherState {
-            candidates: std::sync::Arc::new(vec![application]),
+            candidates: vec![application].into(),
             ..Default::default()
         });
         assert!(!model.can_show_object_actions(&model.rows.get(0).unwrap(), false));
@@ -1342,7 +1396,7 @@ mod tests {
         let mut object_action = candidate("open-url", "Open URL", true);
         object_action.execution_context_id = Some("context:url".into());
         model.apply(LauncherState {
-            candidates: std::sync::Arc::new(vec![target]),
+            candidates: vec![target].into(),
             result_actions: vec![object_action].into(),
             ..Default::default()
         });
@@ -1353,7 +1407,7 @@ mod tests {
         file.primary_action = true;
         file.execution_context_id = Some("context:file".into());
         model.apply(LauncherState {
-            candidates: std::sync::Arc::new(vec![file]),
+            candidates: vec![file].into(),
             ..Default::default()
         });
         assert!(model.can_show_object_actions(&model.rows.get(0).unwrap(), true));
@@ -1375,7 +1429,7 @@ mod tests {
             revision: 1,
             snapshot_seq: 1,
             input: "notes".into(),
-            candidates: Arc::new(vec![app_match.clone(), web_fallback.clone()]),
+            candidates: vec![app_match.clone(), web_fallback.clone()].into(),
             ..Default::default()
         });
         model.select_next();
@@ -1392,11 +1446,57 @@ mod tests {
             revision: 1,
             snapshot_seq: 2,
             input: "notes".into(),
-            candidates: Arc::new(vec![app_match, late_file, web_fallback]),
+            candidates: vec![app_match, late_file, web_fallback].into(),
             ..Default::default()
         });
         assert_eq!(model.rows.len(), 3);
         assert_eq!(model.selection_id(), Some("action:web:notes"));
         assert_eq!(model.selected, 2);
+    }
+
+    #[test]
+    fn incremental_file_page_extension_preserves_selection_and_indexes_new_page() {
+        let mut first = candidate("file:0", "alpha.txt", true);
+        first.kind = CandidateKind::File;
+        let mut second = candidate("file:1", "beta.txt", true);
+        second.kind = CandidateKind::File;
+        let mut third = candidate("file:2", "gamma.txt", true);
+        third.kind = CandidateKind::File;
+        let mut hidden = candidate("file:hidden", "hidden.txt", false);
+        hidden.kind = CandidateKind::File;
+        hidden.availability = Availability::hidden();
+
+        let mut list = CandidateList::from(vec![first, second]);
+        let mut model = LauncherModel::empty(Locale::En);
+        model.apply_shared(Arc::new(LauncherState {
+            session_id: 1,
+            revision: 1,
+            snapshot_seq: 1,
+            candidate_list_version: 1,
+            input: "a".into(),
+            file_search: Some(Default::default()),
+            candidates: list.clone(),
+            ..Default::default()
+        }));
+        model.select_next();
+        assert_eq!(model.selection_id(), Some("file:1"));
+        assert_eq!(model.rows.len(), 2);
+
+        list.append_page(vec![hidden, third]);
+        let applied = model.apply_shared(Arc::new(LauncherState {
+            session_id: 1,
+            revision: 1,
+            snapshot_seq: 2,
+            candidate_list_version: 1,
+            input: "a".into(),
+            file_search: Some(Default::default()),
+            candidates: list,
+            ..Default::default()
+        }));
+        assert!(applied.rows_changed);
+        assert_eq!(model.rows.len(), 3);
+        assert_eq!(model.selection_id(), Some("file:1"));
+        assert_eq!(model.rows.id(2), Some("file:2"));
+        assert_eq!(model.rows.get(2).unwrap().title, "gamma.txt");
     }
 }

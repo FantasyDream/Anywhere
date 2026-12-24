@@ -8,7 +8,6 @@
 |---|---|---|
 | Rust | [Google Rust](https://google.github.io/styleguide/rustguide.html)、锁定工具链的 rustfmt / Clippy | `rustfmt.toml`；100 列，保留现有资源与并发模型，不套用 Chromium 专属限制 |
 | TypeScript / JavaScript | [Google GTS](https://github.com/google/gts) 的 ESLint / Prettier 配置 | `scripts/code-style/eslint.config.mjs`；SDK 类型感知检查，浏览器与构建 / 测试环境分开 |
-| JSX | GTS 的 Prettier 样式，类型 / 业务由构建与测试验证 | `.prettierrc.cjs`；当前 JSX 仅检查排版，不声称覆盖 GTS 的全部语义规则 |
 | Python | [Google Python](https://google.github.io/styleguide/pyguide.html)、[YAPF](https://github.com/google/yapf) Google preset | `.style.yapf`；4 空格 |
 | Objective-C / C / C++ | [Google Objective-C](https://google.github.io/styleguide/objcguide.html) / [C++](https://google.github.io/styleguide/cppguide.html)、clang-format Google preset | `.clang-format`；2 空格 |
 | Swift | [Google Swift](https://google.github.io/swift/)、[swift-format](https://github.com/swiftlang/swift-format) | `.swift-format`；2 空格、100 列；固定工具及兼容依赖版本 |

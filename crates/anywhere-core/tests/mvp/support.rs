@@ -69,6 +69,12 @@ pub(crate) struct TestPlatform {
     /// A one-shot block for a clipboard permission prompt in activation tests.
     pub(crate) clipboard_gate: Mutex<Option<Arc<CaptureGate>>>,
     pub(crate) clipboard_started: Notify,
+    pub(crate) selected_paths: Mutex<Vec<PathBuf>>,
+    pub(crate) selection_gate: Mutex<Option<Arc<CaptureGate>>>,
+    pub(crate) selection_started: Notify,
+    pub(crate) selection_error: Mutex<Option<anywhere_platform::ContextReadError>>,
+    pub(crate) selected_text_error: Mutex<Option<anywhere_platform::ContextReadError>>,
+    pub(crate) directory_started: Notify,
     pub(crate) calls: Mutex<Vec<(String, String)>>,
     pub(crate) fail: bool,
     /// Successive directory captures block on these gates until the test releases them.
@@ -78,6 +84,7 @@ pub(crate) struct TestPlatform {
     pub(crate) directory_error: Mutex<Option<anywhere_platform::ContextReadError>>,
     pub(crate) frontmost_gate: Mutex<Option<Arc<CaptureGate>>>,
     pub(crate) frontmost_started: Notify,
+    pub(crate) frontmost_error: Mutex<Option<anywhere_platform::ContextReadError>>,
     pub(crate) catalog_gate: Mutex<Option<Arc<CaptureGate>>>,
     pub(crate) no_git: bool,
     pub(crate) git_output: Mutex<Option<GitOutput>>,
@@ -159,6 +166,9 @@ impl ApplicationHost for TestPlatform {
             self.frontmost_started.notify_one();
             gate.wait();
         }
+        if let Some(error) = *self.frontmost_error.lock().unwrap() {
+            return Err(error.into());
+        }
         Ok(Some(ApplicationInfo {
             bundle_id: self
                 .frontmost_bundle
@@ -212,6 +222,7 @@ impl ContextReader for TestPlatform {
             return Ok(None);
         }
         self.directory_captures.fetch_add(1, Ordering::Relaxed);
+        self.directory_started.notify_one();
         let gate = self.gates.lock().unwrap().pop();
         if let Some(gate) = gate {
             // Runs on a blocking worker, so a plain std condvar is safe here.
@@ -224,6 +235,28 @@ impl ContextReader for TestPlatform {
             return Err(anyhow::Error::new(error).context("original directory capture"));
         }
         Ok(Some(self.directory.clone()))
+    }
+    fn file_selection_supported(&self, _: &ApplicationInfo) -> bool {
+        !self.selected_paths.lock().unwrap().is_empty()
+            || self.selection_gate.lock().unwrap().is_some()
+            || self.selection_error.lock().unwrap().is_some()
+    }
+    fn selected_file_paths(&self, _: &ApplicationInfo) -> Result<Vec<PathBuf>> {
+        let gate = self.selection_gate.lock().unwrap().take();
+        if let Some(gate) = gate {
+            self.selection_started.notify_one();
+            gate.wait();
+        }
+        if let Some(error) = *self.selection_error.lock().unwrap() {
+            return Err(anyhow::Error::new(error).context("finder selection capture"));
+        }
+        Ok(self.selected_paths.lock().unwrap().clone())
+    }
+    fn selected_text(&self, _: &ApplicationInfo) -> Result<Option<String>> {
+        if let Some(error) = *self.selected_text_error.lock().unwrap() {
+            return Err(anyhow::Error::new(error).context("selected text capture"));
+        }
+        Ok(None)
     }
 }
 impl ClipboardHost for TestPlatform {
@@ -241,6 +274,14 @@ impl ClipboardHost for TestPlatform {
     }
     fn copy_text(&self, text: &str) -> Result<()> {
         self.call("copy", text)
+    }
+    fn watch_clipboard(
+        &self,
+        _: Box<dyn Fn() + Send>,
+    ) -> Result<Box<dyn anywhere_platform::clipboard::ClipboardWatch>> {
+        struct NoopWatch;
+        impl anywhere_platform::clipboard::ClipboardWatch for NoopWatch {}
+        Ok(Box::new(NoopWatch))
     }
 }
 impl FileSearchHost for TestPlatform {}
@@ -414,14 +455,159 @@ pub(crate) fn app_with_budget(platform: Arc<TestPlatform>, budget: Duration) -> 
         budget,
     )
 }
-pub(crate) fn candidate(state: &LauncherState, command: &str) -> String {
+
+pub(crate) fn temp_dir() -> tempfile::TempDir {
+    tempfile::tempdir().unwrap()
+}
+
+pub(crate) fn canonical_temp_dir() -> (tempfile::TempDir, PathBuf) {
+    let dir = temp_dir();
+    let path = dir.path().canonicalize().unwrap();
+    (dir, path)
+}
+
+pub(crate) fn test_platform(directory: PathBuf, finder: bool) -> Arc<TestPlatform> {
+    Arc::new(TestPlatform::new(directory, finder))
+}
+
+pub(crate) async fn activate(app: &Application) -> Arc<LauncherState> {
+    app.activate().await.unwrap().unwrap()
+}
+
+pub(crate) async fn activate_settled(app: &Application) -> LauncherState {
+    let state = activate(app).await;
+    settled(app, state.session_id, state.revision).await
+}
+
+pub(crate) async fn try_update_input(
+    app: &Application,
+    session: SessionId,
+    text: String,
+    revision: Revision,
+) -> Option<Arc<LauncherState>> {
+    app.update_input(session, text, revision).await.unwrap()
+}
+
+pub(crate) async fn try_update_context(
+    app: &Application,
+    session: SessionId,
+    text: String,
+    revision: Revision,
+    scope: Option<GroupId>,
+    mode: InputMode,
+) -> Option<Arc<LauncherState>> {
+    app.update_context_input(session, text, revision, scope, mode)
+        .await
+        .unwrap()
+}
+
+pub(crate) async fn try_update_scoped(
+    app: &Application,
+    session: SessionId,
+    text: String,
+    revision: Revision,
+    scope: Option<GroupId>,
+) -> Option<Arc<LauncherState>> {
+    app.update_scoped_input(session, text, revision, scope)
+        .await
+        .unwrap()
+}
+
+pub(crate) async fn update_input(
+    app: &Application,
+    session: SessionId,
+    text: String,
+    revision: Revision,
+) -> Arc<LauncherState> {
+    try_update_input(app, session, text, revision)
+        .await
+        .expect("input update must return a snapshot")
+}
+
+pub(crate) async fn update_context(
+    app: &Application,
+    session: SessionId,
+    text: String,
+    revision: Revision,
+    scope: Option<GroupId>,
+    mode: InputMode,
+) -> Arc<LauncherState> {
+    try_update_context(app, session, text, revision, scope, mode)
+        .await
+        .expect("input update must return a snapshot")
+}
+
+pub(crate) async fn update_scoped(
+    app: &Application,
+    session: SessionId,
+    text: String,
+    revision: Revision,
+    scope: Option<GroupId>,
+) -> Arc<LauncherState> {
+    try_update_scoped(app, session, text, revision, scope)
+        .await
+        .expect("input update must return a snapshot")
+}
+
+pub(crate) async fn context_query(
+    app: &Application,
+    session: SessionId,
+    text: String,
+    revision: Revision,
+    scope: Option<GroupId>,
+    mode: InputMode,
+) -> LauncherState {
+    let state = update_context(app, session, text, revision, scope, mode).await;
+    settled(app, state.session_id, state.revision).await
+}
+
+pub(crate) async fn execute(
+    app: &Application,
+    state: &LauncherState,
+    command: &str,
+) -> ActionResult {
+    execute_candidate(
+        app,
+        state.session_id,
+        state.revision,
+        candidate(state, command),
+    )
+    .await
+}
+
+pub(crate) async fn execute_candidate(
+    app: &Application,
+    session: SessionId,
+    revision: Revision,
+    id: CandidateId,
+) -> ActionResult {
+    app.execute(session, revision, id).await.unwrap()
+}
+
+pub(crate) fn candidate_row<'a>(
+    state: &'a LauncherState,
+    command: &str,
+) -> &'a CandidatePresentation {
     state
         .candidates
         .iter()
         .find(|candidate| candidate.command_id.as_deref() == Some(command))
         .unwrap_or_else(|| panic!("missing {command} in {state:?}"))
-        .id
-        .clone()
+}
+
+pub(crate) fn context_row<'a>(
+    state: &'a LauncherState,
+    command: &str,
+) -> &'a CandidatePresentation {
+    state
+        .context_candidates
+        .iter()
+        .find(|candidate| candidate.command_id.as_deref() == Some(command))
+        .unwrap_or_else(|| panic!("missing {command} in {state:?}"))
+}
+
+pub(crate) fn candidate(state: &LauncherState, command: &str) -> String {
+    candidate_row(state, command).id.clone()
 }
 pub(crate) fn titles(state: &LauncherState) -> Vec<&str> {
     state
@@ -440,8 +626,6 @@ pub(crate) fn context_actions<'a>(state: &'a LauncherState, type_id: &str) -> Ve
                 .context_candidates
                 .iter()
                 .filter(|candidate| candidate.context_keys.contains(&context.key))
-                .collect::<Vec<_>>()
-                .into_iter()
                 .map(|candidate| candidate.title.as_str())
                 .collect()
         })

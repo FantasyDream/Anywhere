@@ -4,7 +4,7 @@ mod modal;
 
 pub use action_popover::{action_popover_row_scaled, action_popover_scaled};
 pub use controls::{filter_chip, search_field};
-pub use modal::{modal_frame, modal_shell, modal_shell_scaled};
+pub use modal::{modal_frame, modal_shell_scaled};
 
 mod highlight;
 mod hud_toast;

@@ -265,29 +265,18 @@ impl LauncherView {
                 })
                 .into_any_element()
         } else {
-            div()
-                .flex_1()
-                .min_h(px(0.))
-                .relative()
-                .child(
-                    gpui_kit::uniform_list(
-                        "launcher-results",
-                        self.model.rows.len(),
-                        cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
-                            range
-                                .map(|index| {
-                                    this.render_row(index, this.model.selected == index, cx)
-                                })
-                                .collect::<Vec<_>>()
-                        }),
-                    )
-                    .size_full()
-                    .px(px(metrics::LIST_PADDING_X))
-                    .py(px(metrics::SPACE_XS))
-                    .track_scroll(&self.scrolls.tool_lists.launcher),
-                )
-                .vertical_scrollbar(&self.scrolls.launcher_base())
-                .into_any_element()
+            self.render_scrollable_uniform_list(
+                "launcher-results",
+                self.model.rows.len(),
+                metrics::LIST_PADDING_X,
+                &self.scrolls.tool_lists.launcher,
+                cx,
+                |this, index, cx| {
+                    this.render_row(index, this.model.selected == index, cx)
+                        .into_any_element()
+                },
+            )
+            .into_any_element()
         }
     }
 
@@ -413,9 +402,7 @@ impl LauncherView {
         let wrapped = self.search_header_layout == SearchHeaderLayout::Wrapped;
         let controls = div()
             .flex_none()
-            .flex()
-            .items_center()
-            .gap(px(metrics::SPACE_XS))
+            .row_centered(metrics::SPACE_XS)
             .when(
                 self.can_search_launcher_query_in_files() && !self.model.rows.is_empty(),
                 |controls| controls.child(self.render_search_files_shortcut(compact_files, cx)),

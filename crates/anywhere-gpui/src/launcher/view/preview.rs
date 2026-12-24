@@ -92,6 +92,16 @@ impl LauncherView {
             && self.current_preview_target().as_ref() == Some(&request.target)
     }
 
+    fn next_preview_request(&mut self, target: PreviewTarget) -> PreviewRequest {
+        self.preview.request_generation = self.preview.request_generation.wrapping_add(1);
+        PreviewRequest {
+            generation: self.preview.request_generation,
+            session_generation: self.live_state.generation,
+            screen: self.screen,
+            target,
+        }
+    }
+
     pub(super) fn poll_preview(
         &mut self,
         receiver: HostRequest<PreviewFile>,
@@ -100,13 +110,7 @@ impl LauncherView {
         let Some(target) = self.current_preview_target() else {
             return;
         };
-        self.preview.request_generation = self.preview.request_generation.wrapping_add(1);
-        let request = PreviewRequest {
-            generation: self.preview.request_generation,
-            session_generation: self.live_state.generation,
-            screen: self.screen,
-            target,
-        };
+        let request = self.next_preview_request(target);
         let live = self.live.clone();
         cx.spawn(async move |this, cx| {
             let result = receiver
@@ -152,13 +156,7 @@ impl LauncherView {
             interaction.respond(Err(WebErrorCode::Expired));
             return;
         };
-        self.preview.request_generation = self.preview.request_generation.wrapping_add(1);
-        let request = PreviewRequest {
-            generation: self.preview.request_generation,
-            session_generation: self.live_state.generation,
-            screen: self.screen,
-            target,
-        };
+        let request = self.next_preview_request(target);
         self.show_preview_with_reply(preview, request, Some(interaction), cx);
     }
 
@@ -220,12 +218,12 @@ impl LauncherView {
                         break (host, generation)
                     }
                     Ok(Ok(PreviewReservation::Stale)) => {
-                        if let Some(interaction) = interaction {
-                            interaction.respond(Err(WebErrorCode::Expired));
-                        }
-                        if let Some(live) = &live {
-                            live.release_preview(preview.id);
-                        }
+                        release_preview_request(
+                            live.as_deref(),
+                            &preview.id,
+                            interaction,
+                            WebErrorCode::Expired,
+                        );
                         return;
                     }
                     Ok(Ok(PreviewReservation::Busy)) => {
@@ -234,21 +232,21 @@ impl LauncherView {
                             .await;
                     }
                     Err(_) => {
-                        if let Some(interaction) = interaction {
-                            interaction.respond(Err(WebErrorCode::Inactive));
-                        }
-                        if let Some(live) = &live {
-                            live.release_preview(preview.id);
-                        }
+                        release_preview_request(
+                            live.as_deref(),
+                            &preview.id,
+                            interaction,
+                            WebErrorCode::Inactive,
+                        );
                         return;
                     }
                     Ok(Err(error)) => {
-                        if let Some(interaction) = interaction {
-                            interaction.respond(Err(web_preview_error(&error)));
-                        }
-                        if let Some(live) = &live {
-                            live.release_preview(preview.id);
-                        }
+                        release_preview_request(
+                            live.as_deref(),
+                            &preview.id,
+                            interaction,
+                            web_preview_error(&error),
+                        );
                         let _ = this.update(cx, |this, cx| {
                             this.preview.busy = false;
                             if this.preview_request_is_current(&request) {
@@ -271,6 +269,7 @@ impl LauncherView {
                 "quick_look_show_finished"
             );
             let mut reserved_host = Some(host);
+            let has_interaction = interaction.is_some();
             let applied = this
                 .update(cx, |this, cx| {
                     if generation != this.preview.generation
@@ -282,47 +281,13 @@ impl LauncherView {
                         return false;
                     }
                     this.preview.host = reserved_host.take();
-                    this.preview.busy = false;
-                    match &result {
-                        Ok(previous) => {
-                            this.preview.open = true;
-                            this.preview.web_owner = match &request.target {
-                                PreviewTarget::WebDocument(handle) => Some(handle.clone()),
-                                _ => None,
-                            };
-                            if let Some(live) = this.live.clone() {
-                                if let Some(previous) = previous {
-                                    live.release_preview(previous.clone());
-                                }
-                                if interaction.is_none() {
-                                    live.retain_preview(preview.id.clone());
-                                }
-                            }
-                            this.set_notice(
-                                l10n::previewing_title(this.locale, &preview.title),
-                                components::NoticeKind::Info,
-                            );
-                            this.start_preview_monitor(generation, cx);
-                        }
-                        Err(error) => {
-                            this.preview.open = owns_panel;
-                            if owns_panel {
-                                this.start_preview_monitor(generation, cx);
-                            } else {
-                                this.preview.web_owner = None;
-                            }
-                            this.set_notice(
-                                preview_error_message(this.locale, error),
-                                components::NoticeKind::Error,
-                            );
-                        }
-                    }
-                    cx.notify();
-                    this.refresh_current_window(cx);
-                    tracing::debug!(
-                        preview_id = %preview.id,
-                        preview_open = this.preview.open,
-                        "quick_look_state_applied"
+                    this.apply_preview_show_result(
+                        &request,
+                        &preview,
+                        &result,
+                        owns_panel,
+                        has_interaction,
+                        cx,
                     );
                     true
                 })
@@ -365,6 +330,59 @@ impl LauncherView {
             }
         })
         .detach();
+    }
+
+    fn apply_preview_show_result(
+        &mut self,
+        request: &PreviewRequest,
+        preview: &crate::host::PreviewFile,
+        result: &anyhow::Result<Option<String>>,
+        owns_panel: bool,
+        has_interaction: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.preview.busy = false;
+        match result {
+            Ok(previous) => {
+                self.preview.open = true;
+                self.preview.web_owner = match &request.target {
+                    PreviewTarget::WebDocument(handle) => Some(handle.clone()),
+                    _ => None,
+                };
+                if let Some(live) = self.live.clone() {
+                    if let Some(previous) = previous {
+                        live.release_preview(previous.clone());
+                    }
+                    if !has_interaction {
+                        live.retain_preview(preview.id.clone());
+                    }
+                }
+                self.set_notice(
+                    l10n::previewing_title(self.locale, &preview.title),
+                    components::NoticeKind::Info,
+                );
+                self.start_preview_monitor(self.preview.generation, cx);
+            }
+            Err(error) => {
+                self.preview.open = owns_panel;
+                if owns_panel {
+                    self.start_preview_monitor(self.preview.generation, cx);
+                } else {
+                    self.preview.web_owner = None;
+                }
+                self.set_notice(
+                    preview_error_message(self.locale, error),
+                    components::NoticeKind::Error,
+                );
+            }
+        }
+        cx.notify();
+        self.refresh_current_window(cx);
+        tracing::debug!(
+            preview_id = %preview.id,
+            preview_open = self.preview.open,
+            "quick_look_state_applied"
+        );
     }
 
     pub(super) fn start_preview_monitor(&mut self, generation: u64, cx: &mut Context<Self>) {
@@ -631,6 +649,20 @@ impl LauncherView {
             self.close_preview(cx);
         }
         KeyFlow::Continue
+    }
+}
+
+fn release_preview_request(
+    live: Option<&LiveLauncher>,
+    preview_id: &str,
+    interaction: Option<HostInteraction>,
+    code: WebErrorCode,
+) {
+    if let Some(interaction) = interaction {
+        interaction.respond(Err(code));
+    }
+    if let Some(live) = live {
+        live.release_preview(preview_id.to_owned());
     }
 }
 

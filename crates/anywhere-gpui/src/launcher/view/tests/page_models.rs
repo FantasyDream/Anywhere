@@ -71,6 +71,7 @@ fn file_filter_cycle_covers_every_product_type() {
 #[test]
 fn web_package_keyboard_selection_wraps_in_both_directions() {
     let package = |id: &str| WebPackage {
+        source_id: "source".into(),
         id: id.to_owned(),
         name: id.to_owned(),
         version: "1.0.0".to_owned(),
@@ -317,6 +318,89 @@ fn task_output_follow_uses_distance_from_the_bottom() {
 }
 
 #[test]
+fn task_follow_output_request_validates_task_stream_generation_and_visibility() {
+    let mut model = TasksPageModel::default();
+    let detail = |id: &str| crate::host::ExecutionDetail {
+        row: ExecutionRow {
+            id: id.to_owned(),
+            title: id.to_owned(),
+            directory: "/tmp".to_owned(),
+            command: "true".to_owned(),
+            status: anywhere_protocol::ExecutionSessionStatus::Running,
+            output_revision: 1,
+            exit_code: None,
+            started_at_ms: 0,
+            finished_at_ms: None,
+            output_truncated: false,
+            error: None,
+        },
+        stdout: gpui_kit::SharedString::from("out"),
+        stderr: gpui_kit::SharedString::from("err"),
+    };
+    model.detail = Some(detail("t1"));
+    model.request_follow_output();
+    let req = model
+        .take_follow_output_request_for("t1", false)
+        .expect("follow request");
+    assert!(model.is_follow_output_request_current(&req, true));
+    assert!(!model.is_follow_output_request_current(&req, false));
+
+    // Manual scroll up cancels the pending callback.
+    model.update_follow_output(gpui_kit::px(0.), gpui_kit::px(100.));
+    assert!(!model.is_follow_output_request_current(&req, true));
+
+    // Switching streams invalidates prior callback even when following resumes.
+    model.request_follow_output();
+    let stdout_req = model.take_follow_output_request_for("t1", false).unwrap();
+    model.set_diagnostics(true);
+    assert!(!model.is_follow_output_request_current(&stdout_req, true));
+    let stderr_req = model.take_follow_output_request_for("t1", true).unwrap();
+    assert!(model.is_follow_output_request_current(&stderr_req, true));
+
+    // Switching task or releasing workspace invalidates prior callback.
+    model.detail = Some(detail("t2"));
+    assert!(!model.is_follow_output_request_current(&stderr_req, true));
+    model.request_follow_output();
+    let reopened = model.take_follow_output_request_for("t2", true).unwrap();
+    model.release_workspace();
+    model.detail = Some(detail("t2"));
+    model.diagnostics = true;
+    assert!(!model.is_follow_output_request_current(&reopened, true));
+}
+
+#[test]
+fn incremental_task_output_lines_match_full_scan_for_appends_wraps_and_replacements() {
+    let steps = [
+        "".to_owned(),
+        "hello".to_owned(),
+        "hello world\n".to_owned(),
+        "hello world\n\n\n".to_owned(),
+        format!("hello world\n\n\n{}", "a".repeat(256)),
+        format!("hello world\n\n\n{}b", "a".repeat(256)),
+        format!("hello world\n\n\n{}b\n你好世界", "a".repeat(256)),
+        "replaced-shorter\nline2".to_owned(),
+        "prefix-changed-same-length\n".to_owned(),
+    ];
+    let mut incremental = TasksPageModel::default();
+    type LineRanges = Vec<std::ops::Range<usize>>;
+    let mut prev_frame_lines: Option<(std::sync::Arc<LineRanges>, LineRanges)> = None;
+    for step in steps {
+        let shared = gpui_kit::SharedString::from(step.clone());
+        let (inc_lines, inc_longest) = incremental.output_lines_and_longest(shared.clone());
+        if let Some((old_arc, expected_snapshot)) = prev_frame_lines.take() {
+            // Prior frame snapshots must stay immutable after subsequent appends.
+            assert_eq!(old_arc.as_slice(), expected_snapshot.as_slice());
+        }
+        prev_frame_lines = Some((inc_lines.clone(), (*inc_lines).clone()));
+
+        let mut fresh = TasksPageModel::default();
+        let (full_lines, full_longest) = fresh.output_lines_and_longest(shared);
+        assert_eq!(inc_lines.as_slice(), full_lines.as_slice(), "text={step:?}");
+        assert_eq!(inc_longest, full_longest, "text={step:?}");
+    }
+}
+
+#[test]
 fn app_history_actions_reject_stale_owners_and_localize_notices() {
     let item = |id: &str| AppHistoryItem {
         id: id.to_owned(),
@@ -498,4 +582,90 @@ fn app_history_refresh_preserves_identity_and_a_new_query_resets_selection() {
     model.fail();
     assert!(model.items.is_empty());
     assert!(!model.loading);
+}
+
+#[test]
+fn browser_tabs_snapshot_preserves_static_profile_selection_and_clears_old_items() {
+    use crate::host::{
+        BrowserKind, BrowserWorkbenchAvailability, BrowserWorkbenchEntryKind, BrowserWorkbenchItem,
+        BrowserWorkbenchMode, BrowserWorkbenchProfile, BrowserWorkbenchViewSnapshot,
+    };
+
+    let mut model = BrowserPageModel::default();
+    model.begin_open(BrowserKind::Chrome, BrowserWorkbenchMode::Bookmarks);
+    assert!(model.apply_snapshot(BrowserWorkbenchViewSnapshot {
+        revision: model.revision,
+        browser: BrowserKind::Chrome,
+        mode: BrowserWorkbenchMode::Bookmarks,
+        query: String::new(),
+        availability: BrowserWorkbenchAvailability::Ready,
+        truncated: false,
+        warnings: vec![],
+        profiles: vec![BrowserWorkbenchProfile {
+            id: "Profile 1".into(),
+            display_name: "Work".into(),
+        }],
+        selected_profile_id: Some("Profile 1".into()),
+        items: vec![BrowserWorkbenchItem {
+            id: "bm-1".into(),
+            kind: BrowserWorkbenchEntryKind::Bookmark,
+            browser: BrowserKind::Chrome,
+            title: "Docs".into(),
+            url: "https://example.org".into(),
+            subtitle: "Work".into(),
+            location_label: "Work".into(),
+            profile_id: Some("Profile 1".into()),
+            profile_name: Some("Work".into()),
+            active: false,
+            incognito: false,
+            visit_count: 0,
+            timestamp_ms: 0,
+            tab_target: None,
+        }],
+    }));
+    assert_eq!(model.profile_id.as_deref(), Some("Profile 1"));
+
+    // Switching to Tabs clears items and ignores empty Tabs selected_profile_id.
+    assert!(model.set_mode(BrowserWorkbenchMode::Tabs));
+    assert!(model.items.is_empty());
+    let rev = model.next_query_revision();
+    assert!(model.apply_snapshot(BrowserWorkbenchViewSnapshot {
+        revision: rev,
+        browser: BrowserKind::Chrome,
+        mode: BrowserWorkbenchMode::Tabs,
+        query: String::new(),
+        availability: BrowserWorkbenchAvailability::Ready,
+        truncated: false,
+        warnings: vec![],
+        profiles: vec![],
+        selected_profile_id: None,
+        items: vec![BrowserWorkbenchItem {
+            id: "tab-1".into(),
+            kind: BrowserWorkbenchEntryKind::Tab,
+            browser: BrowserKind::Chrome,
+            title: "Tab".into(),
+            url: "https://example.com".into(),
+            subtitle: "Tab".into(),
+            location_label: "".into(),
+            profile_id: None,
+            profile_name: None,
+            active: true,
+            incognito: false,
+            visit_count: 0,
+            timestamp_ms: 0,
+            tab_target: Some(crate::host::BrowserTabTarget {
+                browser: BrowserKind::Chrome,
+                pid: 42,
+                instance_id: "proc:42:1".into(),
+                window_id: "1".into(),
+                tab_id: "100".into(),
+            }),
+        }],
+    }));
+    assert_eq!(model.profile_id.as_deref(), Some("Profile 1"));
+
+    // Moving to History keeps "Profile 1" and clears tab items immediately.
+    assert!(model.set_mode(BrowserWorkbenchMode::History));
+    assert!(model.items.is_empty());
+    assert_eq!(model.profile_id.as_deref(), Some("Profile 1"));
 }

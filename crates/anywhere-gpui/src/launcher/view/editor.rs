@@ -48,6 +48,7 @@ impl LauncherView {
                 input.set_placeholder(l10n::e_gopen_terminal(locale), window, cx)
             });
         }
+        self.refresh_plugin_workspace_placeholders(window, cx);
     }
 
     pub(super) fn search_input(&self) -> &Entity<InputState> {
@@ -110,6 +111,15 @@ impl LauncherView {
             || self.browser.has_focus(window, cx)
             || self.web_list.has_focus(window, cx)
             || self.tasks.has_focus(window, cx)
+            || self.plugin_workspace_controls().is_some_and(|controls| {
+                controls.source.read(cx).focus_handle(cx).is_focused(window)
+                    || controls.output.read(cx).focus_handle(cx).is_focused(window)
+                    || controls
+                        .formula
+                        .read(cx)
+                        .focus_handle(cx)
+                        .is_focused(window)
+            })
     }
 
     pub(super) fn active_editor_input(&self) -> Option<&Entity<InputState>> {
@@ -126,6 +136,9 @@ impl LauncherView {
             Screen::ApplicationHistory => self.app_history.editor(),
             Screen::BrowserWorkbench => self.browser.editor(),
             Screen::WebList => self.web_list.editor(),
+            Screen::PluginWorkspace => self
+                .plugin_workspace_controls()
+                .map(|controls| &controls.formula),
             _ => None,
         }
     }
@@ -136,7 +149,25 @@ impl LauncherView {
     }
 
     pub(super) fn focus_page_editor(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.screen == Screen::Tasks {
+        if self.screen == Screen::PluginWorkspace {
+            // Focus follows the workspace's current pane, including read-only
+            // result selection, instead of always targeting the search editor.
+            let pane = self.plugin_workspace.model.pane;
+            if let Some(controls) = self.plugin_workspace_controls() {
+                match pane {
+                    PluginWorkspacePane::Formula => {
+                        controls
+                            .formula
+                            .update(cx, |input, cx| input.focus(window, cx));
+                    }
+                    PluginWorkspacePane::Input | PluginWorkspacePane::Output => {
+                        controls
+                            .source
+                            .update(cx, |input, cx| input.focus(window, cx));
+                    }
+                }
+            }
+        } else if self.screen == Screen::Tasks {
             self.tasks.focus_input(window, cx);
         } else {
             self.focus_active_editor(window, cx);
@@ -146,6 +177,10 @@ impl LauncherView {
     pub(super) fn focus_active_editor(&self, window: &mut Window, cx: &mut Context<Self>) {
         if self.screen == Screen::Launcher {
             self.focus_launcher_input(window, cx);
+            return;
+        }
+        if self.screen == Screen::PluginWorkspace {
+            self.focus_plugin_workspace_default_pane(window, cx);
             return;
         }
         if let Some(input) = self.active_editor_input().cloned() {

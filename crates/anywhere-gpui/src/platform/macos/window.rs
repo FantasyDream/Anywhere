@@ -55,11 +55,7 @@ pub(in crate::platform) fn launcher_window_style_mask() -> NSWindowStyleMask {
 }
 
 pub(in crate::platform) fn clipboard_shelf_window_style_mask() -> NSWindowStyleMask {
-    NSWindowStyleMask::Titled
-        | NSWindowStyleMask::Closable
-        | NSWindowStyleMask::Miniaturizable
-        | NSWindowStyleMask::Resizable
-        | NSWindowStyleMask::FullSizeContentView
+    tasks_window_style_mask()
 }
 
 pub(in crate::platform) fn settings_window_style_mask() -> NSWindowStyleMask {
@@ -197,31 +193,51 @@ pub(in crate::platform) fn configure_window(window: &NSWindow) {
     }
 }
 
+fn configure_standard_window_chrome(
+    window: &NSWindow,
+    surface: NativeSurface,
+    zoom_enabled: bool,
+    movable_by_background: bool,
+    keep_on_close: bool,
+    label: &str,
+) {
+    window.setTitlebarAppearsTransparent(true);
+    window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
+    show_standard_button(window, NSWindowButton::CloseButton, true);
+    show_standard_button(window, NSWindowButton::MiniaturizeButton, true);
+    show_standard_button(window, NSWindowButton::ZoomButton, zoom_enabled);
+    apply_window_layer(window, window_layer_policy(surface));
+    window.setMovableByWindowBackground(movable_by_background);
+    window.setHasShadow(true);
+    if keep_on_close {
+        // SAFETY: this runs on the AppKit main thread and the window lives for the app lifetime.
+        unsafe {
+            window.setReleasedWhenClosed(false);
+        }
+    }
+    window.setAcceptsMouseMovedEvents(true);
+    if !crate::platform::material::install_window_material(window) {
+        tracing::warn!(surface = label, "native_window_material_failed");
+    }
+    if !restore_gpui_first_responder(window) {
+        tracing::warn!(surface = label, "native_window_first_responder_missing");
+    }
+}
+
 pub(in crate::platform) fn configure_settings_window_style(window: &NSWindow) {
     let style_mask = settings_window_style_mask();
     if window.styleMask() != style_mask {
         window.setStyleMask(style_mask);
     }
-    window.setTitlebarAppearsTransparent(true);
-    window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
-    show_standard_button(window, NSWindowButton::CloseButton, true);
-    show_standard_button(window, NSWindowButton::MiniaturizeButton, true);
-    show_standard_button(window, NSWindowButton::ZoomButton, false);
-    apply_window_layer(window, window_layer_policy(NativeSurface::Settings));
     window.setAnimationBehavior(objc2_app_kit::NSWindowAnimationBehavior::Default);
-    window.setMovableByWindowBackground(false);
-    window.setHasShadow(true);
-    // SAFETY: this runs on the AppKit main thread and the window lives for the app lifetime.
-    unsafe {
-        window.setReleasedWhenClosed(false);
-    }
-    window.setAcceptsMouseMovedEvents(true);
-    if !crate::platform::material::install_window_material(window) {
-        tracing::warn!("native_settings_material_failed");
-    }
-    if !restore_gpui_first_responder(window) {
-        tracing::warn!("native_settings_first_responder_missing");
-    }
+    configure_standard_window_chrome(
+        window,
+        NativeSurface::Settings,
+        false,
+        false,
+        true,
+        "settings",
+    );
 }
 
 fn set_work_area_minimum(window: &NSWindow, width: f64, height: f64) {
@@ -237,28 +253,9 @@ pub(in crate::platform) fn configure_tasks_window_style(window: &NSWindow) {
     if window.styleMask() != style_mask {
         window.setStyleMask(style_mask);
     }
-    window.setTitlebarAppearsTransparent(true);
-    window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
-    show_standard_button(window, NSWindowButton::CloseButton, true);
-    show_standard_button(window, NSWindowButton::MiniaturizeButton, true);
-    show_standard_button(window, NSWindowButton::ZoomButton, true);
-    apply_window_layer(window, window_layer_policy(NativeSurface::Tasks));
-    window.setMovableByWindowBackground(false);
-    window.setHasShadow(true);
-    // SAFETY: this runs on the AppKit main thread and the window lives for the app lifetime.
-    unsafe {
-        window.setReleasedWhenClosed(false);
-    }
-    window.setAcceptsMouseMovedEvents(true);
     let width = f64::from(crate::ui::design_tokens::metrics::LAUNCHER_REFLOW_WIDTH);
     set_work_area_minimum(window, width, 420.);
-
-    if !crate::platform::material::install_window_material(window) {
-        tracing::warn!("native_tasks_material_failed");
-    }
-    if !restore_gpui_first_responder(window) {
-        tracing::warn!("native_tasks_first_responder_missing");
-    }
+    configure_standard_window_chrome(window, NativeSurface::Tasks, true, false, true, "tasks");
 }
 
 pub(in crate::platform) fn configure_clipboard_shelf_window_style(window: &NSWindow) {
@@ -270,28 +267,39 @@ pub(in crate::platform) fn configure_clipboard_shelf_window_style(window: &NSWin
             "clipboard_shelf_native_style_mismatch"
         );
     }
-    window.setTitlebarAppearsTransparent(true);
-    window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
-    show_standard_button(window, NSWindowButton::CloseButton, true);
-    show_standard_button(window, NSWindowButton::MiniaturizeButton, true);
-    show_standard_button(window, NSWindowButton::ZoomButton, true);
-    apply_window_layer(window, window_layer_policy(NativeSurface::ClipboardShelf));
-    window.setMovableByWindowBackground(true);
-    window.setHasShadow(true);
-    // Keep explicit close as the lifecycle owner: losing focus or being
-    // covered by another application must not hide the Shelf.
-    window.setHidesOnDeactivate(false);
-    // SAFETY: this runs on the AppKit main thread and the window lives for the app lifetime.
-    unsafe {
-        window.setReleasedWhenClosed(false);
-    }
-    window.setAcceptsMouseMovedEvents(true);
-    if !crate::platform::material::install_window_material(window) {
-        tracing::warn!("native_clipboard_shelf_material_failed");
-    }
-    if !restore_gpui_first_responder(window) {
-        tracing::warn!("native_clipboard_shelf_first_responder_missing");
-    }
+    configure_standard_window_chrome(
+        window,
+        NativeSurface::ClipboardShelf,
+        true,
+        true,
+        true,
+        "clipboard_shelf",
+    );
+}
+
+fn screen_visible_frame_under_pointer(
+    window: &NSWindow,
+    marker: MainThreadMarker,
+    prefer_pointer: bool,
+) -> Option<NSRect> {
+    let pointer = NSEvent::mouseLocation();
+    let pointer_frame = prefer_pointer
+        .then(|| {
+            NSScreen::screens(marker)
+                .iter()
+                .find(|screen| {
+                    let frame = screen.frame();
+                    pointer.x >= frame.origin.x
+                        && pointer.x <= frame.origin.x + frame.size.width
+                        && pointer.y >= frame.origin.y
+                        && pointer.y <= frame.origin.y + frame.size.height
+                })
+                .map(|screen| screen.visibleFrame())
+        })
+        .flatten();
+    pointer_frame
+        .or_else(|| window.screen().map(|screen| screen.visibleFrame()))
+        .or_else(|| NSScreen::mainScreen(marker).map(|screen| screen.visibleFrame()))
 }
 
 pub(in crate::platform) fn launcher_frame(
@@ -300,24 +308,7 @@ pub(in crate::platform) fn launcher_frame(
     use_pointer: bool,
     size: NSSize,
 ) -> Option<NSRect> {
-    let pointer = NSEvent::mouseLocation();
-    let pointer_frame = use_pointer.then(|| {
-        NSScreen::screens(marker)
-            .iter()
-            .find(|screen| {
-                let frame = screen.frame();
-                pointer.x >= frame.origin.x
-                    && pointer.x <= frame.origin.x + frame.size.width
-                    && pointer.y >= frame.origin.y
-                    && pointer.y <= frame.origin.y + frame.size.height
-            })
-            .map(|screen| screen.visibleFrame())
-    });
-    let visible = pointer_frame
-        .flatten()
-        .or_else(|| window.screen().map(|screen| screen.visibleFrame()))
-        .or_else(|| NSScreen::mainScreen(marker).map(|screen| screen.visibleFrame()));
-    let visible = visible?;
+    let visible = screen_visible_frame_under_pointer(window, marker, use_pointer)?;
     let size = constrained_window_size(visible, size);
     let centered_x = visible.origin.x + (visible.size.width - size.width) * 0.5;
     let max_x = visible.origin.x + (visible.size.width - size.width).max(0.0);
@@ -431,20 +422,7 @@ pub(in crate::platform) fn position_clipboard_shelf_window_on_screen(
     window: &NSWindow,
     marker: MainThreadMarker,
 ) {
-    let pointer = NSEvent::mouseLocation();
-    let visible = NSScreen::screens(marker)
-        .iter()
-        .find(|screen| {
-            let frame = screen.frame();
-            pointer.x >= frame.origin.x
-                && pointer.x <= frame.origin.x + frame.size.width
-                && pointer.y >= frame.origin.y
-                && pointer.y <= frame.origin.y + frame.size.height
-        })
-        .map(|screen| screen.visibleFrame())
-        .or_else(|| window.screen().map(|screen| screen.visibleFrame()))
-        .or_else(|| NSScreen::mainScreen(marker).map(|screen| screen.visibleFrame()));
-    let Some(visible) = visible else {
+    let Some(visible) = screen_visible_frame_under_pointer(window, marker, true) else {
         return;
     };
     let (x, y) = crate::platform::bottom_trailing_origin(
@@ -479,22 +457,21 @@ pub(in crate::platform) fn configure_main_window(title: &str) -> bool {
     true
 }
 
-pub(in crate::platform) fn configure_settings_window(title: &str) -> bool {
+fn configure_centered_window(title: &str, configure: fn(&NSWindow)) -> bool {
     let Some(window) = find_window(title) else {
         return false;
     };
-    configure_settings_window_style(&window);
+    configure(&window);
     window.center();
     true
 }
 
+pub(in crate::platform) fn configure_settings_window(title: &str) -> bool {
+    configure_centered_window(title, configure_settings_window_style)
+}
+
 pub(in crate::platform) fn configure_tasks_window(title: &str) -> bool {
-    let Some(window) = find_window(title) else {
-        return false;
-    };
-    configure_tasks_window_style(&window);
-    window.center();
-    true
+    configure_centered_window(title, configure_tasks_window_style)
 }
 
 pub(in crate::platform) fn configure_tool_window_style(window: &NSWindow) {
@@ -502,26 +479,19 @@ pub(in crate::platform) fn configure_tool_window_style(window: &NSWindow) {
     if window.styleMask() != style_mask {
         window.setStyleMask(style_mask);
     }
-    window.setTitlebarAppearsTransparent(true);
-    window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
-    show_standard_button(window, NSWindowButton::CloseButton, true);
-    show_standard_button(window, NSWindowButton::MiniaturizeButton, true);
-    show_standard_button(window, NSWindowButton::ZoomButton, true);
-    apply_window_layer(window, window_layer_policy(NativeSurface::ToolWindow));
-    window.setMovableByWindowBackground(false);
-    window.setHasShadow(true);
-    window.setAcceptsMouseMovedEvents(true);
     set_work_area_minimum(
         window,
         f64::from(crate::ui::design_tokens::metrics::LAUNCHER_REFLOW_WIDTH),
         f64::from(crate::ui::TOOL_WINDOW_MIN_HEIGHT),
     );
-    if !crate::platform::material::install_window_material(window) {
-        tracing::warn!("native_tool_window_material_failed");
-    }
-    if !restore_gpui_first_responder(window) {
-        tracing::warn!("native_tool_window_first_responder_missing");
-    }
+    configure_standard_window_chrome(
+        window,
+        NativeSurface::ToolWindow,
+        true,
+        false,
+        false,
+        "tool_window",
+    );
 }
 
 pub(in crate::platform) fn configure_tool_window_number(window_number: isize) {
@@ -608,38 +578,48 @@ pub(in crate::platform) fn show_main_window() {
         can_become_key = window.canBecomeKeyWindow(),
         "launcher_window_show_finished"
     );
-    if let Ok(delay) = dispatch2::DispatchTime::try_from(std::time::Duration::from_millis(60)) {
-        let _ = dispatch2::DispatchQueue::main().after(delay, move || {
-            if WINDOW_ACTIVATION_GENERATION.load(Ordering::Acquire) != activation_generation {
-                return;
+    schedule_activation_probe(60, activation_generation, false);
+    schedule_activation_probe(280, activation_generation, true);
+}
+
+fn schedule_activation_probe(delay_ms: u64, activation_generation: u64, final_probe: bool) {
+    let Ok(delay) = dispatch2::DispatchTime::try_from(std::time::Duration::from_millis(delay_ms))
+    else {
+        return;
+    };
+    let _ = dispatch2::DispatchQueue::main().after(delay, move || {
+        if WINDOW_ACTIVATION_GENERATION.load(Ordering::Acquire) != activation_generation {
+            return;
+        }
+        let Some(marker) = MainThreadMarker::new() else {
+            return;
+        };
+        let Some(window) = find_window(crate::PRODUCT_NAME) else {
+            return;
+        };
+        let application = NSApplication::sharedApplication(marker);
+        // A delayed AppKit activation may replace the responder again.
+        // Repair only a window responder, preserving WebKit and IME owners.
+        if window.isVisible() && window.isKeyWindow() {
+            let window_class = AnyClass::get(c"NSWindow");
+            let missing_input = window.firstResponder().is_none_or(|responder| {
+                window_class.is_some_and(|class| responder.isKindOfClass(class))
+            });
+            if missing_input {
+                restore_gpui_first_responder(&window);
             }
-            let Some(marker) = MainThreadMarker::new() else {
-                return;
-            };
-            let Some(window) = find_window(crate::PRODUCT_NAME) else {
-                return;
-            };
-            let application = NSApplication::sharedApplication(marker);
-            // A delayed AppKit activation may replace the responder again.
-            // Repair only a window responder, preserving WebKit and IME owners.
-            if window.isVisible() && window.isKeyWindow() {
-                let window_class = AnyClass::get(c"NSWindow");
-                let missing_input = window.firstResponder().is_none_or(|responder| {
-                    window_class.is_some_and(|class| responder.isKindOfClass(class))
-                });
-                if missing_input {
-                    restore_gpui_first_responder(&window);
-                }
-            }
-            tracing::debug!(
-                visible = window.isVisible(),
-                key = window.isKeyWindow(),
-                app_active = application.isActive(),
-                first_responder = ?window.firstResponder(),
-                "launcher_window_key_probe_60ms"
-            );
-            if window.isVisible() && !window.isKeyWindow() {
-                let activation_requested = activate_launcher(&application, &window);
+        }
+        tracing::debug!(
+            delay_ms,
+            visible = window.isVisible(),
+            key = window.isKeyWindow(),
+            app_active = application.isActive(),
+            first_responder = ?window.firstResponder(),
+            "launcher_window_key_probe"
+        );
+        if window.isVisible() && !window.isKeyWindow() {
+            let activation_requested = activate_launcher(&application, &window);
+            if !final_probe {
                 tracing::debug!(
                     activation_requested,
                     app_active = application.isActive(),
@@ -647,61 +627,25 @@ pub(in crate::platform) fn show_main_window() {
                     can_become_key = window.canBecomeKeyWindow(),
                     "launcher_window_key_retry_finished"
                 );
+            } else if window.isKeyWindow() {
+                tracing::debug!(
+                    activation_requested,
+                    app_active = application.isActive(),
+                    key = true,
+                    can_become_key = window.canBecomeKeyWindow(),
+                    "launcher_window_key_activation_recovered"
+                );
+            } else {
+                tracing::warn!(
+                    activation_requested,
+                    app_active = application.isActive(),
+                    key = false,
+                    can_become_key = window.canBecomeKeyWindow(),
+                    "launcher_window_key_activation_failed"
+                );
             }
-        });
-    }
-    if let Ok(delay) = dispatch2::DispatchTime::try_from(std::time::Duration::from_millis(280)) {
-        let _ = dispatch2::DispatchQueue::main().after(delay, move || {
-            if WINDOW_ACTIVATION_GENERATION.load(Ordering::Acquire) != activation_generation {
-                return;
-            }
-            let Some(marker) = MainThreadMarker::new() else {
-                return;
-            };
-            let Some(window) = find_window(crate::PRODUCT_NAME) else {
-                return;
-            };
-            let application = NSApplication::sharedApplication(marker);
-            // A delayed AppKit activation may replace the responder again.
-            // Repair only a window responder, preserving WebKit and IME owners.
-            if window.isVisible() && window.isKeyWindow() {
-                let window_class = AnyClass::get(c"NSWindow");
-                let missing_input = window.firstResponder().is_none_or(|responder| {
-                    window_class.is_some_and(|class| responder.isKindOfClass(class))
-                });
-                if missing_input {
-                    restore_gpui_first_responder(&window);
-                }
-            }
-            tracing::debug!(
-                visible = window.isVisible(),
-                key = window.isKeyWindow(),
-                app_active = application.isActive(),
-                first_responder = ?window.firstResponder(),
-                "launcher_window_key_probe_280ms"
-            );
-            if window.isVisible() && !window.isKeyWindow() {
-                let activation_requested = activate_launcher(&application, &window);
-                if window.isKeyWindow() {
-                    tracing::debug!(
-                        activation_requested,
-                        app_active = application.isActive(),
-                        key = true,
-                        can_become_key = window.canBecomeKeyWindow(),
-                        "launcher_window_key_activation_recovered"
-                    );
-                } else {
-                    tracing::warn!(
-                        activation_requested,
-                        app_active = application.isActive(),
-                        key = false,
-                        can_become_key = window.canBecomeKeyWindow(),
-                        "launcher_window_key_activation_failed"
-                    );
-                }
-            }
-        });
-    }
+        }
+    });
 }
 
 pub(in crate::platform) fn hide_main_window() {

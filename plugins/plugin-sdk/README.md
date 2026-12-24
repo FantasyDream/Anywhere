@@ -1,6 +1,6 @@
 # @anywhere/sdk（开发中）
 
-WebView / 按需后台任务共用的最小插件 SDK，运行时无 npm 依赖，不启动 Node。已接入 macOS 本地 WebView、Host 确认 UI 与安装入口，也连接 Rust 合成测试宿主。当前仍是本地开发预览，完整安全 / 跨平台验收尚未完成。
+插件 SDK 提供两条入口：新原生插件使用 `@anywhere/sdk/native` 与 `@anywhere/sdk/native-builder`，由宿主 GPUI 提供通用原生工作台，不创建 WebView；既有 WebView 与按需后台任务继续使用 `@anywhere/sdk`。两条路径运行时不启动 Node，也不把宿主身份或权限交给插件自报。当前仍是本地开发预览，完整安全 / 跨平台验收尚未完成。
 
 **第一次开发插件：** 阅读仓库中的 [第三方插件开发指南](https://github.com/FantasyDream/Anywhere/blob/main/docs/plugin-development.md)。SDK `.tgz` 自带四种 API 2 模板和 Node.js 22+ CLI，可在独立目录使用。
 
@@ -10,6 +10,109 @@ WebView / 按需后台任务共用的最小插件 SDK，运行时无 npm 依赖�
 从模板运行 `npm run dev` 可试用浏览器 Mock 或后台 Mock。普通 Web 代码使用
 `definePlugin`，后台命令使用 `anywhere-background` 构建条件，自动解析器使用
 `defineResolver`，返回 `{typeId, value}` 组成的数组。
+
+## 原生插件入口（新体系）
+
+新插件优先使用 `@anywhere/sdk/native` 声明业务，用 `@anywhere/sdk/native-builder` 静态生成 Manifest 并打包。原生插件不包含 WebView、HTML、CSS、Preact 或 i18next；模式菜单、公式栏、双栏输入 / 只读结果、IME、UTF-16 选区与高亮、复制反馈、隐藏恢复及独立窗口均由宿主的通用工作台提供，宿主不匹配 JSON 插件 ID 或业务动作名。
+
+```ts
+import {
+  command,
+  definePlugin,
+  readText,
+  resolver,
+  workspace,
+  writeText,
+} from '@anywhere/sdk/native';
+
+const COUNT = 'plugin.dev.example.upper.count';
+
+export default definePlugin({
+  id: 'dev.example.upper',
+  name: 'Uppercase',
+  permissions: ['context.read', 'clipboard.writeText'],
+  contextTypes: ['core.text', COUNT],
+  resolvers: [
+    resolver('count', 'core.text', [COUNT], input =>
+      input.text
+        ? [{typeId: COUNT, value: {length: readText(input.text).length}}]
+        : [],
+    ),
+  ],
+  commands: [
+    workspace('open', {
+      title: 'Uppercase',
+      localizedTitles: {en: 'Uppercase', zh: '转大写'},
+      accepts: ['core.text'],
+      inputPolicy: 'optional',
+      modes: [{id: 'upper', title: 'UPPERCASE', prefix: ''}],
+      actions: [
+        {id: 'copy-upper', title: 'Copy uppercase', kind: 'plugin'},
+        {id: 'copy-result', title: 'Copy result', kind: 'copyResult'},
+      ],
+      debounceMs: 300,
+      onCompute: event => ({
+        output: writeText(readText(event.request.source).toUpperCase()),
+        spans: [],
+      }),
+      onAction: event => ({
+        copied: writeText(readText(event.source).toUpperCase()),
+      }),
+    }),
+    command('copy-upper', {
+      title: 'Copy uppercase',
+      accepts: ['core.text'],
+      inputPolicy: 'required',
+      handler: input => ({
+        copied: writeText(
+          input.text ? readText(input.text).toUpperCase() : '',
+        ),
+      }),
+    }),
+  ],
+});
+```
+
+### API 与句柄桥
+
+- `definePlugin({id, name, permissions, contextTypes?, storageKeys?, resolvers?, commands?})` 返回元数据与唯一的 `__anywhereDispatch(event)`；宿主只调用这个入口。
+- `resolver(id, accepts, produces, handler)` 声明无副作用派生 Context，返回 `{typeId, value}` 数组（最多 16 项）。
+- `workspace(id, config)` 声明最多一个工作台：`title` / `localizedTitles` / `keywords` / `accepts` / `inputPolicy` / `modes` / `actions` / `debounceMs` 及 `onOpen` / `onPaste` / `onCompute` / `onAction`。
+- `command(id, config)` 声明后台命令：`title` / `localizedTitles` / `keywords` / `accepts` / `inputPolicy` / `handler`。
+- `inputPolicy` 对工作台和后台命令都必填：`none` 只允许空白 / 全局入口且 `accepts` 必须为空；`optional` 允许空白或匹配 `accepts`；`required` 只接受匹配 `accepts`。`optional` 与 `required` 必须声明非空 `accepts`。
+- `readText(handle)`、`writeText(text)` 分别通过 QuickJS 全局 `__anywhereNativeRead` / `__anywhereNativeWrite` 读写绑定当前会话的文本句柄。`readStorage<T>(key)` 异步调用 `storage.get`，只读访问 Manifest 获批的键；当前不提供写存储 API。
+- handler 可以同步或异步。`compute` / `action` / `command` 返回的对象直接成为回复结果；大文本必须用 `writeText` 返回 `TextHandle`，不能塞进控制消息。`compute` 的 `spans` 对应格式化后的输入文本，`outputSpans` 对应结果文本；两者都由宿主校验范围，并在超预算时自动降级为纯文本。复制通过 `{copied: TextHandle}` 交宿主在重新校验权限后执行，插件不直接调用剪贴板。
+- `NativeEvent` 携带 `event` 与 `requestId`，SDK 返回具有同名 `response` 和相同 `requestId` 的 `NativeResponse`。事件映射固定：`resolve` → resolver，`open` / `contextChanged` → `onOpen`，`paste` → `onPaste`，`compute` → `onCompute`，`action` → `onAction`，`command` → 命令 `handler`；`dispose` 由宿主管理，不依赖插件回调完成清理。
+- 工作台打开期间，宿主会在当前 Context 变化且草稿未被用户编辑/清空或占用时发送 `contextChanged`。权限按事件强制：resolver 与 paste 不能访问存储，open / compute 只能读存储，仅 action / command 可以按 Manifest 的键声明写存储；剪贴板写入始终由宿主在重新校验授权后执行。
+
+完整类型与信道定义见 [原生桥接 schema](https://github.com/FantasyDream/Anywhere/blob/main/resources/native-plugin-bridge.schema.json)。
+
+### 静态 Manifest 与单文件构建
+
+业务声明由 Node 构建器静态解析，**导入或执行插件不会用于发现权限**。`buildNativePlugin` 分析 `definePlugin(...)` 的字符串 / 数组 / 对象字面量与顶层 `const`，handler 可引用函数标识符且不会被调用；Manifest 静态字段无法解析时明确报错。生成物写入 `manifest.json` 和单一 `dist/plugin.js`：
+
+```ts
+import {buildNativePlugin} from '@anywhere/sdk/native-builder';
+
+await buildNativePlugin({
+  entry: 'src/main.ts',
+  outDir: 'dist',
+  manifestPath: 'manifest.json',
+  version: '0.1.0',
+});
+```
+
+`entry` 必填，路径按当前工作目录解析；`outDir` 默认 `dist`。构建器也可单独导出 `parseNativeEntry(source, filename)`。esbuild 以 `bundle`、`format: esm`、`platform: neutral`、`target: esnext`、压缩与尾部许可证注释输出单文件。
+
+Manifest 固定包含 `schemaVersion: 1`、`apiVersion: "1"`、默认平台 `["macos", "windows"]` 与 `entry: "dist/plugin.js"`；`permissions`、`contextTypes`、`storageKeys` 合成 `context.read` / `storage.local` 权限，resolver、命令、工作台模式与动作只写入静态元数据。Manifest 不含 handler 源码、handler 函数名或绝对路径。字段约束见 [Manifest schema](https://github.com/FantasyDream/Anywhere/blob/main/resources/native-plugin-manifest.schema.json) 和 [编辑器用 Manifest schema](https://github.com/FantasyDream/Anywhere/blob/main/resources/native-plugin-manifest-editor.schema.json)。SDK 的 `readManifest()` 与 Rust 宿主校验规则一致：resolver / command / mode / action ID 唯一，模式 1–4 个、动作最多 16 个且最多一个 `copyResult`，模式前缀不超过 64 个 UTF-8 字节且不含控制字符；可选项省略或为 `null` 时按未提供处理。
+
+原生限制：单个 `dist/plugin.js` ≤ **512 KiB**；每个文本句柄与输入 / 格式化输出 / 结果 / 复制文本 ≤ **1 MiB** UTF-8；控制事件 ≤ 64 KiB；公式 ≤ 1,024 个 UTF-16 单元；每次事件按需创建受限 QuickJS（Resolver 250 ms、工作台/后台交互 750 ms Release / 2 s Debug、32 MiB 内存、1 MiB Release / 4 MiB Debug 栈、最多 1,024 次宿主调用）。工作台正文未变化时宿主会在后续计算中传入 `sourceFormatted: true` 提示复用已格式化正文。工作台由宿主持有状态与版本，隐藏、恢复、重载、独立窗口和过期响应按会话隔离。
+
+协议、生命周期与预算详见 [插件开发指南](https://github.com/FantasyDream/Anywhere/blob/main/docs/plugin-development.md)。示例见 [JSON Workspace](https://github.com/FantasyDream/Anywhere/tree/main/plugins/examples/json-workspace) 与 [Text Transform](https://github.com/FantasyDream/Anywhere/tree/main/plugins/examples/native-text-transform)。
+
+## Web SDK（既有 WebView / 后台任务）
+
+以下 API、CSS、模板与 Mock 属于既有 Web SDK，仓库中的 Web 示例继续保留用于兼容与迁移；新原生插件不要使用 Web UI、HTML、CSS、Preact 或 i18next。
 
 Web 和显式后台 Action 可使用 `url.open`、`resources.stat` 和 `resources.readText`。
 外链由宿主逐次确认，文本读取只接受本次启动原始单文件句柄。WebView 还提供
@@ -86,6 +189,8 @@ scripts/check-web-sdk.sh
 
 此脚本使用 `web_sdk_conformance` Rust 示例。它只有合成剪贴板与内存 SQLite，不访问真实系统剪贴板、用户文件或网络。单独执行 `npm test` 时，未设置测试宿主路径的 3 项互通测试会明确跳过；完整工程检查必须运行这些测试。
 
+原生静态解析、Manifest 生成、句柄桥与 SDK 分派测试同样包含在 `npm test`。从仓库根执行 `scripts/check-native-examples.sh` 可构建并检查 JSON Workspace 与 Text Transform 原生包、核对内置 JSON 包，再运行 `native_sdk_conformance`；这些自动化检查不等同于 macOS / Windows 实机 IME、无障碍或性能验收。
+
 ## 插件调用
 
 ### 自动匹配输入
@@ -98,7 +203,7 @@ scripts/check-web-sdk.sh
 
 也可声明 `json_escaped`。它匹配带 / 不带外层引号的转义 JSON 容器，最多解开 4 层；编码原文仍受 16 KiB、解码容器受 128 层限制。它不匹配普通字符串 / 标量或已是正常 JSON 的对象，Invocation 保留编码原文。解码、格式化、复制仍由业务插件处理，Host 识别不执行插件代码。
 
-必须有匹配内容才能使用的命令可声明 `"requireInputMatch": true`（默认为 `false`），且必须设置 `inputMatchers`（若改用 `background.resolvers` 派生自定义类型，则在命令上声明 `"requireContext": true`，如仓库当前的 JSON Workspace 示例；Workspace 主入口仍保持独立可打开）。此类命令不会提供无对象的名称搜索或快捷键入口；捕获内容不匹配时隐藏，执行前再次验证。
+必须有匹配内容才能使用的命令可声明 `"requireInputMatch": true`（默认为 `false`），且必须设置 `inputMatchers`（若改用 `background.resolvers` 派生自定义类型，则在命令上声明 `"requireContext": true`；原生命令使用 `accepts` 与 `inputPolicy`，见上方原生章节）。此类命令不会提供无对象的名称搜索或快捷键入口；捕获内容不匹配时隐藏，执行前再次验证。
 
 ### 原始 API（进阶集成，自行管理生命周期）
 
@@ -141,7 +246,7 @@ Host 通过 `HostTransport` 注入一条只传字符串帧的消息连接。原�
 
 安装更新、禁用或撤销会失效旧调用，当前没有延迟替换编辑页的模式。卸载会清理该安装的私有 KV；没有保留数据选项。Host 的本地安装身份不等于已验证发布者，Action ID 与使用记录 / 快捷键也不提供跨发布者身份隔离。
 
-详细边界见 [Web 插件设计](https://github.com/FantasyDream/Anywhere/blob/main/docs/web-plugin-design.md)。
+详细边界见 [插件开发指南](https://github.com/FantasyDream/Anywhere/blob/main/docs/plugin-development.md)。
 
 
 ## 生产 Host 预览
@@ -150,7 +255,7 @@ macOS 页面在加载包之前注入默认 transport，业务可直接导入 `ho
 
 页面挂载在 GPUI 统一的工具页容器中，主题使用 `--aw-text` / `--aw-secondary` / `--aw-surface` / `--aw-border` / `--aw-accent` CSS tokens。Host 会按当前原生玻璃表面更新这些语义变量；普通控件和操作菜单继承当前 `color-scheme`。带按钮和选择器的浮层可使用 `.aw-action-popover`。固定深色的 dialog / tooltip 局部指定 `dark` 并使用 `--aw-on-dark-*` 字色与边界。自建固定深色面板也必须重映射这些局部语义变量，不能只给父元素设置 `color`。Esc 和 ⌘K 由 Host 管理，插件不注册这两个全局键。导航返回与重载当前由 Host 按钮 / 菜单提供，没有通用 invoke、插件声明的原生 UI DSL 或第三方任意导航。
 
-生产页与 JSON / 无框架 Text Pad 示例见 [平台实施记录](https://github.com/FantasyDream/Anywhere/blob/main/docs/web-plugin-design.md)。
+原生与 Web 两类插件的入口见 [插件开发指南](https://github.com/FantasyDream/Anywhere/blob/main/docs/plugin-development.md)。
 
 ## 背景自动适配（Host 基础能力）
 
@@ -194,7 +299,7 @@ import '@anywhere/sdk/styles/controls.css';
 
 生产插件的普通 HTML 默认继承主题，不需要导入样式，也不需要 `aw-ui` 包装。`button`、`input`、`select`、`textarea`、标题、链接、`hr` 和 `pre` / `code` 已有默认样式。页面 CSS 只负责布局或确实需要的局部例外。
 
-按钮、输入框、下拉框、键帽、卡片、焦点 / 悬停 / 禁用状态均使用 Host 的 `--aw-*` 参数。JSON Workspace 和无框架 Text Pad 都使用这份 CSS；各自 CSS 只处理工具布局。公共卡片内的编辑器自动继承单层表面，无需业务 CSS 再写透明背景。支持时页面保持透明，玻璃由原生窗口提供，不添加第二层模糊；不支持时使用同一套深色回退。
+按钮、输入框、下拉框、键帽、卡片、焦点 / 悬停 / 禁用状态均使用 Host 的 `--aw-*` 参数。既有 Web 示例（例如无框架 Text Pad）使用这份 CSS；原生 JSON Workspace 不创建 WebView，也不加载 Web CSS。公共卡片内的编辑器自动继承单层表面，无需业务 CSS 再写透明背景。支持时页面保持透明，玻璃由原生窗口提供，不添加第二层模糊；不支持时使用同一套深色回退。
 
 编辑 / 查询工具可直接使用 `aw-workspace` → `aw-workspace-toolbar` / `aw-workspace-panes`，以及 `aw-pane`、`aw-pane-header`、`aw-pane-body`、`aw-editor`。这些类提供与 File Search 一致的轻量工具栏、左宽右窄分栏、分隔线、代码字体 / 背景及留白；`aw-tabs` / `aw-tab` 的选中状态用 `aria-pressed` 表达。标题、返回、Esc 和宿主 Actions 仍由 Host 负责，工具选项在页头，不在插件里再绘制。工作区不设固定页脚；主要操作放在工具栏或对应编辑区标题，反馈就近显示。
 
@@ -230,7 +335,7 @@ python3 scripts/generate-design-tokens.py --check
 
 通用控件规则来自 [`resources/web-controls.css`](https://github.com/FantasyDream/Anywhere/blob/main/resources/web-controls.css)，第三方库适配来自 [`resources/web-framework-controls.css`](https://github.com/FantasyDream/Anywhere/blob/main/resources/web-framework-controls.css)。生成脚本把两者合并到同一份 SDK 控件样式，生产 Host 和 Mock 使用同一份生成物。组件库保留组件结构和操作行为，SDK 负责上述控件的视觉样式。`scripts/check.sh` 检查同步与透明度转换，并运行 GPUI / SDK / 示例回归测试。主题只属于呈现层，Rust 继续负责权限、生命周期和调用执行。
 
-画布透明度由 GPUI WebView 适配层控制；macOS `lb-wry` 显式启用 `transparent` feature，材质可用时关闭 WKWebView 自身背景并露出透明画布，不可用时切换到公共不透明深色 fallback。Web 文档通过 Rust 校验的自定义协议和固定 bootstrap 注入静态默认主题，再由绑定当前文档句柄的运行时脚本同步外观语义变量与 `color-scheme`，不重载页面。WebKit API、焦点和关闭时释放必须在真实窗口验收。
+画布透明度由 GPUI WebView 适配层控制；当前 `gpui-webview 1.0.0` 使用 `wry 0.57.3`，运行时 `.with_transparent(true)` 在材质可用时关闭 WKWebView 自身背景并露出透明画布，不可用时切换到公共不透明深色 fallback。Web 文档通过 Rust 校验的自定义协议和固定 bootstrap 注入静态默认主题，再由绑定当前文档句柄的运行时脚本同步外观语义变量与 `color-scheme`，不重载页面。WebKit API、焦点和关闭时释放必须在真实窗口验收。
 
 宿主 macOS 回复通过经过完整 JSON 转义的字符串帧直传 SDK（传输层同时保留受限 UTF-8 `ArrayBuffer` 兼容解码）。插件的 API 与输入处理代码不变；单帧仍为 64 KiB，非法 UTF-8 / 超限帧不交付。该适配不开放通用二进制或流接口。
 
@@ -242,9 +347,11 @@ SDK 实现分为 `client.ts`（具体能力、队列与分块）、`lifecycle.ts
 `environment.language` returns the Host's resolved `en` or `zh` language. Use
 `environment.onLanguageChange(listener)` for live changes and call its returned
 unsubscribe function when the page is disposed. Keep translated resources inside
-the package; any normal Web translation library can be used. The JSON example
-uses i18next. This metadata needs no permission, conveys no native identity, and
-does not change Invocation input, grants, command IDs or stored data. Old hosts
-without the metadata default to English; old plugins keep their existing UI.
+the package; any normal Web translation library can be used by existing Web
+plugins. Native plugins declare static bilingual `localizedTitles` in their
+generated Manifest and do not use i18next. This metadata needs no permission,
+conveys no native identity, and does not change Invocation input, grants, command
+IDs or stored data. Old hosts without the metadata default to English; old
+plugins keep their existing UI.
 
 低频命令和设置可用标准 `<details class="aw-disclosure"><summary>更多操作</summary><div class="aw-disclosure-body">…</div></details>` 在原位置展开；Host 自动提供箭头、焦点与间距，浏览器负责键盘和展开语义，不需要自定义菜单框架。主要操作继续直接显示。

@@ -46,16 +46,12 @@ def sources():
     result = subprocess.check_output(
         ['git', 'ls-files', '--cached', '--others', '--exclude-standard', '-z'],
         cwd=ROOT)
-    groups = {
-        name: []
-        for name in ['web', 'jsx', 'python', 'native', 'swift', 'shell']
-    }
+    groups = {name: [] for name in ['web', 'python', 'native', 'swift', 'shell']}
     suffixes = {
         '.ts': 'web',
         '.js': 'web',
         '.mjs': 'web',
         '.cjs': 'web',
-        '.jsx': 'jsx',
         '.py': 'python',
         '.m': 'native',
         '.h': 'native',
@@ -97,8 +93,6 @@ def main():
     args = parser.parse_args()
     groups = sources()
     wanted = {args.language} if args.language else set(groups)
-    if args.language == 'web':
-        wanted.add('jsx')
     for language, files in groups.items():
         if language not in wanted or not files:
             continue
@@ -108,11 +102,6 @@ def main():
                 'node', NODETOOLS / 'eslint/bin/eslint.js', '--config',
                 'scripts/code-style/eslint.config.mjs', '--max-warnings=0',
                 *(['--fix'] if args.fix else []), *files
-            ])
-        elif language == 'jsx':
-            run([
-                'node', NODETOOLS / 'prettier/bin/prettier.cjs',
-                '--write' if args.fix else '--check', *files
             ])
         elif language == 'python':
             run([

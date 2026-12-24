@@ -4,10 +4,10 @@ use anywhere_protocol::{web_plugin::*, *};
 use serde_json::json;
 
 fn json_package() -> anywhere_plugin::web::VerifiedWebPackage {
-    // Existing installed UI-only packages must keep working after the hybrid migration.
-    // The current built package is exercised by web_sdk_conformance --json.
+    // Synthetic API 2 Web package coverage for the current inputMatchers protocol.
+    // The built JSON example is exercised separately by web_sdk_conformance --json.
     let mut manifest: serde_json::Value =
-        serde_json::from_str(include_str!("fixtures/json-v0.5.4.json")).unwrap();
+        serde_json::from_str(include_str!("fixtures/web-json-input-matchers.json")).unwrap();
     manifest["entry"] = json!("index.html");
     package_manifest(manifest, "<p>synthetic</p>")
 }
@@ -66,7 +66,7 @@ fn context_only_web_commands_cannot_be_offered_or_executed_without_their_object(
 }
 
 #[test]
-fn legacy_typing_json_offers_copy_actions_and_invocation_keeps_exact_text() {
+fn web_input_matchers_offer_typed_json_actions_and_keep_exact_invocation_text() {
     let package = json_package();
     let (mut service, registry) = service(&package);
     let text = " \n{\"n\":123456789012345678901,\"n\":1e9999,\"text\":\"中文\\n\"}\t";
@@ -114,7 +114,7 @@ fn legacy_typing_json_offers_copy_actions_and_invocation_keeps_exact_text() {
 }
 
 #[test]
-fn legacy_unrecognized_text_is_not_suggested_but_keywords_still_open_an_empty_workspace() {
+fn web_input_matchers_hide_unrecognized_text_while_keywords_open_an_empty_workspace() {
     let package = json_package();
     let (_, registry) = service(&package);
     for text in [
@@ -166,7 +166,7 @@ fn legacy_unrecognized_text_is_not_suggested_but_keywords_still_open_an_empty_wo
 }
 
 #[test]
-fn legacy_json_helpers_require_matching_content_even_with_keywords_or_shortcuts() {
+fn web_input_matchers_require_matching_content_before_offering_helper_actions() {
     let (_, registry) = service(&json_package());
     for source in [ContextSource::SelectedText, ContextSource::Clipboard] {
         for text in ["ordinary text", "{broken}", "123"] {
@@ -199,7 +199,7 @@ fn legacy_json_helpers_require_matching_content_even_with_keywords_or_shortcuts(
 }
 
 #[test]
-fn legacy_json_helpers_reject_unmatched_execution_without_starting_a_webview() {
+fn web_input_matchers_reject_unmatched_execution_without_starting_a_webview() {
     let (mut service, registry) = service(&json_package());
     let workspace = ResolvedContext::new(
         crate::features::tools::ENTRY_CONTEXT,
@@ -255,8 +255,7 @@ fn capture(source: ContextSource, text: &str, age: u64) -> ContextCapturePresent
 }
 
 #[tokio::test]
-async fn legacy_activation_uses_enabled_catalog_and_keeps_selection_priority_and_clipboard_expiry()
-{
+async fn web_input_matchers_use_enabled_catalog_and_keep_selection_priority_and_clipboard_expiry() {
     let app = app();
     let package = json_package();
     let copied = capture(ContextSource::Clipboard, "{\"copied\":1}", 0);
@@ -295,7 +294,7 @@ async fn legacy_activation_uses_enabled_catalog_and_keeps_selection_priority_and
 }
 
 #[test]
-fn legacy_persisted_disable_and_reenable_control_recognition_after_reopen() {
+fn web_input_matcher_recognition_survives_persisted_toggle_and_reopen() {
     use crate::application::web_plugins::WebPackageStore;
     let temp = tempfile::tempdir().unwrap();
     let app = app();
@@ -321,7 +320,7 @@ fn legacy_persisted_disable_and_reenable_control_recognition_after_reopen() {
 }
 
 #[tokio::test]
-async fn legacy_launcher_search_and_content_mode_execute_the_committed_json_candidate() {
+async fn web_input_matcher_launcher_search_and_content_mode_execute_the_committed_candidate() {
     let app = app();
     app.publish_web_catalog(catalog(&json_package())).unwrap();
     let session = app.begin_activation().unwrap();
@@ -466,7 +465,7 @@ async fn web_launch_baseline_uses_the_committed_revision_for_entry_search() {
 }
 
 #[tokio::test]
-async fn legacy_escaped_json_actions_keep_the_exact_invocation_and_route_each_entrypoint() {
+async fn web_escaped_input_matchers_keep_exact_invocation_and_route_each_entrypoint() {
     let app = app();
     app.publish_web_catalog(catalog(&json_package())).unwrap();
     let encoded = serde_json::to_string(r#"{"n":900719925474099312345,"s":"line\n"}"#).unwrap();

@@ -15,12 +15,11 @@ impl CandidateSource for UniversalOnly {
 
 #[tokio::test]
 async fn existing_scopes_keep_slots_and_scoped_search_filters_before_other_sources() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let (_dir, root) = canonical_temp_dir();
     std::fs::create_dir(root.join(".git")).unwrap();
-    let mut app = app(Arc::new(TestPlatform::new(root, true)));
+    let mut app = app(test_platform(root, true));
     app.register_candidate_source(Arc::new(UniversalOnly));
-    let initial = settled(&app, app.activate().await.unwrap().unwrap().session_id, 0).await;
+    let initial = settled(&app, activate(&app).await.session_id, 0).await;
     let scope_ids: Vec<_> = initial
         .scopes
         .iter()
@@ -31,11 +30,14 @@ async fn existing_scopes_keep_slots_and_scoped_search_filters_before_other_sourc
     assert_eq!(initial.scopes[0].id, "app.com.apple.finder");
     assert!(initial.scopes[0].is_current_app);
     assert_eq!(initial.scopes[0].label, "Finder");
-    let filtered = app
-        .update_scoped_input(initial.session_id, "copy".into(), 1, Some("git".into()))
-        .await
-        .unwrap()
-        .unwrap();
+    let filtered = update_scoped(
+        &app,
+        initial.session_id,
+        "copy".into(),
+        1,
+        Some("git".into()),
+    )
+    .await;
     assert!(
         filtered
             .candidates
@@ -55,11 +57,14 @@ async fn existing_scopes_keep_slots_and_scoped_search_filters_before_other_sourc
             .collect::<Vec<_>>(),
         scope_ids
     );
-    let git = app
-        .update_scoped_input(initial.session_id, "sta".into(), 2, Some("git".into()))
-        .await
-        .unwrap()
-        .unwrap();
+    let git = update_scoped(
+        &app,
+        initial.session_id,
+        "sta".into(),
+        2,
+        Some("git".into()),
+    )
+    .await;
     assert!(git
         .candidates
         .iter()
@@ -68,11 +73,14 @@ async fn existing_scopes_keep_slots_and_scoped_search_filters_before_other_sourc
         .candidates
         .iter()
         .all(|candidate| candidate.kind == CandidateKind::Action && candidate.group_id == "git"));
-    let missing = app
-        .update_scoped_input(initial.session_id, "copy".into(), 3, Some("missing".into()))
-        .await
-        .unwrap()
-        .unwrap();
+    let missing = update_scoped(
+        &app,
+        initial.session_id,
+        "copy".into(),
+        3,
+        Some("missing".into()),
+    )
+    .await;
     assert!(
         missing.candidates.is_empty(),
         "Unknown scopes cannot widen to Universal"
@@ -87,8 +95,8 @@ async fn existing_scopes_keep_slots_and_scoped_search_filters_before_other_sourc
 
 #[tokio::test]
 async fn app_scope_is_first_and_menu_name_queries_do_not_expand_all_menus() {
-    let dir = tempfile::tempdir().unwrap();
-    let platform = Arc::new(TestPlatform::new(dir.path().canonicalize().unwrap(), false));
+    let dir = temp_dir();
+    let platform = test_platform(dir.path().canonicalize().unwrap(), false);
     *platform.menu_trusted.lock().unwrap() = true;
     *platform.menu_items.lock().unwrap() = [
         ("Toggle Terminal", vec!["View", "Toggle Terminal"]),
@@ -105,7 +113,7 @@ async fn app_scope_is_first_and_menu_name_queries_do_not_expand_all_menus() {
     })
     .collect();
     let app = app(platform);
-    let initial = app.activate().await.unwrap().unwrap();
+    let initial = activate(&app).await;
     let mut state = initial.clone();
     for _ in 0..200 {
         if state.scopes.iter().any(|scope| scope.is_current_app) {
@@ -127,36 +135,26 @@ async fn app_scope_is_first_and_menu_name_queries_do_not_expand_all_menus() {
             .iter()
             .any(|candidate| candidate.title == title));
     }
-    let app_only = app
-        .update_input(initial.session_id, "editor".into(), 1)
-        .await
-        .unwrap()
-        .unwrap();
+    let app_only = update_input(&app, initial.session_id, "editor".into(), 1).await;
     assert!(!app_only.candidates.iter().any(|candidate| candidate
         .command_id
         .as_deref()
         .is_some_and(|id| id.starts_with("app.test.editor."))));
-    let qualified = app
-        .update_input(initial.session_id, "editor terminal".into(), 2)
-        .await
-        .unwrap()
-        .unwrap();
+    let qualified = update_input(&app, initial.session_id, "editor terminal".into(), 2).await;
     let terminal = qualified
         .candidates
         .iter()
         .find(|candidate| candidate.title == "Toggle Terminal")
         .unwrap();
     assert_eq!(terminal.subtitle.as_deref(), Some("View"));
-    let scoped = app
-        .update_scoped_input(
-            initial.session_id,
-            "export".into(),
-            3,
-            Some("app.test.editor".into()),
-        )
-        .await
-        .unwrap()
-        .unwrap();
+    let scoped = update_scoped(
+        &app,
+        initial.session_id,
+        "export".into(),
+        3,
+        Some("app.test.editor".into()),
+    )
+    .await;
     assert_eq!(titles(&scoped), ["Export", "Search the Web"]);
     assert!(scoped
         .candidates
@@ -166,10 +164,9 @@ async fn app_scope_is_first_and_menu_name_queries_do_not_expand_all_menus() {
 
 #[tokio::test]
 async fn current_app_scope_searches_and_executes_domain_actions_without_menus() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let (_dir, root) = canonical_temp_dir();
     std::fs::create_dir(root.join(".git")).unwrap();
-    let platform = Arc::new(TestPlatform::new(root.clone(), true));
+    let platform = test_platform(root.clone(), true);
     *platform.clipboard.lock().unwrap() = Some("https://example.com".into());
     let history = Arc::new(Mutex::new(MemoryUsage::default()));
     let mut app = Application::new(
@@ -179,15 +176,11 @@ async fn current_app_scope_searches_and_executes_domain_actions_without_menus() 
         vec![],
     );
     app.register_candidate_source(Arc::new(UniversalOnly));
-    let state = settled(&app, app.activate().await.unwrap().unwrap().session_id, 0).await;
+    let state = settled(&app, activate(&app).await.session_id, 0).await;
     assert!(state.scopes[0].is_current_app);
     assert_eq!(state.scopes[0].label, "Finder");
     let scope = Some(state.scopes[0].id.clone());
-    let home = app
-        .update_scoped_input(state.session_id, "".into(), 1, scope.clone())
-        .await
-        .unwrap()
-        .unwrap();
+    let home = update_scoped(&app, state.session_id, "".into(), 1, scope.clone()).await;
     for group in ["folder", "git", "web"] {
         assert!(
             home.candidates
@@ -205,11 +198,14 @@ async fn current_app_scope_searches_and_executes_domain_actions_without_menus() 
         (3, "git status", "core.git.status", "git"),
         (4, "default browser", "core.url.open", "web"),
     ] {
-        let result = app
-            .update_scoped_input(state.session_id, query.into(), revision, scope.clone())
-            .await
-            .unwrap()
-            .unwrap();
+        let result = update_scoped(
+            &app,
+            state.session_id,
+            query.into(),
+            revision,
+            scope.clone(),
+        )
+        .await;
         let action = result
             .candidates
             .iter()

@@ -3,8 +3,150 @@ use super::{
     context::{ContextCapturePresentation, ContextPresentation},
     identifiers::{ContextKey, GroupId, Revision, SessionId},
 };
-use serde::{Deserialize, Serialize};
-use std::sync::Arc;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::{ops::Index, sync::Arc};
+
+/// Immutable paged list of candidate presentations.
+///
+/// Appending a file-search page adds a new `Arc` chunk and copies only the outer
+/// page-pointer slice instead of cloning every previously displayed candidate.
+#[derive(Debug, Clone, Default)]
+pub struct CandidateList {
+    pages: Arc<Vec<Arc<Vec<CandidatePresentation>>>>,
+    total: usize,
+}
+
+impl CandidateList {
+    pub fn ptr_eq(left: &Self, right: &Self) -> bool {
+        Arc::ptr_eq(&left.pages, &right.pages)
+    }
+
+    pub fn extends(next: &Self, previous: &Self) -> bool {
+        next.pages.len() >= previous.pages.len()
+            && next.total >= previous.total
+            && next
+                .pages
+                .iter()
+                .zip(previous.pages.iter())
+                .all(|(left, right)| Arc::ptr_eq(left, right))
+    }
+
+    pub fn append_page(&mut self, page: Vec<CandidatePresentation>) {
+        if page.is_empty() {
+            return;
+        }
+        self.total += page.len();
+        Arc::make_mut(&mut self.pages).push(Arc::new(page));
+    }
+
+    pub fn page_count(&self) -> usize {
+        self.pages.len()
+    }
+
+    pub fn page(&self, index: usize) -> Option<&Arc<Vec<CandidatePresentation>>> {
+        self.pages.get(index)
+    }
+
+    pub fn len(&self) -> usize {
+        self.total
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.total == 0
+    }
+
+    pub fn first(&self) -> Option<&CandidatePresentation> {
+        self.pages.first().and_then(|page| page.first())
+    }
+
+    pub fn last(&self) -> Option<&CandidatePresentation> {
+        self.pages.last().and_then(|page| page.last())
+    }
+
+    pub fn get(&self, mut index: usize) -> Option<&CandidatePresentation> {
+        for page in self.pages.iter() {
+            if index < page.len() {
+                return Some(&page[index]);
+            }
+            index -= page.len();
+        }
+        None
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &CandidatePresentation> + '_ {
+        self.pages.iter().flat_map(|page| page.iter())
+    }
+
+    pub fn starts_with(&self, prefix: &Self) -> bool {
+        if self.total < prefix.total {
+            return false;
+        }
+        if self.pages.len() >= prefix.pages.len()
+            && self
+                .pages
+                .iter()
+                .zip(prefix.pages.iter())
+                .all(|(left, right)| Arc::ptr_eq(left, right))
+        {
+            return true;
+        }
+        self.iter()
+            .zip(prefix.iter())
+            .all(|(left, right)| left == right)
+    }
+}
+
+impl Index<usize> for CandidateList {
+    type Output = CandidatePresentation;
+
+    fn index(&self, index: usize) -> &Self::Output {
+        self.get(index).expect("candidate index out of bounds")
+    }
+}
+
+impl PartialEq for CandidateList {
+    fn eq(&self, other: &Self) -> bool {
+        Self::ptr_eq(self, other) || (self.total == other.total && self.iter().eq(other.iter()))
+    }
+}
+
+impl From<Vec<CandidatePresentation>> for CandidateList {
+    fn from(items: Vec<CandidatePresentation>) -> Self {
+        if items.is_empty() {
+            return Self::default();
+        }
+        let total = items.len();
+        Self {
+            pages: Arc::new(vec![Arc::new(items)]),
+            total,
+        }
+    }
+}
+
+impl From<Arc<Vec<CandidatePresentation>>> for CandidateList {
+    fn from(items: Arc<Vec<CandidatePresentation>>) -> Self {
+        if items.is_empty() {
+            return Self::default();
+        }
+        let total = items.len();
+        Self {
+            pages: Arc::new(vec![items]),
+            total,
+        }
+    }
+}
+
+impl Serialize for CandidateList {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.iter())
+    }
+}
+
+impl<'de> Deserialize<'de> for CandidateList {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Vec::<CandidatePresentation>::deserialize(deserializer).map(Self::from)
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SearchSourceState {
@@ -64,7 +206,7 @@ pub struct LauncherState {
     pub selected_scope: Option<GroupId>,
     #[serde(default)]
     pub context_captures: Vec<ContextCapturePresentation>,
-    pub candidates: Arc<Vec<CandidatePresentation>>,
+    pub candidates: CandidateList,
     /// Stable across append/progress; changes when the object list is replaced.
     #[serde(default)]
     pub candidate_list_version: u32,

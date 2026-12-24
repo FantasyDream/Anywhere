@@ -50,7 +50,9 @@ impl LiveLauncher {
     pub fn clear_clipboard(&self) -> HostRequest<ClipboardSnapshot> {
         let application = self.application.clone();
         self.blocking_request(move || {
-            application.clipboard().clear()?;
+            application
+                .clipboard()
+                .clear_with_platform(application.application().platform())?;
             clipboard_snapshot_from(&application, None)
         })
     }

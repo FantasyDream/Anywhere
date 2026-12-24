@@ -29,19 +29,7 @@ impl LauncherView {
                 cx,
             )
             .into_any_element();
-        div()
-            .id("app-history-surface")
-            .key_context("ApplicationHistory")
-            .track_focus(&self.surface_focus_handle)
-            .on_action(cx.listener(Self::on_action_toggle_object_actions))
-            .on_action(cx.listener(Self::on_action_refresh_page))
-            .on_action(cx.listener(Self::on_action_focus_search))
-            .size_full()
-            .relative()
-            .child(page)
-            .when_some(panel, |page, panel| {
-                page.child(self.render_action_overlay(panel, cx))
-            })
+        self.render_tool_surface("app-history-surface", "ApplicationHistory", page, panel, cx)
             .into_any_element()
     }
 
@@ -136,9 +124,7 @@ impl LauncherView {
         let selected_id = self.app_history.model.selected_source.clone();
         let view = cx.weak_entity();
         div()
-            .flex()
-            .items_center()
-            .gap(px(metrics::SPACE_XS))
+            .row_centered(metrics::SPACE_XS)
             .child(
                 Button::new("app-history-source-switcher")
                     .ghost()
@@ -195,26 +181,15 @@ impl LauncherView {
                 self.app_history.model.notice_text(self.locale),
             )
         } else {
-            div()
-                .flex_1()
-                .min_h(px(0.))
-                .relative()
-                .child(
-                    gpui_kit::uniform_list(
-                        "application-history-list",
-                        self.app_history.model.items.len(),
-                        cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
-                            range
-                                .map(|index| this.render_history_list_row(index, cx))
-                                .collect::<Vec<_>>()
-                        }),
-                    )
-                    .size_full()
-                    .px(px(metrics::LIST_PADDING_X))
-                    .track_scroll(&self.app_history.scroll),
-                )
-                .vertical_scrollbar(&self.app_history.scroll_base())
-                .into_any_element()
+            self.render_scrollable_uniform_list(
+                "application-history-list",
+                self.app_history.model.items.len(),
+                metrics::LIST_PADDING_X,
+                &self.app_history.scroll,
+                cx,
+                Self::render_history_list_row,
+            )
+            .into_any_element()
         }
     }
 
@@ -234,27 +209,16 @@ impl LauncherView {
         let row_count = history.object_actions.len()
             + usize::from(fallback)
             + usize::from(!history.object_actions_loading);
-        let available = metrics::POPOVER_MAX_HEIGHT
-            - metrics::MENU_HEADER_HEIGHT
-            - 2. * metrics::CONTROL_BORDER_WIDTH;
-        let list_height = (row_count as f32 * metrics::MENU_ROW_HEIGHT).min(available);
-        let scroll = &self.app_history.actions_scroll;
-        let mut rows = div()
-            .id("history-object-action-list")
-            .test_support()
-            .size_full()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .overflow_y_scroll()
-            .track_scroll(scroll);
-        for (index, action) in history.object_actions.iter().enumerate() {
-            let title = action
-                .localized_titles
-                .get(language)
-                .unwrap_or(&action.title)
-                .clone();
-            rows = rows.child(
+        let mut rows = history
+            .object_actions
+            .iter()
+            .enumerate()
+            .map(|(index, action)| {
+                let title = action
+                    .localized_titles
+                    .get(language)
+                    .unwrap_or(&action.title)
+                    .clone();
                 components::action_popover_row_scaled(
                     format!("history-object-action-{index}"),
                     title,
@@ -268,9 +232,10 @@ impl LauncherView {
                     row.on_click(cx.listener(move |this, _, _, cx| {
                         this.execute_rendered_history_action(generation, index, cx);
                     }))
-                }),
-            );
-        }
+                })
+                .into_any_element()
+            })
+            .collect::<Vec<_>>();
         for (index, id, icon, label, visible) in [
             (
                 0,
@@ -288,7 +253,7 @@ impl LauncherView {
             ),
         ] {
             if visible {
-                rows = rows.child(
+                rows.push(
                     components::action_popover_row_scaled(
                         id,
                         label,
@@ -300,28 +265,26 @@ impl LauncherView {
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.execute_rendered_history_action(generation, index, cx);
-                    })),
+                    }))
+                    .into_any_element(),
                 );
             }
         }
-        components::action_popover_scaled("history-object-actions", title, self.reading_scale())
-            .debug_selector(|| "history-object-actions".into())
-            .when(history.object_actions_loading, |panel| {
-                panel.child(
-                    div()
-                        .caption_text_scaled(self.reading_scale())
-                        .child(l10n::loading(self.locale)),
-                )
-            })
-            .child(
-                div()
-                    .relative()
-                    .h(px(list_height))
-                    .flex_none()
-                    .child(rows)
-                    .vertical_scrollbar(scroll),
-            )
-            .into_any_element()
+        let status = history.object_actions_loading.then(|| {
+            div()
+                .caption_text_scaled(self.reading_scale())
+                .child(l10n::loading(self.locale))
+                .into_any_element()
+        });
+        self.render_scrollable_action_popover(
+            "history-object-actions",
+            "history-object-action-list",
+            title,
+            row_count,
+            &self.app_history.actions_scroll,
+            status,
+            rows,
+        )
     }
 
     fn render_history_list_row(&mut self, index: usize, cx: &mut Context<Self>) -> AnyElement {
@@ -387,16 +350,12 @@ impl LauncherView {
                             }
                         })),
                     )
-                    .child(
-                        components::row_action_button_scaled(
-                            format!("history-actions-{item_id}"),
-                            l10n::actions(self.locale),
-                            scale,
-                        )
-                        .test_support()
-                        .gap(px(metrics::SPACE_XS))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
+                    .child(self.render_row_icon_action(
+                        format!("history-actions-{item_id}"),
+                        l10n::actions(self.locale),
+                        l10n::actions(self.locale),
+                        IconName::Ellipsis,
+                        move |this, _, _, cx| {
                             if !this.select_rendered_history_item(index, &menu_id) {
                                 return;
                             }
@@ -405,13 +364,9 @@ impl LauncherView {
                             } else {
                                 this.toggle_fallback_app_history_actions(cx);
                             }
-                        }))
-                        .child(
-                            Icon::new(IconName::Ellipsis)
-                                .size(px(metrics::ICON_SIZE * scale))
-                                .text_color(theme::result_ink(true)),
-                        ),
-                    ),
+                        },
+                        cx,
+                    )),
             );
         }
         let select_id = item_id.clone();

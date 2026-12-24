@@ -8,25 +8,12 @@ use anyhow::{bail, Result};
 use anywhere_platform::Platform;
 use anywhere_protocol::*;
 
-struct OpenBrowser;
-struct CopyUrl;
-
-impl ActionHandler for OpenBrowser {
-    fn execute(
-        &self,
-        context: &ResolvedContext,
-        platform: &dyn Platform,
-    ) -> Result<ExecutionOutput> {
-        let ContextValue::Url(url) = &context.value else {
-            bail!("URL context required");
-        };
-        crate::features::host_services::for_feature(super::descriptor(), platform)?
-            .open_url(url.as_str())?;
-        Ok(ExecutionOutput::dismiss())
-    }
+enum UrlAction {
+    Open,
+    Copy,
 }
 
-impl ActionHandler for CopyUrl {
+impl ActionHandler for UrlAction {
     fn execute(
         &self,
         context: &ResolvedContext,
@@ -35,8 +22,11 @@ impl ActionHandler for CopyUrl {
         let ContextValue::Url(url) = &context.value else {
             bail!("URL context required");
         };
-        crate::features::host_services::for_feature(super::descriptor(), platform)?
-            .copy_text(url.as_str())?;
+        let services = crate::features::host_services::for_feature(super::descriptor(), platform)?;
+        match self {
+            Self::Open => services.open_url(url.as_str())?,
+            Self::Copy => services.copy_text(url.as_str())?,
+        }
         Ok(ExecutionOutput::dismiss())
     }
 }
@@ -50,7 +40,7 @@ pub fn bundle() -> ActionBundle {
                 id: "core.url.open",
                 title: "Open in Default Browser",
                 accepts: URL,
-                handler: &OpenBrowser,
+                handler: &UrlAction::Open,
                 availability: AvailabilityRule::Enabled,
                 base_priority: 30,
                 icon: "globe",
@@ -63,7 +53,7 @@ pub fn bundle() -> ActionBundle {
                 id: "core.url.copy",
                 title: "Copy URL",
                 accepts: URL,
-                handler: &CopyUrl,
+                handler: &UrlAction::Copy,
                 availability: AvailabilityRule::hide_if(CLIPBOARD),
                 base_priority: 20,
                 icon: "copy-url",

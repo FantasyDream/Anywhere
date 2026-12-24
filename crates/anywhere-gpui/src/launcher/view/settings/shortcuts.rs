@@ -22,9 +22,7 @@ impl LauncherView {
             .map(|draft| self.render_context_shortcut_builder(draft, cx));
 
         div()
-            .flex()
-            .flex_col()
-            .gap(px(metrics::SPACE_LG))
+            .stack_vertical(metrics::SPACE_LG)
             .child(self.settings_rows_card(vec![
                 self.shortcut_setting_row(
                     ShortcutSlot::CurrentApp,
@@ -51,19 +49,15 @@ impl LauncherView {
             )
             .child(
                 div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(metrics::SPACE_SM))
+                    .stack_vertical(metrics::SPACE_SM)
                     .child(components::section_heading(
                         l10n::action_shortcuts(self.locale),
                         IconName::Zap,
                     ))
-                    .child(
-                        div()
-                            .text_size(px(metrics::CAPTION_SIZE))
-                            .text_color(theme::secondary())
-                            .child(l10n::bind_akey_to_an_action_or(self.locale)),
-                    )
+                    .child(self.settings_caption(
+                        l10n::bind_akey_to_an_action_or(self.locale),
+                        theme::secondary(),
+                    ))
                     .child(
                         div()
                             .rounded(px(metrics::CARD_RADIUS))
@@ -157,11 +151,7 @@ impl LauncherView {
         &mut self,
         cx: &mut Context<Self>,
     ) {
-        self.settings_editor.action_picker_open = false;
-        self.shortcuts.recording = None;
-        self.shortcuts.pending_action = None;
-        self.shortcuts.pending_value = None;
-        self.shortcuts.pending_global = false;
+        self.reset_shortcut_editing_state();
         self.notice = None;
         cx.notify();
     }
@@ -235,9 +225,7 @@ impl LauncherView {
                         .w(px(420.))
                         .h(px(350.))
                         .p(px(metrics::SPACE_XL))
-                        .flex()
-                        .flex_col()
-                        .gap(px(metrics::SPACE_MD))
+                        .stack_vertical(metrics::SPACE_MD)
                         .rounded(px(metrics::MODAL_RADIUS))
                         .bg(theme::action_menu_surface())
                         .text_color(theme::primary())
@@ -245,9 +233,7 @@ impl LauncherView {
                         .border_color(theme::selection_outline())
                         .child(
                             div()
-                                .flex()
-                                .items_center()
-                                .gap(px(metrics::SPACE_MD))
+                                .row_centered(metrics::SPACE_MD)
                                 .child(
                                     div()
                                         .flex_1()
@@ -257,14 +243,16 @@ impl LauncherView {
                                         .child(l10n::action_shortcut(self.locale)),
                                 )
                                 .child(
-                                    Button::new("settings-action-picker-close")
-                                        .ghost()
-                                        .icon(IconName::X)
-                                        .accessibility_label(l10n::cancel(self.locale))
-                                        .tooltip(l10n::cancel(self.locale))
-                                        .on_click(cx.listener(|this, _, _, cx| {
+                                    settings_icon_button(
+                                        "settings-action-picker-close",
+                                        IconName::X,
+                                        l10n::cancel(self.locale),
+                                    )
+                                    .on_click(cx.listener(
+                                        |this, _, _, cx| {
                                             this.close_action_shortcut_picker(cx);
-                                        })),
+                                        },
+                                    )),
                                 ),
                         )
                         .child(body),
@@ -289,12 +277,25 @@ impl LauncherView {
             crate::platform::shortcut_label(&shortcut).unwrap_or_else(|| shortcut.to_string());
         let shortcut_action_label =
             format!("{}: {}", l10n::record_shortcut(self.locale), shortcut_label);
+        let (border, bg, fg, label) = if recording {
+            (
+                theme::accent(),
+                theme::button_selection(),
+                theme::accent(),
+                l10n::press_ashortcut(self.locale),
+            )
+        } else {
+            (
+                theme::divider(),
+                theme::transparent(),
+                theme::secondary(),
+                shortcut_label,
+            )
+        };
         let row = div()
             .min_h(px(metrics::SETTINGS_ROW_MIN_HEIGHT))
             .px(px(metrics::SPACE_MD))
-            .flex()
-            .items_center()
-            .gap(px(metrics::SPACE_MD))
+            .row_centered(metrics::SPACE_MD)
             .child(
                 div()
                     .flex_1()
@@ -321,29 +322,13 @@ impl LauncherView {
                             .px(px(metrics::SPACE_SM))
                             .rounded(px(metrics::CONTROL_RADIUS))
                             .border(px(metrics::DIVIDER_WIDTH))
-                            .border_color(if recording {
-                                theme::accent()
-                            } else {
-                                theme::divider()
-                            })
-                            .bg(if recording {
-                                theme::button_selection()
-                            } else {
-                                theme::transparent()
-                            })
+                            .border_color(border)
+                            .bg(bg)
                             .text_size(px(metrics::LABEL_SIZE))
                             .font_weight(FontWeight::MEDIUM)
-                            .text_color(if recording {
-                                theme::accent()
-                            } else {
-                                theme::secondary()
-                            })
+                            .text_color(fg)
                             .cursor_pointer()
-                            .label(if recording {
-                                l10n::press_ashortcut(self.locale)
-                            } else {
-                                shortcut_label
-                            })
+                            .label(label)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.shortcuts.recording = Some(slot);
                                 this.notice = None;
@@ -352,12 +337,13 @@ impl LauncherView {
                     )
                     .when(shortcut.as_ref() != default_shortcut, |controls| {
                         controls.child(
-                            Button::new(SharedString::from(format!("{id}-reset")))
-                                .ghost()
-                                .icon(IconName::RotateCcw)
-                                .accessibility_label(l10n::reset_shortcut(self.locale))
-                                .tooltip(l10n::reset_shortcut(self.locale))
-                                .on_click(cx.listener(move |this, _, window, cx| {
+                            settings_icon_button(
+                                SharedString::from(format!("{id}-reset")),
+                                IconName::RotateCcw,
+                                l10n::reset_shortcut(self.locale),
+                            )
+                            .on_click(cx.listener(
+                                move |this, _, window, cx| {
                                     this.shortcuts.recording = None;
                                     this.notice = None;
                                     let input = match slot {
@@ -368,7 +354,8 @@ impl LauncherView {
                                     };
                                     set_input_value(input, default_shortcut.clone(), window, cx);
                                     cx.notify();
-                                })),
+                                },
+                            )),
                         )
                     }),
             );
@@ -396,6 +383,74 @@ impl LauncherView {
             })
     }
 
+    fn shortcut_catalog_query(&self, cx: &Context<Self>) -> String {
+        self.shortcuts
+            .controls()
+            .action_input
+            .read(cx)
+            .value()
+            .to_ascii_lowercase()
+    }
+
+    fn filtered_shortcut_catalog(&self, query: &str, limit: usize) -> Vec<ShortcutCatalogAction> {
+        self.shortcuts
+            .catalog
+            .iter()
+            .filter(|action| {
+                query.is_empty()
+                    || shortcut_action_title(action, self.locale)
+                        .to_lowercase()
+                        .contains(query)
+                    || action.title.to_lowercase().contains(query)
+                    || action.action_id.to_ascii_lowercase().contains(query)
+            })
+            .take(limit)
+            .cloned()
+            .collect()
+    }
+
+    fn render_shortcut_catalog_status(&self, padding: f32) -> Option<Div> {
+        let message = if self.shortcuts.catalog_loading {
+            l10n::loading(self.locale)
+        } else if self.shortcuts.catalog.is_empty() {
+            l10n::no_actions_available(self.locale)
+        } else {
+            return None;
+        };
+        Some(
+            div()
+                .p(px(padding))
+                .child(self.settings_caption(message, theme::muted())),
+        )
+    }
+
+    fn render_shortcut_record_button(
+        &self,
+        id: &'static str,
+        recording: bool,
+        label: String,
+        slot: ShortcutSlot,
+        clear_pending: bool,
+        cx: &mut Context<Self>,
+    ) -> Button {
+        Button::new(id)
+            .when(recording, |button| button.primary())
+            .when(!recording, |button| button.secondary())
+            .label(if recording {
+                l10n::press_ashortcut(self.locale)
+            } else {
+                label
+            })
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.shortcuts.recording = Some(slot);
+                if clear_pending {
+                    this.shortcuts.pending_action = None;
+                }
+                this.notice = None;
+                cx.notify();
+            }))
+    }
+
     fn render_context_shortcut_builder(
         &self,
         draft: &ContextShortcutDraft,
@@ -411,19 +466,16 @@ impl LauncherView {
             .trim()
             .is_empty();
         let can_save = name_is_present && draft.shortcut.is_some() && !draft.routes.is_empty();
-        let query = self
-            .shortcuts
-            .controls()
-            .action_input
-            .read(cx)
-            .value()
-            .to_ascii_lowercase();
+        let query = self.shortcut_catalog_query(cx);
         let context_catalog_rows = self.render_context_shortcut_catalog_rows(&query, cx);
         let route_rows = self.render_context_shortcut_route_rows(&draft.routes, cx);
+        let record_label = draft
+            .shortcut
+            .as_deref()
+            .and_then(crate::platform::shortcut_label)
+            .unwrap_or_else(|| l10n::record_shortcut(self.locale));
         div()
-            .flex()
-            .flex_col()
-            .gap(px(metrics::SPACE_SM))
+            .stack_vertical(metrics::SPACE_SM)
             .p(px(metrics::SPACE_MD))
             .rounded(px(metrics::CARD_RADIUS))
             .border(px(metrics::DIVIDER_WIDTH))
@@ -455,29 +507,15 @@ impl LauncherView {
             )
             .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .gap(px(metrics::SPACE_SM))
-                    .child(
-                        Button::new("settings-context-shortcut-record")
-                            .when(recording, |button| button.primary())
-                            .when(!recording, |button| button.secondary())
-                            .label(if recording {
-                                l10n::press_ashortcut(self.locale)
-                            } else {
-                                draft
-                                    .shortcut
-                                    .as_deref()
-                                    .and_then(crate::platform::shortcut_label)
-                                    .unwrap_or_else(|| l10n::record_shortcut(self.locale))
-                            })
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.shortcuts.recording = Some(ShortcutSlot::ContextShortcut);
-                                this.shortcuts.pending_action = None;
-                                this.notice = None;
-                                cx.notify();
-                            })),
-                    )
+                    .row_centered(metrics::SPACE_SM)
+                    .child(self.render_shortcut_record_button(
+                        "settings-context-shortcut-record",
+                        recording,
+                        record_label,
+                        ShortcutSlot::ContextShortcut,
+                        true,
+                        cx,
+                    ))
                     .child(
                         Switch::new("settings-context-shortcut-global")
                             .checked(draft.global)
@@ -513,27 +551,7 @@ impl LauncherView {
                 div()
                     .max_h(px(190.))
                     .overflow_y_scrollbar()
-                    .when(self.shortcuts.catalog_loading, |element| {
-                        element.child(
-                            div()
-                                .p(px(metrics::CONTROL_PADDING_X))
-                                .text_size(px(metrics::CAPTION_SIZE))
-                                .text_color(theme::muted())
-                                .child(l10n::loading(self.locale)),
-                        )
-                    })
-                    .when(
-                        !self.shortcuts.catalog_loading && self.shortcuts.catalog.is_empty(),
-                        |element| {
-                            element.child(
-                                div()
-                                    .p(px(metrics::CONTROL_PADDING_X))
-                                    .text_size(px(metrics::CAPTION_SIZE))
-                                    .text_color(theme::muted())
-                                    .child(l10n::no_actions_available(self.locale)),
-                            )
-                        },
-                    )
+                    .children(self.render_shortcut_catalog_status(metrics::CONTROL_PADDING_X))
                     .child(context_catalog_rows),
             )
             .child(
@@ -542,15 +560,16 @@ impl LauncherView {
                     .justify_end()
                     .gap(px(metrics::SPACE_SM))
                     .child(
-                        Button::new("settings-context-shortcut-cancel")
-                            .ghost()
-                            .label(l10n::cancel(self.locale))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.shortcuts.context_draft = None;
-                                this.shortcuts.recording = None;
-                                this.notice = None;
-                                cx.notify();
-                            })),
+                        settings_ghost_button(
+                            "settings-context-shortcut-cancel",
+                            l10n::cancel(self.locale),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.shortcuts.context_draft = None;
+                            this.shortcuts.recording = None;
+                            this.notice = None;
+                            cx.notify();
+                        })),
                     )
                     .child(
                         Button::new("settings-context-shortcut-save")
@@ -589,6 +608,13 @@ impl LauncherView {
                 localized_titles: std::collections::BTreeMap::new(),
                 context_types: Vec::new(),
             });
+        let meta_line = |color, text: String| {
+            div()
+                .truncate()
+                .text_size(px(metrics::KEYCAP_FONT_SIZE))
+                .text_color(color)
+                .child(text)
+        };
         let remove_id = action.action_id.clone();
         let has_context_routes = !binding.routes.is_empty();
         let route_count = binding.routes.len() as i64;
@@ -607,18 +633,14 @@ impl LauncherView {
             .min_h(px(58.))
             .px(px(metrics::SPACE_MD))
             .py(px(metrics::SPACE_XS))
-            .flex()
-            .items_center()
-            .gap(px(metrics::SPACE_SM))
+            .row_centered(metrics::SPACE_SM)
             .border_b(px(metrics::DIVIDER_WIDTH))
             .border_color(theme::divider())
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(px(metrics::ROW_INSET_Y_REGULAR))
+                    .stack_vertical(metrics::ROW_INSET_Y_REGULAR)
                     .child(
                         div()
                             .truncate()
@@ -638,22 +660,16 @@ impl LauncherView {
                             }),
                     )
                     .when(has_context_routes, |element| {
-                        element.child(
-                            div()
-                                .truncate()
-                                .text_size(px(metrics::KEYCAP_FONT_SIZE))
-                                .text_color(theme::muted())
-                                .child(l10n::context_rules_count(self.locale, route_count)),
-                        )
+                        element.child(meta_line(
+                            theme::muted(),
+                            l10n::context_rules_count(self.locale, route_count),
+                        ))
                     })
                     .when(action_missing, |element| {
-                        element.child(
-                            div()
-                                .truncate()
-                                .text_size(px(metrics::KEYCAP_FONT_SIZE))
-                                .text_color(theme::warning())
-                                .child(l10n::action_unavailable_shortcut_paused(self.locale)),
-                        )
+                        element.child(meta_line(
+                            theme::warning(),
+                            l10n::action_unavailable_shortcut_paused(self.locale),
+                        ))
                     }),
             )
             .child(
@@ -679,52 +695,32 @@ impl LauncherView {
                 })),
             )
             .child(
-                Button::new(SharedString::from(format!("action-remove-{remove_id}")))
-                    .ghost()
-                    .icon(IconName::Trash)
-                    .accessibility_label(l10n::remove_action_shortcut(self.locale, &action_label))
-                    .tooltip(l10n::remove_action_shortcut(self.locale, &action_label))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.settings_editor
-                            .draft
-                            .action_shortcuts
-                            .retain(|binding| binding.action_id != remove_id);
-                        if this
-                            .shortcuts
-                            .pending_action
-                            .as_ref()
-                            .is_some_and(|pending| pending.action_id == remove_id)
-                        {
-                            this.close_action_shortcut_picker(cx);
-                        }
-                        cx.notify();
-                    })),
+                settings_icon_button(
+                    SharedString::from(format!("action-remove-{remove_id}")),
+                    IconName::Trash,
+                    l10n::remove_action_shortcut(self.locale, &action_label),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.settings_editor
+                        .draft
+                        .action_shortcuts
+                        .retain(|binding| binding.action_id != remove_id);
+                    if this
+                        .shortcuts
+                        .pending_action
+                        .as_ref()
+                        .is_some_and(|pending| pending.action_id == remove_id)
+                    {
+                        this.close_action_shortcut_picker(cx);
+                    }
+                    cx.notify();
+                })),
             )
     }
 
     fn render_action_shortcut_picker_list(&self, cx: &mut Context<Self>) -> AnyElement {
-        let query = self
-            .shortcuts
-            .controls()
-            .action_input
-            .read(cx)
-            .value()
-            .to_ascii_lowercase();
-        let actions = self
-            .shortcuts
-            .catalog
-            .iter()
-            .filter(|action| {
-                query.is_empty()
-                    || shortcut_action_title(action, self.locale)
-                        .to_lowercase()
-                        .contains(&query)
-                    || action.title.to_lowercase().contains(&query)
-                    || action.action_id.to_ascii_lowercase().contains(&query)
-            })
-            .take(24)
-            .cloned()
-            .collect::<Vec<_>>();
+        let query = self.shortcut_catalog_query(cx);
+        let actions = self.filtered_shortcut_catalog(&query, 24);
         let mut rows = div().flex().flex_col();
         for action in actions {
             let action_id = action.action_id.clone();
@@ -758,35 +754,19 @@ impl LauncherView {
                         this.notice = None;
                         cx.notify();
                     }))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(px(metrics::BODY_SIZE))
-                                    .text_color(theme::primary())
-                                    .child(title),
-                            )
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(px(metrics::CAPTION_SIZE))
-                                    .text_color(theme::muted())
-                                    .child(context_types),
-                            ),
-                    ),
+                    .child(Self::two_line_copy(
+                        title,
+                        metrics::BODY_SIZE,
+                        context_types,
+                        metrics::CAPTION_SIZE,
+                        theme::muted(),
+                    )),
             );
         }
         div()
             .flex_1()
             .min_h_0()
-            .flex()
-            .flex_col()
-            .gap(px(metrics::CONTROL_PADDING_X))
+            .stack_vertical(metrics::CONTROL_PADDING_X)
             .child(
                 div()
                     .h(px(34.))
@@ -809,36 +789,17 @@ impl LauncherView {
                     .min_h_0()
                     .overflow_y_scrollbar()
                     .child(rows)
-                    .when(self.shortcuts.catalog_loading, |element| {
-                        element.child(
-                            div()
-                                .p(px(metrics::SPACE_MD))
-                                .text_size(px(metrics::CAPTION_SIZE))
-                                .text_color(theme::muted())
-                                .child(l10n::loading(self.locale)),
-                        )
-                    })
-                    .when(
-                        !self.shortcuts.catalog_loading && self.shortcuts.catalog.is_empty(),
-                        |element| {
-                            element.child(
-                                div()
-                                    .p(px(metrics::SPACE_MD))
-                                    .text_size(px(metrics::CAPTION_SIZE))
-                                    .text_color(theme::muted())
-                                    .child(l10n::no_actions_available(self.locale)),
-                            )
-                        },
-                    ),
+                    .children(self.render_shortcut_catalog_status(metrics::SPACE_MD)),
             )
             .child(
                 div().flex().justify_end().child(
-                    Button::new("settings-action-picker-cancel")
-                        .ghost()
-                        .label(l10n::cancel(self.locale))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.close_action_shortcut_picker(cx);
-                        })),
+                    settings_ghost_button(
+                        "settings-action-picker-cancel",
+                        l10n::cancel(self.locale),
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.close_action_shortcut_picker(cx);
+                    })),
                 ),
             )
             .into_any_element()
@@ -846,29 +807,13 @@ impl LauncherView {
 
     fn render_context_shortcut_catalog_rows(&self, query: &str, cx: &mut Context<Self>) -> Div {
         let mut context_catalog_rows = div().flex().flex_col();
-        for action in self
-            .shortcuts
-            .catalog
-            .iter()
-            .filter(|action| {
-                query.is_empty()
-                    || shortcut_action_title(action, self.locale)
-                        .to_lowercase()
-                        .contains(query)
-                    || action.title.to_lowercase().contains(query)
-                    || action.action_id.to_ascii_lowercase().contains(query)
-            })
-            .take(16)
-            .cloned()
-        {
+        for action in self.filtered_shortcut_catalog(query, 16) {
             let action_id = action.action_id.clone();
             context_catalog_rows = context_catalog_rows.child(
                 div()
                     .min_h(px(38.))
                     .px(px(metrics::SPACE_SM))
-                    .flex()
-                    .items_center()
-                    .gap(px(metrics::SPACE_SM))
+                    .row_centered(metrics::SPACE_SM)
                     .child(
                         div()
                             .flex_1()
@@ -897,42 +842,29 @@ impl LauncherView {
         routes: &[ActionShortcutRoute],
         cx: &mut Context<Self>,
     ) -> Div {
-        let mut route_rows = div().flex().flex_col().gap(px(metrics::SPACE_XS));
+        let mut route_rows = div().stack_vertical(metrics::SPACE_XS);
         for route in routes {
             let remove_action_id = route.action_id.clone();
             let remove_context_type = route.context_type.clone();
+            let route_subtitle = route
+                .context_type
+                .clone()
+                .unwrap_or_else(|| l10n::any_compatible_context(self.locale));
             route_rows = route_rows.child(
                 div()
                     .min_h(px(36.))
                     .px(px(metrics::SPACE_SM))
-                    .flex()
-                    .items_center()
-                    .gap(px(metrics::SPACE_SM))
+                    .row_centered(metrics::SPACE_SM)
                     .rounded(px(metrics::CONTROL_RADIUS))
                     .border_b(px(metrics::DIVIDER_WIDTH))
                     .border_color(theme::divider())
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(px(metrics::BODY_SIZE))
-                                    .child(route.title.clone()),
-                            )
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(px(metrics::KEYCAP_FONT_SIZE))
-                                    .text_color(theme::muted())
-                                    .child(route.context_type.clone().unwrap_or_else(|| {
-                                        l10n::any_compatible_context(self.locale)
-                                    })),
-                            ),
-                    )
+                    .child(Self::two_line_copy(
+                        route.title.clone(),
+                        metrics::BODY_SIZE,
+                        route_subtitle,
+                        metrics::KEYCAP_FONT_SIZE,
+                        theme::muted(),
+                    ))
                     .child(
                         Button::new(SharedString::from(format!(
                             "context-route-remove-{remove_action_id}-{}",
@@ -982,14 +914,10 @@ impl LauncherView {
         div()
             .flex_1()
             .min_h_0()
-            .flex()
-            .flex_col()
-            .gap(px(metrics::SPACE_MD))
+            .stack_vertical(metrics::SPACE_MD)
             .child(
                 div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(metrics::PAGE_TITLE_GAP))
+                    .stack_vertical(metrics::PAGE_TITLE_GAP)
                     .child(
                         div()
                             .truncate()
@@ -1006,21 +934,14 @@ impl LauncherView {
                             .child(context_types),
                     ),
             )
-            .child(
-                Button::new("settings-action-picker-record")
-                    .when(recording, |button| button.primary())
-                    .when(!recording, |button| button.secondary())
-                    .label(if recording {
-                        l10n::press_ashortcut(self.locale)
-                    } else {
-                        shortcut_label
-                    })
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.shortcuts.recording = Some(ShortcutSlot::Action);
-                        this.notice = None;
-                        cx.notify();
-                    })),
-            )
+            .child(self.render_shortcut_record_button(
+                "settings-action-picker-record",
+                recording,
+                shortcut_label,
+                ShortcutSlot::Action,
+                false,
+                cx,
+            ))
             .child(
                 div()
                     .text_size(px(metrics::LABEL_SIZE))
@@ -1032,34 +953,17 @@ impl LauncherView {
                 div()
                     .h(px(46.))
                     .px(px(metrics::CONTROL_PADDING_X))
-                    .flex()
-                    .items_center()
-                    .gap(px(metrics::CONTROL_PADDING_X))
+                    .row_centered(metrics::CONTROL_PADDING_X)
                     .rounded(px(metrics::CONTROL_RADIUS))
                     .border_b(px(metrics::DIVIDER_WIDTH))
                     .border_color(theme::divider())
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .text_size(px(metrics::BODY_SIZE))
-                                    .text_color(theme::primary())
-                                    .child(l10n::global_shortcut(self.locale)),
-                            )
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(px(metrics::CAPTION_SIZE))
-                                    .text_color(theme::muted())
-                                    .child(l10n::works_from_other_apps_uses_fresh_context(
-                                        self.locale,
-                                    )),
-                            ),
-                    )
+                    .child(Self::two_line_copy(
+                        l10n::global_shortcut(self.locale),
+                        metrics::BODY_SIZE,
+                        l10n::works_from_other_apps_uses_fresh_context(self.locale),
+                        metrics::CAPTION_SIZE,
+                        theme::muted(),
+                    ))
                     .child(
                         Switch::new("settings-action-picker-global")
                             .checked(self.shortcuts.pending_global)
@@ -1082,10 +986,12 @@ impl LauncherView {
                     .justify_end()
                     .gap(px(metrics::SPACE_SM))
                     .child(
-                        Button::new("settings-action-picker-another")
-                            .ghost()
-                            .label(l10n::choose_another_action(self.locale))
-                            .on_click(cx.listener(move |this, _, window, cx| {
+                        settings_ghost_button(
+                            "settings-action-picker-another",
+                            l10n::choose_another_action(self.locale),
+                        )
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
                                 this.shortcuts.pending_action = None;
                                 this.shortcuts.pending_value = None;
                                 this.shortcuts.pending_global = false;
@@ -1100,15 +1006,17 @@ impl LauncherView {
                                     }
                                 });
                                 cx.notify();
-                            })),
+                            },
+                        )),
                     )
                     .child(
-                        Button::new("settings-action-picker-cancel")
-                            .ghost()
-                            .label(l10n::cancel(self.locale))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.close_action_shortcut_picker(cx);
-                            })),
+                        settings_ghost_button(
+                            "settings-action-picker-cancel",
+                            l10n::cancel(self.locale),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.close_action_shortcut_picker(cx);
+                        })),
                     )
                     .child(
                         Button::new("settings-action-picker-save")

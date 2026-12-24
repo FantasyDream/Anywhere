@@ -131,3 +131,26 @@ test('execution, output and source budgets fail clearly and recover', () => {
   assert.throws(() => js(input, '.users.map('), /Invalid JavaScript/);
   assert.equal(js(input, '.users.length'), '2');
 });
+
+test('JavaScript checks numeric literals before a rounded ID can match', () => {
+  const rows = '[{"id":9007199254740992}]';
+  for (const literal of [
+    '9007199254740993',
+    '9_007_199_254_740_993',
+    '-9007199254740993',
+    '0x20000000000001',
+    '9.007199254740993e15',
+    '.123456789123456789',
+    '1e9999',
+  ])
+    assert.throws(
+      () => js(rows, `.filter(x => x.id === ${literal})`),
+      /numeric precision/,
+    );
+  assert.equal(js(rows, '.filter(x => x.id === 9007199254740992).length'), '1');
+  assert.equal(js('1', 'this + 0.5'), '1.5');
+  assert.equal(
+    js('["9007199254740993"]', '[0] === "9007199254740993"'),
+    'true',
+  );
+});

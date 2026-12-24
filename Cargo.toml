@@ -7,7 +7,7 @@ members = [
     "crates/anywhere-protocol",
     "crates/anywhere-search",
 ]
-exclude = ["crates/vendor/accesskit_windows", "crates/vendor/gpui-fast", "crates/vendor/gpui-fast-windows"]
+exclude = ["crates/vendor/accesskit_windows"]
 resolver = "2"
 
 [workspace.package]
@@ -32,8 +32,6 @@ anywhere-core = { path = "crates/anywhere-core" }
 
 [patch.crates-io]
 accesskit_windows = { path = "crates/vendor/accesskit_windows" }
-gpui-fast = { path = "crates/vendor/gpui-fast" }
-gpui-fast-windows = { path = "crates/vendor/gpui-fast-windows" }
 
 [profile.release]
 panic = "unwind"

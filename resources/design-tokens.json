@@ -682,6 +682,26 @@
   "emptyStateMinHeight": {
    "value": 180,
    "unit": "px"
+  },
+  "pluginWorkspaceFormulaMinWidth": {
+   "value": 120,
+   "unit": "px"
+  },
+  "pluginWorkspaceControlsMinWidth": {
+   "value": 220,
+   "unit": "px"
+  },
+  "pluginWorkspaceHeaderHeight": {
+   "value": 34,
+   "unit": "px"
+  },
+  "pluginWorkspaceNarrowWidth": {
+   "value": 680,
+   "unit": "px"
+  },
+  "badgeRadius": {
+   "value": 5,
+   "unit": "px"
   }
  },
  "fonts": {

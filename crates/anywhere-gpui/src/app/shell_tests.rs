@@ -3,6 +3,7 @@ use crate::{
     host::LiveLauncher,
     launcher::ToolWindowView,
     platform::product_window_background,
+    test_support::{open_window, ready},
     ui::{
         component_theme::configure_component_theme,
         design_tokens::{fonts, metrics},
@@ -140,19 +141,16 @@ fn component_root_does_not_paint_over_native_material(cx: &mut TestAppContext) {
     }
     cx.update(gpui_kit::init);
     cx.update(install_component_theme);
-    let (handle, _) = cx.update(|cx| {
-        gpui_kit::open_window(
-            WindowOptions {
-                show: false,
-                focus: false,
-                window_background: WindowBackgroundAppearance::Transparent,
-                ..Default::default()
-            },
-            cx,
-            |_, cx| cx.new(|_| ClearContent),
-        )
-        .unwrap()
-    });
+    let (handle, _) = open_window(
+        cx,
+        WindowOptions {
+            show: false,
+            focus: false,
+            window_background: WindowBackgroundAppearance::Transparent,
+            ..Default::default()
+        },
+        |_, cx| cx.new(|_| ClearContent),
+    );
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert!(
@@ -178,6 +176,42 @@ fn tasks_use_a_separate_resizable_window(cx: &mut TestAppContext) {
         options.window_min_size,
         Some(size(px(metrics::LAUNCHER_REFLOW_WIDTH), px(420.)))
     );
+}
+
+#[gpui_kit::test]
+fn tasks_window_open_task_resolves_after_the_window_is_registered(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let directory = tempfile::tempdir().unwrap();
+    let plugins = directory.path().join("plugins");
+    std::fs::create_dir_all(&plugins).unwrap();
+    let live = Arc::new(
+        LiveLauncher::open_at(
+            anywhere_core::application::frontend_runtime::RuntimePaths::new(
+                directory.path().join("data"),
+                plugins,
+            ),
+        )
+        .unwrap(),
+    );
+    let (_main_window, launcher) = open_window(
+        cx,
+        WindowOptions {
+            show: false,
+            focus: false,
+            ..Default::default()
+        },
+        move |window, cx| {
+            cx.new(|cx| LauncherView::tasks_window(window, cx, live, crate::l10n::Locale::En))
+        },
+    );
+    let shell = cx.update(|cx| cx.new(|_| ProductShell::new(launcher, None)));
+    let opening = cx.update(|cx| shell.update(cx, |shell, cx| shell.open_tasks_window(None, cx)));
+    cx.run_until_parked();
+    assert!(ready(opening));
+    cx.update(|cx| {
+        assert!(shell.read(cx).tasks.is_some());
+        assert_eq!(cx.windows().len(), 2);
+    });
 }
 
 #[gpui_kit::test]
@@ -208,19 +242,15 @@ fn tool_window_uses_transparent_frameless_glass_chrome(cx: &mut TestAppContext) 
 #[gpui_kit::test]
 fn tasks_restore_launcher_waits_for_the_tasks_window_update_to_finish(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
-    let (_main_window, main_launcher) = cx
-        .update(|cx| {
-            gpui_kit::open_window(
-                WindowOptions {
-                    show: false,
-                    focus: false,
-                    ..Default::default()
-                },
-                cx,
-                |window, cx| cx.new(|cx| LauncherView::new(window, cx)),
-            )
-        })
-        .unwrap();
+    let (_main_window, main_launcher) = open_window(
+        cx,
+        WindowOptions {
+            show: false,
+            focus: false,
+            ..Default::default()
+        },
+        |window, cx| cx.new(|cx| LauncherView::new(window, cx)),
+    );
     let directory = tempfile::tempdir().unwrap();
     let plugins = directory.path().join("plugins");
     std::fs::create_dir_all(&plugins).unwrap();
@@ -233,25 +263,20 @@ fn tasks_restore_launcher_waits_for_the_tasks_window_update_to_finish(cx: &mut T
         )
         .unwrap(),
     );
-    let (tasks_window, tasks_shell) = cx
-        .update(|cx| {
-            let main_launcher = main_launcher.downgrade();
-            gpui_kit::open_window(
-                WindowOptions {
-                    show: false,
-                    focus: false,
-                    ..Default::default()
-                },
-                cx,
-                move |window, cx| {
-                    let launcher = cx.new(|cx| {
-                        LauncherView::tasks_window(window, cx, live, crate::l10n::Locale::En)
-                    });
-                    cx.new(|cx| ToolWindowView::new(launcher, main_launcher, window, cx))
-                },
-            )
-        })
-        .unwrap();
+    let main_launcher = main_launcher.downgrade();
+    let (tasks_window, tasks_shell) = open_window(
+        cx,
+        WindowOptions {
+            show: false,
+            focus: false,
+            ..Default::default()
+        },
+        move |window, cx| {
+            let launcher =
+                cx.new(|cx| LauncherView::tasks_window(window, cx, live, crate::l10n::Locale::En));
+            cx.new(|cx| ToolWindowView::new(launcher, main_launcher, window, cx))
+        },
+    );
 
     cx.update_window(tasks_window, |_, window, cx| {
         tasks_shell.update(cx, |shell, cx| {
@@ -289,22 +314,18 @@ fn clipboard_shelf_uses_a_resizable_normal_window_before_floating_configuration(
 #[gpui_kit::test]
 fn native_settings_close_keeps_the_window_open_for_an_unsaved_draft(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
-    let (window, shell) = cx
-        .update(|cx| {
-            gpui_kit::open_window(
-                WindowOptions {
-                    show: false,
-                    focus: false,
-                    ..Default::default()
-                },
-                cx,
-                |window, cx| {
-                    let launcher = cx.new(|cx| LauncherView::new(window, cx));
-                    cx.new(|_| ProductShell::new(launcher, None))
-                },
-            )
-        })
-        .unwrap();
+    let (window, shell) = open_window(
+        cx,
+        WindowOptions {
+            show: false,
+            focus: false,
+            ..Default::default()
+        },
+        |window, cx| {
+            let launcher = cx.new(|cx| LauncherView::new(window, cx));
+            cx.new(|_| ProductShell::new(launcher, None))
+        },
+    );
 
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
@@ -350,37 +371,91 @@ fn startup_worker_delivers_its_failure_to_the_receiver() {
 
 #[gpui_kit::test]
 fn closing_a_tool_releases_only_the_pair_for_that_window(cx: &mut TestAppContext) {
-    let open = |cx: &mut gpui_kit::App| {
-        gpui_kit::open_window(
+    cx.update(gpui_kit::init);
+    let open = |cx: &mut TestAppContext| {
+        open_window(
+            cx,
             WindowOptions {
                 show: false,
                 focus: false,
                 ..Default::default()
             },
-            cx,
             |window, cx| cx.new(|cx| LauncherView::new(window, cx)),
         )
-        .unwrap()
     };
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        let (old, launcher) = open(cx);
-        let (shelf, shelf_view) = open(cx);
-        let (tasks, tasks_view) = open(cx);
-        let mut shell = ProductShell::new(launcher, None);
-        shell.shelf = Some(AuxiliaryWindow {
-            window: shelf,
-            launcher: shelf_view,
-        });
-        shell.tasks = Some(AuxiliaryWindow {
-            window: tasks,
-            launcher: tasks_view,
-        });
-        shell.forget_closed_window(old.window_id());
-        assert!(shell.shelf.is_some() && shell.tasks.is_some());
-        shell.forget_closed_window(tasks.window_id());
-        assert!(shell.shelf.is_some() && shell.tasks.is_none());
-        shell.forget_closed_window(shelf.window_id());
-        assert!(shell.shelf.is_none());
+    let (old, launcher) = open(cx);
+    let (shelf, shelf_view) = open(cx);
+    let (tasks, tasks_view) = open(cx);
+    let mut shell = ProductShell::new(launcher, None);
+    shell.shelf = Some(AuxiliaryWindow {
+        window: shelf,
+        launcher: shelf_view,
     });
+    shell.tasks = Some(AuxiliaryWindow {
+        window: tasks,
+        launcher: tasks_view,
+    });
+    shell.forget_closed_window(old.window_id());
+    assert!(shell.shelf.is_some() && shell.tasks.is_some());
+    shell.forget_closed_window(tasks.window_id());
+    assert!(shell.shelf.is_some() && shell.tasks.is_none());
+    shell.forget_closed_window(shelf.window_id());
+    assert!(shell.shelf.is_none());
+}
+
+#[gpui_kit::test]
+fn stale_presentation_epoch_or_hidden_window_suppresses_late_show(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (main_window, launcher) = open_window(
+        cx,
+        WindowOptions {
+            show: false,
+            focus: false,
+            ..Default::default()
+        },
+        |window, cx| cx.new(|cx| LauncherView::new(window, cx)),
+    );
+    let (other_window, _) = open_window(
+        cx,
+        WindowOptions {
+            show: false,
+            focus: false,
+            ..Default::default()
+        },
+        |window, cx| cx.new(|cx| LauncherView::new(window, cx)),
+    );
+    let shell = cx.update(|cx| cx.new(|_| ProductShell::new(launcher.clone(), None)));
+    let epoch = cx.update(|cx| shell.read(cx).activation_epoch.clone());
+
+    let mut async_cx = cx.to_async();
+    async_cx.update(|cx| {
+        launcher.update(cx, |view, _| view.set_presented_for_test(true));
+    });
+    let target = epoch.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
+    assert!(events::should_apply_main_presentation(
+        main_window,
+        &launcher,
+        &epoch,
+        target,
+        &mut async_cx,
+    ));
+    // Wrong window identity is rejected.
+    assert!(!events::should_apply_main_presentation(
+        other_window,
+        &launcher,
+        &epoch,
+        target,
+        &mut async_cx,
+    ));
+    // Advancing epoch (e.g. hide_launcher or newer wake) rejects stale show/focus.
+    async_cx.update(|cx| {
+        shell.update(cx, |shell, cx| shell.hide_launcher(cx));
+    });
+    assert!(!events::should_apply_main_presentation(
+        main_window,
+        &launcher,
+        &epoch,
+        target,
+        &mut async_cx,
+    ));
 }

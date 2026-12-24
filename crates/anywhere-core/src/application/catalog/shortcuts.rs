@@ -1,8 +1,14 @@
 //! Binding configuration uses business IDs; invocation resolves current execution rows.
-use crate::application::{session::model::LauncherSession, Application};
+use crate::application::{
+    session::model::{CaptureStatus, LauncherSession, SourceCaptureState},
+    Application,
+};
 use crate::core::action::descriptor::ActionRegistry;
 use anyhow::{bail, Result};
-use anywhere_protocol::{CandidatePresentation, LauncherState, Revision, SessionId};
+use anywhere_protocol::{
+    CandidatePresentation, ContextSource, InputMode, LauncherState, Revision, SessionId, DIRECTORY,
+    FILE, FILE_SELECTION, JSON_DOCUMENT, TEXT, URL,
+};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -109,6 +115,27 @@ impl Application {
         Ok(apps)
     }
 
+    /// Select the initial activation mode needed by a shortcut binding so
+    /// context-dependent actions capture the environment while context-free
+    /// actions start directly in Search mode.
+    pub fn shortcut_input_mode(&self, action_id: &str, routes: &[ShortcutRoute]) -> InputMode {
+        let base = self.resolver.base_registry();
+        let needs_context = if routes.is_empty() {
+            action_requires_context(&base, action_id)
+        } else {
+            routes.iter().any(|route| {
+                route.app_bundle_id.is_some()
+                    || route.context_type.is_some()
+                    || action_requires_context(&base, &route.action_id)
+            })
+        };
+        if needs_context {
+            InputMode::CapturedEnvironment
+        } else {
+            InputMode::Search
+        }
+    }
+
     /// Never resolve from saved Context/Candidate IDs or ranking's first result.
     /// The caller must let the user choose when several current objects match.
     pub fn resolve_action_binding(
@@ -119,6 +146,7 @@ impl Application {
     ) -> Result<Vec<CandidatePresentation>> {
         let session = self.session()?;
         self.binding_candidates(&session, session_id, revision, action_id)
+            .map(|(candidates, _)| candidates)
     }
 
     /// A global invocation waits for this new session's captures, never the previous
@@ -133,7 +161,6 @@ impl Application {
     ) -> Result<BindingResolution> {
         self.wait_binding(session_id, revision, |session| {
             self.binding_candidates(session, session_id, revision, action_id)
-                .map(|candidates| (candidates, false))
         })
         .await
     }
@@ -184,7 +211,20 @@ impl Application {
                 {
                     bail!("Shortcut context expired. Reopen Anywhere and try again.");
                 }
-                if session.state.context_complete && !session.supplemental_pending {
+                let has_pending_source = session
+                    .identity
+                    .capture_states
+                    .values()
+                    .any(|state| matches!(state, SourceCaptureState::Pending))
+                    || (matches!(
+                        session.input_mode,
+                        InputMode::CapturedEnvironment | InputMode::Environment
+                    ) && matches!(self.resolver.directory_capture_state(), Some(None)));
+                if session.state.context_complete
+                    && !session.supplemental_pending
+                    && session.pending_context_captures == 0
+                    && !has_pending_source
+                {
                     let (candidates, requires_choice) = resolve(&session)?;
                     return Ok(BindingResolution {
                         state: session.state.clone(),
@@ -208,9 +248,7 @@ impl Application {
         routes: &[ShortcutRoute],
     ) -> Result<(Vec<CandidatePresentation>, bool)> {
         self.check_binding_session(session, session_id, revision)?;
-        // Match conditions before testing availability. A disabled specific rule must
-        // never silently select the generic command instead.
-        let matching: Vec<_> = routes
+        let app_matching: Vec<_> = routes
             .iter()
             .filter(|route| {
                 route.app_bundle_id.as_ref().is_none_or(|id| {
@@ -219,7 +257,16 @@ impl Application {
                         .frontmost
                         .as_ref()
                         .is_some_and(|app| &app.bundle_id == id)
-                }) && route.context_type.as_ref().is_none_or(|ty| {
+                })
+            })
+            .collect();
+        // Match conditions before testing availability. A disabled specific rule must
+        // never silently select the generic command instead.
+        let matching: Vec<_> = app_matching
+            .iter()
+            .copied()
+            .filter(|route| {
+                route.context_type.as_ref().is_none_or(|ty| {
                     session
                         .resolution
                         .committed_contexts
@@ -228,26 +275,66 @@ impl Application {
                 })
             })
             .collect();
-        let priority = matching
-            .iter()
-            .map(|r| r.app_bundle_id.is_some() as u8 + r.context_type.is_some() as u8)
-            .max()
-            .ok_or_else(|| {
-                anyhow::anyhow!("No shortcut rule matches the current app and context.")
-            })?;
-        let selected: Vec<_> = matching
-            .into_iter()
-            .filter(|r| {
-                r.app_bundle_id.is_some() as u8 + r.context_type.is_some() as u8 == priority
-            })
-            .collect();
-        let mut candidates = BTreeMap::new();
         let (actions, _) = session
             .actions
             .for_contexts(&session.resolution.committed_contexts);
+        let route_priority =
+            |r: &&ShortcutRoute| r.app_bundle_id.is_some() as u8 + r.context_type.is_some() as u8;
+        let frontmost_issue = matches!(
+            session.input_mode,
+            InputMode::CapturedEnvironment | InputMode::Environment
+        )
+        .then_some(session.identity.frontmost_capture_status)
+        .flatten()
+        .and_then(classify_capture_status);
+        let priority = matching
+            .iter()
+            .map(route_priority)
+            .max()
+            .ok_or_else(|| {
+                let fallback_types = route_accepted_types(&actions, app_matching.iter().copied());
+                let issue = merge_source_issue(
+                    self.relevant_source_issue(session, &fallback_types),
+                    frontmost_issue.filter(|_| routes.iter().any(|r| r.app_bundle_id.is_some())),
+                );
+                match issue {
+                    Some(SourceIssue::TimedOut) => anyhow::anyhow!(
+                        "Context capture timed out. No action was executed. Check context permissions and try again."
+                    ),
+                    Some(SourceIssue::FailedOrIncomplete) => anyhow::anyhow!(
+                        "Context capture failed or was incomplete. No action was executed. Check context permissions and try again."
+                    ),
+                    None => anyhow::anyhow!("No shortcut rule matches the current app and context."),
+                }
+            })?;
+        let selected: Vec<_> = matching
+            .into_iter()
+            .filter(|r| route_priority(r) == priority)
+            .collect();
+        // Any app-matching rule at or above the winning priority could have changed the
+        // selected rule set if a relevant context source had not timed out, failed, or truncated.
+        let deciding_routes = app_matching
+            .into_iter()
+            .filter(|r| route_priority(r) >= priority);
+        let accepted_types = route_accepted_types(&actions, deciding_routes);
+        let frontmost_deciding = frontmost_issue.filter(|_| {
+            routes
+                .iter()
+                .any(|r| r.app_bundle_id.is_some() && route_priority(&r) >= priority)
+        });
+        let source_issue = merge_source_issue(
+            self.relevant_source_issue(session, &accepted_types),
+            frontmost_deciding,
+        );
+        let mut candidates = BTreeMap::new();
         for route in &selected {
             // Invalid or removed actions fail closed, including in an ambiguous rule set.
-            let mut offers = binding_offers(session, &actions, &route.action_id)?;
+            let mut offers = match binding_offers(session, &actions, &route.action_id) {
+                Ok(offers) => offers,
+                Err(error) => {
+                    return Err(source_issue_error(source_issue, error));
+                }
+            };
             offers.retain(|offer| {
                 route.context_type.as_ref().is_none_or(|ty| {
                     session
@@ -257,7 +344,12 @@ impl Application {
                 })
             });
             if offers.is_empty() {
-                bail!("The matching shortcut action has no available target of the required context type.");
+                return Err(source_issue_error(
+                    source_issue,
+                    anyhow::anyhow!(
+                        "The matching shortcut action has no available target of the required context type."
+                    ),
+                ));
             }
             for offer in offers {
                 candidates.insert(offer.id.clone(), offer);
@@ -265,7 +357,7 @@ impl Application {
         }
         let mut candidates: Vec<_> = candidates.into_values().collect();
         candidates.sort_by(|a, b| b.score.total_cmp(&a.score).then(a.id.cmp(&b.id)));
-        Ok((candidates, selected.len() > 1))
+        Ok((candidates, selected.len() > 1 || source_issue.is_some()))
     }
 
     fn check_binding_session(
@@ -281,7 +373,20 @@ impl Application {
         {
             bail!("Shortcut context expired. Reopen Anywhere and try again.");
         }
-        if !session.state.context_complete || session.supplemental_pending {
+        let has_pending_source = session
+            .identity
+            .capture_states
+            .values()
+            .any(|state| matches!(state, SourceCaptureState::Pending))
+            || (matches!(
+                session.input_mode,
+                InputMode::CapturedEnvironment | InputMode::Environment
+            ) && matches!(self.resolver.directory_capture_state(), Some(None)));
+        if !session.state.context_complete
+            || session.supplemental_pending
+            || session.pending_context_captures > 0
+            || has_pending_source
+        {
             bail!("Context is still loading. Try the shortcut again when it is ready.");
         }
         Ok(())
@@ -293,12 +398,146 @@ impl Application {
         session_id: SessionId,
         revision: Revision,
         action_id: &str,
-    ) -> Result<Vec<CandidatePresentation>> {
+    ) -> Result<(Vec<CandidatePresentation>, bool)> {
         self.check_binding_session(session, session_id, revision)?;
         let (actions, _) = session
             .actions
             .for_contexts(&session.resolution.committed_contexts);
-        binding_offers(session, &actions, action_id)
+        let accepted_types = actions
+            .persistent_binding(action_id)
+            .map(|binding| binding.context_types)
+            .unwrap_or_default();
+        let source_issue = self.relevant_source_issue(session, &accepted_types);
+        match binding_offers(session, &actions, action_id) {
+            Ok(candidates) => Ok((candidates, source_issue.is_some())),
+            Err(error) => Err(source_issue_error(source_issue, error)),
+        }
+    }
+
+    fn relevant_source_issue(
+        &self,
+        session: &LauncherSession,
+        accepted_types: &[String],
+    ) -> Option<SourceIssue> {
+        if accepted_types.is_empty()
+            || !matches!(
+                session.input_mode,
+                InputMode::CapturedEnvironment | InputMode::Environment
+            )
+        {
+            return None;
+        }
+        let mut issue = None;
+        let mut note = |next: SourceIssue| {
+            issue = merge_source_issue(issue, Some(next));
+        };
+        if let Some(kind) = session
+            .identity
+            .frontmost_capture_status
+            .and_then(classify_capture_status)
+        {
+            let affects_context = accepted_types.iter().any(|ty| {
+                ty != crate::features::tools::ENTRY_CONTEXT
+                    && (source_can_affect_type(ContextSource::ApplicationContext, ty)
+                        || source_can_affect_type(ContextSource::FinderSelection, ty)
+                        || source_can_affect_type(ContextSource::BrowserCurrentPage, ty)
+                        || source_can_affect_type(ContextSource::SelectedText, ty))
+            });
+            if affects_context {
+                note(kind);
+            }
+        }
+        if let Some(Some(status)) = self.resolver.directory_capture_state() {
+            if let Some(kind) = classify_capture_status(status) {
+                if accepted_types
+                    .iter()
+                    .any(|ty| source_can_affect_type(ContextSource::ApplicationContext, ty))
+                {
+                    note(kind);
+                }
+            }
+        }
+        for source in [
+            ContextSource::FinderSelection,
+            ContextSource::BrowserCurrentPage,
+            ContextSource::SelectedText,
+            ContextSource::Clipboard,
+        ] {
+            if session.input_mode == InputMode::Environment
+                && matches!(
+                    source,
+                    ContextSource::SelectedText | ContextSource::Clipboard
+                )
+            {
+                continue;
+            }
+            match session.identity.capture_state(source) {
+                Some(SourceCaptureState::Failed(status)) => {
+                    if let Some(kind) = classify_capture_status(status) {
+                        if accepted_types
+                            .iter()
+                            .any(|ty| source_can_affect_type(source, ty))
+                        {
+                            note(kind);
+                        }
+                    }
+                }
+                Some(SourceCaptureState::Captured { truncated: true })
+                    if source == ContextSource::FinderSelection
+                        && accepted_types.iter().any(|ty| {
+                            ty != FILE_SELECTION && source_can_affect_type(source, ty)
+                        }) =>
+                {
+                    note(SourceIssue::FailedOrIncomplete);
+                }
+                _ => {}
+            }
+        }
+        issue
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SourceIssue {
+    TimedOut,
+    FailedOrIncomplete,
+}
+
+fn merge_source_issue(
+    current: Option<SourceIssue>,
+    next: Option<SourceIssue>,
+) -> Option<SourceIssue> {
+    match (current, next) {
+        (Some(SourceIssue::TimedOut), _) | (_, Some(SourceIssue::TimedOut)) => {
+            Some(SourceIssue::TimedOut)
+        }
+        (Some(_), _) | (_, Some(_)) => Some(SourceIssue::FailedOrIncomplete),
+        (None, None) => None,
+    }
+}
+
+fn classify_capture_status(status: CaptureStatus) -> Option<SourceIssue> {
+    match status {
+        CaptureStatus::Captured | CaptureStatus::Empty | CaptureStatus::Unsupported => None,
+        CaptureStatus::TimedOut => Some(SourceIssue::TimedOut),
+        CaptureStatus::PermissionDenied
+        | CaptureStatus::ApplicationChanged
+        | CaptureStatus::TooLarge
+        | CaptureStatus::TooManyItems
+        | CaptureStatus::Unavailable
+        | CaptureStatus::Failed => Some(SourceIssue::FailedOrIncomplete),
+    }
+}
+
+fn source_issue_error(issue: Option<SourceIssue>, default: anyhow::Error) -> anyhow::Error {
+    match issue {
+        Some(SourceIssue::TimedOut) => anyhow::anyhow!(
+            "Context capture timed out. No action was executed. Check context permissions and try again."
+        ),
+        Some(SourceIssue::FailedOrIncomplete) => anyhow::anyhow!(
+            "Context capture failed or was incomplete. No action was executed. Check context permissions and try again."
+        ),
+        None => default,
     }
 }
 
@@ -397,4 +636,49 @@ pub(in crate::application) fn catalog_options(actions: &ActionRegistry) -> Vec<S
         .collect();
     options.sort_by(|a, b| a.title.cmp(&b.title).then(a.action_id.cmp(&b.action_id)));
     options
+}
+
+fn action_requires_context(actions: &ActionRegistry, action_id: &str) -> bool {
+    match actions.persistent_binding(action_id) {
+        Ok(binding) => binding
+            .context_types
+            .iter()
+            .any(|ty| ty != crate::features::tools::ENTRY_CONTEXT),
+        // Unknown or factory-provided actions (e.g., node/cargo project scripts) require
+        // captured context so they can be discovered when the session resolves.
+        Err(_) => true,
+    }
+}
+
+fn route_accepted_types<'a>(
+    actions: &ActionRegistry,
+    routes: impl IntoIterator<Item = &'a ShortcutRoute>,
+) -> Vec<String> {
+    let mut types = BTreeSet::new();
+    for route in routes {
+        if let Some(ty) = &route.context_type {
+            types.insert(ty.clone());
+        }
+        if let Ok(binding) = actions.persistent_binding(&route.action_id) {
+            types.extend(binding.context_types);
+        }
+    }
+    types.into_iter().collect()
+}
+
+fn source_can_affect_type(source: ContextSource, type_id: &str) -> bool {
+    match source {
+        ContextSource::ApplicationContext => {
+            type_id == DIRECTORY
+                || (!matches!(type_id, TEXT | URL | FILE | FILE_SELECTION)
+                    && type_id != JSON_DOCUMENT)
+        }
+        ContextSource::FinderSelection => {
+            matches!(type_id, DIRECTORY | FILE | FILE_SELECTION)
+                || (!matches!(type_id, TEXT | URL) && type_id != JSON_DOCUMENT)
+        }
+        ContextSource::BrowserCurrentPage => type_id == URL,
+        ContextSource::SelectedText | ContextSource::Clipboard => true,
+        _ => false,
+    }
 }

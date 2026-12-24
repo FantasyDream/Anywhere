@@ -42,10 +42,7 @@ pub(in crate::features::filesystem) fn read_record(
     Ok(Some((decode_path(bytes)?, directory, length as u64 + 4)))
 }
 
-pub(in crate::features::filesystem) fn write_match_record(
-    writer: &mut impl Write,
-    hit: &super::RankedHit,
-) -> Result<u64> {
+pub(crate) fn write_match_record(writer: &mut impl Write, hit: &super::RankedHit) -> Result<u64> {
     if hit.normalized.len() > MAX_RECORD {
         bail!("normalized name exceeds record size");
     }
@@ -56,9 +53,7 @@ pub(in crate::features::filesystem) fn write_match_record(
     Ok(bytes + 6 + hit.normalized.len() as u64)
 }
 
-pub(in crate::features::filesystem) fn read_match_record(
-    reader: &mut impl Read,
-) -> Result<Option<(super::RankedHit, u64)>> {
+pub(crate) fn read_match_record(reader: &mut impl Read) -> Result<Option<(super::RankedHit, u64)>> {
     let Some((path, is_directory, bytes)) = read_record(reader)? else {
         return Ok(None);
     };

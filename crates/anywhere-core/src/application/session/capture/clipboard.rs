@@ -47,6 +47,32 @@ impl ClipboardCapture {
         async move {
             let Some(token) = token else { return };
             let Some(read) = read else { return };
+            if let Ok(mut session) = service.resolver.session.access() {
+                if session.state.session_id == session_id
+                    && service.resolver.is_session_active(session_id)
+                {
+                    session.identity.begin_capture(ContextSource::Clipboard);
+                }
+            }
+            struct PendingClipboardClear<'a> {
+                service: &'a ContextCaptureService,
+                session_id: SessionId,
+            }
+            impl Drop for PendingClipboardClear<'_> {
+                fn drop(&mut self) {
+                    if let Ok(mut session) = self.service.resolver.session.access() {
+                        if session.state.session_id == self.session_id {
+                            session
+                                .identity
+                                .cancel_pending_capture(ContextSource::Clipboard);
+                        }
+                    }
+                }
+            }
+            let _pending_clear = PendingClipboardClear {
+                service: &service,
+                session_id,
+            };
             let (mut status, text, age_ms) = match read.await {
                 Ok(Ok(snapshot)) => (
                     if snapshot.text.is_some() {
@@ -86,6 +112,7 @@ impl ClipboardCapture {
                         source: ContextSource::Clipboard,
                         captured_at_ms,
                         status,
+                        truncated: false,
                         contexts,
                     },
                 )

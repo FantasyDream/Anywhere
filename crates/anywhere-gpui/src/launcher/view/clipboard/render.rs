@@ -60,9 +60,7 @@ impl LauncherView {
                 .on_click(cx.listener(|this, _, _, cx| this.request_clipboard_search(cx)))
         };
         let toolbar = div()
-            .flex()
-            .items_center()
-            .gap(px(metrics::SPACE_XS))
+            .row_centered(metrics::SPACE_XS)
             .child(self.clipboard_filter_menu(cx))
             .child(actions);
         let page = self
@@ -77,22 +75,10 @@ impl LauncherView {
                 cx,
             )
             .into_any_element();
-        div()
-            .id("clipboard-surface")
-            .key_context("Clipboard")
-            .track_focus(&self.surface_focus_handle)
+        self.render_tool_surface("clipboard-surface", "Clipboard", page, panel, cx)
             .on_action(cx.listener(Self::on_action_toggle_preview))
             .on_action(cx.listener(Self::on_action_close_preview_to_editor))
-            .on_action(cx.listener(Self::on_action_toggle_object_actions))
-            .on_action(cx.listener(Self::on_action_refresh_page))
-            .on_action(cx.listener(Self::on_action_focus_search))
-            .size_full()
-            .relative()
-            .child(page)
             .when_some(detail_overlay, |page, detail| page.child(detail))
-            .when_some(panel, |page, panel| {
-                page.child(self.render_action_overlay(panel, cx))
-            })
             .when_some(self.clipboard.model.delete_pending, |page, id| {
                 page.child(self.render_clipboard_delete_confirmation(id, window, cx))
             })
@@ -133,28 +119,14 @@ impl LauncherView {
                 components::empty_state(IconName::Clock3, title, detail).into_any_element()
             }
         } else {
-            let list = div()
-                .flex_1()
-                .min_w_0()
-                .min_h_0()
-                .relative()
-                .child(
-                    gpui_kit::uniform_list(
-                        "clipboard-history-list",
-                        visible_len,
-                        cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
-                            range
-                                .map(|index| {
-                                    this.render_clipboard_row(Screen::Clipboard, index, cx)
-                                })
-                                .collect::<Vec<_>>()
-                        }),
-                    )
-                    .size_full()
-                    .px(px(metrics::LIST_PADDING_X))
-                    .track_scroll(&self.clipboard.scroll),
-                )
-                .vertical_scrollbar(&self.clipboard.scroll_base());
+            let list = self.render_scrollable_uniform_list(
+                "clipboard-history-list",
+                visible_len,
+                metrics::LIST_PADDING_X,
+                &self.clipboard.scroll,
+                cx,
+                |this, index, cx| this.render_clipboard_row(Screen::Clipboard, index, cx),
+            );
             let inspector = self
                 .clipboard
                 .model

@@ -141,7 +141,7 @@ impl ContextCaptureService {
                     session_id,
                     ContextSource::FinderSelection,
                     owner.clone(),
-                    move || finder_contexts(platform.selected_file_paths(&target)?),
+                    move || finder_contexts_outcome(platform.selected_file_paths(&target)?),
                 );
             }
         }
@@ -165,7 +165,10 @@ impl ContextCaptureService {
                             .map(browser_context)
                             .transpose()?
                             .flatten();
-                        Ok(context.into_iter().collect())
+                        Ok(CaptureRead {
+                            contexts: context.into_iter().collect(),
+                            truncated: false,
+                        })
                     },
                 );
             }
@@ -184,10 +187,31 @@ impl ContextCaptureService {
                         .map(|text| text_context(text, ContextSource::SelectedText))
                         .transpose()?
                         .flatten();
-                    Ok(context.into_iter().collect())
+                    Ok(CaptureRead {
+                        contexts: context.into_iter().collect(),
+                        truncated: false,
+                    })
                 },
             );
         }
+    }
+
+    fn begin_pending_capture(
+        &self,
+        session_id: SessionId,
+        source: ContextSource,
+    ) -> Option<PendingCaptureGuard> {
+        let mut session = self.resolver.session.access().ok()?;
+        if session.state.session_id != session_id || !self.resolver.is_session_active(session_id) {
+            return None;
+        }
+        session.pending_context_captures = session.pending_context_captures.saturating_add(1);
+        session.identity.begin_capture(source);
+        Some(PendingCaptureGuard {
+            resolver: self.resolver.clone(),
+            session_id,
+            source,
+        })
     }
 
     fn spawn_capture(
@@ -196,10 +220,14 @@ impl ContextCaptureService {
         session_id: SessionId,
         source: ContextSource,
         owner: Option<String>,
-        read: impl FnOnce() -> Result<Vec<ResolvedContext>> + Send + 'static,
+        read: impl FnOnce() -> Result<CaptureRead> + Send + 'static,
     ) {
+        let Some(pending) = self.begin_pending_capture(session_id, source) else {
+            return;
+        };
         let service = self.clone();
         tokio::spawn(async move {
+            let _pending = pending;
             if !crate::core::sync::lock_or_deny(&service.policy, "capture_policy")
                 .is_ok_and(|policy| policy.allows(source, token))
             {
@@ -207,11 +235,13 @@ impl ContextCaptureService {
             }
             let result = tokio::task::spawn_blocking(read).await;
             let captured_at_ms = now_ms();
-            let (status, mut contexts) = match result {
-                Ok(Ok(contexts)) if contexts.is_empty() => (CaptureStatus::Empty, contexts),
-                Ok(Ok(contexts)) => (CaptureStatus::Captured, contexts),
-                Ok(Err(error)) => (failure_status(&error), Vec::new()),
-                Err(_) => (CaptureStatus::Failed, Vec::new()),
+            let (status, truncated, mut contexts) = match result {
+                Ok(Ok(read)) if read.contexts.is_empty() => {
+                    (CaptureStatus::Empty, read.truncated, read.contexts)
+                }
+                Ok(Ok(read)) => (CaptureStatus::Captured, read.truncated, read.contexts),
+                Ok(Err(error)) => (failure_status(&error), false, Vec::new()),
+                Err(_) => (CaptureStatus::Failed, false, Vec::new()),
             };
             for context in &mut contexts {
                 context.capture = Some(CaptureMetadata {
@@ -227,11 +257,30 @@ impl ContextCaptureService {
                         source,
                         captured_at_ms,
                         status,
+                        truncated,
                         contexts,
                     },
                 )
                 .await;
         });
+    }
+}
+
+struct PendingCaptureGuard {
+    resolver: Resolver,
+    session_id: SessionId,
+    source: ContextSource,
+}
+
+impl Drop for PendingCaptureGuard {
+    fn drop(&mut self) {
+        if let Ok(mut session) = self.resolver.session.access() {
+            if session.state.session_id == self.session_id {
+                session.pending_context_captures =
+                    session.pending_context_captures.saturating_sub(1);
+                session.identity.cancel_pending_capture(self.source);
+            }
+        }
     }
 }
 
@@ -268,10 +317,24 @@ fn browser_context(raw: &str) -> Result<Option<ResolvedContext>> {
     )))
 }
 
+struct CaptureRead {
+    contexts: Vec<ResolvedContext>,
+    truncated: bool,
+}
+
+#[cfg(test)]
 pub(in crate::application) fn finder_contexts(paths: Vec<PathBuf>) -> Result<Vec<ResolvedContext>> {
+    finder_contexts_outcome(paths).map(|read| read.contexts)
+}
+
+fn finder_contexts_outcome(paths: Vec<PathBuf>) -> Result<CaptureRead> {
     if paths.is_empty() {
-        return Ok(Vec::new());
+        return Ok(CaptureRead {
+            contexts: Vec::new(),
+            truncated: false,
+        });
     }
+    let truncated = paths.len() > MAX_FINDER_EXPANSION;
     let mut contexts = Vec::new();
     if paths.len() > 1 {
         let mut selection = ResolvedContext::new(
@@ -312,10 +375,13 @@ pub(in crate::application) fn finder_contexts(paths: Vec<PathBuf>) -> Result<Vec
             contexts.push(child);
         }
     }
-    Ok(contexts)
+    Ok(CaptureRead {
+        contexts,
+        truncated,
+    })
 }
 
-fn failure_status(error: &anyhow::Error) -> CaptureStatus {
+pub(in crate::application) fn failure_status(error: &anyhow::Error) -> CaptureStatus {
     if let Some(status) = error.downcast_ref::<ContextReadError>() {
         return match status {
             ContextReadError::PermissionDenied => CaptureStatus::PermissionDenied,
@@ -437,7 +503,7 @@ impl ContextCaptureService {
                 revision,
                 resolution.contexts,
                 resolution.diagnostics,
-                true,
+                false,
                 started,
             ) {
                 Ok(Some(_)) => return,

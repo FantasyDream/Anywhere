@@ -16,6 +16,7 @@ use anyhow::Result;
 use std::path::Path;
 use std::path::{Component, PathBuf};
 
+pub use anywhere_core::application::frontend_runtime::NativePackageOperation;
 use anywhere_core::application::frontend_runtime::RuntimePaths;
 pub use anywhere_core::application::frontend_runtime::WebPackageOperation;
 
@@ -25,17 +26,27 @@ pub use dto::{
     BrowserWorkbenchAvailability, BrowserWorkbenchEntryKind, BrowserWorkbenchItem,
     BrowserWorkbenchMode, BrowserWorkbenchProfile, BrowserWorkbenchQueryRequest,
     BrowserWorkbenchRouteInput, BrowserWorkbenchViewSnapshot, ClipboardItem, ClipboardSnapshot,
-    ExecutionDetail, ExecutionRow, PreviewFile, ShortcutCatalogAction, WebDocument, WebPackage,
-    WebPackageReview, WebReviewDetails,
+    ExecutionDetail, ExecutionRow, NativePackage, NativePackageCommand,
+    NativePackageCommandRuntime, NativePackagePermission, NativePackageReview,
+    NativePackageSameVersion, PluginWorkspace, PluginWorkspaceAction, PluginWorkspaceActionKind,
+    PluginWorkspaceDiagnostic, PluginWorkspaceDiagnosticTarget, PluginWorkspaceMode,
+    PluginWorkspacePage, PluginWorkspaceSelection, PluginWorkspaceSelectionDirection,
+    PluginWorkspaceSpan, PluginWorkspaceTokenKind, PluginWorkspaceVersion, PreviewFile,
+    ShortcutCatalogAction, WebDocument, WebPackage, WebPackageReview,
 };
 pub use hotkeys::{registered_preferences, HotKeyAction, HotKeyController};
 pub use login_item::LoginItemState;
 pub(crate) use native_window::defer_native_window_update;
 pub use preferences::{
     reserved_action_shortcut, ActionShortcutBinding, ActionShortcutRoute, HostPreferences,
-    UiLanguage, UiTextScale, UiTheme,
+    PresentationPreferences, UiLanguage, UiTextScale, UiTheme,
 };
-pub use runtime::{BrowserActionResult, HostRequest, LiveLauncher, SettingsFailure};
+pub(crate) use runtime::PluginWorkspacePasteDelivery;
+#[cfg(test)]
+pub use runtime::SettingsDiagnosticsSnapshot;
+pub use runtime::{
+    BrowserActionResult, HostRequest, InspectedPackage, LiveLauncher, SettingsFailure,
+};
 
 /// Stable product paths owned by the GPUI application.
 #[derive(Clone, Debug, Eq, PartialEq)]

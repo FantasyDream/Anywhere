@@ -12,7 +12,7 @@ use std::{
 
 const MAX_BROWSER_JSON_BYTES: usize = 8 * 1024 * 1024;
 const MAX_BOOKMARK_DEPTH: usize = 64;
-const MAX_BOOKMARKS_PER_PROFILE: usize = 50_000;
+pub const MAX_BOOKMARKS_PER_PROFILE: usize = 50_000;
 const MAX_BROWSER_URL_BYTES: usize = 16 * 1024;
 const MAX_TARGET_ID_BYTES: usize = 64;
 const MAX_PROFILE_NAME_BYTES: usize = 128;
@@ -384,116 +384,412 @@ fn read_local_state_profiles(path: &Path) -> Result<BTreeMap<String, String>> {
     Ok(profiles)
 }
 
-fn read_profile_bookmarks(profile: &BrowserProfile, path: &Path) -> Result<Vec<BrowserBookmark>> {
+pub fn read_profile_bookmarks(
+    profile: &BrowserProfile,
+    path: &Path,
+) -> Result<Vec<BrowserBookmark>> {
     let bytes = read_bounded_bytes(path, MAX_BROWSER_JSON_BYTES)?;
     parse_bookmarks_json(&bytes, profile)
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BookmarkVisitReport {
+    pub truncated: bool,
+}
+
+pub fn visit_profile_bookmarks(
+    profile: &BrowserProfile,
+    path: &Path,
+    visitor: &mut dyn FnMut(BrowserBookmark) -> bool,
+) -> Result<BookmarkVisitReport> {
+    let bytes = read_bounded_bytes(path, MAX_BROWSER_JSON_BYTES)?;
+    visit_bookmarks_json(&bytes, profile, visitor)
 }
 
 pub fn parse_bookmarks_json(
     bytes: &[u8],
     profile: &BrowserProfile,
 ) -> Result<Vec<BrowserBookmark>> {
-    let root: Value = serde_json::from_slice(bytes).context("parse browser Bookmarks JSON")?;
-    let roots = root
-        .get("roots")
-        .and_then(Value::as_object)
-        .context("missing Bookmarks roots object")?;
     let mut items = Vec::new();
-    for (key, node) in roots {
-        if !node.is_object() {
-            continue;
-        }
-        let root_title = match key.as_str() {
-            "bookmark_bar" => "Bookmarks Bar",
-            "other" => "Other Bookmarks",
-            "synced" => "Synced Bookmarks",
-            other => node
-                .get("name")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|name| !name.is_empty())
-                .unwrap_or(other),
-        };
-        collect_bookmark_nodes(node, profile, &[root_title.to_owned()], 0, &mut items)?;
-    }
+    visit_bookmarks_json(bytes, profile, &mut |bookmark| {
+        items.push(bookmark);
+        true
+    })?;
     Ok(items)
 }
 
-fn collect_bookmark_nodes(
-    node: &Value,
+pub fn visit_bookmarks_json(
+    bytes: &[u8],
     profile: &BrowserProfile,
-    folders: &[String],
-    depth: usize,
-    output: &mut Vec<BrowserBookmark>,
-) -> Result<()> {
-    ensure!(
-        depth <= MAX_BOOKMARK_DEPTH,
-        "bookmark folder depth exceeded {MAX_BOOKMARK_DEPTH}"
-    );
-    let node_type = node.get("type").and_then(Value::as_str).unwrap_or("folder");
-    match node_type {
-        "url" => {
-            if output.len() >= MAX_BOOKMARKS_PER_PROFILE {
-                return Ok(());
-            }
-            let Some(raw_url) = node.get("url").and_then(Value::as_str) else {
-                return Ok(());
-            };
-            let Some(url) = validate_browser_url(raw_url) else {
-                return Ok(());
-            };
-            let raw_title = node
-                .get("name")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .unwrap_or_default();
-            let title = if raw_title.is_empty() {
-                url.clone()
-            } else {
-                raw_title.to_owned()
-            };
-            let bookmark_id = node
-                .get("guid")
-                .and_then(Value::as_str)
-                .or_else(|| node.get("id").and_then(Value::as_str))
-                .filter(|id| !id.trim().is_empty())
-                .map(str::to_owned)
-                .unwrap_or_else(|| format!("bm-{}", output.len() + 1));
-            output.push(BrowserBookmark {
-                browser: profile.browser,
-                profile_id: profile.id.clone(),
-                profile_name: profile.display_name.clone(),
-                bookmark_id,
-                title,
-                url,
-                folder_path: folders.join(" / "),
-            });
+    visitor: &mut dyn FnMut(BrowserBookmark) -> bool,
+) -> Result<BookmarkVisitReport> {
+    let mut state = bookmarks_stream::ParseState::default();
+    let mut de = serde_json::Deserializer::from_slice(bytes);
+    serde::de::DeserializeSeed::deserialize(
+        bookmarks_stream::BookmarksFileSeed(&mut state),
+        &mut de,
+    )
+    .context("parse browser Bookmarks JSON")?;
+    de.end().context("parse browser Bookmarks JSON")?;
+    ensure!(state.saw_roots, "missing Bookmarks roots object");
+
+    let resolved_paths = bookmarks_stream::resolve_folder_paths(&state.folders);
+    let mut emitted = 0usize;
+    for raw in state.bookmarks {
+        let Some(folder_path) = resolved_paths[raw.folder_idx].as_ref() else {
+            continue;
+        };
+        emitted += 1;
+        let bookmark_id = raw
+            .guid
+            .as_deref()
+            .or(raw.id.as_deref())
+            .filter(|id| !id.trim().is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("bm-{emitted}"));
+        let keep_going = visitor(BrowserBookmark {
+            browser: profile.browser,
+            profile_id: profile.id.clone(),
+            profile_name: profile.display_name.clone(),
+            bookmark_id,
+            title: raw.title,
+            url: raw.url,
+            folder_path: folder_path.clone(),
+        });
+        if !keep_going {
+            break;
         }
-        "folder" => {
-            let Some(children) = node.get("children").and_then(Value::as_array) else {
-                return Ok(());
-            };
-            let folder_name = node
-                .get("name")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|name| !name.is_empty());
-            let mut next_folders = folders.to_vec();
-            if depth > 0 {
-                if let Some(name) = folder_name {
-                    next_folders.push(name.to_owned());
-                }
-            }
-            for child in children {
-                collect_bookmark_nodes(child, profile, &next_folders, depth + 1, output)?;
-                if output.len() >= MAX_BOOKMARKS_PER_PROFILE {
-                    break;
-                }
-            }
-        }
-        _ => {}
     }
-    Ok(())
+    Ok(BookmarkVisitReport {
+        truncated: state.limit_reached,
+    })
+}
+
+mod bookmarks_stream {
+    use super::{validate_browser_url, MAX_BOOKMARKS_PER_PROFILE, MAX_BOOKMARK_DEPTH};
+    use serde::de::{DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
+
+    pub(super) struct FolderMeta {
+        pub parent: Option<usize>,
+        pub name: Option<String>,
+        pub fallback: String,
+        pub valid: bool,
+    }
+
+    pub(super) struct RawBookmark {
+        pub folder_idx: usize,
+        pub title: String,
+        pub url: String,
+        pub guid: Option<String>,
+        pub id: Option<String>,
+    }
+
+    #[derive(Default)]
+    pub(super) struct ParseState {
+        pub folders: Vec<FolderMeta>,
+        pub bookmarks: Vec<RawBookmark>,
+        pub saw_roots: bool,
+        pub limit_reached: bool,
+    }
+
+    pub(super) fn resolve_folder_paths(folders: &[FolderMeta]) -> Vec<Option<String>> {
+        let mut resolved: Vec<Option<String>> = vec![None; folders.len()];
+        for (idx, folder) in folders.iter().enumerate() {
+            if !folder.valid {
+                continue;
+            }
+            resolved[idx] = match folder.parent {
+                None => Some(
+                    folder
+                        .name
+                        .clone()
+                        .unwrap_or_else(|| folder.fallback.clone()),
+                ),
+                Some(parent_idx) => resolved[parent_idx]
+                    .as_ref()
+                    .map(|parent_path| match &folder.name {
+                        Some(name) if parent_path.is_empty() => name.clone(),
+                        Some(name) => format!("{parent_path} / {name}"),
+                        None => parent_path.clone(),
+                    }),
+            };
+        }
+        resolved
+    }
+
+    pub(super) struct BookmarksFileSeed<'a>(pub &'a mut ParseState);
+
+    impl<'de> DeserializeSeed<'de> for BookmarksFileSeed<'_> {
+        type Value = ();
+        fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
+            struct FileVisitor<'a>(&'a mut ParseState);
+            impl<'de> Visitor<'de> for FileVisitor<'_> {
+                type Value = ();
+                fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                    f.write_str("browser bookmarks JSON object")
+                }
+                fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+                    while let Some(key) = map.next_key::<String>()? {
+                        if key == "roots" {
+                            self.0.saw_roots = true;
+                            map.next_value_seed(RootsSeed(self.0))?;
+                        } else {
+                            map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                    Ok(())
+                }
+            }
+            deserializer.deserialize_map(FileVisitor(self.0))
+        }
+    }
+
+    struct RootsSeed<'a>(&'a mut ParseState);
+
+    impl<'de> DeserializeSeed<'de> for RootsSeed<'_> {
+        type Value = ();
+        fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
+            struct RootsVisitor<'a>(&'a mut ParseState);
+            impl<'de> Visitor<'de> for RootsVisitor<'_> {
+                type Value = ();
+                fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                    f.write_str("Bookmarks roots object")
+                }
+                fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+                    while let Some(key) = map.next_key::<String>()? {
+                        let fallback = match key.as_str() {
+                            "bookmark_bar" => "Bookmarks Bar".to_owned(),
+                            "other" => "Other Bookmarks".to_owned(),
+                            "synced" => "Synced Bookmarks".to_owned(),
+                            other => other.to_owned(),
+                        };
+                        let root_override =
+                            matches!(key.as_str(), "bookmark_bar" | "other" | "synced");
+                        map.next_value_seed(NodeOrIgnoredSeed {
+                            state: self.0,
+                            parent: None,
+                            fallback,
+                            root_override,
+                            depth: 0,
+                        })?;
+                    }
+                    Ok(())
+                }
+            }
+            deserializer.deserialize_map(RootsVisitor(self.0))
+        }
+    }
+
+    struct NodeOrIgnoredSeed<'a> {
+        state: &'a mut ParseState,
+        parent: Option<usize>,
+        fallback: String,
+        root_override: bool,
+        depth: usize,
+    }
+
+    impl<'de> DeserializeSeed<'de> for NodeOrIgnoredSeed<'_> {
+        type Value = ();
+        fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
+            if self.depth > MAX_BOOKMARK_DEPTH {
+                return Err(serde::de::Error::custom(format!(
+                    "bookmark folder depth exceeded {MAX_BOOKMARK_DEPTH}"
+                )));
+            }
+            deserializer.deserialize_any(NodeVisitor {
+                state: self.state,
+                parent: self.parent,
+                fallback: self.fallback,
+                root_override: self.root_override,
+                depth: self.depth,
+            })
+        }
+    }
+
+    macro_rules! ignore_scalar_visitors {
+        () => {
+            fn visit_bool<E: serde::de::Error>(self, _: bool) -> Result<(), E> {
+                Ok(())
+            }
+            fn visit_i64<E: serde::de::Error>(self, _: i64) -> Result<(), E> {
+                Ok(())
+            }
+            fn visit_u64<E: serde::de::Error>(self, _: u64) -> Result<(), E> {
+                Ok(())
+            }
+            fn visit_f64<E: serde::de::Error>(self, _: f64) -> Result<(), E> {
+                Ok(())
+            }
+            fn visit_str<E: serde::de::Error>(self, _: &str) -> Result<(), E> {
+                Ok(())
+            }
+            fn visit_unit<E: serde::de::Error>(self) -> Result<(), E> {
+                Ok(())
+            }
+        };
+    }
+
+    struct NodeVisitor<'a> {
+        state: &'a mut ParseState,
+        parent: Option<usize>,
+        fallback: String,
+        root_override: bool,
+        depth: usize,
+    }
+
+    impl<'de> Visitor<'de> for NodeVisitor<'_> {
+        type Value = ();
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("bookmark node")
+        }
+        ignore_scalar_visitors!();
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
+            while seq.next_element::<IgnoredAny>()?.is_some() {}
+            Ok(())
+        }
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+            let folder_idx = self.state.folders.len();
+            self.state.folders.push(FolderMeta {
+                parent: self.parent,
+                name: None,
+                fallback: self.fallback,
+                valid: false,
+            });
+            let mut node_type: Option<String> = None;
+            let mut name: Option<String> = None;
+            let mut url: Option<String> = None;
+            let mut guid: Option<String> = None;
+            let mut id: Option<String> = None;
+            while let Some(key) = map.next_key::<String>()? {
+                match key.as_str() {
+                    "type" => node_type = map.next_value::<Option<String>>()?,
+                    "name" => name = map.next_value::<Option<String>>()?,
+                    "url" => url = map.next_value::<Option<String>>()?,
+                    "guid" => guid = map.next_value::<Option<String>>()?,
+                    "id" => id = map.next_value::<Option<String>>()?,
+                    "children" => map.next_value_seed(ChildrenSeed {
+                        state: self.state,
+                        parent: folder_idx,
+                        depth: self.depth + 1,
+                    })?,
+                    _ => {
+                        map.next_value::<IgnoredAny>()?;
+                    }
+                }
+            }
+            record_node(
+                self.state,
+                self.parent,
+                folder_idx,
+                self.root_override,
+                node_type.as_deref(),
+                name.as_deref(),
+                url.as_deref(),
+                guid,
+                id,
+            );
+            Ok(())
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn record_node(
+        state: &mut ParseState,
+        parent: Option<usize>,
+        folder_idx: usize,
+        root_override: bool,
+        node_type: Option<&str>,
+        name: Option<&str>,
+        url: Option<&str>,
+        guid: Option<String>,
+        id: Option<String>,
+    ) {
+        match node_type.unwrap_or("folder") {
+            "url" => {
+                if let (Some(parent), Some(raw_url)) = (parent, url) {
+                    if let Some(valid_url) = validate_browser_url(raw_url) {
+                        if state.bookmarks.len() < MAX_BOOKMARKS_PER_PROFILE {
+                            let trimmed = name.map(str::trim).unwrap_or_default();
+                            let title = if trimmed.is_empty() {
+                                valid_url.clone()
+                            } else {
+                                trimmed.to_owned()
+                            };
+                            state.bookmarks.push(RawBookmark {
+                                folder_idx: parent,
+                                title,
+                                url: valid_url,
+                                guid,
+                                id,
+                            });
+                        } else {
+                            state.limit_reached = true;
+                        }
+                    }
+                }
+            }
+            "folder" => {
+                state.folders[folder_idx].valid = true;
+                if !root_override {
+                    state.folders[folder_idx].name = name
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    struct ChildrenSeed<'a> {
+        state: &'a mut ParseState,
+        parent: usize,
+        depth: usize,
+    }
+
+    impl<'de> DeserializeSeed<'de> for ChildrenSeed<'_> {
+        type Value = ();
+        fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
+            deserializer.deserialize_any(ChildrenVisitor {
+                state: self.state,
+                parent: self.parent,
+                depth: self.depth,
+            })
+        }
+    }
+
+    struct ChildrenVisitor<'a> {
+        state: &'a mut ParseState,
+        parent: usize,
+        depth: usize,
+    }
+
+    impl<'de> Visitor<'de> for ChildrenVisitor<'_> {
+        type Value = ();
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("bookmark children array")
+        }
+        ignore_scalar_visitors!();
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+            while map.next_key::<IgnoredAny>()?.is_some() {
+                map.next_value::<IgnoredAny>()?;
+            }
+            Ok(())
+        }
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
+            while seq
+                .next_element_seed(NodeOrIgnoredSeed {
+                    state: self.state,
+                    parent: Some(self.parent),
+                    fallback: String::new(),
+                    root_override: false,
+                    depth: self.depth,
+                })?
+                .is_some()
+            {}
+            Ok(())
+        }
+    }
 }
 
 #[cfg(test)]

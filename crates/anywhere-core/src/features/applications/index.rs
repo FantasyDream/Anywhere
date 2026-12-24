@@ -465,6 +465,7 @@ mod tests {
                     contexts: &[],
                     scope_id: None,
                     ranking: Default::default(),
+                    should_continue: None,
                 };
                 let rows = |applications: &[IndexedApplication]| {
                     ApplicationSource {

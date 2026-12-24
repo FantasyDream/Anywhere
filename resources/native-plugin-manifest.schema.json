@@ -1,0 +1,358 @@
+{
+  "$defs": {
+    "NativeAction": {
+      "additionalProperties": false,
+      "properties": {
+        "icon": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/NativeActionKind"
+        },
+        "localizedTitles": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "shortcut": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "NativeActionKind": {
+      "enum": [
+        "plugin",
+        "copyResult"
+      ],
+      "type": "string"
+    },
+    "NativeCommand": {
+      "additionalProperties": false,
+      "properties": {
+        "accepts": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "entrypoint": {
+          "type": "string"
+        },
+        "icon": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "inputPolicy": {
+          "$ref": "#/$defs/NativeInputPolicy"
+        },
+        "keywords": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "localizedTitles": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "page": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NativeWorkspacePage"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "requireInputMatch": {
+          "type": "boolean"
+        },
+        "runtime": {
+          "$ref": "#/$defs/NativeCommandRuntime"
+        },
+        "subtitle": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "inputPolicy",
+        "entrypoint",
+        "runtime"
+      ],
+      "type": "object"
+    },
+    "NativeCommandRuntime": {
+      "enum": [
+        "background",
+        "workspace"
+      ],
+      "type": "string"
+    },
+    "NativeInputPolicy": {
+      "enum": [
+        "none",
+        "optional",
+        "required"
+      ],
+      "type": "string"
+    },
+    "NativeMode": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "localizedTitles": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "prefix": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "prefix"
+      ],
+      "type": "object"
+    },
+    "NativePermission": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "const": "context.read",
+              "type": "string"
+            },
+            "types": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "name",
+            "types"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "const": "clipboard.writeText",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "keys": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "name": {
+              "const": "storage.local",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "keys"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "NativePlatform": {
+      "enum": [
+        "macos",
+        "windows"
+      ],
+      "type": "string"
+    },
+    "NativeResolver": {
+      "additionalProperties": false,
+      "properties": {
+        "accepts": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "produces": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "accepts",
+        "produces"
+      ],
+      "type": "object"
+    },
+    "NativeWorkspacePage": {
+      "additionalProperties": false,
+      "properties": {
+        "actions": {
+          "items": {
+            "$ref": "#/$defs/NativeAction"
+          },
+          "maxItems": 16,
+          "type": "array"
+        },
+        "debounceMs": {
+          "format": "uint32",
+          "maximum": 5000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "modes": {
+          "items": {
+            "$ref": "#/$defs/NativeMode"
+          },
+          "maxItems": 4,
+          "type": "array"
+        }
+      },
+      "required": [
+        "modes"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "apiVersion": {
+      "const": "1",
+      "type": "string"
+    },
+    "commands": {
+      "items": {
+        "$ref": "#/$defs/NativeCommand"
+      },
+      "maxItems": 32,
+      "type": "array"
+    },
+    "entry": {
+      "type": "string"
+    },
+    "icon": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "id": {
+      "type": "string"
+    },
+    "name": {
+      "type": "string"
+    },
+    "permissions": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/NativePermission"
+      },
+      "maxItems": 16,
+      "type": "array"
+    },
+    "platforms": {
+      "items": {
+        "$ref": "#/$defs/NativePlatform"
+      },
+      "type": "array"
+    },
+    "resolvers": {
+      "items": {
+        "$ref": "#/$defs/NativeResolver"
+      },
+      "maxItems": 16,
+      "type": "array"
+    },
+    "schemaVersion": {
+      "const": 1,
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "storageKeys": {
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 16,
+      "type": "array"
+    },
+    "version": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "id",
+    "name",
+    "version",
+    "apiVersion",
+    "platforms",
+    "entry"
+  ],
+  "title": "NativePluginManifest",
+  "type": "object"
+}

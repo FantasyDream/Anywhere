@@ -230,6 +230,9 @@ impl ResourceOpener for WindowsPlatform {
     fn open_url_in_application(&self, application: &Path, url: &str) -> Result<()> {
         shell::open_url_in_application(application, url)
     }
+    fn supports_obsidian_vault_open(&self) -> bool {
+        false
+    }
 }
 
 impl MenuHost for WindowsPlatform {

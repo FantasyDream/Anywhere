@@ -1,7 +1,8 @@
 use super::surface::{ActiveWebBinding, WebIpcRequest};
 use super::*;
-use crate::host::WebPackageOperation;
-use crate::host::{HostRequest, WebPackage};
+use crate::host::{
+    HostRequest, NativePackage, WebPackage, WebPackageOperation as PackageOperation,
+};
 use anywhere_core::application::web_plugins::WebDispatchOutcome;
 use std::sync::Mutex;
 
@@ -11,19 +12,15 @@ impl LauncherView {
         receiver: HostRequest<Vec<WebPackage>>,
         cx: &mut Context<Self>,
     ) {
-        let generation = self.live_state.generation;
-        cx.spawn(async move |this, cx| {
-            let result = receiver
-                .await
-                .unwrap_or_else(|_| Err("web packages request closed".to_owned()));
-            let _ = this.update(cx, |this, cx| {
-                if this.live_state.generation == generation && this.screen == Screen::WebPackages {
+        self.poll_host_result(
+            receiver,
+            |this, result, _| {
+                if this.screen == Screen::WebPackages {
                     this.apply_package_result(result);
-                    cx.notify();
                 }
-            });
-        })
-        .detach();
+            },
+            cx,
+        );
     }
 
     pub(in crate::launcher::view) fn apply_package_result(
@@ -32,11 +29,64 @@ impl LauncherView {
     ) {
         match result {
             Ok(packages) => {
-                self.web.apply(packages);
+                self.web
+                    .refresh(packages, &mut self.web_surface.uninstall_target);
                 self.clear_notice();
             }
             Err(error) => self.set_notice(error, components::NoticeKind::Error),
         }
+    }
+
+    pub(in crate::launcher::view) fn poll_native_packages(
+        &mut self,
+        receiver: HostRequest<Vec<NativePackage>>,
+        cx: &mut Context<Self>,
+    ) {
+        self.poll_host_result(
+            receiver,
+            |this, result, _| {
+                if this.screen == Screen::WebPackages {
+                    this.apply_native_package_result(result);
+                }
+            },
+            cx,
+        );
+    }
+
+    pub(in crate::launcher::view) fn apply_native_package_result(
+        &mut self,
+        result: Result<Vec<NativePackage>, String>,
+    ) {
+        match result {
+            Ok(packages) => {
+                let native = &mut self.web_surface.native;
+                native.model.refresh(packages, &mut native.uninstall_target);
+                self.clear_notice();
+            }
+            Err(error) => self.set_notice(error, components::NoticeKind::Error),
+        }
+    }
+
+    pub(in crate::launcher::view) fn switch_package_tab(
+        &mut self,
+        tab: PackageTab,
+        cx: &mut Context<Self>,
+    ) {
+        if self.web_surface.package_tab == tab || self.web_surface.package_review_pending() {
+            return;
+        }
+        self.web_surface.package_tab = tab;
+        self.web_surface.uninstall_target = None;
+        self.web_surface.native.uninstall_target = None;
+        if self.screen == Screen::WebPackages {
+            if let Some(live) = self.live.clone() {
+                match tab {
+                    PackageTab::Web => self.poll_web_packages(live.web_packages(), cx),
+                    PackageTab::Native => self.poll_native_packages(live.native_packages(), cx),
+                }
+            }
+        }
+        cx.notify();
     }
 
     pub(in crate::launcher::view) fn close_web_surface(&mut self, cx: &mut Context<Self>) {
@@ -132,21 +182,14 @@ impl LauncherView {
         self.poll_web_resume(receiver, document.handle, cx);
     }
 
-    pub(in crate::launcher::view) fn toggle_selected_web_package(
-        &mut self,
-        cx: &mut Context<Self>,
-    ) {
-        if let (Some(live), Some(package)) =
-            (self.live.clone(), self.web.packages.get(self.web.selected))
-        {
-            let id = package.id.clone();
+    pub(super) fn toggle_selected_package(&mut self, tab: PackageTab, cx: &mut Context<Self>) {
+        if let Some(package) = self.selected_package(tab) {
             let operation = if package.enabled {
-                WebPackageOperation::Disable
+                PackageOperation::Disable
             } else {
-                WebPackageOperation::Enable
+                PackageOperation::Enable
             };
-            let receiver = live.change_web_package(id, operation);
-            self.poll_web_packages(receiver, cx);
+            self.change_package(tab, package.id.to_owned(), operation, cx);
         }
     }
 
@@ -166,6 +209,20 @@ impl LauncherView {
         true
     }
 
+    pub(in crate::launcher::view) fn open_package_manager(
+        &mut self,
+        tab: PackageTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.screen == Screen::WebPackages {
+            self.switch_package_tab(tab, cx);
+            return;
+        }
+        self.web_surface.package_tab = tab;
+        self.open_screen(Screen::WebPackages, window, cx);
+    }
+
     pub(in crate::launcher::view) fn inspect_package(
         &mut self,
         path: std::path::PathBuf,
@@ -174,10 +231,7 @@ impl LauncherView {
         if !self.presence.presented || self.screen != Screen::WebPackages {
             return;
         }
-        if self.web_surface.review_loading
-            || self.web_surface.review_approving
-            || self.web_surface.review.is_some()
-        {
+        if self.web_surface.package_review_pending() {
             self.set_notice(
                 l10n::plugin_review_pending(self.locale),
                 components::NoticeKind::Warning,
@@ -193,7 +247,8 @@ impl LauncherView {
         self.web_surface.review_cancel = Some(cancel.clone());
         self.web_surface.review_generation = self.web_surface.review_generation.wrapping_add(1);
         let generation = self.web_surface.review_generation;
-        let receiver = live.inspect_web_package(path, cancel);
+        let prefer_native = self.web_surface.package_tab == PackageTab::Native;
+        let receiver = live.inspect_package(path, cancel, prefer_native);
         cx.notify();
         cx.spawn(async move |view, cx| {
             let mut event = receiver.await.ok();
@@ -207,7 +262,13 @@ impl LauncherView {
                 this.web_surface.review_loading = false;
                 this.web_surface.review_cancel = None;
                 match event.take() {
-                    Some(Ok(Some(review))) => {
+                    Some(Ok(Some(crate::host::InspectedPackage::Native(review)))) => {
+                        this.web_surface.package_tab = PackageTab::Native;
+                        this.web_surface.native.review = Some(review);
+                        this.notice = None;
+                    }
+                    Some(Ok(Some(crate::host::InspectedPackage::Web(review)))) => {
+                        this.web_surface.package_tab = PackageTab::Web;
                         this.web_surface.review = Some(review);
                         this.notice = None;
                     }
@@ -216,8 +277,15 @@ impl LauncherView {
                 }
                 cx.notify();
             });
-            if let Some(Ok(Some(review))) = event {
-                live.cancel_web_review(review.token);
+            if let Some(Ok(Some(package))) = event {
+                match package {
+                    crate::host::InspectedPackage::Native(review) => {
+                        live.cancel_native_review(review.token);
+                    }
+                    crate::host::InspectedPackage::Web(review) => {
+                        live.cancel_web_review(review.token);
+                    }
+                }
             }
         })
         .detach();
@@ -229,10 +297,16 @@ impl LauncherView {
             cancel.store(true, std::sync::atomic::Ordering::Release);
         }
         let checking = std::mem::take(&mut self.web_surface.review_loading);
-        let review = self.web_surface.review.take();
-        let cancelled = checking || review.is_some();
-        if let (Some(live), Some(review)) = (&self.live, review) {
-            live.cancel_web_review(review.token);
+        let web_review = self.web_surface.review.take();
+        let native_review = self.web_surface.native.review.take();
+        let cancelled = checking || web_review.is_some() || native_review.is_some();
+        if let Some(live) = &self.live {
+            if let Some(review) = web_review {
+                live.cancel_web_review(review.token);
+            }
+            if let Some(review) = native_review {
+                live.cancel_native_review(review.token);
+            }
         }
         cancelled
     }
@@ -250,16 +324,107 @@ impl LauncherView {
         true
     }
 
-    pub(in crate::launcher::view) fn change_web_package_operation(
+    pub(super) fn change_package(
         &mut self,
+        tab: PackageTab,
         id: String,
-        operation: WebPackageOperation,
+        operation: PackageOperation,
         cx: &mut Context<Self>,
     ) {
-        if let Some(live) = self.live.clone() {
-            let receiver = live.change_web_package(id, operation);
-            self.poll_web_packages(receiver, cx);
+        let Some(live) = &self.live else { return };
+        match tab {
+            PackageTab::Web => {
+                if let Some(package) = self.web.packages.iter().find(|p| p.id == id) {
+                    self.poll_web_packages(live.change_web_package(package, operation), cx);
+                }
+            }
+            PackageTab::Native => {
+                let packages = &self.web_surface.native.model.packages;
+                if let Some(package) = packages.iter().find(|p| p.id == id) {
+                    self.poll_native_packages(live.change_native_package(package, operation), cx);
+                }
+            }
         }
+    }
+
+    pub(in crate::launcher::view) fn approve_package_review(
+        &mut self,
+        tab: PackageTab,
+        token: String,
+        cx: &mut Context<Self>,
+    ) {
+        let matches = match tab {
+            PackageTab::Web => self
+                .web_surface
+                .review
+                .as_ref()
+                .is_some_and(|review| review.token == token),
+            PackageTab::Native => self
+                .web_surface
+                .native
+                .review
+                .as_ref()
+                .is_some_and(|review| review.token == token),
+        };
+        if !matches {
+            return;
+        }
+        let Some(live) = self.live.clone() else {
+            return;
+        };
+        match tab {
+            PackageTab::Web => self.web_surface.review = None,
+            PackageTab::Native => self.web_surface.native.review = None,
+        }
+        self.web_surface.review_approving = true;
+        match tab {
+            PackageTab::Web => self.finish_package_approval(
+                live.approve_web_package(token),
+                false,
+                Self::apply_package_result,
+                cx,
+            ),
+            PackageTab::Native => self.finish_package_approval(
+                live.approve_native_package(token),
+                true,
+                |this, result| {
+                    if result.is_ok() {
+                        this.web_surface.package_tab = PackageTab::Native;
+                    }
+                    this.apply_native_package_result(result);
+                },
+                cx,
+            ),
+        }
+        cx.notify();
+    }
+
+    fn finish_package_approval<T: 'static>(
+        &self,
+        receiver: HostRequest<T>,
+        notice_on_disconnect: bool,
+        apply: impl FnOnce(&mut Self, Result<T, String>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let generation = self.live_state.generation;
+        cx.spawn(async move |view, cx| {
+            let result = receiver.await;
+            let _ = view.update(cx, |this, cx| {
+                this.web_surface.review_approving = false;
+                if this.live_state.generation == generation {
+                    match result {
+                        Ok(result) => apply(this, result),
+                        Err(_) if notice_on_disconnect => this.set_notice(
+                            l10n::action_failed(this.locale),
+                            components::NoticeKind::Error,
+                        ),
+                        Err(_) => {}
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub(in crate::launcher::view) fn ensure_web_view(
@@ -424,33 +589,18 @@ impl LauncherView {
                             .map(|document| document.handle.as_str()),
                         "web_ipc_request_received"
                     );
-                    if this
-                        .web_surface
-                        .document
-                        .as_ref()
-                        .map(|document| document.handle.as_str())
-                        != Some(request.handle.as_str())
-                    {
+                    if !event_handle_matches(this, &request.handle) {
                         return None;
                     }
                     if request.frame == r#"{"method":"host.dismissActions"}"# {
                         if this.web_surface.actions_open {
-                            let window_handle = this.window_handle;
-                            let entity = cx.weak_entity();
                             let handle = request.handle.clone();
-                            cx.defer(move |cx| {
-                                let _ = window_handle.update(cx, |_, window, cx| {
-                                    let _ =
-                                        entity.update(cx, |this, cx| {
-                                            if this.web_surface.actions_open
-                                                && this.web_surface.document.as_ref().is_some_and(
-                                                    |document| document.handle == handle,
-                                                )
-                                            {
-                                                this.toggle_web_actions(window, cx);
-                                            }
-                                        });
-                                });
+                            this.defer_on_window(cx, move |this, window, cx| {
+                                if this.web_surface.actions_open
+                                    && event_handle_matches(this, &handle)
+                                {
+                                    this.toggle_web_actions(window, cx);
+                                }
                             });
                         }
                         return Some(());
@@ -541,12 +691,7 @@ impl LauncherView {
                     }
                     let _ = this.update(cx, |this, cx| {
                         if generation != this.live_state.generation
-                            || this
-                                .web_surface
-                                .document
-                                .as_ref()
-                                .map(|document| document.handle.as_str())
-                                != Some(handle.as_str())
+                            || !event_handle_matches(this, &handle)
                         {
                             return;
                         }
@@ -647,62 +792,33 @@ impl LauncherView {
         generation: u64,
         cx: &mut Context<Self>,
     ) {
-        cx.spawn(async move |this, cx| {
-            let result = receiver
-                .await
-                .unwrap_or_else(|_| Err("web state stream closed".to_owned()));
-            match result {
+        let guard_handle = handle.clone();
+        self.poll_tool_request(
+            receiver,
+            move |this| {
+                this.live_state.generation == generation
+                    && event_handle_matches(this, &guard_handle)
+            },
+            move |this, result, cx| match result {
                 Ok(Some(frame)) => {
-                    let next = this.update(cx, |this, cx| {
-                        if generation != this.live_state.generation
-                            || !event_handle_matches(this, &handle)
-                        {
-                            return None;
-                        }
-                        let version = web_state_version(&frame).unwrap_or(after);
-                        if let Err(error) = this.evaluate_web_script(&state_script(&frame), cx) {
-                            this.web_surface.error = Some(error.to_string());
-                            this.web_surface.state_handle = None;
-                            cx.notify();
-                            return None;
-                        }
+                    let version = web_state_version(&frame).unwrap_or(after);
+                    if let Err(error) = this.evaluate_web_script(&state_script(&frame), cx) {
+                        this.web_surface.error = Some(error.to_string());
+                        this.web_surface.state_handle = None;
+                    } else {
                         this.web_surface.state_version = version;
-                        cx.notify();
-                        Some(version)
-                    });
-                    if let Ok(Some(version)) = next {
-                        let _ = this.update(cx, |this, cx| {
-                            if generation == this.live_state.generation
-                                && event_handle_matches(this, &handle)
-                            {
-                                this.follow_web_state(handle.clone(), version, generation, cx);
-                            }
-                        });
+                        this.follow_web_state(handle, version, generation, cx);
                     }
                 }
-                Ok(None) => {
-                    let _ = this.update(cx, |this, cx| {
-                        if generation == this.live_state.generation
-                            && event_handle_matches(this, &handle)
-                        {
-                            this.follow_web_state(handle.clone(), after, generation, cx);
-                        }
-                    });
-                }
+                Ok(None) => this.follow_web_state(handle, after, generation, cx),
                 Err(error) => {
-                    let _ = this.update(cx, |this, cx| {
-                        if generation == this.live_state.generation
-                            && event_handle_matches(this, &handle)
-                        {
-                            this.web_surface.error = Some(error);
-                            this.web_surface.state_handle = None;
-                            cx.notify();
-                        }
-                    });
+                    this.web_surface.error =
+                        Some(error.unwrap_or_else(|| "web state stream closed".to_owned()));
+                    this.web_surface.state_handle = None;
                 }
-            }
-        })
-        .detach();
+            },
+            cx,
+        );
     }
 
     pub(in crate::launcher::view) fn handle_web_overlay_keys(
@@ -737,20 +853,16 @@ impl LauncherView {
         KeyFlow::Handled
     }
 
-    pub(in crate::launcher::view) fn close_web_uninstall_prompt(
+    pub(in crate::launcher::view) fn close_uninstall_prompt(
         &mut self,
+        tab: PackageTab,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.web_surface.uninstall_target = None;
-        if self
-            .web
-            .packages
-            .get(self.web.selected)
-            .is_some_and(|pkg| !pkg.builtin)
-        {
-            self.settings_editor
-                .controls()
+        *self.web_surface.uninstall_target_mut(tab) = None;
+        if self.selected_package(tab).is_some_and(|pkg| !pkg.builtin) {
+            self.web_surface
+                .ensure_package_focus(cx)
                 .package_more_focus
                 .focus(window, cx);
         } else {
@@ -759,23 +871,19 @@ impl LauncherView {
         cx.notify();
     }
 
-    pub(in crate::launcher::view) fn confirm_web_uninstall(
+    pub(in crate::launcher::view) fn confirm_uninstall(
         &mut self,
+        tab: PackageTab,
         id: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.web_surface.uninstall_target.as_deref() != Some(id) {
+        if self.web_surface.uninstall_target(tab) != Some(id) {
             return;
         }
-        self.close_web_uninstall_prompt(window, cx);
-        if self
-            .web
-            .packages
-            .iter()
-            .any(|package| package.id == id && !package.builtin)
-        {
-            self.change_web_package_operation(id.to_owned(), WebPackageOperation::Uninstall, cx);
+        self.close_uninstall_prompt(tab, window, cx);
+        if self.removable_package_name(tab, id).is_some() {
+            self.change_package(tab, id.to_owned(), PackageOperation::Uninstall, cx);
         }
     }
 
@@ -785,23 +893,20 @@ impl LauncherView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let modified = input.modifiers.modified;
+        let tab = self.web_surface.package_tab;
         match input.key {
             "escape" => self.go_back(window, cx),
-            _ if self.web_surface.review.is_some()
-                || self.web_surface.review_loading
-                || self.web_surface.review_approving => {}
-            "down" if !modified => {
-                self.web.select_next();
-                self.reveal_result_row(self.web.selected);
+            _ if self.web_surface.package_review_pending() => {}
+            "down" | "up" if !input.modifiers.modified => {
+                let forward = input.key == "down";
+                let selected = match tab {
+                    PackageTab::Web => self.web.step(forward),
+                    PackageTab::Native => self.web_surface.native.model.step(forward),
+                };
+                self.reveal_result_row(selected);
                 cx.notify();
             }
-            "up" if !modified => {
-                self.web.select_previous();
-                self.reveal_result_row(self.web.selected);
-                cx.notify();
-            }
-            "enter" | "return" => self.toggle_selected_web_package(cx),
+            "enter" | "return" => self.toggle_selected_package(tab, cx),
             _ => {}
         }
     }

@@ -38,19 +38,35 @@ impl ScanScope {
                 if self.canonical_roots.len() == self.options.roots.len() {
                     self.canonical_roots
                         .iter()
-                        .any(|root| target.starts_with(root))
+                        .zip(&self.options.roots)
+                        .any(|(canonical, raw)| {
+                            !raw.symlink_metadata()
+                                .is_ok_and(|meta| meta.file_type().is_symlink())
+                                && target.starts_with(canonical)
+                        })
                 } else {
                     self.options.roots.iter().any(|root| {
-                        root.canonicalize()
-                            .is_ok_and(|root| target.starts_with(root))
+                        !root
+                            .symlink_metadata()
+                            .is_ok_and(|meta| meta.file_type().is_symlink())
+                            && root
+                                .canonicalize()
+                                .is_ok_and(|root| target.starts_with(root))
                     })
                 }
             })
     }
     pub(super) fn canonical_configured_roots(&self) -> Result<Vec<PathBuf>> {
+        let explicit = !self.options.roots.is_empty();
         Ok(self
             .configured_roots()?
             .into_iter()
+            .filter(|root| {
+                !explicit
+                    || !root
+                        .symlink_metadata()
+                        .is_ok_and(|meta| meta.file_type().is_symlink())
+            })
             .filter_map(|root| root.canonicalize().ok().filter(|path| path.is_dir()))
             .collect())
     }
@@ -209,19 +225,36 @@ pub(in crate::features::filesystem) fn path_hit_allowed(
     if meta.is_dir() != is_directory || (!is_directory && !meta.is_file()) {
         return false;
     }
+    let explicit = !options.roots.is_empty();
     roots.iter().any(|root| {
-        let canonical_root = root.canonicalize().unwrap_or_else(|_| root.to_owned());
+        if explicit
+            && root
+                .symlink_metadata()
+                .is_ok_and(|meta| meta.file_type().is_symlink())
+        {
+            return false;
+        }
+        let Ok(canonical_root) = root.canonicalize() else {
+            return false;
+        };
         path.strip_prefix(&canonical_root)
             .ok()
-            .filter(|relative| !relative.as_os_str().is_empty())
             .is_some_and(|relative| {
-                path_components_allowed(
-                    &scope.options,
-                    &canonical_root,
-                    path,
-                    is_directory,
-                    relative,
-                )
+                if relative.as_os_str().is_empty() {
+                    is_directory
+                        && !path
+                            .symlink_metadata()
+                            .is_ok_and(|meta| meta.file_type().is_symlink())
+                        && (!scope.options.restrict_to_roots || std::fs::read_dir(path).is_ok())
+                } else {
+                    path_components_allowed(
+                        &scope.options,
+                        &canonical_root,
+                        path,
+                        is_directory,
+                        relative,
+                    )
+                }
             })
     })
 }

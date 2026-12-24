@@ -72,6 +72,10 @@ impl LauncherView {
             }
             return;
         }
+        if self.screen == Screen::PluginWorkspace {
+            self.handle_plugin_workspace_shortcut(key, modifiers, repeated, window, cx);
+            return;
+        }
         let input = KeyInput {
             key,
             modifiers,
@@ -287,6 +291,7 @@ impl LauncherView {
             Screen::BrowserWorkbench => {
                 self.browser.model.actions_open || self.browser.model.close_confirmation.is_some()
             }
+            Screen::PluginWorkspace => self.plugin_workspace.model.actions_open,
             Screen::Launcher | Screen::FileSearch => self.model.object_actions_active,
             _ => false,
         }
@@ -308,9 +313,27 @@ impl LauncherView {
             return KeyFlow::Handled;
         }
         if self.screen == Screen::WebPackages {
-            if let Some(id) = self.web_surface.uninstall_target.clone() {
-                let cancel = &self.settings_editor.controls().confirm_cancel_focus;
-                let accept = &self.settings_editor.controls().confirm_accept_focus;
+            let tab = self.web_surface.package_tab;
+            let target = match tab {
+                crate::launcher::view::web::PackageTab::Native => {
+                    self.web_surface.native.uninstall_target.clone()
+                }
+                crate::launcher::view::web::PackageTab::Web => {
+                    self.web_surface.uninstall_target.clone()
+                }
+            };
+            if let Some(id) = target {
+                self.web_surface.ensure_package_focus(cx);
+                let cancel = &self
+                    .web_surface
+                    .package_focus()
+                    .expect("web package focus initialized")
+                    .confirm_cancel_focus;
+                let accept = &self
+                    .web_surface
+                    .package_focus()
+                    .expect("web package focus initialized")
+                    .confirm_accept_focus;
                 if is_scope_tab_shortcut(input.key, input.modifiers) {
                     let next = if accept.is_focused(window) {
                         cancel
@@ -320,11 +343,11 @@ impl LauncherView {
                     next.focus(window, cx);
                 } else if !input.modifiers.modified && !input.repeated {
                     match input.key {
-                        "escape" => self.close_web_uninstall_prompt(window, cx),
+                        "escape" => self.close_uninstall_prompt(tab, window, cx),
                         "enter" | "return" if accept.is_focused(window) => {
-                            self.confirm_web_uninstall(&id, window, cx);
+                            self.confirm_uninstall(tab, &id, window, cx);
                         }
-                        "enter" | "return" => self.close_web_uninstall_prompt(window, cx),
+                        "enter" | "return" => self.close_uninstall_prompt(tab, window, cx),
                         _ => {}
                     }
                 }
@@ -359,12 +382,10 @@ impl LauncherView {
         input: &KeyInput<'_>,
         cx: &mut Context<Self>,
     ) -> KeyFlow {
+        if self.is_settings_surface() {
+            return KeyFlow::Continue;
+        }
         if let Some(shortcut) = input.shortcut.as_deref() {
-            if self.screen == Screen::Settings
-                && shortcut == crate::platform::settings_save_shortcut()
-            {
-                return KeyFlow::Continue;
-            }
             if let Some(binding) = self
                 .preferences
                 .action_shortcuts

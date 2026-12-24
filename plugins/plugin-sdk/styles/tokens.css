@@ -197,6 +197,11 @@
   --aw-row-keycap-icon-size: 12px;
   --aw-settings-action-height: 36px;
   --aw-empty-state-min-height: 180px;
+  --aw-plugin-workspace-formula-min-width: 120px;
+  --aw-plugin-workspace-controls-min-width: 220px;
+  --aw-plugin-workspace-header-height: 34px;
+  --aw-plugin-workspace-narrow-width: 680px;
+  --aw-badge-radius: 5px;
   --aw-font-ui: "Noto Sans SC", system-ui, sans-serif;
   --aw-font-mono: "Fira Mono", monospace;
   --aw-text: var(--aw-primary);

@@ -1619,6 +1619,13 @@ pub fn web_tools(locale: Locale) -> String {
     }
 }
 
+pub fn native_plugins(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Native plugins".to_string(),
+        Locale::Zh => "原生插件".to_string(),
+    }
+}
+
 pub fn import(locale: Locale) -> String {
     match locale {
         Locale::En => "Import…".to_string(),
@@ -1630,6 +1637,52 @@ pub fn no_web_tools_installed(locale: Locale) -> String {
     match locale {
         Locale::En => "No Web tools installed.".to_string(),
         Locale::Zh => "尚未安装 Web 工具。".to_string(),
+    }
+}
+
+pub fn no_native_plugins_installed(locale: Locale) -> String {
+    match locale {
+        Locale::En => "No native plugins installed.".to_string(),
+        Locale::Zh => "尚未安装原生插件。".to_string(),
+    }
+}
+
+pub fn import_local_native_plugin(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Import a local native plugin".to_string(),
+        Locale::Zh => "导入本地原生插件".to_string(),
+    }
+}
+
+pub fn background(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Background".to_string(),
+        Locale::Zh => "后台".to_string(),
+    }
+}
+
+pub fn native_runtime_summary(
+    locale: Locale,
+    workspace: &str,
+    background: &str,
+    resolvers: &str,
+) -> String {
+    let values = &[
+        ("workspace", workspace.to_string()),
+        ("background", background.to_string()),
+        ("resolvers", resolvers.to_string()),
+    ];
+    match locale {
+        Locale::En => fill("{workspace} workspace commands, {background} background commands, {resolvers} resolvers", values),
+        Locale::Zh => fill("{workspace} 个工作台命令、{background} 个后台命令、{resolvers} 个识别器", values),
+    }
+}
+
+pub fn native_permission_storage(locale: Locale, keys: &str) -> String {
+    let values = &[("keys", keys.to_string())];
+    match locale {
+        Locale::En => fill("storage.local: {keys}", values),
+        Locale::Zh => fill("storage.local：{keys}", values),
     }
 }
 
@@ -3241,6 +3294,15 @@ pub fn web_tools_settings_description(locale: Locale) -> String {
     }
 }
 
+pub fn native_plugins_settings_description(locale: Locale) -> String {
+    match locale {
+        Locale::En => {
+            "Install, review permissions, update, roll back, or remove native plugins".to_string()
+        }
+        Locale::Zh => "安装、审查权限、更新、回滚或移除原生插件".to_string(),
+    }
+}
+
 pub fn manage_web_tools(locale: Locale) -> String {
     match locale {
         Locale::En => "Manage…".to_string(),
@@ -3901,4 +3963,4 @@ pub fn browser_results_truncated(locale: Locale) -> String {
 }
 
 /// Stable message count for generated-resource verification.
-pub const MESSAGE_COUNT: usize = 528;
+pub const MESSAGE_COUNT: usize = 535;

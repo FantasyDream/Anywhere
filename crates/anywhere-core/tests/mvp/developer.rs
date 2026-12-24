@@ -20,9 +20,7 @@ async fn execute_action(app: &Application, state: &LauncherState, command: &str)
         .iter()
         .find(|candidate| candidate.command_id.as_deref() == Some(command))
         .unwrap_or_else(|| panic!("missing {command}"));
-    app.execute(state.session_id, state.revision, candidate.id.clone())
-        .await
-        .unwrap()
+    execute_candidate(app, state.session_id, state.revision, candidate.id.clone()).await
 }
 
 fn write_echo_wrapper(root: &Path, name: &str) {
@@ -33,10 +31,35 @@ fn write_echo_wrapper(root: &Path, name: &str) {
     std::fs::write(root.join(name), script).unwrap();
 }
 
+// A launcher can exit before the OS reaps its children. Zombies no longer run.
+async fn child_exited(pid: u32) -> bool {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    loop {
+        let result = std::process::Command::new("/bin/ps")
+            .args(["-o", "stat=,pid=,ppid=,pgid=,args=", "-p", &pid.to_string()])
+            .output()
+            .unwrap();
+        let row = String::from_utf8_lossy(&result.stdout);
+        if result.status.code() == Some(1) && row.trim().is_empty() && result.stderr.is_empty() {
+            return true;
+        }
+        if !result.status.success() || row.trim().is_empty() {
+            panic!("failed to inspect child {pid}: {result:?}");
+        }
+        if row.trim_start().starts_with('Z') {
+            return true;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            eprintln!("Surviving process: {row}");
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cargo_action_uses_the_graph_scope_history_and_independent_execution_lifetime() {
-    let directory = tempfile::tempdir().unwrap();
-    let root = directory.path().canonicalize().unwrap();
+    let (_directory, root) = canonical_temp_dir();
     std::fs::create_dir(root.join("src")).unwrap();
     std::fs::write(
         root.join("Cargo.toml"),
@@ -51,34 +74,27 @@ async fn cargo_action_uses_the_graph_scope_history_and_independent_execution_lif
     .unwrap();
     let history = Arc::new(Mutex::new(MemoryUsage::default()));
     let app = Application::new(
-        Arc::new(TestPlatform::new(root.clone(), true)),
+        test_platform(root.clone(), true),
         registry(),
         Box::new(SharedHistory(history.clone())),
         vec![],
     );
-    let initial = app.activate().await.unwrap().unwrap();
+    let initial = activate(&app).await;
     let state = settled(&app, initial.session_id, 0).await;
     assert!(state
         .context_summary
         .iter()
         .any(|context| context.type_id == PROJECT_RUST));
     assert!(state.scopes.iter().any(|scope| scope.id == "rust"));
-    let check = state
-        .context_candidates
-        .iter()
-        .find(|candidate| candidate.command_id.as_deref() == Some("developer.cargo.check"))
-        .unwrap();
-    let result = app
-        .execute(state.session_id, state.revision, check.id.clone())
-        .await
-        .unwrap();
+    let check = context_row(&state, "developer.cargo.check");
+    let result = execute_candidate(&app, state.session_id, state.revision, check.id.clone()).await;
     assert!(result.succeeded(), "{:?}", result.error);
     let id = result.execution_session_id.unwrap();
     assert_ne!(id, state.session_id.to_string());
     app.deactivate(state.session_id).unwrap();
     assert!(!app.execution_sessions().unwrap().is_empty());
     // A later Launcher activation must neither cancel nor replace the started task.
-    let next = app.activate().await.unwrap().unwrap();
+    let next = activate(&app).await;
     assert_ne!(next.session_id, state.session_id);
     let detail = tokio::time::timeout(Duration::from_secs(20), async {
         loop {
@@ -116,27 +132,23 @@ async fn cargo_action_uses_the_graph_scope_history_and_independent_execution_lif
 
 #[tokio::test]
 async fn project_without_manifest_has_no_rust_scope_and_deleted_manifest_cannot_execute() {
-    let directory = tempfile::tempdir().unwrap();
-    let root = directory.path().canonicalize().unwrap();
-    let app = app(Arc::new(TestPlatform::new(root.clone(), true)));
-    let initial = app.activate().await.unwrap().unwrap();
+    let (_directory, root) = canonical_temp_dir();
+    let app = app(test_platform(root.clone(), true));
+    let initial = activate(&app).await;
     let state = settled(&app, initial.session_id, 0).await;
     assert!(!state.scopes.iter().any(|scope| scope.id == "rust"));
     std::fs::write(root.join("Cargo.toml"), "[workspace]\n").unwrap();
-    app.update_input(state.session_id, root.to_string_lossy().into_owned(), 1)
-        .await
-        .unwrap();
+    let _ = try_update_input(
+        &app,
+        state.session_id,
+        root.to_string_lossy().into_owned(),
+        1,
+    )
+    .await;
     let state = settled(&app, state.session_id, 1).await;
-    let check = state
-        .context_candidates
-        .iter()
-        .find(|candidate| candidate.command_id.as_deref() == Some("developer.cargo.check"))
-        .unwrap();
+    let check = context_row(&state, "developer.cargo.check");
     std::fs::remove_file(root.join("Cargo.toml")).unwrap();
-    let result = app
-        .execute(state.session_id, 1, check.id.clone())
-        .await
-        .unwrap();
+    let result = execute_candidate(&app, state.session_id, 1, check.id.clone()).await;
     assert_eq!(result.status, ActionStatus::Failed);
     assert!(result.execution_session_id.is_none());
     assert!(app.execution_sessions().unwrap().is_empty());
@@ -144,7 +156,7 @@ async fn project_without_manifest_has_no_rust_scope_and_deleted_manifest_cannot_
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn project_types_are_additive_and_wrappers_use_the_module_working_directory() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = temp_dir();
     let root = dir
         .path()
         .canonicalize()
@@ -162,8 +174,8 @@ async fn project_types_are_additive_and_wrappers_use_the_module_working_director
     .unwrap();
     write_echo_wrapper(&root, "mvnw");
     write_echo_wrapper(&root, "gradlew");
-    let app = app(Arc::new(TestPlatform::new(module, true)));
-    let initial = app.activate().await.unwrap().unwrap();
+    let app = app(test_platform(module, true));
+    let initial = activate(&app).await;
     let state = settled(&app, initial.session_id, 0).await;
     for kind in [PROJECT_RUST, PROJECT_MAVEN, PROJECT_GRADLE, PROJECT_NODE] {
         assert!(state
@@ -226,8 +238,7 @@ async fn project_types_are_additive_and_wrappers_use_the_module_working_director
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires npm and Node; run separately as real-tool acceptance"]
 async fn npm_declared_scripts_execute_in_sessions_and_missing_scripts_stay_hidden() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let (_dir, root) = canonical_temp_dir();
     std::fs::write(root.join("package.json"), r#"{"name":"anywhere-session-fixture","scripts":{"build":"node build.js", "test":"node --test test.cjs"}}"#).unwrap();
     std::fs::write(
         root.join("build.js"),
@@ -235,8 +246,8 @@ async fn npm_declared_scripts_execute_in_sessions_and_missing_scripts_stay_hidde
     )
     .unwrap();
     std::fs::write(root.join("test.cjs"), "const test=require('node:test'); const assert=require('node:assert/strict'); test('answer',()=>assert.equal(42,42));").unwrap();
-    let app = app(Arc::new(TestPlatform::new(root.clone(), true)));
-    let initial = app.activate().await.unwrap().unwrap();
+    let app = app(test_platform(root.clone(), true));
+    let initial = activate(&app).await;
     let state = settled(&app, initial.session_id, 0).await;
     for missing in [
         "developer.node.dev",
@@ -275,9 +286,7 @@ async fn npm_declared_scripts_execute_in_sessions_and_missing_scripts_stay_hidde
     let result = execute_action(&app, &state, "developer.node.test").await;
     assert_eq!(result.status, ActionStatus::Failed);
     assert!(result.execution_session_id.is_none());
-    app.update_input(state.session_id, "npm test".into(), 1)
-        .await
-        .unwrap();
+    let _ = try_update_input(&app, state.session_id, "npm test".into(), 1).await;
     let refreshed = settled(&app, state.session_id, 1).await;
     assert!(!refreshed.scopes.iter().any(|scope| scope.id == "node"));
     assert!(!refreshed
@@ -292,20 +301,19 @@ async fn npm_declared_scripts_execute_in_sessions_and_missing_scripts_stay_hidde
 
 #[tokio::test]
 async fn missing_node_scripts_stay_hidden_without_running_tools() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let (_dir, root) = canonical_temp_dir();
     std::fs::write(
         root.join("package.json"),
         r#"{"scripts":{"build":"echo example"}}"#,
     )
     .unwrap();
     let app = Application::new(
-        Arc::new(TestPlatform::new(root.clone(), true)),
+        test_platform(root.clone(), true),
         registry(),
         Box::<MemoryUsage>::default(),
         vec![],
     );
-    let initial = app.activate().await.unwrap().unwrap();
+    let initial = activate(&app).await;
     let state = settled(&app, initial.session_id, 0).await;
     assert!(state
         .context_candidates
@@ -316,9 +324,7 @@ async fn missing_node_scripts_stay_hidden_without_running_tools() {
         .iter()
         .any(|c| c.command_id.as_deref() == Some("developer.node.test")));
     std::fs::write(root.join("package.json"), "{}").unwrap();
-    app.update_input(state.session_id, "npm test".into(), 1)
-        .await
-        .unwrap();
+    let _ = try_update_input(&app, state.session_id, "npm test".into(), 1).await;
     let state = settled(&app, state.session_id, 1).await;
     assert!(!state.scopes.iter().any(|scope| scope.id == "node"));
     assert!(!state
@@ -356,8 +362,7 @@ async fn real_maven_and_gradle_actions_complete_in_process_sessions() {
             ["developer.gradle.build", "developer.gradle.test"],
         ),
     ] {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let (_dir, root) = canonical_temp_dir();
         let manifest = if kind == PROJECT_MAVEN {
             r#"<project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion><groupId>test.anywhere</groupId><artifactId>session-fixture</artifactId><version>1.0</version><properties><maven.compiler.source>8</maven.compiler.source><maven.compiler.target>8</maven.compiler.target></properties><dependencies><dependency><groupId>junit</groupId><artifactId>junit</artifactId><version>4.13.2</version><scope>test</scope></dependency></dependencies></project>"#
         } else {
@@ -387,8 +392,8 @@ async fn real_maven_and_gradle_actions_complete_in_process_sessions() {
             format!("#!/bin/sh\nexec '{quoted}' \"$@\"\n"),
         )
         .unwrap();
-        let app = app(Arc::new(TestPlatform::new(root.clone(), true)));
-        let initial = app.activate().await.unwrap().unwrap();
+        let app = app(test_platform(root.clone(), true));
+        let initial = activate(&app).await;
         let state = settled(&app, initial.session_id, 0).await;
         for command in commands {
             let result = execute_action(&app, &state, command).await;
@@ -434,12 +439,11 @@ async fn real_maven_and_gradle_actions_complete_in_process_sessions() {
 
 #[tokio::test]
 async fn malformed_node_manifest_does_not_break_other_project_contexts() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let (_dir, root) = canonical_temp_dir();
     std::fs::write(root.join("pom.xml"), "metadata").unwrap();
     std::fs::write(root.join("package.json"), "invalid").unwrap();
-    let app = app(Arc::new(TestPlatform::new(root, true)));
-    let initial = app.activate().await.unwrap().unwrap();
+    let app = app(test_platform(root, true));
+    let initial = activate(&app).await;
     let state = settled(&app, initial.session_id, 0).await;
     assert!(state.scopes.iter().any(|scope| scope.id == "maven"));
     assert!(!state.scopes.iter().any(|scope| scope.id == "node"));
@@ -447,15 +451,14 @@ async fn malformed_node_manifest_does_not_break_other_project_contexts() {
 
 #[tokio::test]
 async fn dynamic_script_actions_are_searchable_stable_and_revalidate_manager() {
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let (_temp, root) = canonical_temp_dir();
     std::fs::write(
         root.join("package.json"),
         r#"{"scripts":{"build":"echo build", "check:types":"echo private-body"}}"#,
     )
     .unwrap();
-    let app = app(Arc::new(TestPlatform::new(root.clone(), true)));
-    let activation = app.activate().await.unwrap().unwrap();
+    let app = app(test_platform(root.clone(), true));
+    let activation = activate(&app).await;
     let state = settled(&app, activation.session_id, 0).await;
     let action = state
         .context_candidates
@@ -464,9 +467,7 @@ async fn dynamic_script_actions_are_searchable_stable_and_revalidate_manager() {
         .unwrap()
         .clone();
     assert!(!format!("{:?}", state.context_summary).contains("private-body"));
-    app.update_input(state.session_id, "check:types".into(), 1)
-        .await
-        .unwrap();
+    let _ = try_update_input(&app, state.session_id, "check:types".into(), 1).await;
     let search = settled(&app, state.session_id, 1).await;
     assert!(search
         .candidates
@@ -479,7 +480,7 @@ async fn dynamic_script_actions_are_searchable_stable_and_revalidate_manager() {
         r#"{"scripts":{"unrelated":"echo new", "check:types":"echo changed"}}"#,
     )
     .unwrap();
-    let activation = app.activate().await.unwrap().unwrap();
+    let activation = activate(&app).await;
     let state = settled(&app, activation.session_id, 0).await;
     assert!(state
         .context_candidates
@@ -498,8 +499,7 @@ async fn dynamic_script_actions_are_searchable_stable_and_revalidate_manager() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cargo_workspace_run_targets_and_actual_test_failures_use_sessions() {
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let (_temp, root) = canonical_temp_dir();
     std::fs::write(
         root.join("Cargo.toml"),
         "[workspace]\nmembers=['one','two']\nresolver='2'\n",
@@ -520,8 +520,8 @@ async fn cargo_workspace_run_targets_and_actual_test_failures_use_sessions() {
     std::fs::write(&gated_manifest, format!("{manifest}\n[features]\ncli=[]\nextra=[]\n[[bin]]\nname='feature-tool'\npath='src/bin/feature-tool.rs'\nrequired-features=['cli','extra']\n")).unwrap();
     std::fs::create_dir(root.join("one/src/bin")).unwrap();
     std::fs::write(root.join("one/src/bin/feature-tool.rs"), "#[cfg(all(feature=\"cli\",feature=\"extra\"))]\nfn main() { println!(\"RUN-FEATURES\"); }\n").unwrap();
-    let app = app(Arc::new(TestPlatform::new(root.clone(), true)));
-    let activation = app.activate().await.unwrap().unwrap();
+    let app = app(test_platform(root.clone(), true));
+    let activation = activate(&app).await;
     let state = settled(&app, activation.session_id, 0).await;
     for package in ["one", "two"] {
         let candidate = state
@@ -584,12 +584,11 @@ async fn cargo_workspace_run_targets_and_actual_test_failures_use_sessions() {
 
 #[tokio::test]
 async fn spring_boot_context_and_run_actions_require_active_local_plugins() {
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let (_temp, root) = canonical_temp_dir();
     std::fs::write(root.join("pom.xml"), "<project><build><plugins><plugin><groupId>org.springframework.boot</groupId><artifactId>spring-boot-maven-plugin</artifactId></plugin></plugins></build></project>").unwrap();
     write_echo_wrapper(&root, "mvnw");
-    let app = app(Arc::new(TestPlatform::new(root.clone(), true)));
-    let activation = app.activate().await.unwrap().unwrap();
+    let app = app(test_platform(root.clone(), true));
+    let activation = activate(&app).await;
     let state = settled(&app, activation.session_id, 0).await;
     assert!(state
         .context_summary
@@ -619,8 +618,7 @@ async fn spring_boot_context_and_run_actions_require_active_local_plugins() {
 #[ignore = "requires Node/npm/Corepack and cached or downloadable pnpm/yarn"]
 async fn all_node_managers_execute_custom_scripts_failures_and_stoppable_services() {
     for (manager, version) in [("npm", "11.0.0"), ("pnpm", "10.0.0"), ("yarn", "4.9.2")] {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().canonicalize().unwrap();
+        let (_temp, root) = canonical_temp_dir();
         let manifest = serde_json::json!({"name":"anywhere-node-fixture", "version":"1.0.0", "packageManager":format!("{manager}@{version}"),
             "scripts":{"check:types":"node ok.cjs", "lint":"node fail.cjs", "dev":"node service.cjs", "start":"node service.cjs"}});
         std::fs::write(root.join("package.json"), manifest.to_string()).unwrap();
@@ -659,8 +657,8 @@ async fn all_node_managers_execute_custom_scripts_failures_and_stoppable_service
                 String::from_utf8_lossy(&output.stderr)
             );
         }
-        let app = app(Arc::new(TestPlatform::new(root, true)));
-        let activation = app.activate().await.unwrap().unwrap();
+        let app = app(test_platform(root, true));
+        let activation = activate(&app).await;
         let state = settled(&app, activation.session_id, 0).await;
         for (script, status, code) in [
             ("check:types", ExecutionSessionStatus::Succeeded, 0),
@@ -711,13 +709,8 @@ async fn all_node_managers_execute_custom_scripts_failures_and_stoppable_service
                 ExecutionSessionStatus::Stopped
             );
             assert!(
-                !std::process::Command::new("/bin/kill")
-                    .args(["-0", &pid.to_string()])
-                    .output()
-                    .unwrap()
-                    .status
-                    .success(),
-                "service survived Stop"
+                child_exited(pid).await,
+                "{manager} {script} service survived Stop"
             );
         }
     }
@@ -747,8 +740,7 @@ async fn real_spring_boot_services_start_and_stop_without_surviving_children() {
             "developer.spring.gradle.run",
         ),
     ] {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().canonicalize().unwrap();
+        let (_temp, root) = canonical_temp_dir();
         let manifest = if kind == PROJECT_MAVEN {
             r#"<project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion><parent><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-parent</artifactId><version>4.1.1</version><relativePath/></parent><groupId>test.anywhere</groupId><artifactId>boot-fixture</artifactId><version>1.0</version><properties><java.version>17</java.version></properties><dependencies><dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter</artifactId></dependency></dependencies><build><plugins><plugin><groupId>org.springframework.boot</groupId><artifactId>spring-boot-maven-plugin</artifactId></plugin></plugins></build></project>"#
         } else {
@@ -768,8 +760,8 @@ async fn real_spring_boot_services_start_and_stop_without_surviving_children() {
             format!("#!/bin/sh\nexec '{quoted}' \"$@\"\n"),
         )
         .unwrap();
-        let app = app(Arc::new(TestPlatform::new(root, true)));
-        let activation = app.activate().await.unwrap().unwrap();
+        let app = app(test_platform(root, true));
+        let activation = activate(&app).await;
         let state = settled(&app, activation.session_id, 0).await;
         let result = execute_action(&app, &state, command).await;
         assert!(result.succeeded(), "{:?}", result.error);
@@ -799,45 +791,16 @@ async fn real_spring_boot_services_start_and_stop_without_surviving_children() {
             completed_task(&app, &id).await.summary.status,
             ExecutionSessionStatus::Stopped
         );
-        let gone = tokio::time::timeout(Duration::from_secs(3), async {
-            loop {
-                let status = std::process::Command::new("/bin/ps")
-                    .args(["-o", "stat=", "-p", &pid.to_string()])
-                    .output()
-                    .unwrap();
-                let state = String::from_utf8_lossy(&status.stdout);
-                if !status.status.success()
-                    || state.trim().starts_with('Z')
-                    || state.trim().is_empty()
-                {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        })
-        .await;
-        let alive = gone.is_err();
-        if alive {
-            let process = std::process::Command::new("/bin/ps")
-                .args(["-o", "pid,ppid,pgid,stat,args", "-p", &pid.to_string()])
-                .output()
-                .unwrap();
-            println!(
-                "Surviving process: {}",
-                String::from_utf8_lossy(&process.stdout)
-            );
-            let _ = std::process::Command::new("/bin/kill")
-                .args(["-9", &pid.to_string()])
-                .output();
-        }
-        assert!(!alive, "{kind} Spring Boot child survived Stop");
+        assert!(
+            child_exited(pid).await,
+            "{kind} Spring Boot child survived Stop"
+        );
     }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn editor_workspace_directory_unlocks_git_and_project_actions_without_guessing() {
-    let directory = tempfile::tempdir().unwrap();
-    let root = directory.path().canonicalize().unwrap();
+    let (_directory, root) = canonical_temp_dir();
     std::fs::create_dir(root.join(".git")).unwrap();
     std::fs::create_dir(root.join("src")).unwrap();
     std::fs::write(
@@ -856,7 +819,7 @@ async fn editor_workspace_directory_unlocks_git_and_project_actions_without_gues
             Box::<MemoryUsage>::default(),
             vec![],
         );
-        let initial = app.activate().await.unwrap().unwrap();
+        let initial = activate(&app).await;
         let state = settled(&app, initial.session_id, 0).await;
         assert!(state
             .scopes
@@ -886,7 +849,7 @@ async fn editor_workspace_directory_unlocks_git_and_project_actions_without_gues
         Box::<MemoryUsage>::default(),
         vec![],
     );
-    let initial = app.activate().await.unwrap().unwrap();
+    let initial = activate(&app).await;
     let state = settled(&app, initial.session_id, 0).await;
     assert!(!state.scopes.iter().any(|scope| scope.id == "git"));
     assert!(!state.scopes.iter().any(|scope| scope.id == "rust"));

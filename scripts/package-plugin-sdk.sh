@@ -19,8 +19,10 @@ const files = new Set(result.files.map(file => file.path));
 for (const path of [
   'dist/index.js',
   'dist/background.js',
+  'dist/native.js',
   'dist/mock.js',
   'tools/anywhere-plugin.mjs',
+  'tools/native.mjs',
   'tools/unicode-case-fold.json',
   'tools/skill/SKILL.md',
   'styles/controls.css',
@@ -35,6 +37,9 @@ for (const path of [
   'styles/fonts/fira-mono.txt',
   'schemas/web-plugin-manifest-editor.schema.json',
   'schemas/web-plugin-bridge.schema.json',
+  'schemas/native-plugin-manifest.schema.json',
+  'schemas/native-plugin-manifest-editor.schema.json',
+  'schemas/native-plugin-bridge.schema.json',
   'LICENSE',
 ]) {
   if (!files.has(path)) throw new Error(`SDK archive is missing ${path}`);

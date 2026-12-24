@@ -119,6 +119,7 @@ impl LauncherView {
             Screen::BrowserWorkbench => self.browser.has_focus(window, cx),
             Screen::WebList => self.web_list.has_focus(window, cx),
             Screen::Tasks => self.tasks.has_focus(window, cx),
+            Screen::PluginWorkspace => self.any_editor_focused(window, cx),
             Screen::Launcher if self.input_mode == InputMode::Content => self
                 .content_input()
                 .read(cx)
@@ -150,17 +151,11 @@ impl LauncherView {
         }
         self.presence.resize_pending = true;
         // Coalesce changes before the window borrow ends and use the latest layout.
-        let view = cx.weak_entity();
-        let window_handle = self.window_handle;
-        cx.defer(move |cx| {
-            let _ = window_handle.update(cx, |_, window, cx| {
-                let _ = view.update(cx, |this, cx| {
-                    this.presence.resize_pending = false;
-                    if this.should_sync_launcher_size() {
-                        this.resize_window_for_screen(window, cx);
-                    }
-                });
-            });
+        self.defer_on_window(cx, |this, window, cx| {
+            this.presence.resize_pending = false;
+            if this.should_sync_launcher_size() {
+                this.resize_window_for_screen(window, cx);
+            }
         });
     }
 

@@ -94,13 +94,17 @@ impl Application {
                     let mut session = self.session()?;
                     let scan = self.file_search_source.take_cancelled_scan();
                     self.revoke_tool_windows();
-                    session.resolution.object_actions.clear();
+                    if !session.resolution.object_actions.is_empty() {
+                        session.resolution.object_actions = Arc::default();
+                    }
                     for rows in session.resolution.source_candidates.values_mut() {
                         rows.retain(|c| !crate::features::filesystem::search::is_search_target(c));
                     }
                     session.resolution.file_search = None;
+                    session.resolution.file_search_seq = None;
                     session.resolution.file_results_frozen = false;
                     session.resolution.displayed_file_paths.clear();
+                    session.resolution.file_displayed_seeded_query = None;
                     std::sync::Arc::make_mut(&mut session.resolution.search_candidates)
                         .retain(|c| !crate::features::filesystem::search::is_search_target(c));
                     session
@@ -146,7 +150,7 @@ impl Application {
         // cursor advance and publication have both completed.
         let permit = self.file_search_source.reserve_page(&ticket).await?;
         let generation = self.file_search_policy.snapshot()?.generation;
-        let (query_id, displayed) = {
+        let (query_id, seed) = {
             let mut session = self.session()?;
             if !ticket.is_current() || session.input_mode != InputMode::FileSearch {
                 bail!("file search expired");
@@ -158,19 +162,27 @@ impl Application {
                 .ok_or_else(|| anyhow::anyhow!("file search not ready"))?
                 .query_id;
             session.resolution.file_results_frozen = true;
-            if session.resolution.displayed_file_paths.is_empty()
-                && !session.resolution.search_candidates.is_empty()
-            {
-                let existing: Vec<PathBuf> = session
-                    .resolution
-                    .search_candidates
-                    .iter()
-                    .filter_map(|candidate| candidate.context()?.value.path().map(PathBuf::from))
-                    .collect();
-                session.resolution.displayed_file_paths.extend(existing);
-            }
-            let displayed = session.resolution.displayed_file_paths.clone();
-            (query_id, displayed)
+            let need_seed = self.file_search_source.needs_displayed_seed(query_id)
+                || session.resolution.file_displayed_seeded_query != Some(query_id);
+            let seed = if need_seed {
+                if !session.resolution.displayed_file_paths.is_empty() {
+                    Some(std::mem::take(&mut session.resolution.displayed_file_paths))
+                } else {
+                    Some(
+                        session
+                            .resolution
+                            .search_candidates
+                            .iter()
+                            .filter_map(|candidate| {
+                                candidate.context()?.value.path().map(PathBuf::from)
+                            })
+                            .collect(),
+                    )
+                }
+            } else {
+                None
+            };
+            (query_id, seed)
         };
         let source = self.file_search_source.clone();
         let resolver = self.resolver.clone();
@@ -179,7 +191,7 @@ impl Application {
         // awaiting caller drops its future after the cursor has advanced.
         tokio::task::spawn_blocking(move || {
             let _permit = permit;
-            let batch = source.read_page(query_id, &displayed, &ticket)?;
+            let batch = source.read_page_incremental(query_id, seed.as_ref(), &ticket)?;
             if !ticket.is_current() {
                 return Ok(None);
             }
@@ -225,6 +237,83 @@ struct SourcePublication<'a> {
     append_results: bool,
 }
 
+fn extract_file_progress(
+    batch: &crate::core::search::candidate_source::AsyncCandidateBatch,
+) -> (Option<anywhere_protocol::FileSearchProgress>, Option<u64>) {
+    if let Some(state) =
+        batch.metadata::<crate::features::filesystem::search::FileSearchBatchState>()
+    {
+        (Some(state.progress.clone()), Some(state.seq))
+    } else {
+        (
+            batch
+                .metadata::<anywhere_protocol::FileSearchProgress>()
+                .cloned(),
+            None,
+        )
+    }
+}
+
+fn merge_append_progress(
+    old: &anywhere_protocol::FileSearchProgress,
+    old_seq: Option<u64>,
+    new: &mut anywhere_protocol::FileSearchProgress,
+    new_seq: &mut Option<u64>,
+    state: &mut SearchSourceState,
+) -> bool {
+    if old.query_id != new.query_id {
+        return false;
+    }
+    let newer_seq = matches!((old_seq, *new_seq), (Some(o), Some(n)) if o > n);
+    if newer_seq
+        || old.scanned_entries > new.scanned_entries
+        || old.confirmed_matches > new.confirmed_matches
+        || (old.finished && !new.finished)
+        || old.issue_count > new.issue_count
+        || old.inaccessible_count > new.inaccessible_count
+    {
+        new.needs_refresh = true;
+        if new.issue_count <= old.issue_count && old.confirmed_matches > new.confirmed_matches {
+            new.next_cursor = Some(new.query_id.to_string());
+        }
+        new.scanned_entries = new.scanned_entries.max(old.scanned_entries);
+        new.confirmed_matches = new.confirmed_matches.max(old.confirmed_matches);
+        new.finished = new.finished || old.finished;
+        if old.issue_count >= new.issue_count {
+            new.issue_count = old.issue_count;
+            new.issue_examples = old.issue_examples.clone();
+        }
+        new.inaccessible_count = new.inaccessible_count.max(old.inaccessible_count);
+        if let (Some(o), Some(n)) = (old_seq, new_seq) {
+            *n = (*n).max(o);
+        }
+        *state = if !new.finished {
+            SearchSourceState::Loading
+        } else if new.issue_count > 0 {
+            SearchSourceState::Partial
+        } else {
+            SearchSourceState::Ready
+        };
+    }
+    true
+}
+
+fn is_stale_file_progress(
+    old: &anywhere_protocol::FileSearchProgress,
+    old_seq: Option<u64>,
+    new: &anywhere_protocol::FileSearchProgress,
+    new_seq: Option<u64>,
+) -> bool {
+    let stale_seq = matches!((old_seq, new_seq), (Some(o), Some(n)) if n <= o);
+    old.query_id != new.query_id
+        || stale_seq
+        || new.scanned_entries < old.scanned_entries
+        || new.confirmed_matches < old.confirmed_matches
+        || (old.finished && !new.finished)
+        || new.issue_count < old.issue_count
+        || new.inaccessible_count < old.inaccessible_count
+}
+
 fn commit_file_batch(
     resolver: &crate::application::session::resolver::Resolver,
     policy: &crate::features::filesystem::search::FileSearchPolicies,
@@ -238,9 +327,7 @@ fn commit_file_batch(
         id: source,
         append_results,
     } = publication;
-    let mut file_search = batch
-        .metadata::<anywhere_protocol::FileSearchProgress>()
-        .cloned();
+    let (mut file_search, mut progress_seq) = extract_file_progress(&batch);
     let mut fast_published = false;
     let mut should_recompute = false;
     let _ = policy.with_current(generation, |_| {
@@ -257,30 +344,14 @@ fn commit_file_batch(
         // A scan update arriving during disk reading must not undo user navigation.
         if append_results {
             if let (Some(old), Some(new)) = (&session.resolution.file_search, &mut file_search) {
-                if old.query_id != new.query_id {
+                if !merge_append_progress(
+                    old,
+                    session.resolution.file_search_seq,
+                    new,
+                    &mut progress_seq,
+                    &mut batch.state,
+                ) {
                     return;
-                }
-                if old.scanned_entries > new.scanned_entries
-                    || old.confirmed_matches > new.confirmed_matches
-                    || (old.finished && !new.finished)
-                {
-                    new.needs_refresh = true;
-                    if old.confirmed_matches > new.confirmed_matches {
-                        new.next_cursor = Some(new.query_id.to_string());
-                    }
-                    new.scanned_entries = old.scanned_entries;
-                    new.confirmed_matches = old.confirmed_matches;
-                    new.finished = old.finished;
-                    new.issue_count = old.issue_count;
-                    new.inaccessible_count = old.inaccessible_count;
-                    new.issue_examples = old.issue_examples.clone();
-                    batch.state = if !new.finished {
-                        SearchSourceState::Loading
-                    } else if new.issue_count > 0 {
-                        SearchSourceState::Partial
-                    } else {
-                        SearchSourceState::Ready
-                    };
                 }
             }
         }
@@ -295,37 +366,39 @@ fn commit_file_batch(
                         .push("File search interrupted. Retry to search the full range.".into());
                 }
                 file_search = Some(progress);
+                progress_seq = session
+                    .resolution
+                    .file_search_seq
+                    .map(|seq| seq.saturating_add(1));
                 batch.state = SearchSourceState::Partial;
             }
         }
-        if let (Some(old), Some(new)) = (&session.resolution.file_search, &file_search) {
-            if old.query_id != new.query_id
-                || new.scanned_entries < old.scanned_entries
-                || (old.finished && !new.finished)
-            {
-                return;
+        if !append_results {
+            if let (Some(old), Some(new)) = (&session.resolution.file_search, &file_search) {
+                if is_stale_file_progress(
+                    old,
+                    session.resolution.file_search_seq,
+                    new,
+                    progress_seq,
+                ) {
+                    return;
+                }
             }
         }
         let session = &mut *session;
         let frozen = session.resolution.file_results_frozen;
         let prior_rows = session.resolution.search_candidates.len();
-        if session.resolution.displayed_file_paths.is_empty() && prior_rows > 0 {
-            let existing: Vec<PathBuf> = session
-                .resolution
-                .search_candidates
-                .iter()
-                .filter_map(|c| c.context()?.value.path().map(PathBuf::from))
-                .collect();
-            session.resolution.displayed_file_paths.extend(existing);
-        }
         if append_results {
             let resolution = &mut session.resolution;
-            let displayed = &mut resolution.displayed_file_paths;
+            // `ContinuousResults::seen` owns full-set deduplication once pagination
+            // starts; keep only a single index instead of duplicating displayed paths.
+            resolution.displayed_file_paths.clear();
+            let mut batch_seen = std::collections::HashSet::with_capacity(batch.candidates.len());
             std::sync::Arc::make_mut(&mut resolution.search_candidates).extend(
                 batch.candidates.into_iter().filter(|c| {
                     c.context()
                         .and_then(|context| context.value.path())
-                        .is_some_and(|path| displayed.insert(path.to_owned()))
+                        .is_some_and(|path| batch_seen.insert(path.to_owned()))
                 }),
             );
         } else if frozen {
@@ -355,11 +428,15 @@ fn commit_file_batch(
                     .is_some_and(|path| displayed.insert(path.to_owned()))
                 {
                     search_candidates.push(candidate);
+                    resolution.file_displayed_seeded_query = None;
                 }
             }
         }
         if file_search.is_some() {
             session.resolution.file_search = file_search;
+            if let Some(seq) = progress_seq {
+                session.resolution.file_search_seq = Some(seq);
+            }
         }
         if let Some(s) = session
             .resolution
@@ -371,6 +448,9 @@ fn commit_file_batch(
         }
         if append_results {
             session.resolution.file_results_frozen = true;
+            if let Some(progress) = &session.resolution.file_search {
+                session.resolution.file_displayed_seeded_query = Some(progress.query_id);
+            }
         }
         session.note_snapshot_inputs();
         let committed = session.resolution.committed_revision == Some(revision);
@@ -392,16 +472,24 @@ fn commit_file_batch(
                     rows.iter_mut(),
                     catalog,
                 );
-                Arc::make_mut(&mut session.state_mut().candidates)
-                    .extend(rows.iter().map(|c| c.presentation.clone()));
                 let execution = &mut session.execution;
-                let base_index = execution.file_candidates.len();
-                execution
-                    .file_candidate_indices
-                    .extend(rows.iter().enumerate().map(|(offset, row)| {
-                        (row.presentation.id.clone().into(), base_index + offset)
-                    }));
-                execution.file_candidates.extend(rows);
+                rows.retain(|row| {
+                    !execution
+                        .file_candidate_indices
+                        .contains_key(row.presentation.id.as_str())
+                });
+                if !rows.is_empty() {
+                    let presentations: Vec<_> =
+                        rows.iter().map(|c| c.presentation.clone()).collect();
+                    let base_index = execution.file_candidates.len();
+                    execution
+                        .file_candidate_indices
+                        .extend(rows.iter().enumerate().map(|(offset, row)| {
+                            (row.presentation.id.clone().into(), base_index + offset)
+                        }));
+                    execution.file_candidates.extend(rows);
+                    session.state_mut().candidates.append_page(presentations);
+                }
             }
             // Metadata updates retain the immutable rows and execution map.
             session.resolution.snapshot_seq = session.resolution.snapshot_seq.saturating_add(1);
@@ -579,6 +667,136 @@ mod progress_tests {
     }
 
     #[test]
+    fn pagination_append_retains_candidates_when_newer_scan_progress_commits_first() {
+        use crate::core::search::candidate_source::{AsyncCandidateBatch, BatchUpdate};
+        use crate::features::filesystem::search::{file_candidates, FileSearchBatchState};
+        use anywhere_protocol::FileSearchProgress;
+
+        let resolver = Resolver::new(
+            crate::application::builtin_registry(),
+            Box::new(MemoryUsage::default()),
+        );
+        resolver.reset_session(1);
+        let policy = crate::features::filesystem::search::FileSearchPolicies::default();
+        let initial = file_candidates(
+            vec![anywhere_platform::FileSearchHit {
+                path: PathBuf::from("/synthetic/first.txt"),
+                is_directory: false,
+            }],
+            "txt",
+            &resolver.base_registry(),
+        );
+        {
+            let mut session = resolver.session.access().unwrap();
+            *session = crate::application::session::model::LauncherSession::reserved(
+                1,
+                resolver.base_registry(),
+            );
+            session.input_mode = InputMode::FileSearch;
+            session.resolution.committed_revision = Some(0);
+            session.resolution.file_results_frozen = true;
+            session.resolution.search_candidates = Arc::new(initial);
+            session.resolution.file_search = Some(FileSearchProgress {
+                query_id: 42,
+                scanned_entries: 100,
+                confirmed_matches: 64,
+                next_cursor: Some("42".into()),
+                ..Default::default()
+            });
+            session.resolution.file_search_seq = Some(10);
+            session.resolution.search_sources = vec![SearchSourcePresentation {
+                id: "files".into(),
+                state: SearchSourceState::Loading,
+            }];
+            session.execution.revision = Some(0);
+            session.execution.action_catalog_version = Some(resolver.catalog.version());
+        }
+        let _ = resolver.recompute_current(1).unwrap();
+
+        commit_file_batch(
+            &resolver,
+            &policy,
+            0,
+            1,
+            0,
+            SourcePublication {
+                id: "files",
+                append_results: false,
+            },
+            AsyncCandidateBatch {
+                update: BatchUpdate::Replace,
+                candidates: vec![],
+                state: SearchSourceState::Ready,
+                metadata: Some(Arc::new(FileSearchBatchState {
+                    progress: FileSearchProgress {
+                        query_id: 42,
+                        scanned_entries: 150,
+                        confirmed_matches: 80,
+                        finished: true,
+                        ..Default::default()
+                    },
+                    seq: 11,
+                })),
+            },
+        );
+
+        let paged = file_candidates(
+            vec![
+                anywhere_platform::FileSearchHit {
+                    path: PathBuf::from("/synthetic/second.txt"),
+                    is_directory: false,
+                },
+                anywhere_platform::FileSearchHit {
+                    path: PathBuf::from("/synthetic/third.txt"),
+                    is_directory: false,
+                },
+            ],
+            "txt",
+            &resolver.base_registry(),
+        );
+        let state = finish_load_more_files(
+            &resolver,
+            &policy,
+            0,
+            1,
+            0,
+            &resolver.execution(1, 0),
+            AsyncCandidateBatch {
+                update: BatchUpdate::Replace,
+                candidates: paged,
+                state: SearchSourceState::Loading,
+                metadata: Some(Arc::new(FileSearchBatchState {
+                    progress: FileSearchProgress {
+                        query_id: 42,
+                        scanned_entries: 100,
+                        confirmed_matches: 64,
+                        next_cursor: None,
+                        ..Default::default()
+                    },
+                    seq: 10,
+                })),
+            },
+        )
+        .unwrap();
+
+        assert_eq!(state.candidates.len(), 3);
+        let progress = state.file_search.as_deref().unwrap();
+        assert_eq!(progress.scanned_entries, 150);
+        assert_eq!(progress.confirmed_matches, 80);
+        assert!(progress.finished);
+        assert_eq!(progress.next_cursor.as_deref(), Some("42"));
+        assert_eq!(
+            resolver
+                .session
+                .access()
+                .unwrap()
+                .resolution
+                .file_search_seq,
+            Some(11)
+        );
+    }
+
+    #[test]
     fn file_row_ids_survive_full_recomputes_and_page_appends() {
         use crate::core::search::candidate_source::{AsyncCandidateBatch, BatchUpdate};
         use crate::features::filesystem::search::file_candidates;
@@ -643,7 +861,10 @@ mod progress_tests {
         assert_eq!(first.candidates.len(), 1);
         assert_eq!(appended.candidates[0].id, first.candidates[0].id);
         let recomputed = resolver.recompute_current(1).unwrap();
-        assert!(Arc::ptr_eq(&appended.candidates, &recomputed.candidates));
+        assert!(anywhere_protocol::CandidateList::ptr_eq(
+            &appended.candidates,
+            &recomputed.candidates
+        ));
         assert_eq!(
             recomputed.candidate_list_version,
             first.candidate_list_version
@@ -693,7 +914,7 @@ mod progress_tests {
                     "score":0.0,"group_id":"files","availability":{"state":"enabled"}
                 }))
                 .unwrap();
-            let rows = Arc::new(vec![sample; count]);
+            let rows = anywhere_protocol::CandidateList::from(vec![sample; count]);
             {
                 let mut session = resolver.session.access().unwrap();
                 session.state_mut().session_id = 1;
@@ -738,7 +959,10 @@ mod progress_tests {
                 start.elapsed().as_micros()
             );
             let state = resolver.latest_tx.borrow().clone().unwrap();
-            assert!(Arc::ptr_eq(&state.candidates, &rows));
+            assert!(anywhere_protocol::CandidateList::ptr_eq(
+                &state.candidates,
+                &rows
+            ));
             assert_eq!(state.snapshot_seq, 100);
             assert!(resolver
                 .session
@@ -813,5 +1037,211 @@ mod progress_tests {
             batch,
         )
         .is_none());
+    }
+
+    struct PaginationFixture {
+        _directory: tempfile::TempDir,
+        app: Application,
+        session_id: SessionId,
+        snapshot: anywhere_protocol::FileSearchProgress,
+        seq: u64,
+    }
+
+    fn pagination_at_storage_limit(scan_seq: Option<u64>) -> PaginationFixture {
+        use std::io::Write as _;
+
+        let app = Application::new(
+            Arc::new(crate::application::source_catalog_tests::QuietPlatform),
+            crate::application::builtin_registry(),
+            Box::<MemoryUsage>::default(),
+            vec![],
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let mut store = crate::features::filesystem::scan::ScanStore::new(
+            "report",
+            anywhere_protocol::FileSearchFilter::All,
+            anywhere_platform::FileSearchOptions {
+                roots: vec![root.clone()],
+                restrict_to_roots: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let mut boundary = 0u64;
+        let first_hit = store
+            .query
+            .rank(&root.join("report-000.txt"), false)
+            .unwrap();
+        {
+            let mut writer = std::io::BufWriter::new(
+                store.writer(std::fs::File::create(store.matches_path()).unwrap()),
+            );
+            for i in 0..128 {
+                let hit = store
+                    .query
+                    .rank(&root.join(format!("report-{i:03}.txt")), false)
+                    .unwrap();
+                boundary +=
+                    crate::features::filesystem::scan::write_match_record(&mut writer, &hit)
+                        .unwrap();
+            }
+            writer.flush().unwrap();
+        }
+        {
+            let mut progress = store.progress.lock().unwrap();
+            progress.boundary = boundary;
+            progress.scanned = 128;
+            progress.matches = 128;
+            progress.finished = true;
+            if let Some(seq) = scan_seq {
+                progress.seq = seq;
+            }
+        }
+        let query_id = store.query_id;
+        // Snapshot the zero-issue finished scan progress BEFORE pagination fails.
+        let (mut stale_scan_progress, stale_scan_seq) = store.progress_with_seq();
+        stale_scan_progress.next_cursor = Some(query_id.to_string());
+        // Now force pagination to exceed budget and fail.
+        store.set_storage_budget(boundary);
+        let initial_candidates = crate::features::filesystem::search::file_candidates(
+            vec![first_hit.hit()],
+            "report",
+            &app.resolver.base_registry(),
+        );
+        let initial_presentations: Arc<Vec<_>> = Arc::new(
+            initial_candidates
+                .iter()
+                .map(|c| c.presentation.clone())
+                .collect(),
+        );
+        let session_id = app.begin_activation().unwrap();
+        app.file_search_source
+            .set_active_store_for_test(Arc::new(store));
+        app.resolver.mark_current(session_id, 1);
+        {
+            let mut session = app.session().unwrap();
+            session.input_mode = InputMode::FileSearch;
+            session.state_mut().session_id = session_id;
+            session.state_mut().revision = 1;
+            session.state_mut().candidates = initial_presentations.into();
+            session.resolution.committed_revision = Some(1);
+            session.resolution.search_candidates = Arc::new(initial_candidates);
+            session.resolution.file_search = Some(anywhere_protocol::FileSearchProgress {
+                query_id,
+                confirmed_matches: 128,
+                scanned_entries: 128,
+                finished: true,
+                next_cursor: Some(query_id.to_string()),
+                ..Default::default()
+            });
+            session.resolution.file_search_seq = scan_seq;
+            session.resolution.search_sources = vec![SearchSourcePresentation {
+                id: "files".into(),
+                state: SearchSourceState::Ready,
+            }];
+            session.execution.revision = Some(1);
+            session.execution.action_catalog_version = Some(app.resolver.catalog.version());
+        }
+
+        PaginationFixture {
+            _directory: dir,
+            app,
+            session_id,
+            snapshot: stale_scan_progress,
+            seq: stale_scan_seq,
+        }
+    }
+
+    #[tokio::test]
+    async fn load_more_files_publishes_partial_results_with_issue_on_non_cancellation_failure() {
+        let PaginationFixture {
+            app,
+            session_id,
+            _directory,
+            ..
+        } = pagination_at_storage_limit(None);
+        let state = app.load_more_files(session_id, 1).await.unwrap().unwrap();
+        let progress = state.file_search.as_deref().unwrap();
+        assert_eq!(progress.issue_count, 1);
+        assert!(!progress.issue_examples.is_empty());
+        assert!(progress.next_cursor.is_none());
+        assert_eq!(state.candidates.len(), 1);
+        assert_eq!(
+            state
+                .search_sources
+                .iter()
+                .find(|s| s.id == "files")
+                .map(|s| s.state),
+            Some(SearchSourceState::Partial)
+        );
+    }
+
+    #[tokio::test]
+    async fn late_zero_issue_scan_snapshot_does_not_overwrite_pagination_failure() {
+        let PaginationFixture {
+            app,
+            session_id,
+            _directory,
+            snapshot: stale_scan_progress,
+            seq: stale_scan_seq,
+        } = pagination_at_storage_limit(Some(5));
+        assert_eq!(stale_scan_progress.issue_count, 0);
+        assert!(stale_scan_progress.finished);
+
+        let failed_state = app.load_more_files(session_id, 1).await.unwrap().unwrap();
+        assert_eq!(failed_state.file_search.as_deref().unwrap().issue_count, 1);
+        assert!(failed_state
+            .file_search
+            .as_deref()
+            .unwrap()
+            .next_cursor
+            .is_none());
+        assert_eq!(
+            failed_state
+                .search_sources
+                .iter()
+                .find(|s| s.id == "files")
+                .map(|s| s.state),
+            Some(SearchSourceState::Partial)
+        );
+
+        // Publish the delayed zero-issue scan snapshot after pagination failure.
+        let generation = app.file_search_policy.snapshot().unwrap().generation;
+        commit_file_batch(
+            &app.resolver,
+            &app.file_search_policy,
+            generation,
+            session_id,
+            1,
+            SourcePublication {
+                id: "files",
+                append_results: false,
+            },
+            crate::core::search::candidate_source::AsyncCandidateBatch {
+                update: crate::core::search::candidate_source::BatchUpdate::Replace,
+                candidates: vec![],
+                state: SearchSourceState::Ready,
+                metadata: Some(Arc::new(
+                    crate::features::filesystem::search::FileSearchBatchState {
+                        progress: stale_scan_progress,
+                        seq: stale_scan_seq,
+                    },
+                )),
+            },
+        );
+
+        let latest = app.resolver.latest_tx.borrow().clone().unwrap();
+        let progress = latest.file_search.as_deref().unwrap();
+        assert_eq!(progress.issue_count, 1);
+        assert!(progress.next_cursor.is_none());
+        assert_eq!(
+            latest
+                .search_sources
+                .iter()
+                .find(|s| s.id == "files")
+                .map(|s| s.state),
+            Some(SearchSourceState::Partial)
+        );
     }
 }

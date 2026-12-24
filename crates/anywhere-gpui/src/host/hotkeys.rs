@@ -105,99 +105,45 @@ impl HotKeyController {
         {
             return Ok(());
         }
-        let previous_current = self.current;
-        let previous_universal = self.universal;
-        let previous_actions = self.actions.clone();
-        let previous_hotkeys = previous_current
+        let previous = (self.current, self.universal, self.actions.clone());
+        let previous_hotkeys = previous
+            .0
             .iter()
-            .chain(previous_universal.iter())
-            .chain(previous_actions.iter().map(|action| &action.hotkey))
+            .chain(previous.1.iter())
+            .chain(previous.2.iter().map(|action| &action.hotkey))
             .copied()
             .collect::<Vec<_>>();
         if let Err(error) = self.manager.unregister_all(&previous_hotkeys) {
-            let rollback = restore_registrations(
-                self.manager.as_ref(),
-                previous_current,
-                previous_universal,
-                &previous_actions,
-            );
-            apply_registration_state(
-                self,
-                previous_current,
-                previous_universal,
-                previous_actions,
-                rollback,
-            );
-            return Err(error).context(format!(
-                "unregister previous shortcuts; {}",
-                rollback.summary()
+            return Err(self.fail_registration(
+                previous,
+                &[],
+                error,
+                "unregister previous shortcuts",
             ));
         }
         if let Err(error) = self.manager.register(current) {
-            let rollback = restore_registrations(
-                self.manager.as_ref(),
-                previous_current,
-                previous_universal,
-                &previous_actions,
-            );
-            apply_registration_state(
-                self,
-                previous_current,
-                previous_universal,
-                previous_actions,
-                rollback,
-            );
-            return Err(error).context(format!(
-                "register Current App shortcut; {}",
-                rollback.summary()
+            return Err(self.fail_registration(
+                previous,
+                &[],
+                error,
+                "register Current App shortcut",
             ));
         }
         if let Err(error) = self.manager.register(universal) {
-            let _ = self.manager.unregister(current);
-            let rollback = restore_registrations(
-                self.manager.as_ref(),
-                previous_current,
-                previous_universal,
-                &previous_actions,
-            );
-            apply_registration_state(
-                self,
-                previous_current,
-                previous_universal,
-                previous_actions,
-                rollback,
-            );
-            return Err(error).context(format!(
-                "register Universal Search shortcut; {}",
-                rollback.summary()
+            return Err(self.fail_registration(
+                previous,
+                &[current],
+                error,
+                "register Universal Search shortcut",
             ));
         }
         let mut registered_actions: Vec<RegisteredActionShortcut> = Vec::new();
         for action in actions {
             if let Err(error) = self.manager.register(action.hotkey) {
-                let _ = self.manager.unregister(current);
-                let _ = self.manager.unregister(universal);
-                for registered in &registered_actions {
-                    let _ = self.manager.unregister(registered.hotkey);
-                }
-                let rollback = restore_registrations(
-                    self.manager.as_ref(),
-                    previous_current,
-                    previous_universal,
-                    &previous_actions,
-                );
-                apply_registration_state(
-                    self,
-                    previous_current,
-                    previous_universal,
-                    previous_actions,
-                    rollback,
-                );
-                return Err(error).context(format!(
-                    "register action shortcut {}; {}",
-                    action.binding.action_id,
-                    rollback.summary()
-                ));
+                let mut undo = vec![current, universal];
+                undo.extend(registered_actions.iter().map(|item| item.hotkey));
+                let label = format!("register action shortcut {}", action.binding.action_id);
+                return Err(self.fail_registration(previous, &undo, error, &label));
             }
             registered_actions.push(action);
         }
@@ -211,6 +157,36 @@ impl HotKeyController {
             "global_hotkeys_registered"
         );
         Ok(())
+    }
+
+    fn fail_registration(
+        &mut self,
+        (previous_current, previous_universal, previous_actions): (
+            Option<HotKey>,
+            Option<HotKey>,
+            Vec<RegisteredActionShortcut>,
+        ),
+        unregister: &[HotKey],
+        error: anyhow::Error,
+        stage: &str,
+    ) -> anyhow::Error {
+        for hotkey in unregister {
+            let _ = self.manager.unregister(*hotkey);
+        }
+        let rollback = restore_registrations(
+            self.manager.as_ref(),
+            previous_current,
+            previous_universal,
+            &previous_actions,
+        );
+        apply_registration_state(
+            self,
+            previous_current,
+            previous_universal,
+            previous_actions,
+            rollback,
+        );
+        error.context(format!("{stage}; {}", rollback.summary()))
     }
 
     pub fn action_for_event(&self, event: GlobalHotKeyEvent) -> Option<HotKeyAction> {

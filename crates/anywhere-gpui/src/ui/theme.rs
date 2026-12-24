@@ -301,10 +301,6 @@ pub fn on_dark_hover() -> Hsla {
     token(fixed().on_dark_hover)
 }
 
-pub fn on_dark_selected() -> Hsla {
-    token(fixed().on_dark_selected_surface)
-}
-
 pub fn icon_blue() -> Hsla {
     token(palette().icon_blue)
 }

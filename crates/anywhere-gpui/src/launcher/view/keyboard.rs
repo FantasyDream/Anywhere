@@ -1,7 +1,49 @@
 //! Keyboard routing, focus traversal, and modal input.
 use super::*;
 
+fn build_key_input<'a>(
+    event: &'a gpui_kit::KeystrokeEvent,
+    modifiers: KeyModifiers,
+    repeated: bool,
+) -> input::KeyInput<'a> {
+    let key = event.keystroke.key.as_str();
+    input::KeyInput {
+        key,
+        modifiers,
+        shortcut: normalized_shortcut(
+            key,
+            modifiers.command,
+            modifiers.control,
+            modifiers.alt,
+            modifiers.shift,
+        ),
+        repeated,
+    }
+}
+
+fn consume_keystroke(window: &mut Window, cx: &mut Context<LauncherView>) {
+    window.prevent_default();
+    cx.stop_propagation();
+}
+
 impl LauncherView {
+    fn dispatch_key_and_consume(
+        &mut self,
+        event: &gpui_kit::KeystrokeEvent,
+        modifiers: KeyModifiers,
+        repeated: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.handle_key_with_repeat(
+            event.keystroke.key.as_str(),
+            modifiers,
+            repeated,
+            window,
+            cx,
+        );
+        consume_keystroke(window, cx);
+    }
     pub(super) fn build_key_interceptor(cx: &mut Context<Self>) -> Subscription {
         let this = cx.weak_entity();
         cx.intercept_keystrokes(move |event, window, cx| {
@@ -83,6 +125,7 @@ impl LauncherView {
                 | Screen::WebList
                 | Screen::BrowserWorkbench
                 | Screen::Tasks
+                | Screen::PluginWorkspace
         ) {
             if window.focused(cx).is_none() {
                 self.focus_page_editor(window, cx);
@@ -115,21 +158,9 @@ impl LauncherView {
         {
             return false;
         }
-        let input = input::KeyInput {
-            key: event.keystroke.key.as_str(),
-            modifiers,
-            shortcut: normalized_shortcut(
-                event.keystroke.key.as_str(),
-                modifiers.command,
-                modifiers.control,
-                modifiers.alt,
-                modifiers.shift,
-            ),
-            repeated,
-        };
+        let input = build_key_input(event, modifiers, repeated);
         self.handle_clipboard_overlay_keys(&input, window, cx);
-        window.prevent_default();
-        cx.stop_propagation();
+        consume_keystroke(window, cx);
         true
     }
 
@@ -156,15 +187,7 @@ impl LauncherView {
             return;
         }
         if self.shortcuts.recording.is_some() {
-            self.handle_key_with_repeat(
-                event.keystroke.key.as_str(),
-                modifiers,
-                repeated,
-                window,
-                cx,
-            );
-            window.prevent_default();
-            cx.stop_propagation();
+            self.dispatch_key_and_consume(event, modifiers, repeated, window, cx);
             return;
         }
         // Dropdown menus own navigation, confirmation and dismissal while focused.
@@ -177,8 +200,19 @@ impl LauncherView {
         }
         if self.move_focus_between_editor_and_controls(&event.keystroke.key, modifiers, window, cx)
         {
-            window.prevent_default();
-            cx.stop_propagation();
+            consume_keystroke(window, cx);
+            return;
+        }
+        if self.screen == Screen::PluginWorkspace {
+            if self.handle_plugin_workspace_shortcut(
+                event.keystroke.key.as_str(),
+                modifiers,
+                repeated,
+                window,
+                cx,
+            ) {
+                consume_keystroke(window, cx);
+            }
             return;
         }
         if self.screen == Screen::Launcher
@@ -191,15 +225,7 @@ impl LauncherView {
             )
             && self.active_editor_focused(window, cx)
         {
-            self.handle_key_with_repeat(
-                event.keystroke.key.as_str(),
-                modifiers,
-                repeated,
-                window,
-                cx,
-            );
-            window.prevent_default();
-            cx.stop_propagation();
+            self.dispatch_key_and_consume(event, modifiers, repeated, window, cx);
             return;
         }
         if matches!(
@@ -208,39 +234,19 @@ impl LauncherView {
         ) {
             return;
         }
-        let input = input::KeyInput {
-            key: event.keystroke.key.as_str(),
-            modifiers,
-            shortcut: normalized_shortcut(
-                event.keystroke.key.as_str(),
-                modifiers.command,
-                modifiers.control,
-                modifiers.alt,
-                modifiers.shift,
-            ),
-            repeated,
-        };
+        let input = build_key_input(event, modifiers, repeated);
         if self.filter_repeated_key(&input) == input::KeyFlow::Handled
             || self.handle_overlay_keys(&input, window, cx) == input::KeyFlow::Handled
             || self.handle_user_shortcut_key(&input, cx) == input::KeyFlow::Handled
         {
-            window.prevent_default();
-            cx.stop_propagation();
+            consume_keystroke(window, cx);
             return;
         }
         if self.screen == Screen::Settings
             && !self.preview.open
             && event.keystroke.key.eq_ignore_ascii_case("escape")
         {
-            self.handle_key_with_repeat(
-                event.keystroke.key.as_str(),
-                modifiers,
-                repeated,
-                window,
-                cx,
-            );
-            window.prevent_default();
-            cx.stop_propagation();
+            self.dispatch_key_and_consume(event, modifiers, repeated, window, cx);
             return;
         }
         if self.screen == Screen::Settings
@@ -254,16 +260,14 @@ impl LauncherView {
                     window.focus_next(cx);
                 }
             });
-            window.prevent_default();
-            cx.stop_propagation();
+            consume_keystroke(window, cx);
             return;
         }
         if is_tool_page_tab_shortcut(self.screen, event.keystroke.key.as_str(), modifiers) {
             if self.screen == Screen::BrowserWorkbench {
                 self.cycle_browser_mode(event.keystroke.modifiers.shift, cx);
             }
-            window.prevent_default();
-            cx.stop_propagation();
+            consume_keystroke(window, cx);
             return;
         }
         if self.handle_preview_key_overlay(&input, window, cx) == input::KeyFlow::Handled
@@ -272,8 +276,7 @@ impl LauncherView {
                 && !self.root_navigation_open
                 && self.toggle_preview_shortcut(window, cx))
         {
-            window.prevent_default();
-            cx.stop_propagation();
+            consume_keystroke(window, cx);
             return;
         }
         if self.handle_preview_keystroke(
@@ -287,8 +290,7 @@ impl LauncherView {
             window,
             cx,
         ) {
-            window.prevent_default();
-            cx.stop_propagation();
+            consume_keystroke(window, cx);
             return;
         }
         if matches!(input.key, "enter" | "return")
@@ -299,8 +301,7 @@ impl LauncherView {
             && self.active_editor_focused(window, cx)
             && self.search_files_from_launcher(window, cx)
         {
-            window.prevent_default();
-            cx.stop_propagation();
+            consume_keystroke(window, cx);
             return;
         }
         if matches!(
@@ -316,15 +317,7 @@ impl LauncherView {
         {
             return;
         }
-        self.handle_key_with_repeat(
-            event.keystroke.key.as_str(),
-            modifiers,
-            repeated,
-            window,
-            cx,
-        );
-        window.prevent_default();
-        cx.stop_propagation();
+        self.dispatch_key_and_consume(event, modifiers, repeated, window, cx);
     }
 
     pub(super) fn intercept_settings_modal_keystroke(
@@ -337,27 +330,17 @@ impl LauncherView {
     ) {
         if is_scope_tab_shortcut(event.keystroke.key.as_str(), modifiers) {
             self.cycle_settings_modal_focus(event.keystroke.modifiers.shift, window, cx);
-            window.prevent_default();
-            cx.stop_propagation();
+            consume_keystroke(window, cx);
             return;
         }
         if !modifiers.modified && event.keystroke.key.eq_ignore_ascii_case("escape") {
             self.handle_settings_modal_escape(window, cx);
-            window.prevent_default();
-            cx.stop_propagation();
+            consume_keystroke(window, cx);
             return;
         }
         if self.settings_editor.action_picker_open {
             if self.shortcuts.recording.is_some() {
-                self.handle_key_with_repeat(
-                    event.keystroke.key.as_str(),
-                    modifiers,
-                    repeated,
-                    window,
-                    cx,
-                );
-                window.prevent_default();
-                cx.stop_propagation();
+                self.dispatch_key_and_consume(event, modifiers, repeated, window, cx);
             }
             return;
         }

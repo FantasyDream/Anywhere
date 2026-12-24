@@ -75,6 +75,10 @@ impl LiveLauncher {
                     force_refresh,
                 })
                 .await?;
+            let supports_obsidian = application
+                .application()
+                .platform()
+                .supports_obsidian_vault_open();
             Ok(AppHistorySnapshot {
                 source_id,
                 items: result
@@ -87,6 +91,11 @@ impl LiveLauncher {
                             Target::Workspace { .. } => "workspace",
                             Target::Remote { .. } => "remote",
                         };
+                        let can_open = match &item.entry.target {
+                            Target::Remote { .. } => false,
+                            Target::ObsidianVault { .. } => supports_obsidian,
+                            _ => true,
+                        };
                         AppHistoryItem {
                             id: item.id.clone(),
                             object_key: format!("{}:{}", item.source_id, item.entry.key),
@@ -94,7 +103,7 @@ impl LiveLauncher {
                             title: item.entry.title.clone(),
                             value: item.entry.target.text(),
                             kind,
-                            can_open: !matches!(item.entry.target, Target::Remote { .. }),
+                            can_open,
                         }
                     })
                     .collect(),

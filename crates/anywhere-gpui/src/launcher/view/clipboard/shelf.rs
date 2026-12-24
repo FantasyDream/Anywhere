@@ -7,20 +7,14 @@ impl LauncherView {
         live: Arc<LiveLauncher>,
         locale: Locale,
     ) -> Self {
-        let locale = live
-            .preferences()
-            .map(|preferences| locale_for_language(preferences.ui_language))
-            .unwrap_or(locale);
-        let mut view = Self::build(
+        let view = Self::build_standalone(
             window,
             cx,
-            LauncherModel::preview(locale),
+            live,
             locale,
-            Some(live),
-            None,
             ViewKind::ClipboardShelf,
+            Screen::ClipboardShelf,
         );
-        view.screen = Screen::ClipboardShelf;
         view.clipboard.focus_input(window, cx);
         view
     }
@@ -85,9 +79,7 @@ impl LauncherView {
                     .h(px(metrics::ROW_HEIGHT_COMFORTABLE))
                     .flex_shrink_0()
                     .px(px(metrics::SPACE_XL))
-                    .flex()
-                    .items_center()
-                    .gap(px(metrics::SPACE_MD))
+                    .row_centered(metrics::SPACE_MD)
                     .when(actions_open, |header| {
                         header.child(
                             Button::new("shelf-back-to-items")
@@ -199,28 +191,15 @@ impl LauncherView {
                 .into_any_element()
             };
         }
-        div()
-            .flex_1()
-            .min_h_0()
-            .relative()
-            .child(
-                gpui_kit::uniform_list(
-                    "clipboard-shelf-list",
-                    visible_len,
-                    cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
-                        range
-                            .map(|index| {
-                                this.render_clipboard_row(Screen::ClipboardShelf, index, cx)
-                            })
-                            .collect::<Vec<_>>()
-                    }),
-                )
-                .size_full()
-                .px(px(metrics::SPACE_SM))
-                .track_scroll(&self.clipboard.controls.shelf_scroll),
-            )
-            .vertical_scrollbar(&ScrollHandles::base(&self.clipboard.controls.shelf_scroll))
-            .into_any_element()
+        self.render_scrollable_uniform_list(
+            "clipboard-shelf-list",
+            visible_len,
+            metrics::SPACE_SM,
+            &self.clipboard.controls.shelf_scroll,
+            cx,
+            |this, index, cx| this.render_clipboard_row(Screen::ClipboardShelf, index, cx),
+        )
+        .into_any_element()
     }
 
     pub(in crate::launcher::view) fn render_clipboard_delete_confirmation(

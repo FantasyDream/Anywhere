@@ -56,15 +56,14 @@ trap 'rm -rf "$SCRATCH"' EXIT
 TEST_APP="$SCRATCH/$TEST_APP_NAME"
 ditto "$APP" "$TEST_APP"
 QA="$TEST_APP/Contents/Resources/QA"
-mkdir -p "$QA/desktop-acceptance" "$QA/docs" "$SCRATCH/tools"
+mkdir -p "$QA/desktop-acceptance" "$SCRATCH/tools"
 for required in \
   "$ROOT/scripts/desktop-acceptance/run.py" \
   "$ROOT/scripts/desktop-acceptance/MacDesktop.swift" \
   "$ROOT/scripts/test-package/README.md" \
   "$ROOT/scripts/test-package/fixtures.py" \
   "$ROOT/scripts/test-package/self_test.py" \
-  "$ROOT/scripts/test-package/run-app.sh" \
-  "$ROOT/docs/test-acceptance-macos.md"; do
+  "$ROOT/scripts/test-package/run-app.sh"; do
   if [[ ! -f "$required" ]]; then
     echo "Missing test-package source: $required" >&2
     exit 1
@@ -79,7 +78,6 @@ cp "$ROOT/scripts/test-package/README.md" \
   "$ROOT/scripts/test-package/run-app.sh" \
   "$QA/"
 chmod +x "$QA/fixtures.py" "$QA/self_test.py" "$QA/run-app.sh"
-cp "$ROOT/docs/test-acceptance-macos.md" "$QA/docs/"
 
 TOOLS=(
   application_history_measure

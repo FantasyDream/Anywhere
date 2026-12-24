@@ -19,19 +19,12 @@ pub struct WebListPageModel {
 
 impl WebListPageModel {
     pub fn begin_open(&mut self, invocation_id: String) {
-        self.invocation_id = Some(invocation_id);
-        self.title.clear();
-        self.placeholder = None;
-        self.empty_title = None;
-        self.empty_subtitle = None;
-        self.query.clear();
-        self.revision = self.revision.wrapping_add(1);
-        self.loading = true;
-        self.error = None;
-        self.items.clear();
-        self.selected = 0;
-        self.actions_open = false;
-        self.action_selected = 0;
+        *self = Self {
+            invocation_id: Some(invocation_id),
+            revision: self.revision.wrapping_add(1),
+            loading: true,
+            ..Self::default()
+        };
     }
 
     pub fn close(&mut self) {
@@ -41,14 +34,12 @@ impl WebListPageModel {
         self.error = None;
         self.items.clear();
         self.selected = 0;
-        self.actions_open = false;
-        self.action_selected = 0;
+        self.close_actions();
     }
 
     pub fn next_query_revision(&mut self) -> u64 {
         self.revision = self.revision.wrapping_add(1);
-        self.actions_open = false;
-        self.action_selected = 0;
+        self.close_actions();
         self.loading = true;
         self.error = None;
         self.revision
@@ -57,8 +48,7 @@ impl WebListPageModel {
     pub fn set_query(&mut self, query: String) {
         if self.query != query {
             self.query = query;
-            self.actions_open = false;
-            self.action_selected = 0;
+            self.close_actions();
         }
     }
 
@@ -68,7 +58,11 @@ impl WebListPageModel {
         {
             return false;
         }
-        let previous = self.selected_item().map(|item| item.id.clone());
+        self.selected = super::super::page_state::preserve_selected_id(
+            &snapshot.items,
+            self.selected_item().map(|item| item.id.as_str()),
+            |item| &item.id,
+        );
         self.title = snapshot.title;
         self.placeholder = snapshot.placeholder;
         self.empty_title = snapshot.empty_title;
@@ -76,12 +70,6 @@ impl WebListPageModel {
         self.items = snapshot.items;
         self.loading = false;
         self.error = None;
-        self.selected = previous
-            .and_then(|id| self.items.iter().position(|item| item.id == id))
-            .unwrap_or(0);
-        if self.selected >= self.items.len() {
-            self.selected = self.items.len().saturating_sub(1);
-        }
         self.action_selected = 0;
         true
     }
@@ -115,20 +103,13 @@ impl WebListPageModel {
         self.selected_item()?.actions.get(self.action_selected)
     }
 
-    pub fn select_next(&mut self) {
-        if self.selected + 1 < self.items.len() {
-            self.selected += 1;
-            self.actions_open = false;
-            self.action_selected = 0;
+    pub fn step_row(&mut self, down: bool) -> usize {
+        let next = super::super::page_state::step_clamped(self.selected, self.items.len(), down);
+        if next != self.selected {
+            self.selected = next;
+            self.close_actions();
         }
-    }
-
-    pub fn select_previous(&mut self) {
-        if self.selected > 0 {
-            self.selected -= 1;
-            self.actions_open = false;
-            self.action_selected = 0;
-        }
+        next
     }
 
     pub fn select_rendered_item(&mut self, revision: u64, index: usize, id: &str) -> bool {
@@ -142,11 +123,7 @@ impl WebListPageModel {
     }
 
     pub fn open_actions(&mut self) {
-        if self.can_execute(self.revision)
-            && self
-                .selected_item()
-                .is_some_and(|item| !item.actions.is_empty())
-        {
+        if self.primary_action().is_some() {
             self.actions_open = true;
             self.action_selected = 0;
         }
@@ -157,22 +134,11 @@ impl WebListPageModel {
         self.action_selected = 0;
     }
 
-    pub fn select_action_next(&mut self) {
+    pub fn step_action(&mut self, down: bool) -> usize {
         let count = self.selected_item().map_or(0, |item| item.actions.len());
-        if count > 0 {
-            self.action_selected = (self.action_selected + 1) % count;
-        }
-    }
-
-    pub fn select_action_previous(&mut self) {
-        let count = self.selected_item().map_or(0, |item| item.actions.len());
-        if count > 0 {
-            self.action_selected = if self.action_selected == 0 {
-                count - 1
-            } else {
-                self.action_selected - 1
-            };
-        }
+        self.action_selected =
+            super::super::page_state::step_wrapped(self.action_selected, count, down);
+        self.action_selected
     }
 }
 
@@ -251,13 +217,13 @@ mod tests {
             items: vec![item("a", "Alpha"), item("b", "Beta")],
         }));
         assert_eq!(model.selected, 0);
-        model.select_next();
+        model.step_row(true);
         assert_eq!(model.selected_item().map(|i| i.id.as_str()), Some("b"));
         model.open_actions();
         assert!(model.actions_open);
-        model.select_action_next();
+        model.step_action(true);
         assert_eq!(model.selected_action().map(|a| a.id.as_str()), Some("fill"));
-        model.select_action_next();
+        model.step_action(true);
         assert_eq!(model.selected_action().map(|a| a.id.as_str()), Some("copy"));
 
         model.set_query("different".into());

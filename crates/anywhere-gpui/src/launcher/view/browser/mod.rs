@@ -9,6 +9,7 @@ pub use model::{BrowserPageModel, BrowserRowAction};
 
 impl SearchTool<BrowserPageModel> {
     pub(super) fn close(&mut self, live: Option<&LiveLauncher>) {
+        self.pending.cancel();
         let session = self.model.session_id;
         self.model.close();
         if let (Some(live), Some(session_id)) = (live, session) {

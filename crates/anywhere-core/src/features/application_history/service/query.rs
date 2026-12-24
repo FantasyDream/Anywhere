@@ -184,6 +184,7 @@ impl HistoryService {
         let mut failed = Vec::new();
         match self.read_for_query(&source, cancelled.clone()) {
             Ok(entries) => {
+                let prefix = format!("{}:{epoch}:", source.id);
                 for (order, indexed) in entries.iter().enumerate() {
                     if !current() {
                         return Ok(empty(Notice::Stale));
@@ -205,7 +206,7 @@ impl HistoryService {
                     if !query.is_empty() && matched.is_none() {
                         continue;
                     }
-                    let id = format!("{}:{}:{}", source.id, epoch, indexed.key_digest);
+                    let id = [prefix.as_str(), &indexed.key_digest].concat();
                     ranked.push(RankedEntry {
                         matched,
                         source_order: order,
@@ -222,7 +223,7 @@ impl HistoryService {
         if !current() {
             return Ok(empty(Notice::Stale));
         }
-        ranked.sort_by(|a, b| {
+        ranked.sort_unstable_by(|a, b| {
             b.matched
                 .cmp(&a.matched)
                 .then(b.item.entry.last_used_at.cmp(&a.item.entry.last_used_at))

@@ -39,6 +39,7 @@ struct PolicyState {
     next_cleanup_ms: i64,
     epoch: u64,
     generation: Option<i64>,
+    monitoring_unavailable: bool,
     notice: Option<HistoryNotice>,
 }
 struct RepositoryState {
@@ -70,6 +71,7 @@ pub struct HistoryService {
     // Shared by Launcher and Shelf: admit one payload/decoder at a time.
     preview: Mutex<()>,
     watcher: Mutex<Option<Box<dyn anywhere_platform::clipboard::ClipboardWatch>>>,
+    watcher_platform: Mutex<Option<Arc<dyn ClipboardHost>>>,
     maintenance: Mutex<Option<Maintenance>>,
     clock: Arc<dyn Fn() -> i64 + Send + Sync>,
 }
@@ -115,6 +117,7 @@ impl HistoryService {
                 next_cleanup_ms: 0,
                 epoch: 0,
                 generation: None,
+                monitoring_unavailable: false,
                 notice: None,
             }),
             repository: Mutex::new(RepositoryState {
@@ -123,6 +126,7 @@ impl HistoryService {
             }),
             preview: Mutex::new(()),
             watcher: Mutex::new(None),
+            watcher_platform: Mutex::new(None),
             maintenance: Mutex::new(None),
             clock,
         }
@@ -199,30 +203,49 @@ impl HistoryService {
             return repository.get()?.usage();
         }
     }
-    pub fn set_feature_enabled(&self, enabled: bool, platform: &dyn ClipboardHost) -> Result<()> {
-        let mut state = self.state()?;
-        if state.feature_enabled != enabled {
-            state.feature_enabled = enabled;
-            state.invalidate();
-            if enabled && state.recording {
-                state.generation = platform.clipboard_generation().ok();
+    pub fn set_feature_enabled(
+        self: &Arc<Self>,
+        enabled: bool,
+        platform: &dyn ClipboardHost,
+    ) -> Result<()> {
+        let should_retry_monitoring = {
+            let mut state = self.state()?;
+            if state.feature_enabled != enabled {
+                state.feature_enabled = enabled;
+                state.invalidate();
+                if enabled && state.recording {
+                    state.generation = platform.clipboard_generation().ok();
+                }
+                self.repository()?.epoch = state.epoch;
             }
-            self.repository()?.epoch = state.epoch;
+            enabled && state.recording
+        };
+        if should_retry_monitoring {
+            let _ = self.ensure_monitoring();
         }
         Ok(())
     }
-    pub fn set_recording(&self, enabled: bool) -> Result<()> {
-        let mut state = self.state()?;
-        state.require_enabled()?;
-        let mut repository = self.repository()?;
-        repository.get()?.set_recording_enabled(enabled)?;
-        state.recording = enabled;
-        state.policy.paused_until_ms = None;
-        state.invalidate();
-        repository.epoch = state.epoch;
+    pub fn set_recording(self: &Arc<Self>, enabled: bool) -> Result<()> {
+        {
+            let mut state = self.state()?;
+            state.require_enabled()?;
+            let mut repository = self.repository()?;
+            repository.get()?.set_recording_enabled(enabled)?;
+            state.recording = enabled;
+            state.policy.paused_until_ms = None;
+            state.invalidate();
+            repository.epoch = state.epoch;
+        }
+        if enabled {
+            let _ = self.ensure_monitoring();
+        }
         Ok(())
     }
-    pub fn request_recording(&self, enabled: bool, platform: &dyn ClipboardHost) -> Result<()> {
+    pub fn request_recording(
+        self: &Arc<Self>,
+        enabled: bool,
+        platform: &dyn ClipboardHost,
+    ) -> Result<()> {
         if !enabled {
             return self.set_recording(false);
         }
@@ -249,6 +272,7 @@ impl HistoryService {
                 state.notice = Some(HistoryNotice::AccessRequired);
             }
         }
+        let _ = self.ensure_monitoring();
         Ok(())
     }
     /// A user-requested timed pause. Clearing it establishes a fresh metadata baseline.
@@ -459,12 +483,28 @@ impl HistoryService {
         self.repository()?.get()?.delete(id)
     }
     pub fn clear(&self) -> Result<()> {
+        let platform = self
+            .watcher_platform
+            .lock()
+            .ok()
+            .and_then(|saved| saved.clone());
+        self.clear_inner(platform.as_deref())
+    }
+    pub fn clear_with_platform(&self, platform: &dyn ClipboardHost) -> Result<()> {
+        self.clear_inner(Some(platform))
+    }
+    fn clear_inner(&self, platform: Option<&dyn ClipboardHost>) -> Result<()> {
         let mut state = self.state()?;
         state.require_enabled()?;
         let mut repository = self.repository()?;
         repository.get()?.clear()?;
+        let should_rebaseline =
+            state.feature_enabled && state.recording && state.policy.paused_until_ms.is_none();
         state.invalidate(); // Revoke a capture already in flight.
         repository.epoch = state.epoch;
+        if should_rebaseline {
+            state.generation = platform.and_then(|host| host.clipboard_generation().ok());
+        }
         Ok(())
     }
     pub fn poll(&self, platform: &dyn ClipboardHost, now_ms: i64) -> Result<()> {
@@ -548,8 +588,39 @@ impl HistoryService {
         }
         Ok(())
     }
+    /// Idempotent retry when monitoring previously failed during startup.
+    pub fn ensure_monitoring(self: &Arc<Self>) -> Result<()> {
+        {
+            let watcher_guard = self
+                .watcher
+                .lock()
+                .map_err(|_| anyhow::anyhow!("clipboard watcher unavailable"))?;
+            if watcher_guard.is_some() {
+                drop(watcher_guard);
+                let mut state = self.state()?;
+                state.monitoring_unavailable = false;
+                if state.notice == Some(HistoryNotice::MonitoringUnavailable) {
+                    state.notice = None;
+                }
+                return Ok(());
+            }
+        }
+        let platform = self
+            .watcher_platform
+            .lock()
+            .map_err(|_| anyhow::anyhow!("clipboard platform unavailable"))?
+            .clone();
+        if let Some(platform) = platform {
+            self.start(platform)?;
+        }
+        Ok(())
+    }
+
     /// The clipboard-rs watcher retains only a Weak service; Drop requests shutdown.
     pub fn start(self: &Arc<Self>, platform: Arc<dyn ClipboardHost>) -> Result<()> {
+        if let Ok(mut saved) = self.watcher_platform.lock() {
+            *saved = Some(platform.clone());
+        }
         // An optional history policy or pasteboard failure must not stop Launcher startup.
         if self.maintain(platform.as_ref()).is_err() {
             self.state()?.notice = Some(HistoryNotice::CaptureUnavailable);
@@ -560,38 +631,54 @@ impl HistoryService {
                 state.generation = platform.clipboard_generation().ok();
             }
         }
-        let service = Arc::downgrade(self);
-        let maintenance_platform = platform.clone();
-        let (stop, receiver) = std::sync::mpsc::channel();
-        let maintenance = std::thread::Builder::new()
-            .name("clipboard-policy".into())
-            .spawn(move || {
-                loop {
-                    let wait = match service.upgrade() {
-                        Some(service) => service.maintenance_wait(),
-                        None => break,
-                    };
-                    match receiver.recv_timeout(wait) {
-                        Ok(MaintenanceEvent::Stop)
-                        | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
-                        Ok(MaintenanceEvent::Changed)
-                        | Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-                    }
-                    let Some(service) = service.upgrade() else {
-                        break;
-                    };
-                    // Errors remain local and fail closed; the next tick retries without reading a body.
-                    let _ = service.maintain(maintenance_platform.as_ref());
-                }
-            });
-        if maintenance.is_ok() {
-            *self
+        {
+            let mut maintenance_guard = self
                 .maintenance
                 .lock()
-                .map_err(|_| anyhow::anyhow!("clipboard policy worker unavailable"))? =
-                Some(Maintenance(stop));
-        } else {
-            self.state()?.notice = Some(HistoryNotice::CaptureUnavailable);
+                .map_err(|_| anyhow::anyhow!("clipboard policy worker unavailable"))?;
+            if maintenance_guard.is_none() {
+                let service = Arc::downgrade(self);
+                let maintenance_platform = platform.clone();
+                let (stop, receiver) = std::sync::mpsc::channel();
+                let maintenance = std::thread::Builder::new()
+                    .name("clipboard-policy".into())
+                    .spawn(move || {
+                        loop {
+                            let wait = match service.upgrade() {
+                                Some(service) => service.maintenance_wait(),
+                                None => break,
+                            };
+                            match receiver.recv_timeout(wait) {
+                                Ok(MaintenanceEvent::Stop)
+                                | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                                Ok(MaintenanceEvent::Changed)
+                                | Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                            }
+                            let Some(service) = service.upgrade() else {
+                                break;
+                            };
+                            // Errors remain local and fail closed; the next tick retries without reading a body.
+                            let _ = service.maintain(maintenance_platform.as_ref());
+                        }
+                    });
+                if maintenance.is_ok() {
+                    *maintenance_guard = Some(Maintenance(stop));
+                } else {
+                    self.state()?.notice = Some(HistoryNotice::CaptureUnavailable);
+                }
+            }
+        }
+        let mut watcher_guard = self
+            .watcher
+            .lock()
+            .map_err(|_| anyhow::anyhow!("clipboard watcher unavailable"))?;
+        if watcher_guard.is_some() {
+            let mut state = self.state()?;
+            state.monitoring_unavailable = false;
+            if state.notice == Some(HistoryNotice::MonitoringUnavailable) {
+                state.notice = None;
+            }
+            return Ok(());
         }
         let service = Arc::downgrade(self);
         let capture_platform = platform.clone();
@@ -613,14 +700,30 @@ impl HistoryService {
             Ok(watcher) => watcher,
             Err(_) => {
                 let mut state = self.state()?;
+                state.monitoring_unavailable = true;
                 state.notice = Some(HistoryNotice::MonitoringUnavailable);
                 return Ok(());
             }
         };
-        *self
-            .watcher
-            .lock()
-            .map_err(|_| anyhow::anyhow!("clipboard watcher unavailable"))? = Some(watcher);
+        *watcher_guard = Some(watcher);
+        drop(watcher_guard);
+        let should_baseline = {
+            let state = self.state()?;
+            state.feature_enabled && state.recording
+        };
+        let generation = should_baseline
+            .then(|| platform.clipboard_generation().ok())
+            .flatten();
+        let mut state = self.state()?;
+        state.monitoring_unavailable = false;
+        if state.notice == Some(HistoryNotice::MonitoringUnavailable) {
+            state.notice = None;
+        }
+        if state.feature_enabled && state.recording {
+            // Re-establish the generation baseline after monitoring recovers so old
+            // clipboard content copied while unmonitored is never backfilled.
+            state.generation = generation;
+        }
         Ok(())
     }
 }
@@ -628,7 +731,10 @@ impl PolicyState {
     fn status(&self) -> HistoryStatus {
         let available = self.feature_enabled && self.repository_available;
         HistoryStatus {
-            recording: available && self.recording && self.policy.paused_until_ms.is_none(),
+            recording: available
+                && !self.monitoring_unavailable
+                && self.recording
+                && self.policy.paused_until_ms.is_none(),
             recording_enabled: self.recording,
             policy: self.policy,
             available,
@@ -636,6 +742,8 @@ impl PolicyState {
                 Some(HistoryNotice::FeatureDisabled)
             } else if !self.repository_available {
                 Some(HistoryNotice::StorageUnavailable)
+            } else if self.monitoring_unavailable {
+                Some(HistoryNotice::MonitoringUnavailable)
             } else {
                 self.notice
                     .or_else(|| self.policy.paused_until_ms.map(|_| HistoryNotice::Paused))

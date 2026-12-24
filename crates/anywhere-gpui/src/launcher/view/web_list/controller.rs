@@ -26,12 +26,12 @@ impl LauncherView {
         let Some(invocation_id) = self.web_list.model.invocation_id.clone() else {
             return;
         };
-        cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(80))
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                if this.screen != Screen::WebList
+        self.web_list.pending.schedule(
+            Duration::from_millis(80),
+            cx,
+            move |this, pending_rev, cx| {
+                if !this.web_list.pending.take_if_current(pending_rev)
+                    || this.screen != Screen::WebList
                     || !this.presence.presented
                     || this.web_list.model.invocation_id.as_deref() != Some(invocation_id.as_str())
                     || this.web_list.model.revision != revision
@@ -39,12 +39,12 @@ impl LauncherView {
                     return;
                 }
                 this.query_web_list_revision(invocation_id, revision, cx);
-            });
-        })
-        .detach();
+            },
+        );
     }
 
     pub(in crate::launcher::view) fn request_web_list_query(&mut self, cx: &mut Context<Self>) {
+        self.web_list.pending.cancel();
         let revision = self.web_list.model.next_query_revision();
         let Some(invocation_id) = self.web_list.model.invocation_id.clone() else {
             return;
@@ -61,6 +61,7 @@ impl LauncherView {
         let Some(live) = self.live.clone() else {
             return;
         };
+        self.web_list.pending.record_dispatched();
         let query = self.web_list.model.query.clone();
         let receiver = live.query_web_list(invocation_id.clone(), query, revision);
         self.poll_web_list(receiver, invocation_id, revision, cx);
@@ -73,33 +74,30 @@ impl LauncherView {
         revision: u64,
         cx: &mut Context<Self>,
     ) {
-        cx.spawn(async move |this, cx| {
-            let result = receiver
-                .await
-                .unwrap_or_else(|_| Err("web list channel closed".to_owned()));
-            let _ = this.update(cx, |this, cx| {
-                if this.screen != Screen::WebList
-                    || !this.presence.presented
-                    || this.web_list.model.invocation_id.as_deref() != Some(invocation_id.as_str())
-                    || this.web_list.model.revision != revision
-                {
-                    return;
-                }
-                match result {
-                    Ok(snapshot) => {
-                        if this.web_list.model.apply_snapshot(snapshot) {
-                            this.reveal_result_row(this.web_list.model.selected);
-                            this.clear_notice();
-                        }
-                    }
-                    Err(error) => {
-                        this.web_list.model.fail(&invocation_id, revision, error);
+        let guard_id = invocation_id.clone();
+        self.poll_tool_request(
+            receiver,
+            move |this| {
+                this.screen == Screen::WebList
+                    && this.presence.presented
+                    && this.web_list.model.invocation_id.as_deref() == Some(guard_id.as_str())
+                    && this.web_list.model.revision == revision
+            },
+            move |this, result, _| match result {
+                Ok(snapshot) => {
+                    if this.web_list.model.apply_snapshot(snapshot) {
+                        this.web_list.pending.record_accepted();
+                        this.reveal_result_row(this.web_list.model.selected);
+                        this.clear_notice();
                     }
                 }
-                cx.notify();
-            });
-        })
-        .detach();
+                Err(error) => {
+                    let message = error.unwrap_or_else(|| "web list channel closed".to_owned());
+                    this.web_list.model.fail(&invocation_id, revision, message);
+                }
+            },
+            cx,
+        );
     }
 
     pub(in crate::launcher::view) fn run_web_list_primary_action(
@@ -107,12 +105,12 @@ impl LauncherView {
         cx: &mut Context<Self>,
     ) {
         let (Some(item), Some(action)) = (
-            self.web_list.model.selected_item().cloned(),
-            self.web_list.model.primary_action().cloned(),
+            self.web_list.model.selected_item(),
+            self.web_list.model.primary_action(),
         ) else {
             return;
         };
-        self.execute_web_list_item_action(item.id, action.id, cx);
+        self.execute_web_list_item_action(item.id.clone(), action.id.clone(), cx);
     }
 
     pub(in crate::launcher::view) fn execute_web_list_item_action(
@@ -138,42 +136,38 @@ impl LauncherView {
         self.web_list.model.close_actions();
         let receiver =
             live.execute_web_list_action(invocation_id.clone(), revision, item_id, action_id);
-        cx.spawn(async move |this, cx| {
-            let result = receiver
-                .await
-                .unwrap_or_else(|_| Err("web list action channel closed".to_owned()));
-            let _ = this.update(cx, |this, cx| {
-                if this.screen != Screen::WebList
-                    || !this.presence.presented
-                    || this.web_list.model.invocation_id.as_deref() != Some(invocation_id.as_str())
-                    || this.web_list.model.revision != revision
-                {
-                    return;
-                }
-                match result {
-                    Ok(outcome) => {
-                        if outcome.close_window {
-                            this.finish_native_list(Screen::WebList, cx);
-                        } else {
-                            if let Some(message) = outcome.message {
-                                this.show_hud_toast(
-                                    message,
-                                    IconName::Check,
-                                    components::NoticeKind::Success,
-                                    cx,
-                                );
-                            }
-                            this.request_web_list_query(cx);
+        self.poll_tool_request(
+            receiver,
+            move |this| {
+                this.screen == Screen::WebList
+                    && this.presence.presented
+                    && this.web_list.model.invocation_id.as_deref() == Some(invocation_id.as_str())
+                    && this.web_list.model.revision == revision
+            },
+            |this, result, cx| match result {
+                Ok(outcome) => {
+                    if outcome.close_window {
+                        this.finish_native_list(Screen::WebList, cx);
+                    } else {
+                        if let Some(message) = outcome.message {
+                            this.show_hud_toast(
+                                message,
+                                IconName::Check,
+                                components::NoticeKind::Success,
+                                cx,
+                            );
                         }
-                    }
-                    Err(error) => {
-                        this.set_notice(error, components::NoticeKind::Error);
+                        this.request_web_list_query(cx);
                     }
                 }
-                cx.notify();
-            });
-        })
-        .detach();
+                Err(error) => {
+                    let message =
+                        error.unwrap_or_else(|| "web list action channel closed".to_owned());
+                    this.set_notice(message, components::NoticeKind::Error);
+                }
+            },
+            cx,
+        );
         cx.notify();
     }
 
@@ -201,33 +195,23 @@ impl LauncherView {
         {
             return KeyFlow::Continue;
         }
-        match input.key {
-            "down" => {
-                self.web_list.model.select_action_next();
-                self.web_list
-                    .actions_scroll
-                    .scroll_to_item(self.web_list.model.action_selected);
-            }
-            "up" => {
-                self.web_list.model.select_action_previous();
-                self.web_list
-                    .actions_scroll
-                    .scroll_to_item(self.web_list.model.action_selected);
-            }
-            "enter" | "return" => {
+        let scroll = self.web_list.actions_scroll.clone();
+        self.handle_action_menu_key(
+            input.key,
+            &scroll,
+            |this, down| this.web_list.model.step_action(down),
+            |this, cx| {
                 if let (Some(item), Some(action)) = (
-                    self.web_list.model.selected_item().cloned(),
-                    self.web_list.model.selected_action().cloned(),
+                    this.web_list.model.selected_item(),
+                    this.web_list.model.selected_action(),
                 ) {
-                    self.execute_web_list_item_action(item.id, action.id, cx);
-                    return KeyFlow::Handled;
+                    this.execute_web_list_item_action(item.id.clone(), action.id.clone(), cx);
                 }
-            }
-            "escape" => self.web_list.model.close_actions(),
-            _ => return KeyFlow::Handled,
-        }
-        cx.notify();
-        KeyFlow::Handled
+                false
+            },
+            |this| this.web_list.model.close_actions(),
+            cx,
+        )
     }
 
     pub(in crate::launcher::view) fn handle_web_list_key(
@@ -237,27 +221,23 @@ impl LauncherView {
         cx: &mut Context<Self>,
     ) {
         match input.key {
-            "down" => {
-                self.web_list.model.select_next();
-                self.reveal_result_row(self.web_list.model.selected);
-                cx.notify();
-            }
-            "up" => {
-                self.web_list.model.select_previous();
-                self.reveal_result_row(self.web_list.model.selected);
-                cx.notify();
+            "down" | "up" => {
+                self.select_and_reveal(
+                    |this| this.web_list.model.step_row(input.key == "down"),
+                    cx,
+                );
             }
             "enter" | "return" => self.run_web_list_primary_action(cx),
-            "escape" => {
-                if !self.web_list.model.query.is_empty() {
-                    self.web_list.clear_input(window, cx);
-                    self.web_list.model.set_query(String::new());
-                    self.schedule_web_list_query(cx);
-                    cx.notify();
-                } else {
-                    self.go_back(window, cx);
-                }
-            }
+            "escape" => self.clear_query_or_go_back(
+                !self.web_list.model.query.is_empty(),
+                |this, window, cx| {
+                    this.web_list.clear_input(window, cx);
+                    this.web_list.model.set_query(String::new());
+                    this.schedule_web_list_query(cx);
+                },
+                window,
+                cx,
+            ),
             _ => {}
         }
     }

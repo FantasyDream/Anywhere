@@ -91,7 +91,7 @@ impl Resolver {
                     captured_at_ms: capture.captured_at_ms,
                 })
                 .collect(),
-            candidates: presentations(&prepared.set.candidates, &session.state.candidates),
+            candidates: candidate_list(&prepared.set.candidates, &session.state.candidates),
             candidate_list_version: session.state.candidate_list_version,
             diagnostics: {
                 let mut diagnostics = prepared.diagnostics;
@@ -117,7 +117,7 @@ impl Resolver {
                 .take(256)
                 .collect();
         }
-        if !Arc::ptr_eq(&state.candidates, &session.state.candidates) {
+        if !CandidateList::ptr_eq(&state.candidates, &session.state.candidates) {
             let append = session.input_mode == InputMode::FileSearch
                 && state.candidates.starts_with(&session.state.candidates);
             if !append || session.state.candidate_list_version == 0 {
@@ -246,4 +246,20 @@ fn presentations(
             .map(|candidate| candidate.presentation.clone())
             .collect(),
     )
+}
+
+fn candidate_list(candidates: &[Candidate], previous: &CandidateList) -> CandidateList {
+    if candidates.len() == previous.len()
+        && candidates
+            .iter()
+            .map(|candidate| &candidate.presentation)
+            .eq(previous.iter())
+    {
+        return previous.clone();
+    }
+    candidates
+        .iter()
+        .map(|candidate| candidate.presentation.clone())
+        .collect::<Vec<_>>()
+        .into()
 }

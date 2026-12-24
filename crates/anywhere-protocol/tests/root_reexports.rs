@@ -1,14 +1,13 @@
 use anywhere_protocol::{
-    canonical_context_type, is_json_context, ActionId, ActionResult, ActionStatus, Availability,
-    AvailabilityState, CandidateId, CandidateKind, CandidatePresentation,
-    ContextCapturePresentation, ContextCaptureStatus, ContextId, ContextKey, ContextMatcher,
-    ContextPresentation, ContextSource, ContextTypeId, ExecutionSessionDetail, ExecutionSessionId,
-    ExecutionSessionStatus, ExecutionSessionSummary, FileObjectKind, FileSearchFilter,
-    FileSearchProgress, GroupId, HostView, IconDescriptor, InputMode, LauncherState, ProviderId,
-    Revision, Scope, ScopeEntry, SearchSourcePresentation, SearchSourceState, SessionId,
-    APPLICATION, DIRECTORY, FILE, FILE_SELECTION, GIT_REPOSITORY, JAVA_SPRING_BOOT, JSON_DOCUMENT,
-    JSON_LEGACY, LAUNCHER_ENTRY_CONTEXT, PROJECT_GRADLE, PROJECT_MAVEN, PROJECT_NODE, PROJECT_RUST,
-    TEXT, URL,
+    ActionId, ActionResult, ActionStatus, Availability, AvailabilityState, CandidateId,
+    CandidateKind, CandidatePresentation, ContextCapturePresentation, ContextCaptureStatus,
+    ContextId, ContextKey, ContextMatcher, ContextPresentation, ContextSource, ContextTypeId,
+    ExecutionSessionDetail, ExecutionSessionId, ExecutionSessionStatus, ExecutionSessionSummary,
+    FileObjectKind, FileSearchFilter, FileSearchProgress, GroupId, HostView, IconDescriptor,
+    InputMode, LauncherState, ProviderId, Revision, Scope, ScopeEntry, SearchSourcePresentation,
+    SearchSourceState, SessionId, APPLICATION, DIRECTORY, FILE, FILE_SELECTION, GIT_REPOSITORY,
+    JAVA_SPRING_BOOT, JSON_DOCUMENT, LAUNCHER_ENTRY_CONTEXT, PROJECT_GRADLE, PROJECT_MAVEN,
+    PROJECT_NODE, PROJECT_RUST, TEXT, URL,
 };
 
 #[test]
@@ -56,7 +55,6 @@ fn root_paths_keep_the_existing_protocol_surface() {
     assert_eq!(TEXT, "core.text");
     assert_eq!(URL, "core.url");
     assert_eq!(JSON_DOCUMENT, "json.document");
-    assert_eq!(JSON_LEGACY, "core.json");
     assert_eq!(FILE, "core.file");
     assert_eq!(FILE_SELECTION, "core.file_selection");
     assert_eq!(DIRECTORY, "core.directory");
@@ -67,6 +65,4 @@ fn root_paths_keep_the_existing_protocol_surface() {
     assert_eq!(PROJECT_GRADLE, "project.gradle");
     assert_eq!(JAVA_SPRING_BOOT, "java.spring_boot");
     assert_eq!(PROJECT_NODE, "project.node");
-    assert!(is_json_context(JSON_LEGACY));
-    assert_eq!(canonical_context_type(JSON_LEGACY), JSON_DOCUMENT);
 }

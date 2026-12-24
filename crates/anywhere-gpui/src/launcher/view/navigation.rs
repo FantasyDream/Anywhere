@@ -21,6 +21,19 @@ impl LauncherView {
         self.activate_from_entry(input_mode, true, window, cx)
     }
 
+    pub(crate) fn live_session_id(&self) -> Option<anywhere_protocol::SessionId> {
+        self.live_state.session_id
+    }
+
+    pub(crate) fn wait_for_frontmost(
+        &self,
+        session_id: anywhere_protocol::SessionId,
+    ) -> Option<crate::host::HostRequest<()>> {
+        self.live
+            .as_ref()
+            .map(|live| live.wait_for_frontmost(session_id))
+    }
+
     pub fn activate_from_menu(
         &mut self,
         input_mode: InputMode,
@@ -51,21 +64,110 @@ impl LauncherView {
         }
         self.cancel_activation_prefill();
         self.live_state.generation = self.live_state.generation.wrapping_add(1);
-        self.reset_for_activation(InputMode::Search, window, cx);
+        let input_mode = self
+            .live
+            .as_ref()
+            .map_or(InputMode::CapturedEnvironment, |live| {
+                live.shortcut_input_mode(&binding)
+            });
+        self.reset_for_activation(input_mode, window, cx);
         self.presence.presented = true;
         self.pending_shortcut_execution = Some(binding);
-        self.shortcuts.resolving = None;
-        self.begin_new_activation(InputMode::Search, cx);
+        self.shortcuts.cancel_resolving();
+        self.begin_new_activation(input_mode, cx);
         true
     }
 
     fn clipboard_shelf_feature_enabled(&self) -> bool {
+        if self.settings_editor.initialized || !self.settings_editor.model.features.is_empty() {
+            self.settings_editor
+                .model
+                .features
+                .iter()
+                .find(|feature| feature.key == "clipboard")
+                .is_none_or(|feature| feature.enabled)
+        } else if let Some(live) = &self.live {
+            live.is_feature_enabled("clipboard")
+        } else {
+            true
+        }
+    }
+
+    pub(in crate::launcher::view) fn ensure_settings_controls_only(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.kind != ViewKind::Main || self.settings_editor.initialized {
+            return;
+        }
+        let draft = self.settings_editor.draft.clone();
         self.settings_editor
-            .model
-            .features
-            .iter()
-            .find(|feature| feature.key == "clipboard")
-            .is_none_or(|feature| feature.enabled)
+            .ensure_controls(&draft, self.locale, window, cx);
+        self.shortcuts
+            .ensure_controls(&draft, self.locale, window, cx);
+    }
+
+    pub(in crate::launcher::view) fn ensure_settings_initialized(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.kind != ViewKind::Main || self.settings_editor.initialized {
+            return;
+        }
+        let selected = self.settings_editor.model.selected;
+        let login_item_error = self.settings_editor.model.login_item_error.clone();
+        let mut settings = self
+            .live
+            .as_ref()
+            .and_then(|live| live.settings_snapshot().ok())
+            .map(SettingsModel::from_snapshot)
+            .unwrap_or_default();
+        settings.selected = selected;
+        settings.login_item_error = login_item_error;
+        settings.error = self
+            .live
+            .as_ref()
+            .and_then(|live| live.search_access_error());
+        self.settings_editor.ensure_initialized(
+            settings,
+            &self.preferences,
+            self.locale,
+            window,
+            cx,
+        );
+        self.shortcuts
+            .ensure_controls(&self.preferences, self.locale, window, cx);
+    }
+
+    pub(in crate::launcher::view) fn unload_settings_if_idle(&mut self) {
+        if self.kind == ViewKind::Main
+            && !self.is_settings_surface()
+            && self.settings_editor.initialized
+            && self.settings_editor.can_unload()
+            && self.shortcuts.context_draft.is_none()
+            && self.clipboard.controls.confirmation.is_none()
+        {
+            self.settings_editor.unload_controls();
+            self.shortcuts.unload_controls();
+        }
+    }
+
+    fn unavailable_runtime_notice(&self) -> Option<(String, components::NoticeKind)> {
+        match self.runtime_state {
+            RuntimeState::Starting => Some((
+                l10n::starting_anywhere(self.locale),
+                components::NoticeKind::Info,
+            )),
+            RuntimeState::Failed => Some((
+                self.notice
+                    .clone()
+                    .unwrap_or_else(|| l10n::launcher_startup_failed(self.locale)),
+                components::NoticeKind::Error,
+            )),
+            RuntimeState::Preview | RuntimeState::Ready => None,
+        }
     }
 
     pub(super) fn activate_from_entry(
@@ -75,24 +177,8 @@ impl LauncherView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if matches!(
-            self.runtime_state,
-            RuntimeState::Starting | RuntimeState::Failed
-        ) {
+        if let Some((message, kind)) = self.unavailable_runtime_notice() {
             self.presence.presented = true;
-            let (message, kind) = match self.runtime_state {
-                RuntimeState::Starting => (
-                    l10n::starting_anywhere(self.locale),
-                    components::NoticeKind::Info,
-                ),
-                RuntimeState::Failed => (
-                    self.notice
-                        .clone()
-                        .unwrap_or_else(|| l10n::launcher_startup_failed(self.locale)),
-                    components::NoticeKind::Error,
-                ),
-                RuntimeState::Preview | RuntimeState::Ready => unreachable!(),
-            };
             self.set_notice(message, kind);
             self.resize_window_for_screen(window, cx);
             self.focus_launcher_input(window, cx);
@@ -206,8 +292,7 @@ impl LauncherView {
             self.close_browser_workbench(cx);
             self.parent_workspace = None;
         }
-        self.pending_shortcut_execution = None;
-        self.shortcuts.resolving = None;
+        self.cancel_pending_shortcut_execution();
         self.cancel_activation_prefill();
         let previous_mode = self.input_mode;
         self.screen = Screen::Launcher;
@@ -259,14 +344,29 @@ impl LauncherView {
         cx.notify();
     }
 
+    pub(super) fn cancel_pending_shortcut_execution(&mut self) {
+        self.pending_shortcut_execution = None;
+        self.shortcuts.cancel_resolving();
+        self.model.clear_shortcut_choices();
+    }
+
     pub(super) fn try_start_pending_action_shortcut(&mut self, cx: &mut Context<Self>) {
+        if self.is_settings_surface() || self.screen != Screen::Launcher || !self.presence.presented
+        {
+            self.pending_shortcut_execution = None;
+            return;
+        }
         if self.shortcuts.resolving.is_some() {
             return;
         }
         let Some(binding) = self.pending_shortcut_execution.take() else {
             return;
         };
-        if self.model.revision == 0 {
+        let has_snapshot = self
+            .live_state
+            .session_id
+            .is_some_and(|session_id| self.model.has_session_snapshot(session_id));
+        if !has_snapshot {
             self.pending_shortcut_execution = Some(binding);
             return;
         }
@@ -278,19 +378,22 @@ impl LauncherView {
         binding: ActionShortcutBinding,
         cx: &mut Context<Self>,
     ) {
-        if self.shortcuts.resolving.is_some() {
+        if self.is_settings_surface() || self.shortcuts.resolving.is_some() {
             return;
         }
         let (Some(live), Some(session_id)) = (self.live.clone(), self.live_state.session_id) else {
             return;
         };
         let action_id = binding.action_id.clone();
+        self.shortcuts.resolve_generation = self.shortcuts.resolve_generation.wrapping_add(1);
+        let resolve_generation = self.shortcuts.resolve_generation;
         self.shortcuts.resolving = Some(action_id.clone());
+        self.shortcuts.resolving_screen = Some(self.screen);
         let request = live.wait_action_shortcut(session_id, self.model.revision, binding);
         self.poll_host_result(
             request,
             move |this, result, cx| {
-                this.apply_shortcut_resolution(action_id, result, cx);
+                this.apply_shortcut_resolution(resolve_generation, action_id, result, cx);
             },
             cx,
         );
@@ -313,23 +416,7 @@ impl LauncherView {
         if self.kind != ViewKind::Main {
             return false;
         }
-        if matches!(
-            self.runtime_state,
-            RuntimeState::Starting | RuntimeState::Failed
-        ) {
-            let (message, kind) = match self.runtime_state {
-                RuntimeState::Starting => (
-                    l10n::starting_anywhere(self.locale),
-                    components::NoticeKind::Info,
-                ),
-                RuntimeState::Failed => (
-                    self.notice
-                        .clone()
-                        .unwrap_or_else(|| l10n::launcher_startup_failed(self.locale)),
-                    components::NoticeKind::Error,
-                ),
-                RuntimeState::Preview | RuntimeState::Ready => unreachable!(),
-            };
+        if let Some((message, kind)) = self.unavailable_runtime_notice() {
             self.set_notice(message, kind);
             cx.notify();
             return false;
@@ -339,18 +426,16 @@ impl LauncherView {
             self.schedule_settings_focus(window, cx);
             return true;
         }
+        self.cancel_pending_shortcut_execution();
         self.cancel_activation_prefill();
         self.close_preview(cx);
         self.retire_active_tool_screen(Screen::Settings, cx);
         self.close_web_surface(cx);
+        self.ensure_settings_initialized(window, cx);
         self.screen = Screen::Settings;
         self.settings_editor.dismiss_on_done = dismiss_on_done;
         self.root_navigation_open = false;
-        self.shortcuts.recording = None;
-        self.settings_editor.action_picker_open = false;
-        self.shortcuts.pending_action = None;
-        self.shortcuts.pending_value = None;
-        self.shortcuts.context_draft = None;
+        self.reset_shortcut_editing_state();
         self.presence.presented = true;
         self.notice = None;
         self.resize_window_for_screen(window, cx);
@@ -409,11 +494,11 @@ impl LauncherView {
             Screen::Settings if self.settings_modal_active() => {
                 self.focus_active_settings_modal(window, cx);
             }
-            Screen::Settings => self
-                .settings_editor
-                .controls()
-                .focus_handle
-                .focus(window, cx),
+            Screen::Settings => {
+                if let Some(controls) = &self.settings_editor.controls {
+                    controls.focus_handle.focus(window, cx);
+                }
+            }
             Screen::WebPackages => {
                 if !self.surface_focus_handle.contains_focused(window, cx) {
                     self.surface_focus_handle.focus(window, cx);
@@ -431,21 +516,37 @@ impl LauncherView {
         let Some(live) = self.live.clone() else {
             return;
         };
+        self.poll_shortcut_catalog_request(live.shortcut_catalog(), cx);
+    }
+
+    pub(in crate::launcher::view) fn poll_shortcut_catalog_request(
+        &mut self,
+        request: crate::host::HostRequest<Vec<crate::host::ShortcutCatalogAction>>,
+        cx: &mut Context<Self>,
+    ) {
+        let session_gen = self.live_state.generation;
+        let settings_gen = self.settings_editor.lifecycle_generation;
+        let catalog_gen = self.shortcuts.catalog_generation;
         self.shortcuts.catalog_loading = true;
-        self.poll_host_result(
-            live.shortcut_catalog(),
+        self.poll_tool_request(
+            request,
+            move |this| {
+                this.live_state.generation == session_gen
+                    && this.is_settings_surface()
+                    && this.settings_editor.initialized
+                    && this.settings_editor.lifecycle_generation == settings_gen
+                    && this.shortcuts.catalog_generation == catalog_gen
+            },
             |this, result, _| {
                 this.shortcuts.catalog_loading = false;
                 match result {
                     Ok(actions) => {
                         this.shortcuts.catalog = actions;
                     }
-                    Err(error) if this.is_settings_surface() => {
+                    Err(Some(error)) => {
                         this.set_notice(error, components::NoticeKind::Error);
                     }
-                    Err(error) => {
-                        tracing::debug!(%error, "shortcut_catalog_failed_off_settings");
-                    }
+                    Err(None) => {}
                 }
             },
             cx,
@@ -549,8 +650,7 @@ impl LauncherView {
             crate::platform::remember_clipboard_shelf_position();
         }
         self.clipboard.controls.inspector = None;
-        self.pending_shortcut_execution = None;
-        self.shortcuts.resolving = None;
+        self.cancel_pending_shortcut_execution();
         self.shortcuts.catalog_loading = false;
         self.cancel_stream();
         self.live_state.generation = self.live_state.generation.wrapping_add(1);
@@ -579,6 +679,7 @@ impl LauncherView {
         if self.kind == ViewKind::ToolWindow {
             self.close_preview(cx);
             self.close_web_surface(cx);
+            self.close_plugin_workspace(cx);
             if let (Some(live), Some(id)) = (&self.live, self.live_state.session_id.take()) {
                 let _ = live.discard_session_now(id);
             }
@@ -601,7 +702,10 @@ impl LauncherView {
                 }
             }
         }
-        self.clipboard.controls.search_task = None;
+        self.browser.pending.cancel();
+        self.app_history.pending.cancel();
+        self.clipboard.pending.cancel();
+        self.web_list.pending.cancel();
         self.preview.selection_task = None;
         self.root_navigation_open = false;
         self.model.hide_object_actions();
@@ -618,6 +722,9 @@ impl LauncherView {
         if !self.presence.retained_workspace && !self.kind.is_auxiliary() {
             self.release_workspace(cx);
             return;
+        }
+        if self.screen == Screen::PluginWorkspace && self.presence.retained_workspace {
+            self.interrupt_plugin_workspace_for_hide();
         }
         if !self.presence.retained_workspace || self.screen != Screen::WebTool {
             self.close_web_surface(cx);
@@ -661,6 +768,7 @@ impl LauncherView {
 
     fn release_workspace(&mut self, cx: &mut Context<Self>) {
         self.presence.clear_retention();
+        self.close_plugin_workspace(cx);
         self.close_web_surface(cx);
         self.close_web_list(cx);
         self.close_browser_workbench(cx);
@@ -691,18 +799,12 @@ impl LauncherView {
         self.drop_render_images(evicted_icons, cx);
 
         let generation = self.live_state.generation;
-        let window_handle = self.window_handle;
-        let view = cx.weak_entity();
-        cx.defer(move |cx| {
-            let _ = window_handle.update(cx, |_, window, cx| {
-                let _ = view.update(cx, |this, cx| {
-                    if this.live_state.generation == generation
-                        && (!this.presence.presented || this.is_settings_surface())
-                    {
-                        this.clear_workspace_editors(window, cx);
-                    }
-                });
-            });
+        self.defer_on_window(cx, move |this, window, cx| {
+            if this.live_state.generation == generation
+                && (!this.presence.presented || this.is_settings_surface())
+            {
+                this.clear_workspace_editors(window, cx);
+            }
         });
         cx.notify();
     }

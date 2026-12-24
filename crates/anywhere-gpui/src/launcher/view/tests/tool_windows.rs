@@ -10,33 +10,20 @@ fn standalone_windows_construct_only_their_own_tool_editors(cx: &mut TestAppCont
         ViewKind::Tasks,
         ViewKind::ToolWindow,
     ] {
-        let (_, view) = cx
-            .update(|cx| {
-                gpui_kit::open_window(
-                    WindowOptions {
-                        show: false,
-                        focus: false,
-                        ..Default::default()
-                    },
+        let (_, view) = open_hidden_window(cx, move |window, cx| {
+            cx.new(|cx| {
+                LauncherView::build(
+                    window,
                     cx,
-                    |window, cx| {
-                        cx.new(|cx| {
-                            LauncherView::build(
-                                window,
-                                cx,
-                                LauncherModel::preview(Locale::En),
-                                Locale::En,
-                                None,
-                                None,
-                                kind,
-                            )
-                        })
-                    },
+                    LauncherModel::preview(Locale::En),
+                    Locale::En,
+                    None,
+                    None,
+                    kind,
                 )
             })
-            .unwrap();
-        cx.update(|cx| {
-            let view = view.read(cx);
+        });
+        read_view(cx, &view, |view, _| {
             assert!(view.input.is_none());
             assert!(view.content_input.is_none());
             assert!(view.settings_editor.controls.is_none());
@@ -194,7 +181,7 @@ fn open_live_web_tool(
 
 #[cfg(target_os = "macos")]
 #[gpui_kit::test]
-fn builtin_json_workspace_stages_automatically_and_hides_removal_actions(cx: &mut TestAppContext) {
+fn builtin_json_workspace_is_staged_as_native_not_as_a_web_package(cx: &mut TestAppContext) {
     let directory = tempfile::tempdir().unwrap();
     let plugins = directory.path().join("plugins");
     std::fs::create_dir_all(&plugins).unwrap();
@@ -208,46 +195,51 @@ fn builtin_json_workspace_stages_automatically_and_hides_removal_actions(cx: &mu
         .unwrap(),
     );
     let packages = live.web_packages().blocking_recv().unwrap().unwrap();
-    let json_pkg = packages
+    assert!(packages
+        .iter()
+        .all(|package| package.id != "dev.anywhere.json-workspace"));
+    let native = live.web_runtime().native_package_statuses().unwrap();
+    let json_pkg = native
         .iter()
         .find(|package| package.id == "dev.anywhere.json-workspace")
-        .expect("built-in JSON Workspace should load without manual import");
+        .expect("built-in JSON Workspace should be staged as a native package");
     assert!(json_pkg.builtin);
     assert!(json_pkg.enabled);
     assert!(json_pkg.available);
     assert!(!json_pkg.rollback);
 
     let (window, view) = open_view(cx);
-    cx.update_window(window, |_, _, cx| {
-        view.update(cx, |view, cx| {
-            view.screen = Screen::WebPackages;
-            view.presence.presented = true;
-            view.web.apply(packages);
-            view.web.selected = 0;
-            cx.notify();
-        });
-    })
-    .unwrap();
+    update_view_in_window(cx, window, &view, |view, cx, _| {
+        view.screen = Screen::WebPackages;
+        view.presence.presented = true;
+        view.web.apply(packages);
+        view.web.selected = 0;
+        cx.notify();
+    });
     sync_test_viewport_to_desired(cx, window, &view);
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        assert!(window.try_find("web-package-0").is_some());
+    render_and_update(cx, window, |window, _cx| {
+        assert!(window.try_find("web-package-0").is_none());
         assert!(window
             .try_find("web-toggle-dev.anywhere.json-workspace")
-            .is_some());
-        assert!(window.try_find("web-package-more").is_none());
-    })
-    .unwrap();
+            .is_none());
+    });
 }
 
 #[cfg(target_os = "macos")]
 #[gpui_kit::test]
-fn standalone_tool_window_is_unavailable_for_non_web_screens_and_available_for_builtin_json_workspace(
+fn standalone_tool_window_is_unavailable_for_non_web_screens_and_available_for_web_tool(
     cx: &mut TestAppContext,
 ) {
     let directory = tempfile::tempdir().unwrap();
     let plugins = directory.path().join("plugins");
     std::fs::create_dir_all(&plugins).unwrap();
+    let package_path = directory.path().join("web-tool.awplugin");
+    write_test_awplugin(
+        &package_path,
+        "dev.example.web-tool",
+        "Web Tool",
+        "Open Web Tool",
+    );
     let live = Arc::new(
         LiveLauncher::open_at(
             anywhere_core::application::frontend_runtime::RuntimePaths::new(
@@ -257,12 +249,22 @@ fn standalone_tool_window_is_unavailable_for_non_web_screens_and_available_for_b
         )
         .unwrap(),
     );
-    let (session_id, invocation_id, builtin_doc) = open_live_web_tool(
-        &live,
-        "JSON Workspace",
-        "web:dev.anywhere.json-workspace:open",
-    );
-    assert!(builtin_doc.builtin);
+    let review = live
+        .inspect_web_package(
+            package_path,
+            Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        )
+        .blocking_recv()
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    live.approve_web_package(review.token)
+        .blocking_recv()
+        .unwrap()
+        .unwrap();
+    let (session_id, invocation_id, web_doc) =
+        open_live_web_tool(&live, "Web Tool", "web:dev.example.web-tool:open");
+    assert!(!web_doc.builtin);
 
     let (window, view) = open_view(cx);
     for non_web_screen in [
@@ -270,7 +272,7 @@ fn standalone_tool_window_is_unavailable_for_non_web_screens_and_available_for_b
         Screen::Clipboard,
         Screen::ApplicationHistory,
     ] {
-        cx.update_window(window, |_, window, cx| {
+        update_window(cx, window, |window, cx| {
             view.update(cx, |view, cx| {
                 view.live = Some(live.clone());
                 view.presence.presented = true;
@@ -281,22 +283,17 @@ fn standalone_tool_window_is_unavailable_for_non_web_screens_and_available_for_b
             window.render_frame(cx);
             assert!(!view.read(cx).can_open_tool_window());
             assert!(window.try_find("page-open-window").is_none());
-        })
-        .unwrap();
+        });
     }
 
-    cx.update_window(window, |_, _window, cx| {
-        view.update(cx, |view, cx| {
-            view.screen = Screen::WebTool;
-            view.web_surface.invocation_id = Some(invocation_id.clone());
-            view.web_surface.document = Some(builtin_doc.clone());
-            cx.notify();
-        });
-    })
-    .unwrap();
+    update_view_in_window(cx, window, &view, |view, cx, _window| {
+        view.screen = Screen::WebTool;
+        view.web_surface.invocation_id = Some(invocation_id.clone());
+        view.web_surface.document = Some(web_doc.clone());
+        cx.notify();
+    });
     sync_test_viewport_to_desired(cx, window, &view);
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
+    render_and_update(cx, window, |window, cx| {
         assert!(view.read(cx).can_open_tool_window());
         assert!(window.try_find("page-open-window").is_none());
         window.click("web-tool-actions", cx);
@@ -305,8 +302,8 @@ fn standalone_tool_window_is_unavailable_for_non_web_screens_and_available_for_b
         assert!(window.try_find("web-tool-action-1").is_none());
         assert!(window.try_find("page-open-window").is_some());
         window.click("page-open-window", cx);
-    })
-    .unwrap();
+    });
+    cx.run_until_parked();
     let (child_handle, child) = cx.update(|cx| {
         let parent_view = view.read(cx);
         assert_eq!(parent_view.screen, Screen::Launcher);
@@ -314,7 +311,7 @@ fn standalone_tool_window_is_unavailable_for_non_web_screens_and_available_for_b
         (child_handle, child.upgrade().unwrap())
     });
     cx.run_until_parked();
-    cx.update_window(child_handle, |_, window, cx| {
+    update_window(cx, child_handle, |window, cx| {
         let child_view = child.read(cx);
         assert_eq!(child_view.screen, Screen::WebTool);
         assert!(child_view.kind == ViewKind::ToolWindow);
@@ -322,7 +319,7 @@ fn standalone_tool_window_is_unavailable_for_non_web_screens_and_available_for_b
             .web_surface
             .document
             .as_ref()
-            .is_some_and(|doc| doc.builtin && doc.handle != builtin_doc.handle));
+            .is_some_and(|doc| !doc.builtin && doc.handle != web_doc.handle));
         assert!(child_view
             .live
             .as_ref()
@@ -339,8 +336,7 @@ fn standalone_tool_window_is_unavailable_for_non_web_screens_and_available_for_b
         child.update(cx, |view, cx| {
             assert!(view.handle_web_view_escape_from_platform(window, cx));
         });
-    })
-    .unwrap();
+    });
     cx.update(|cx| {
         assert!(!cx.windows().contains(&child_handle));
         assert!(!child
@@ -399,7 +395,7 @@ fn tool_window_and_reopened_launcher_keep_independent_query_and_lifetime(cx: &mu
     assert!(!document.builtin);
 
     let (main, parent) = open_view(cx);
-    cx.update_window(main, |_, _, cx| {
+    update_window(cx, main, |_, cx| {
         parent.update(cx, |view, cx| {
             view.live = Some(live.clone());
             view.presence.presented = true;
@@ -409,11 +405,9 @@ fn tool_window_and_reopened_launcher_keep_independent_query_and_lifetime(cx: &mu
             view.web_surface.document = Some(document.clone());
             cx.notify();
         });
-    })
-    .unwrap();
+    });
     sync_test_viewport_to_desired(cx, main, &parent);
-    cx.update_window(main, |_, window, cx| {
-        window.render_frame(cx);
+    render_and_update(cx, main, |window, cx| {
         assert!(window.try_find("page-open-window").is_none());
         window.click("web-tool-actions", cx);
         window.render_frame(cx);
@@ -421,8 +415,8 @@ fn tool_window_and_reopened_launcher_keep_independent_query_and_lifetime(cx: &mu
         assert!(window.try_find("web-tool-action-1").is_none());
         assert!(window.try_find("page-open-window").is_some());
         window.click("page-open-window", cx);
-    })
-    .unwrap();
+    });
+    cx.run_until_parked();
     let (handle, child) = cx.update(|cx| {
         let view = parent.read(cx);
         assert_eq!(view.screen, Screen::Launcher);
@@ -431,14 +425,13 @@ fn tool_window_and_reopened_launcher_keep_independent_query_and_lifetime(cx: &mu
     });
     cx.run_until_parked();
     let new_session = live.reserve_activation().unwrap();
-    cx.update_window(main, |_, window, cx| {
+    update_window(cx, main, |window, cx| {
         parent.update(cx, |view, cx| {
             view.live_state.session_id = Some(new_session);
             set_input_value(view.search_input(), "separate", window, cx);
         });
-    })
-    .unwrap();
-    cx.update_window(handle, |_, window, cx| {
+    });
+    update_window(cx, handle, |window, cx| {
         let view = child.read(cx);
         assert_eq!(view.screen, Screen::WebTool);
         assert!(view.kind == ViewKind::ToolWindow);
@@ -466,8 +459,7 @@ fn tool_window_and_reopened_launcher_keep_independent_query_and_lifetime(cx: &mu
         child.update(cx, |view, cx| {
             assert!(view.handle_web_view_escape_from_platform(window, cx));
         });
-    })
-    .unwrap();
+    });
     cx.update(|cx| {
         assert!(!cx.windows().contains(&handle));
         assert_eq!(parent.read(cx).search_input().read(cx).value(), "separate");
@@ -505,7 +497,7 @@ fn live_web_packages_report_unsupported_host() {
 
 #[cfg(windows)]
 #[test]
-fn live_web_packages_load_builtin_json_workspace_on_windows() {
+fn live_web_packages_do_not_stage_native_json_workspace_on_windows() {
     let directory = tempfile::tempdir().unwrap();
     let live = LiveLauncher::open_at(
         anywhere_core::application::frontend_runtime::RuntimePaths::new(
@@ -519,8 +511,8 @@ fn live_web_packages_load_builtin_json_workspace_on_windows() {
             assert!(
                 packages
                     .iter()
-                    .any(|pkg| pkg.id == "dev.anywhere.json-workspace" && pkg.enabled),
-                "expected built-in JSON Workspace to be enabled on Windows: {packages:?}"
+                    .all(|pkg| pkg.id != "dev.anywhere.json-workspace"),
+                "native JSON Workspace must not remain a built-in Web package on Windows: {packages:?}"
             );
         }
         other => panic!("expected Web packages on Windows, got {other:?}"),
@@ -530,36 +522,28 @@ fn live_web_packages_load_builtin_json_workspace_on_windows() {
 #[gpui_kit::test]
 fn revoked_tool_window_exposes_reopen_state(cx: &mut TestAppContext) {
     let (window, view) = open_view(cx);
-    cx.update_window(window, |_, _, cx| {
-        view.update(cx, |view, cx| {
-            view.kind = ViewKind::ToolWindow;
-            view.live_state.session_id = None;
-            view.screen = Screen::UnsupportedTool;
-            view.presence.presented = true;
-            cx.notify();
-        });
-    })
-    .unwrap();
+    update_view_in_window(cx, window, &view, |view, cx, _| {
+        view.kind = ViewKind::ToolWindow;
+        view.live_state.session_id = None;
+        view.screen = Screen::UnsupportedTool;
+        view.presence.presented = true;
+        cx.notify();
+    });
     sync_test_viewport_to_desired(cx, window, &view);
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
+    render_and_update(cx, window, |window, _cx| {
         assert!(window.try_find("expired-tool-window").is_some());
-    })
-    .unwrap();
+    });
 }
 
 #[gpui_kit::test]
 fn returning_after_opening_a_web_tool_window_restores_the_launcher_entry(cx: &mut TestAppContext) {
     let (window, view) = open_view(cx);
-    cx.update_window(window, |_, window, cx| {
-        view.update(cx, |view, cx| {
-            view.presence.presented = true;
-            view.screen = Screen::WebTool;
-            view.go_back(window, cx);
-            assert_eq!(view.screen, Screen::Launcher);
-        });
-    })
-    .unwrap();
+    update_view_in_window(cx, window, &view, |view, cx, window| {
+        view.presence.presented = true;
+        view.screen = Screen::WebTool;
+        view.go_back(window, cx);
+        assert_eq!(view.screen, Screen::Launcher);
+    });
 }
 
 #[gpui_kit::test]
@@ -570,7 +554,7 @@ fn closing_tasks_with_an_inflight_reply_leaves_the_main_settings_draft_intact(
     use anywhere_protocol::ExecutionSessionStatus;
 
     let (main, launcher) = open_view(cx);
-    cx.update_window(main, |_, window, cx| {
+    update_window(cx, main, |window, cx| {
         launcher.update(cx, |view, cx| {
             assert!(view.open_settings(window, cx));
             view.settings_editor.draft.launch_at_login = !view.preferences.launch_at_login;
@@ -579,8 +563,7 @@ fn closing_tasks_with_an_inflight_reply_leaves_the_main_settings_draft_intact(
         window.press("escape", cx);
         window.render_frame(cx);
         assert!(window.try_find("settings-close-prompt").is_some());
-    })
-    .unwrap();
+    });
 
     let task = ExecutionRow {
         id: "task".into(),
@@ -596,40 +579,28 @@ fn closing_tasks_with_an_inflight_reply_leaves_the_main_settings_draft_intact(
         error: None,
     };
     let (sender, receiver) = tokio::sync::oneshot::channel();
-    let (tasks, tool) = cx
-        .update(|cx| {
-            gpui_kit::open_window(
-                WindowOptions {
-                    show: false,
-                    focus: false,
-                    ..Default::default()
-                },
+    let main_launcher = launcher.downgrade();
+    let window_task = task.clone();
+    let (tasks, tool) = open_hidden_window(cx, move |window, cx| {
+        let tool = cx.new(|cx| {
+            let mut view = LauncherView::build(
+                window,
                 cx,
-                |window, cx| {
-                    let tool = cx.new(|cx| {
-                        let mut view = LauncherView::build(
-                            window,
-                            cx,
-                            LauncherModel::preview(Locale::En),
-                            Locale::En,
-                            None,
-                            None,
-                            ViewKind::Tasks,
-                        );
-                        view.screen = Screen::Tasks;
-                        view.presence.presented = true;
-                        view.tasks.model.apply_rows(vec![task.clone()]);
-                        let request = view.tasks.model.begin_detail_request().unwrap();
-                        view.poll_task_detail(receiver, request, task.id.clone(), cx);
-                        view
-                    });
-                    cx.new(|cx| {
-                        crate::launcher::ToolWindowView::new(tool, launcher.downgrade(), window, cx)
-                    })
-                },
-            )
-        })
-        .unwrap();
+                LauncherModel::preview(Locale::En),
+                Locale::En,
+                None,
+                None,
+                ViewKind::Tasks,
+            );
+            view.screen = Screen::Tasks;
+            view.presence.presented = true;
+            view.tasks.model.apply_rows(vec![window_task.clone()]);
+            let request = view.tasks.model.begin_detail_request().unwrap();
+            view.poll_task_detail(receiver, request, window_task.id.clone(), cx);
+            view
+        });
+        cx.new(|cx| crate::launcher::ToolWindowView::new(tool, main_launcher, window, cx))
+    });
     let tool = cx.update(|cx| tool.read(cx).launcher.clone());
     cx.run_until_parked();
 
@@ -650,8 +621,7 @@ fn closing_tasks_with_an_inflight_reply_leaves_the_main_settings_draft_intact(
         assert!(tool.tasks.model.detail.is_none());
     });
 
-    cx.update_window(main, |_, window, cx| {
-        window.render_frame(cx);
+    render_and_update(cx, main, |window, cx| {
         assert!(window.try_find("settings-close-prompt").is_some());
         window.click("keep-editing", cx);
         launcher.update(cx, |view, cx| {
@@ -662,6 +632,101 @@ fn closing_tasks_with_an_inflight_reply_leaves_the_main_settings_draft_intact(
                 view.preferences.launch_at_login
             );
         });
-    })
-    .unwrap();
+    });
+}
+
+#[gpui_kit::test]
+fn stale_tool_window_callbacks_do_not_exit_or_corrupt_switched_pages(cx: &mut TestAppContext) {
+    use crate::launcher::view::tool_window::{OpenToolWindow, ToolWindowOpenOrigin};
+
+    let (main_win, main_view) = open_view(cx);
+    let (other_win, other_view) = open_view(cx);
+
+    let origin_1 = cx
+        .update_window(main_win, |_, _, cx| {
+            main_view.update(cx, |view, _| {
+                view.presence.presented = true;
+                view.screen = Screen::WebTool;
+                view.live_state.generation = 1;
+                view.live_state.session_id = Some(10);
+                view.web_surface.open_generation = 2;
+                view.web_surface.document = Some(WebDocument {
+                    handle: "doc-1".into(),
+                    origin: "app://tool-1".into(),
+                    entry: "index.html".into(),
+                    title: "Tool 1".into(),
+                    builtin: true,
+                });
+                view.tool_windows.opening = Some("doc-1".into());
+                ToolWindowOpenOrigin::Web {
+                    expected_handle: "doc-1".into(),
+                    generation: 1,
+                    session_id: Some(10),
+                    web_open_generation: 2,
+                }
+            })
+        })
+        .unwrap();
+
+    // Switching pages before open completes must register the window without exiting the new screen.
+    update_window(cx, main_win, |window, cx| {
+        main_view.update(cx, |view, cx| {
+            view.screen = Screen::Clipboard;
+            view.finish_open_tool_window_ok(
+                &origin_1,
+                Some(OpenToolWindow {
+                    key: "doc-1".into(),
+                    handle: other_win,
+                    view: other_view.downgrade(),
+                }),
+                window,
+                cx,
+            );
+            assert!(view.tool_windows.opening.is_none());
+            assert_eq!(view.tool_windows.open.len(), 1);
+            assert_eq!(view.screen, Screen::Clipboard);
+        });
+    });
+
+    // Replacing the WebTool document must keep newer `opening` intact and ignore stale Err callbacks.
+    let origin_2 = cx
+        .update_window(main_win, |_, _, cx| {
+            main_view.update(cx, |view, cx| {
+                view.screen = Screen::WebTool;
+                view.web_surface.open_generation = 3;
+                view.web_surface.document = Some(WebDocument {
+                    handle: "doc-2".into(),
+                    origin: "app://tool-2".into(),
+                    entry: "index.html".into(),
+                    title: "Tool 2".into(),
+                    builtin: true,
+                });
+                view.tool_windows.opening = Some("doc-2".into());
+                view.finish_open_tool_window_err(&origin_1, "stale failure".into(), cx);
+                assert_eq!(view.tool_windows.opening.as_deref(), Some("doc-2"));
+                assert!(view.notice.is_none());
+                assert_eq!(view.screen, Screen::WebTool);
+                ToolWindowOpenOrigin::Web {
+                    expected_handle: "doc-2".into(),
+                    generation: 1,
+                    session_id: Some(10),
+                    web_open_generation: 3,
+                }
+            })
+        })
+        .unwrap();
+
+    // Current-origin failure shows notice and clears opening; current-origin success exits WebTool cleanly.
+    update_window(cx, main_win, |window, cx| {
+        main_view.update(cx, |view, cx| {
+            view.finish_open_tool_window_err(&origin_2, "current failure".into(), cx);
+            assert!(view.tool_windows.opening.is_none());
+            assert_eq!(view.notice.as_deref(), Some("current failure"));
+            view.clear_notice();
+            view.tool_windows.opening = Some("doc-2".into());
+            view.finish_open_tool_window_ok(&origin_2, None, window, cx);
+            assert!(view.tool_windows.opening.is_none());
+            assert_eq!(view.screen, Screen::Launcher);
+        });
+    });
 }

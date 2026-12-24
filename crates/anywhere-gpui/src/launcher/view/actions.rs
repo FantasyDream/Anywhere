@@ -33,38 +33,13 @@ pub(crate) fn bind_keys(cx: &mut gpui_kit::App) {
     cx.set_global(LauncherKeyBindingsInstalled);
 
     macro_rules! binding {
-        ($key:literal, $action:expr, $context:literal) => {
+        ($key:literal, $action:expr, $context:expr) => {
             crate::platform::primary_key_binding(concat!("secondary-", $key), $action, $context, cx)
         };
     }
-    let bindings = [
+    let mut bindings = vec![
         binding!(",", OpenSettings, "Anywhere"),
         binding!("q", QuitApp, "Anywhere"),
-        binding!("y", TogglePreview, "Launcher"),
-        binding!("y", TogglePreview, "FileSearch"),
-        binding!("y", TogglePreview, "Clipboard"),
-        binding!("y", TogglePreview, "ClipboardShelf"),
-        binding!("l", ClosePreviewToEditor, "Launcher"),
-        binding!("l", ClosePreviewToEditor, "FileSearch"),
-        binding!("l", ClosePreviewToEditor, "Clipboard"),
-        binding!("l", ClosePreviewToEditor, "ClipboardShelf"),
-        binding!("k", ToggleObjectActions, "Launcher"),
-        binding!("k", ToggleObjectActions, "FileSearch"),
-        binding!("k", ToggleObjectActions, "Clipboard"),
-        binding!("k", ToggleObjectActions, "ClipboardShelf"),
-        binding!("k", ToggleObjectActions, "ApplicationHistory"),
-        binding!("k", ToggleObjectActions, "WebList"),
-        binding!("k", ToggleObjectActions, "Tasks"),
-        binding!("r", RefreshPage, "Tasks"),
-        binding!("r", RefreshPage, "Clipboard"),
-        binding!("r", RefreshPage, "ClipboardShelf"),
-        binding!("r", RefreshPage, "ApplicationHistory"),
-        binding!("r", RefreshPage, "WebList"),
-        binding!("f", FocusSearch, "Tasks"),
-        binding!("f", FocusSearch, "Clipboard"),
-        binding!("f", FocusSearch, "ClipboardShelf"),
-        binding!("f", FocusSearch, "ApplicationHistory"),
-        binding!("f", FocusSearch, "WebList"),
         binding!("s", SaveSettings, "Settings"),
         binding!("enter", ToggleRootNavigation, "Launcher"),
         binding!("enter", CopyAndReturn, "ClipboardShelf"),
@@ -74,10 +49,50 @@ pub(crate) fn bind_keys(cx: &mut gpui_kit::App) {
         binding!("alt-down", SelectNextTaskFromDetail, "Tasks"),
         binding!("alt-up", SelectPreviousTaskFromDetail, "Tasks"),
     ];
+    for ctx in ["Launcher", "FileSearch", "Clipboard", "ClipboardShelf"] {
+        bindings.push(binding!("y", TogglePreview, ctx));
+        bindings.push(binding!("l", ClosePreviewToEditor, ctx));
+    }
+    for ctx in [
+        "Launcher",
+        "FileSearch",
+        "Clipboard",
+        "ClipboardShelf",
+        "ApplicationHistory",
+        "WebList",
+        "Tasks",
+        "PluginWorkspace",
+    ] {
+        bindings.push(binding!("k", ToggleObjectActions, ctx));
+    }
+    for ctx in [
+        "Tasks",
+        "Clipboard",
+        "ClipboardShelf",
+        "ApplicationHistory",
+        "WebList",
+        "PluginWorkspace",
+    ] {
+        bindings.push(binding!("r", RefreshPage, ctx));
+        bindings.push(binding!("f", FocusSearch, ctx));
+    }
     cx.bind_keys(bindings);
 }
 
 impl LauncherView {
+    fn run_on_screen(
+        &mut self,
+        screen: Screen,
+        cx: &mut Context<Self>,
+        action: impl FnOnce(&mut Self, &mut Context<Self>),
+    ) {
+        if self.screen == screen {
+            action(self, cx);
+        } else {
+            cx.propagate();
+        }
+    }
+
     pub(super) fn on_action_open_settings(
         &mut self,
         _: &OpenSettings,
@@ -182,6 +197,7 @@ impl LauncherView {
             }
             Screen::WebList => self.toggle_web_list_actions(cx),
             Screen::BrowserWorkbench => self.toggle_browser_actions(cx),
+            Screen::PluginWorkspace => self.toggle_plugin_workspace_actions(window, cx),
             Screen::Launcher | Screen::FileSearch => {
                 if self.model.object_actions_active {
                     self.close_object_panel(window, cx);
@@ -211,6 +227,7 @@ impl LauncherView {
             Screen::ApplicationHistory => self.refresh_app_history_from_page_menu(cx),
             Screen::WebList => self.request_web_list_query(cx),
             Screen::BrowserWorkbench => self.request_browser_query(cx),
+            Screen::PluginWorkspace => self.plugin_workspace_reload(cx),
             _ => cx.propagate(),
         }
     }
@@ -221,20 +238,22 @@ impl LauncherView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.screen == Screen::Tasks {
-            if !self.tasks.model.rows.is_empty() {
+        match self.screen {
+            Screen::Tasks if !self.tasks.model.rows.is_empty() => {
                 self.tasks.focus_and_select_all(window, cx);
             }
-        } else if matches!(self.screen, Screen::Clipboard | Screen::ClipboardShelf) {
-            self.clipboard.focus_and_select_all(window, cx);
-        } else if self.screen == Screen::ApplicationHistory {
-            self.app_history.focus_and_select_all(window, cx);
-        } else if self.screen == Screen::WebList {
-            self.web_list.focus_and_select_all(window, cx);
-        } else if self.screen == Screen::BrowserWorkbench {
-            self.browser.focus_and_select_all(window, cx);
-        } else {
-            cx.propagate();
+            Screen::Clipboard | Screen::ClipboardShelf => {
+                self.clipboard.focus_and_select_all(window, cx);
+            }
+            Screen::ApplicationHistory => self.app_history.focus_and_select_all(window, cx),
+            Screen::WebList => self.web_list.focus_and_select_all(window, cx),
+            Screen::BrowserWorkbench => self.browser.focus_and_select_all(window, cx),
+            Screen::PluginWorkspace => {
+                self.focus_plugin_workspace_formula(window, cx);
+                self.plugin_workspace.model.pane = PluginWorkspacePane::Formula;
+                cx.notify();
+            }
+            _ => cx.propagate(),
         }
     }
 
@@ -244,11 +263,7 @@ impl LauncherView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.screen == Screen::Settings {
-            self.save_settings(cx);
-        } else {
-            cx.propagate();
-        }
+        self.run_on_screen(Screen::Settings, cx, |this, cx| this.save_settings(cx));
     }
 
     pub(super) fn on_action_toggle_root_navigation(
@@ -257,11 +272,9 @@ impl LauncherView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.screen == Screen::Launcher {
-            self.toggle_root_navigation(cx);
-        } else {
-            cx.propagate();
-        }
+        self.run_on_screen(Screen::Launcher, cx, |this, cx| {
+            this.toggle_root_navigation(cx);
+        });
     }
 
     pub(super) fn on_action_copy_and_return(
@@ -270,11 +283,9 @@ impl LauncherView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.screen == Screen::ClipboardShelf {
-            self.copy_selected_clipboard_and_return(cx);
-        } else {
-            cx.propagate();
-        }
+        self.run_on_screen(Screen::ClipboardShelf, cx, |this, cx| {
+            this.copy_selected_clipboard_and_return(cx);
+        });
     }
 
     pub(super) fn on_action_restore_launcher(
@@ -283,11 +294,9 @@ impl LauncherView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.screen == Screen::Tasks {
+        self.run_on_screen(Screen::Tasks, cx, |_, cx| {
             cx.emit(LauncherEvent::RestoreLauncher);
-        } else {
-            cx.propagate();
-        }
+        });
     }
 
     pub(super) fn on_action_stop_selected_task(
@@ -296,11 +305,9 @@ impl LauncherView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.screen == Screen::Tasks {
-            self.stop_selected_execution(cx);
-        } else {
-            cx.propagate();
-        }
+        self.run_on_screen(Screen::Tasks, cx, |this, cx| {
+            this.stop_selected_execution(cx);
+        });
     }
 
     pub(super) fn on_action_delete_shelf_item(
@@ -309,13 +316,11 @@ impl LauncherView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.screen == Screen::ClipboardShelf {
-            if let Some(item_id) = self.clipboard.model.selected_item().map(|item| item.id) {
-                self.request_delete_clipboard_item(item_id, cx);
+        self.run_on_screen(Screen::ClipboardShelf, cx, |this, cx| {
+            if let Some(item_id) = this.clipboard.model.selected_item().map(|item| item.id) {
+                this.request_delete_clipboard_item(item_id, cx);
             }
-        } else {
-            cx.propagate();
-        }
+        });
     }
 
     pub(super) fn on_action_select_next_task_from_detail(

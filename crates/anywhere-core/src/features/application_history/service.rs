@@ -18,7 +18,7 @@ use std::sync::{
 };
 
 pub(super) struct IndexedEntry {
-    pub entry: Entry,
+    pub entry: Arc<Entry>,
     pub key_digest: String,
     pub search: std::sync::OnceLock<crate::core::search::query::SearchFields>,
 }
@@ -47,8 +47,7 @@ pub struct HistoryService {
     state: Mutex<State>,
     worker: Arc<tokio::sync::Semaphore>,
     query_changed: tokio::sync::Notify,
-    configuration: Arc<Mutex<()>>,
-    readers: Mutex<Vec<std::sync::Weak<Self>>>,
+    configuration: Mutex<()>,
     epoch: Arc<AtomicU64>,
     owner: AtomicU64,
     enabled: Arc<AtomicBool>,
@@ -73,27 +72,10 @@ impl HistoryService {
             worker: Arc::new(tokio::sync::Semaphore::new(1)),
             query_changed: tokio::sync::Notify::new(),
             configuration: Default::default(),
-            readers: Default::default(),
             epoch: Arc::new(AtomicU64::new(1)),
             owner: AtomicU64::new(0),
             enabled: Arc::new(AtomicBool::new(true)),
         }
-    }
-    /// A window owns its item identities and selection epoch. Source settings,
-    /// revocation and the physical reader budget are shared by the process.
-    pub fn window_reader(&self) -> Arc<Self> {
-        let reader = Arc::new(Self {
-            enabled: self.enabled.clone(),
-            configuration: self.configuration.clone(),
-            worker: self.worker.clone(),
-            application_lookup: self.application_lookup.clone(),
-            installed_applications: self.installed_applications.clone(),
-            ..Self::new(self.storage.clone(), self.loader.clone())
-        });
-        let mut readers = crate::core::sync::lock_for_revoke(&self.readers, "history_readers");
-        readers.retain(|reader| reader.strong_count() > 0);
-        readers.push(Arc::downgrade(&reader));
-        reader
     }
     /// Startup metadata only; implicit defaults never become saved user choices.
     pub fn with_installed_applications(
@@ -130,10 +112,22 @@ impl HistoryService {
             .loader
             .read(source, cancelled.clone())?
             .into_iter()
-            .map(|entry| IndexedEntry {
-                key_digest: hex::encode(Sha256::digest(entry.key.as_bytes())),
-                entry,
-                search: std::sync::OnceLock::new(),
+            .map(|mut entry| {
+                entry.key.shrink_to_fit();
+                entry.title.shrink_to_fit();
+                // Building paths incrementally can leave nearly twice their length allocated.
+                match &mut entry.target {
+                    Target::File { path }
+                    | Target::Directory { path }
+                    | Target::Workspace { path }
+                    | Target::ObsidianVault { path, .. } => path.shrink_to_fit(),
+                    Target::Remote { uri } => uri.shrink_to_fit(),
+                }
+                IndexedEntry {
+                    key_digest: hex::encode(Sha256::digest(entry.key.as_bytes())),
+                    entry: Arc::new(entry),
+                    search: std::sync::OnceLock::new(),
+                }
             })
             .collect::<Vec<_>>()
             .into();
@@ -207,17 +201,6 @@ impl HistoryService {
         let mut state = crate::core::sync::lock_for_revoke(&self.state, "history_state");
         if state.configurations != configurations || state.sources != sources {
             self.advance_epoch();
-            for reader in crate::core::sync::lock_for_revoke(&self.readers, "history_readers")
-                .iter()
-                .filter_map(std::sync::Weak::upgrade)
-            {
-                let mut local = crate::core::sync::lock_for_revoke(&reader.state, "history_state");
-                reader.advance_epoch();
-                local.items = Arc::default();
-                local.configurations.clone_from(&configurations);
-                local.sources.clone_from(&sources);
-                local.cache = None;
-            }
             state.configurations = configurations;
             state.sources = sources;
             state.items = Arc::default();
@@ -464,12 +447,6 @@ impl HistoryService {
     pub fn set_enabled(&self, enabled: bool) {
         self.enabled.store(enabled, Ordering::Release);
         self.cancel();
-        for reader in crate::core::sync::lock_for_revoke(&self.readers, "history_readers")
-            .iter()
-            .filter_map(std::sync::Weak::upgrade)
-        {
-            reader.cancel();
-        }
     }
     fn cancellation(&self, expected: u64) -> Cancelled {
         let epoch = self.epoch.clone();

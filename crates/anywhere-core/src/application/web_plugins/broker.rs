@@ -27,6 +27,20 @@ impl WebPluginBroker {
         Arc::downgrade(&self.0)
     }
 
+    pub(super) fn service(&self) -> anyhow::Result<MutexGuard<'_, WebPluginService>> {
+        self.lock()
+            .map_err(|_| anyhow::anyhow!("Web service unavailable"))
+    }
+
+    pub(super) fn plugin_service(&self) -> anyhow::Result<MutexGuard<'_, WebPluginService>> {
+        self.lock()
+            .map_err(|_| anyhow::anyhow!("plugin service unavailable"))
+    }
+
+    pub(super) fn rpc_service(&self) -> WebResult<MutexGuard<'_, WebPluginService>> {
+        self.lock().map_err(|_| error(WebErrorCode::HostFailure))
+    }
+
     pub(in crate::application) fn reset(&self) -> anyhow::Result<()> {
         self.lock()?.invalidate();
         Ok(())
@@ -58,6 +72,22 @@ impl WebPluginBroker {
     ) -> bool {
         self.lock()
             .is_ok_and(|mut web| web.retain_tool_window_catalog(catalog.clone(), preserved))
+    }
+
+    /// Remove Web packages superseded by installed native packages. Returns the
+    /// reduced catalog and the preserved package digests for tool-window cleanup.
+    pub(in crate::application) fn exclude_ids(
+        &self,
+        excluded: &std::collections::BTreeSet<String>,
+    ) -> anyhow::Result<(
+        super::WebPluginCatalog,
+        std::collections::BTreeMap<String, String>,
+    )> {
+        let mut web = self.lock()?;
+        let mut catalog = web.catalog.clone();
+        catalog.retain_entries(|id| !excluded.contains(id));
+        let preserved = web.replace_catalog(catalog);
+        Ok((web.catalog.clone(), preserved))
     }
 
     pub(in crate::application) fn start(

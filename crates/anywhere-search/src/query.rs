@@ -2,32 +2,76 @@
 //!
 //! Literal names and metadata retain their tiers; pinyin is a lower-ranked fallback.
 
-/// Trim, lowercase and split on whitespace into non-empty tokens.
+use std::collections::HashSet;
+
+const MAX_DEDUP_TOKENS: usize = 4096;
+
+/// Trim, lowercase and lazily split on whitespace into non-empty tokens.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Query {
     pub raw_input: String,
     pub normalized_query: String,
-    pub tokens: Vec<String>,
     compact: String,
+    /// Byte spans in `normalized_query` for the first `MAX_DEDUP_TOKENS` unique tokens.
+    unique_tokens: Vec<(u32, u32)>,
+    /// Start byte offset in `normalized_query` when unique tokens exceed `MAX_DEDUP_TOKENS`.
+    overflow_tail_start: Option<usize>,
 }
 
 impl Query {
     pub fn parse(raw_input: &str) -> Self {
         let normalized_query = raw_input.trim().to_lowercase();
-        let tokens = normalized_query
-            .split_whitespace()
-            .filter(|token| !token.is_empty())
-            .map(str::to_owned)
-            .collect();
         let compact = normalized_query
             .chars()
             .filter(|c| c.is_alphanumeric())
             .collect();
+        let (unique_tokens, overflow_tail_start) = index_unique_tokens(&normalized_query);
         Self {
             raw_input: raw_input.to_owned(),
             normalized_query,
-            tokens,
             compact,
+            unique_tokens,
+            overflow_tail_start,
+        }
+    }
+
+    /// Iterate normalized whitespace-delimited tokens without allocating per word.
+    pub fn tokens(&self) -> std::str::SplitWhitespace<'_> {
+        self.normalized_query.split_whitespace()
+    }
+
+    /// Unique tokens captured in first-seen order (up to the bounded cap).
+    pub fn dedup_tokens(&self) -> impl Iterator<Item = &str> {
+        self.unique_tokens
+            .iter()
+            .map(|&(start, end)| &self.normalized_query[start as usize..end as usize])
+    }
+
+    /// Byte offset in `normalized_query` where unindexed overflow tokens begin, if capped.
+    pub fn overflow_tail_start(&self) -> Option<usize> {
+        self.overflow_tail_start
+    }
+
+    /// Unique normalized tokens up to the deduplication cap, followed by any overflow tail.
+    pub fn unique_or_tail_tokens(&self) -> impl Iterator<Item = &str> {
+        let tail = self
+            .overflow_tail_start
+            .map(|start| self.normalized_query[start..].split_whitespace())
+            .into_iter()
+            .flatten();
+        self.dedup_tokens().chain(tail)
+    }
+
+    /// Returns `true` iff every token in the normalized query satisfies `predicate`.
+    pub fn all_tokens_match(&self, mut predicate: impl FnMut(&str) -> bool) -> bool {
+        if !self.dedup_tokens().all(&mut predicate) {
+            return false;
+        }
+        match self.overflow_tail_start {
+            Some(start) => self.normalized_query[start..]
+                .split_whitespace()
+                .all(predicate),
+            None => true,
         }
     }
 
@@ -46,7 +90,7 @@ impl Query {
 
     /// A query with no tokens is Context Home, not a search.
     pub fn is_empty(&self) -> bool {
-        self.tokens.is_empty()
+        self.normalized_query.is_empty()
     }
 }
 
@@ -153,10 +197,51 @@ impl SearchFields {
         names.chain(metadata).flatten().max().or_else(|| {
             self.name
                 .iter()
-                .any(|field| super::pinyin::matches(field, &query.tokens))
+                .any(|field| super::pinyin::matches_iter(field, query.unique_or_tail_tokens()))
                 .then_some(MatchLevel::Transliteration)
         })
     }
+}
+
+fn index_unique_tokens(normalized_query: &str) -> (Vec<(u32, u32)>, Option<usize>) {
+    let base = normalized_query.as_ptr() as usize;
+    let span = |token: &str| {
+        let start = token.as_ptr() as usize - base;
+        (start, start + token.len())
+    };
+    let mut split = normalized_query.split_whitespace();
+    let Some(first) = split.next() else {
+        return (Vec::new(), None);
+    };
+    let Some(second) = split.next() else {
+        let (start, end) = span(first);
+        return match (u32::try_from(start), u32::try_from(end)) {
+            (Ok(start), Ok(end)) => (vec![(start, end)], None),
+            _ => (Vec::new(), Some(start)),
+        };
+    };
+    let mut unique_tokens = Vec::new();
+    let mut seen = HashSet::new();
+    let mut overflow_tail_start = None;
+    for token in [first, second].into_iter().chain(split) {
+        let (start, end) = span(token);
+        if unique_tokens.len() >= MAX_DEDUP_TOKENS {
+            if !seen.contains(token) {
+                overflow_tail_start = Some(start);
+                break;
+            }
+            continue;
+        }
+        if seen.insert(token) {
+            if let (Ok(start), Ok(end)) = (u32::try_from(start), u32::try_from(end)) {
+                unique_tokens.push((start, end));
+            } else {
+                overflow_tail_start = Some(start);
+                break;
+            }
+        }
+    }
+    (unique_tokens, overflow_tail_start)
 }
 
 fn field_match(field: &str, query: &Query, identifier_only: bool) -> Option<MatchLevel> {
@@ -170,10 +255,10 @@ fn field_match(field: &str, query: &Query, identifier_only: bool) -> Option<Matc
             && !query.normalized_query.is_empty())
         .then_some(MatchLevel::Prefix);
     }
-    if query.tokens.iter().all(|token| {
+    if query.all_tokens_match(|token| {
         field
             .split(|c: char| !c.is_alphanumeric())
-            .any(|word| !word.is_empty() && word.starts_with(token.as_str()))
+            .any(|word| !word.is_empty() && word.starts_with(token))
     }) {
         return Some(MatchLevel::WordPrefix);
     }
@@ -187,22 +272,20 @@ fn field_match(field: &str, query: &Query, identifier_only: bool) -> Option<Matc
     if compact_prefix(field, query.compact()) {
         return Some(MatchLevel::Substring);
     }
-    if query
-        .tokens
-        .iter()
-        .all(|token| field.contains(token.as_str()))
-    {
+    if query.all_tokens_match(|token| field.contains(token)) {
         return Some(MatchLevel::Substring);
     }
     None
 }
 
-/// Compare only as far as the query needs, without allocating a compact copy of
-/// every candidate on every keystroke. Non-ASCII UTF-8 bytes cannot pass the ASCII
-/// filter, exactly like the previous char-based materialization.
+/// Keep ASCII shortcuts compatible, and retain Unicode letters for mixed queries.
 fn compact_prefix(field: &str, wanted: &str) -> bool {
-    let mut compact = field.bytes().filter(u8::is_ascii_alphanumeric);
-    !wanted.is_empty() && wanted.bytes().all(|byte| compact.next() == Some(byte))
+    if wanted.is_ascii() {
+        let mut compact = field.bytes().filter(u8::is_ascii_alphanumeric);
+        return !wanted.is_empty() && wanted.bytes().all(|byte| compact.next() == Some(byte));
+    }
+    let mut compact = field.chars().filter(|c| c.is_alphanumeric());
+    wanted.chars().all(|c| compact.next() == Some(c))
 }
 
 /// Guards against pathological manifests without allocating per lookup.
@@ -252,14 +335,20 @@ mod tests {
             "😀x",
             "^a!b$1",
         ] {
-            let compact: String = field
-                .chars()
-                .filter(|c| c.is_ascii_alphanumeric())
-                .collect();
             for wanted in [
                 "", "g", "googlec", "abdown", "ab1", "caf", "café", "工具", "abc", "istan", "x",
                 "a", "z",
             ] {
+                let compact: String = field
+                    .chars()
+                    .filter(|c| {
+                        if wanted.is_ascii() {
+                            c.is_ascii_alphanumeric()
+                        } else {
+                            c.is_alphanumeric()
+                        }
+                    })
+                    .collect();
                 assert_eq!(
                     compact_prefix(field, wanted),
                     !wanted.is_empty() && compact.starts_with(wanted),
@@ -280,7 +369,7 @@ mod tests {
         let query = Query::parse("  Git   STA  ");
         assert_eq!(query.raw_input, "  Git   STA  ");
         assert_eq!(query.normalized_query, "git   sta");
-        assert_eq!(query.tokens, ["git", "sta"]);
+        assert_eq!(query.tokens().collect::<Vec<_>>(), ["git", "sta"]);
         assert!(!query.is_empty());
         for blank in ["", "   ", "\t\n"] {
             assert!(Query::parse(blank).is_empty());
@@ -378,6 +467,8 @@ mod tests {
     /// A non-matching token must not be silently dropped by the compact form.
     #[test]
     fn dropping_separators_keeps_every_character_that_carries_meaning() {
+        assert!(compact_prefix("瑞幸-咖啡", "瑞幸咖"));
+        assert!(compact_prefix("a中b", "ab"));
         let chrome = fields("Google Chrome", &["google"], &[]);
         assert_eq!(
             chrome.matched(&Query::parse("google 不存在")),
@@ -424,5 +515,71 @@ mod tests {
         assert_eq!(fields.names(), ["copy path", "copy"]);
         assert!(valid_search_field("a".repeat(200).as_str()));
         assert!(!valid_search_field("a".repeat(201).as_str()));
+    }
+
+    #[test]
+    fn deduplicated_tokens_preserve_exact_matching_for_repeated_logs_paths_chinese_and_overflow() {
+        // Repeated tokens preserve exact tier and miss behavior.
+        let copy = fields("Copy Path", &[], &[]);
+        let repeated_match = Query::parse(&"copy ".repeat(500));
+        assert_eq!(repeated_match.dedup_tokens().collect::<Vec<_>>(), ["copy"]);
+        assert_eq!(copy.matched(&repeated_match), Some(MatchLevel::WordPrefix));
+        assert_eq!(
+            copy.matched(&Query::parse(&format!("{} missing", "copy ".repeat(500)))),
+            None
+        );
+
+        // Realistic log paste with stack lines and timestamps.
+        let log_input =
+            "[2026-12-22T03:00:00Z] WARN retry connection timeout error=ETIMEDOUT\n".repeat(50);
+        let log_query = Query::parse(&log_input);
+        assert!(log_query.dedup_tokens().count() < 10);
+        assert!(fields("Connection Timeout Error", &[], &[])
+            .matched(&log_query)
+            .is_none());
+        assert_eq!(
+            fields("Timeout", &[], &[]).matched(&Query::parse(&"timeout\n".repeat(40))),
+            Some(MatchLevel::WordPrefix)
+        );
+
+        // Long file paths and compact forms remain intact.
+        let path_query = Query::parse(
+            "/Users/example/Documents/Projects/Anywhere/crates/anywhere-search/src/query.rs",
+        );
+        assert!(
+            fields(
+                "/users/example/documents/projects/anywhere/crates/anywhere-search/src/query.rs",
+                &[],
+                &[]
+            )
+            .matched(&path_query)
+                == Some(MatchLevel::Exact)
+        );
+
+        // Pasted Chinese text matches pinyin / substring identically with duplicates collapsed.
+        let zh = fields("微信开发工具", &[], &[]);
+        assert_eq!(
+            zh.matched(&Query::parse(&"weixin ".repeat(300))),
+            Some(MatchLevel::Transliteration)
+        );
+        assert_eq!(
+            zh.matched(&Query::parse(&"微信 开发 微信 ".repeat(50))),
+            Some(MatchLevel::Substring)
+        );
+
+        // Overflow beyond MAX_DEDUP_TOKENS preserves exact evaluation on tail tokens.
+        let unique_prefix: String = (0..MAX_DEDUP_TOKENS)
+            .map(|i| format!("t{i:04}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let tail_hit = Query::parse(&format!("{unique_prefix} t0001 missingtail"));
+        assert!(tail_hit.overflow_tail_start().is_some());
+        let all_t_field = fields(&format!("{unique_prefix} missingtail"), &[], &[]);
+        assert_eq!(all_t_field.matched(&tail_hit), Some(MatchLevel::WordPrefix));
+        assert_eq!(
+            fields(&unique_prefix, &[], &[]).matched(&tail_hit),
+            None,
+            "unmatched tail token after MAX_DEDUP_TOKENS cap must still reject candidate"
+        );
     }
 }

@@ -325,6 +325,18 @@ impl LauncherView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let scale = self.reading_scale();
+        let query_heading = |text: SharedString| {
+            div()
+                .truncate()
+                .text_size(px(metrics::PAGE_HEADING_SIZE * scale))
+                .line_height(px(metrics::PAGE_HEADING_LINE_HEIGHT * scale))
+                .text_color(if parent_query.is_empty() {
+                    theme::muted()
+                } else {
+                    theme::primary()
+                })
+                .child(text)
+        };
         if self.screen == Screen::FileSearch {
             let subtitle = self.file_range_label();
             let text = if parent_query.is_empty() {
@@ -348,18 +360,7 @@ impl LauncherView {
                                 .text_color(theme::muted())
                                 .child(subtitle),
                         )
-                        .child(
-                            div()
-                                .truncate()
-                                .text_size(px(metrics::PAGE_HEADING_SIZE * scale))
-                                .line_height(px(metrics::PAGE_HEADING_LINE_HEIGHT * scale))
-                                .text_color(if parent_query.is_empty() {
-                                    theme::muted()
-                                } else {
-                                    theme::primary()
-                                })
-                                .child(text),
-                        ),
+                        .child(query_heading(text)),
                     None,
                     cx,
                 )
@@ -384,24 +385,9 @@ impl LauncherView {
         div()
             .h(px(self.launcher_input_height()))
             .px(px(metrics::SPACE_XL))
-            .flex()
-            .items_center()
-            .gap(px(metrics::ROW_ICON_GAP))
+            .row_centered(metrics::ROW_ICON_GAP)
             .child(self.launcher_header_leading_control(false, cx))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(px(metrics::PAGE_HEADING_SIZE * scale))
-                    .line_height(px(metrics::PAGE_HEADING_LINE_HEIGHT * scale))
-                    .text_color(if parent_query.is_empty() {
-                        theme::muted()
-                    } else {
-                        theme::primary()
-                    })
-                    .child(query_display),
-            )
+            .child(query_heading(query_display).flex_1().min_w_0())
             .children(mode_badge)
             .into_any_element()
     }

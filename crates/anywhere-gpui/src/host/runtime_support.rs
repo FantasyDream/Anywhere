@@ -1,14 +1,15 @@
 use super::{
     directory_access::DirectoryAccess,
     dto::{
-        AppHistoryObjectAction, AppHistorySource, ClipboardItem, ClipboardSnapshot,
-        ExecutionDetail, ExecutionRow, WebDocument, WebPackage,
+        AppHistoryObjectAction, AppHistorySource, ClipboardSnapshot, ExecutionDetail, ExecutionRow,
+        PluginWorkspace, WebDocument, WebPackage,
     },
     HostPreferences,
 };
 use crate::settings::{FeatureSetting, SettingsSnapshot};
 use anyhow::Result;
 use anywhere_core::application::frontend_runtime::{ApplicationRuntime, WebDocumentView};
+use anywhere_core::application::native_plugins::NativeWorkspaceSnapshot;
 use anywhere_protocol::{CandidatePresentation, ExecutionSessionDetail, ExecutionSessionSummary};
 use std::path::PathBuf;
 
@@ -112,18 +113,7 @@ pub(super) fn clipboard_snapshot_from(
         let snapshot = history
             .snapshot(query, None)?
             .ok_or_else(|| anyhow::anyhow!("clipboard snapshot unavailable"))?;
-        let items = snapshot
-            .items
-            .into_iter()
-            .map(|item| ClipboardItem {
-                id: item.id,
-                summary: item.summary,
-                kind: item.kind,
-                copied_at_ms: item.copied_at_ms,
-                byte_count: item.byte_count,
-            })
-            .collect();
-        (snapshot.status, items, None)
+        (snapshot.status, snapshot.items, None)
     } else {
         (history.status()?, Vec::new(), Some(history.usage()?))
     };
@@ -229,6 +219,7 @@ pub(super) fn web_packages_from(application: &ApplicationRuntime) -> Result<Vec<
         .web_package_statuses()?
         .into_iter()
         .map(|status| WebPackage {
+            source_id: status.source_id,
             diagnostics: application
                 .application()
                 .web_package_diagnostics(&status.id),
@@ -257,22 +248,32 @@ pub(super) fn web_document(document: WebDocumentView) -> WebDocument {
     }
 }
 
-pub(super) fn web_permission_label(
-    permission: &anywhere_protocol::web_plugin::WebPermission,
-) -> String {
-    use anywhere_protocol::web_plugin::WebPermission;
-    match permission {
-        WebPermission::ContextRead { types } => format!("context.read:{}", types.join(",")),
-        WebPermission::CurrentApp {} => "current-app".to_owned(),
-        WebPermission::ClipboardReadText {} => "clipboard.read-text".to_owned(),
-        WebPermission::ClipboardWriteText {} => "clipboard.write-text".to_owned(),
-        WebPermission::LocalStorage {} => "local-storage".to_owned(),
-        WebPermission::InputRead {} => "input.read".to_owned(),
-        WebPermission::InputWrite {} => "input.write".to_owned(),
-        WebPermission::FrontmostApp {} => "frontmost-app".to_owned(),
-        WebPermission::UrlOpen { origins } => format!("url.open:{}", origins.join(", ")),
-        WebPermission::ResourcesRead {} => "resources.read".to_owned(),
-        WebPermission::PreviewOpen {} => "preview.open".to_owned(),
+pub(super) fn plugin_workspace(snapshot: NativeWorkspaceSnapshot) -> PluginWorkspace {
+    PluginWorkspace {
+        invocation_id: snapshot.invocation_id,
+        session_id: snapshot.session_id,
+        title: snapshot.command_title,
+        localized_titles: snapshot.command_localized_titles,
+        page: snapshot.page,
+        generation: snapshot.generation,
+        content_version: snapshot.content_version,
+        input: snapshot.input,
+        output: snapshot.output,
+        mode: snapshot.mode,
+        formula: snapshot.formula,
+        formulas: snapshot.formulas,
+        indentation: snapshot.indentation,
+        selection: snapshot.selection,
+        spans: snapshot.spans,
+        output_spans: snapshot.output_spans,
+        count: snapshot.count,
+        diagnostics: snapshot.diagnostics,
+        busy_action_id: snapshot.busy_action_id,
+        composing: snapshot.composing,
+        edited: snapshot.edited,
+        cleared: snapshot.cleared,
+        can_copy_result: snapshot.can_copy_result,
+        can_open_standalone: true,
     }
 }
 
@@ -299,7 +300,7 @@ mod tests {
     }
 
     #[test]
-    fn execution_commands_quote_arguments_like_the_flutter_view() {
+    fn execution_commands_quote_arguments() {
         assert_eq!(
             format_execution_command(&[
                 "npm".to_owned(),

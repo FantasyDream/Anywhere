@@ -113,7 +113,7 @@ fn main() -> Result<()> {
     ensure!(reopened.search("")?.len() == MAX_ENTRIES);
 
     // Continuous large-copy contention probe: 20 x 2 MiB image copies concurrently with UI status/snapshot.
-    let service = HistoryService::new(Ok(Box::new(reopened)));
+    let service = std::sync::Arc::new(HistoryService::new(Ok(Box::new(reopened))));
     let host = SyntheticClipboardHost {
         generation: AtomicI64::new(1),
     };

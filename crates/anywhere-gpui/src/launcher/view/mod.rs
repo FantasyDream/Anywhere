@@ -87,6 +87,8 @@ mod navigation;
 mod object_panel;
 mod page_shell;
 mod page_state;
+mod plugin_workspace;
+use plugin_workspace::PluginWorkspacePane;
 mod preview;
 mod screen_routes;
 mod settings;
@@ -281,6 +283,7 @@ enum Screen {
     WebPackages,
     WebTool,
     WebList,
+    PluginWorkspace,
     UnsupportedTool,
     Settings,
 }
@@ -322,6 +325,7 @@ pub struct LauncherView {
     web: WebPageModel,
     web_list: SearchTool<WebListPageModel>,
     web_surface: WebSurfaceState,
+    plugin_workspace: plugin_workspace::PluginWorkspacePage,
     icons: IconLoader,
     object_action_generation: u64,
     object_panel: Option<object_panel::ObjectPanel>,
@@ -348,7 +352,7 @@ pub struct LauncherView {
     hotkeys: Option<HotKeyController>,
     hotkey_error: Option<String>,
     kind: ViewKind,
-    tool_windows: Vec<tool_window::OpenToolWindow>,
+    tool_windows: tool_window::ToolWindowState,
     runtime_state: RuntimeState,
     live_state: LiveState,
     activation_prefill: ActivationPrefill,
@@ -374,6 +378,15 @@ impl LauncherView {
 
     pub fn live_launcher(&self) -> Option<Arc<LiveLauncher>> {
         self.live.clone()
+    }
+
+    pub(crate) fn is_presented(&self) -> bool {
+        self.presence.presented
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_presented_for_test(&mut self, presented: bool) {
+        self.presence.presented = presented;
     }
 }
 

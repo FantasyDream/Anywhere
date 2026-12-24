@@ -3,12 +3,7 @@ use crate::core::context::{ContextValue, ExecutionContext, ResolvedContext};
 use crate::Application;
 use anywhere_protocol::{web_plugin::*, *};
 use serde_json::{json, Value};
-use std::{
-    io::{Cursor, Write},
-    sync::Arc,
-    time::Duration,
-};
-use zip::{write::SimpleFileOptions, ZipWriter};
+use std::{sync::Arc, time::Duration};
 
 pub(super) fn background_package(
     code: &str,
@@ -17,20 +12,7 @@ pub(super) fn background_package(
     let manifest = json!({"schemaVersion":1,"id":"dev.example.background","name":"Background","version":"1.0.0","apiVersion":"2","platforms":["macos"],"permissions":permissions,
         "background":{"entry":"background.js","resolvers":[{"id":"parse","accepts":["core.text"],"produces":["plugin.dev.example.background.result"],"entrypoint":"parse"}]},
         "commands":[{"id":"copy","title":"Copy parsed value","accepts":["plugin.dev.example.background.result"],"runtime":"background","entrypoint":"copy"}]});
-    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
-    for (name, bytes) in [
-        ("manifest.json", serde_json::to_vec(&manifest).unwrap()),
-        ("background.js", code.as_bytes().to_vec()),
-    ] {
-        zip.start_file(
-            name,
-            SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored),
-        )
-        .unwrap();
-        zip.write_all(&bytes).unwrap();
-    }
-    anywhere_plugin::web::VerifiedWebPackage::read(Cursor::new(zip.finish().unwrap().into_inner()))
-        .unwrap()
+    verified_package(manifest, &[("background.js", code.as_bytes())])
 }
 fn permissions() -> Value {
     json!([{"name":"context.read","types":["core.text","plugin.dev.example.background.result"]},{"name":"clipboard.writeText"}])
@@ -48,6 +30,32 @@ pub(super) fn install(
     let review = store.inspect(&file).unwrap();
     store.approve(app, &review.token).unwrap();
     store
+}
+fn copy_command(
+    app: &Application,
+    payload: ContextValue,
+) -> (
+    anywhere_protocol::SessionId,
+    crate::core::action::web_command::WebCommandRef,
+    ResolvedContext,
+) {
+    let session = app.begin_activation().unwrap();
+    let registry = app.resolver.base_registry();
+    let crate::core::action::descriptor::ActionExecutor::WebCommand(command) = &registry
+        .get("web:dev.example.background:copy")
+        .unwrap()
+        .executor
+    else {
+        panic!("command missing")
+    };
+    let mut input = ResolvedContext::new(
+        "plugin.dev.example.background.result",
+        payload,
+        ContextSource::UserInput,
+        "test",
+    );
+    input.session_id = session;
+    (session, command.clone(), input)
 }
 
 #[tokio::test]
@@ -155,23 +163,8 @@ async fn headless_actions_use_installed_grants_and_retire_their_internal_binding
         }
         let package = background_package(code, grants);
         let _store = install(&app, root.path(), &package);
-        let id = app.begin_activation().unwrap();
-        let registry = app.resolver.base_registry();
-        let crate::core::action::descriptor::ActionExecutor::WebCommand(command) = &registry
-            .get("web:dev.example.background:copy")
-            .unwrap()
-            .executor
-        else {
-            panic!("command missing")
-        };
-        let mut input = ResolvedContext::new(
-            "plugin.dev.example.background.result",
-            ContextValue::Extension("{}".into()),
-            ContextSource::UserInput,
-            "test",
-        );
-        input.session_id = id;
-        let invocation = start_broker(&app.web_plugins, command, &input);
+        let (id, command, input) = copy_command(&app, ContextValue::Extension("{}".into()));
+        let invocation = start_broker(&app.web_plugins, &command, &input);
         let result = app
             .run_headless_web_action(
                 Some(&HostView::WebPlugin {
@@ -195,24 +188,9 @@ async fn closing_or_replacing_a_background_document_cancels_its_job() {
     let app = Arc::new(app());
     let root = tempfile::tempdir().unwrap();
     let _store = install(&app, root.path(), &package);
-    let id = app.begin_activation().unwrap();
-    let registry = app.resolver.base_registry();
-    let crate::core::action::descriptor::ActionExecutor::WebCommand(command) = &registry
-        .get("web:dev.example.background:copy")
-        .unwrap()
-        .executor
-    else {
-        panic!("command missing")
-    };
-    let mut input = ResolvedContext::new(
-        "plugin.dev.example.background.result",
-        ContextValue::Extension("{}".into()),
-        ContextSource::UserInput,
-        "test",
-    );
-    input.session_id = id;
+    let (_id, command, input) = copy_command(&app, ContextValue::Extension("{}".into()));
     for replace in [false, true] {
-        let invocation = start_broker(&app.web_plugins, command, &input);
+        let invocation = start_broker(&app.web_plugins, &command, &input);
         let binding = app
             .bind_web_document(&invocation, WebPlatform::Macos)
             .unwrap();
@@ -228,7 +206,7 @@ async fn closing_or_replacing_a_background_document_cancels_its_job() {
         })
         .await
         .unwrap();
-        let replacement = replace.then(|| start_broker(&app.web_plugins, command, &input));
+        let replacement = replace.then(|| start_broker(&app.web_plugins, &command, &input));
         app.close_web_document(&binding).unwrap();
         assert!(tokio::time::timeout(Duration::from_secs(2), work)
             .await
@@ -255,23 +233,8 @@ async fn dropping_a_headless_execution_retires_its_binding_and_job() {
     let app = Arc::new(app());
     let root = tempfile::tempdir().unwrap();
     let _store = install(&app, root.path(), &package);
-    let id = app.begin_activation().unwrap();
-    let registry = app.resolver.base_registry();
-    let crate::core::action::descriptor::ActionExecutor::WebCommand(command) = &registry
-        .get("web:dev.example.background:copy")
-        .unwrap()
-        .executor
-    else {
-        panic!("command missing")
-    };
-    let mut input = ResolvedContext::new(
-        "plugin.dev.example.background.result",
-        ContextValue::Extension("{}".into()),
-        ContextSource::UserInput,
-        "test",
-    );
-    input.session_id = id;
-    let invocation = start_broker(&app.web_plugins, command, &input);
+    let (id, command, input) = copy_command(&app, ContextValue::Extension("{}".into()));
+    let invocation = start_broker(&app.web_plugins, &command, &input);
     let work = {
         let app = app.clone();
         tokio::spawn(async move {
@@ -347,23 +310,11 @@ async fn headless_context_reads_preserve_unicode_larger_than_a_webview_frame() {
     let root = tempfile::tempdir().unwrap();
     let package = background_package(code, permissions());
     let _store = install(&app, root.path(), &package);
-    let id = app.begin_activation().unwrap();
-    let registry = app.resolver.base_registry();
-    let crate::core::action::descriptor::ActionExecutor::WebCommand(command) = &registry
-        .get("web:dev.example.background:copy")
-        .unwrap()
-        .executor
-    else {
-        panic!("command")
-    };
-    let mut input = ResolvedContext::new(
-        "plugin.dev.example.background.result",
+    let (_, command, input) = copy_command(
+        &app,
         ContextValue::Extension(json!({"payload":"中🚀".repeat(30000)}).to_string().into()),
-        ContextSource::UserInput,
-        "test",
     );
-    input.session_id = id;
-    let invocation = start_broker(&app.web_plugins, command, &input);
+    let invocation = start_broker(&app.web_plugins, &command, &input);
     let binding = app
         .bind_web_document(&invocation, WebPlatform::Macos)
         .unwrap();
@@ -450,23 +401,8 @@ async fn headless_background_call_enforces_rpc_timeout() {
         .acquire_many_owned(anywhere_protocol::web_bridge::MAX_RUNNING as u32)
         .await
         .unwrap();
-    let session = app.begin_activation().unwrap();
-    let registry = app.resolver.base_registry();
-    let crate::core::action::descriptor::ActionExecutor::WebCommand(command) = &registry
-        .get("web:dev.example.background:copy")
-        .unwrap()
-        .executor
-    else {
-        panic!("command missing")
-    };
-    let mut input = ResolvedContext::new(
-        "plugin.dev.example.background.result",
-        ContextValue::Extension("{}".into()),
-        ContextSource::UserInput,
-        "test",
-    );
-    input.session_id = session;
-    let invocation = start_broker(&app.web_plugins, command, &input);
+    let (_session, command, input) = copy_command(&app, ContextValue::Extension("{}".into()));
+    let invocation = start_broker(&app.web_plugins, &command, &input);
     let binding = app
         .bind_web_document(&invocation, WebPlatform::Macos)
         .unwrap();

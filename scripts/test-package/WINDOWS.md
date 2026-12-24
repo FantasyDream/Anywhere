@@ -12,8 +12,7 @@ python QA\run-app.py
 ```
 
 `QA/fixtures.py` creates synthetic file-search, Git, JSON and Unicode fixtures.
-`QA/desktop-acceptance/run.py list --platform windows` prints the current
-Windows acceptance inventory. `QA/tools.zip` contains release-mode measurement
+`QA/tools.zip` contains release-mode measurement
 utilities. `QA/manifest.json` records the source commit, executable hash and
 bundled feature set.
 
@@ -24,9 +23,4 @@ location of its fixtures and logs. `--preview` selects the UI fixture shell.
 
 ```powershell
 python QA\fixtures.py build\fixtures
-python QA\desktop-acceptance\run.py list --platform windows
 ```
-
-Windows native desktop driving remains Pending in the maintained acceptance
-runbook. The packaged inventory and fixtures do not replace the physical
-Windows acceptance matrix.

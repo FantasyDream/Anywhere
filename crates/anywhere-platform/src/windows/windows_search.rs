@@ -1,5 +1,8 @@
 //! Native Windows Search (`SystemIndex`) backend via COM OLE DB (`Search.CollatorDSO`).
-use super::shell::Apartment;
+use super::{
+    everything::{normalized_scope_path, scoped_path},
+    shell::Apartment,
+};
 use crate::{
     FileIndexResults, FileSearchBackend, FileSearchEngine, FileSearchHit, FileSearchQuery,
 };
@@ -8,7 +11,7 @@ use std::{
     borrow::Cow,
     ffi::OsString,
     os::windows::ffi::OsStringExt,
-    path::{Component, Path, PathBuf, Prefix},
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 use windows::{
@@ -296,45 +299,6 @@ fn escape_like_pattern(value: &str) -> String {
         }
     }
     out
-}
-
-fn normalized_scope_path(path: &Path) -> Cow<'_, Path> {
-    let Some(Component::Prefix(prefix)) = path.components().next() else {
-        return Cow::Borrowed(path);
-    };
-    match prefix.kind() {
-        Prefix::VerbatimDisk(_) => path
-            .to_str()
-            .and_then(|value| value.strip_prefix(r"\\?\"))
-            .map_or(Cow::Borrowed(path), |value| Cow::Borrowed(Path::new(value))),
-        Prefix::VerbatimUNC(_, _) => path
-            .to_str()
-            .and_then(|value| value.strip_prefix(r"\\?\UNC\"))
-            .map_or(Cow::Borrowed(path), |value| {
-                Cow::Owned(PathBuf::from(format!(r"\\{value}")))
-            }),
-        _ => Cow::Borrowed(path),
-    }
-}
-
-fn scoped_path(path: &Path, roots: &[(&Path, Cow<'_, Path>)]) -> Option<PathBuf> {
-    let path = normalized_scope_path(path);
-    roots.iter().find_map(|(root, indexed)| {
-        let mut remaining = path.components();
-        for expected in indexed.components() {
-            let actual = remaining.next()?;
-            if !actual
-                .as_os_str()
-                .eq_ignore_ascii_case(expected.as_os_str())
-            {
-                return None;
-            }
-        }
-        remaining
-            .clone()
-            .all(|part| matches!(part, Component::Normal(_)))
-            .then(|| root.join(remaining.as_path()))
-    })
 }
 
 #[cfg(test)]

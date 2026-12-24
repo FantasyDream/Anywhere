@@ -2,6 +2,40 @@ use super::*;
 use anywhere_platform::FileSearchEngine;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 
+pub(super) fn settings_secondary_button(
+    id: impl Into<gpui_kit::ElementId>,
+    label: impl Into<SharedString>,
+) -> Button {
+    Button::new(id).secondary().label(label)
+}
+
+pub(super) fn settings_ghost_button(
+    id: impl Into<gpui_kit::ElementId>,
+    label: impl Into<SharedString>,
+) -> Button {
+    Button::new(id).ghost().label(label)
+}
+
+pub(super) fn settings_primary_button(
+    id: impl Into<gpui_kit::ElementId>,
+    label: impl Into<SharedString>,
+) -> Button {
+    Button::new(id).primary().label(label)
+}
+
+pub(super) fn settings_icon_button(
+    id: impl Into<gpui_kit::ElementId>,
+    icon: IconName,
+    label: impl Into<SharedString>,
+) -> Button {
+    let label = label.into();
+    Button::new(id)
+        .ghost()
+        .icon(icon)
+        .accessibility_label(label.clone())
+        .tooltip(label)
+}
+
 mod controller;
 mod layout;
 
@@ -44,9 +78,10 @@ impl LauncherView {
 
     pub(super) fn render_settings(
         &mut self,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        self.ensure_settings_controls_only(window, cx);
         let category = self.settings_editor.model.selected;
         let categories = category.label(self.locale);
         let scale = self.reading_scale();
@@ -127,9 +162,7 @@ impl LauncherView {
                                 div()
                                     .debug_selector(|| "settings-toolbar-actions".into())
                                     .flex_none()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(metrics::SPACE_SM))
+                                    .row_centered(metrics::SPACE_SM)
                                     .when(self.settings_editor.model.saving, |element| {
                                         element.child(
                                             div()
@@ -143,13 +176,16 @@ impl LauncherView {
                                     })
                                     .when(dirty, |element| {
                                         element.child(
-                                            Button::new("discard-settings-draft")
-                                                .ghost()
-                                                .label(l10n::discard_changes(self.locale))
-                                                .disabled(self.settings_editor.model.saving)
-                                                .on_click(cx.listener(|this, _, window, cx| {
+                                            settings_ghost_button(
+                                                "discard-settings-draft",
+                                                l10n::discard_changes(self.locale),
+                                            )
+                                            .disabled(self.settings_editor.model.saving)
+                                            .on_click(
+                                                cx.listener(|this, _, window, cx| {
                                                     this.revert_settings_draft(window, cx);
-                                                })),
+                                                }),
+                                            ),
                                         )
                                     })
                                     .when(dirty || self.hotkey_error.is_some(), |element| {
@@ -286,9 +322,7 @@ impl LauncherView {
                 .flex_shrink_0()
                 .px(px(metrics::SPACE_XL))
                 .pt(px(metrics::SPACE_SM))
-                .flex()
-                .flex_col()
-                .gap(px(metrics::SPACE_SM))
+                .stack_vertical(metrics::SPACE_SM)
                 .when_some(hotkey_error, |container, error| {
                     container.child(div().id("settings-hotkey-error").test_support().child(
                         components::notice_at_scale(error, components::NoticeKind::Error, scale),
@@ -534,11 +568,9 @@ impl LauncherView {
                     div()
                         .relative()
                         .w_full()
-                        .flex()
-                        .items_center()
-                        .gap(px(metrics::SPACE_SM))
+                        .row_centered(metrics::SPACE_SM)
                         .child(crate::ui::styles::result_selection_marker(selected))
-                        .when(self.settings_category_dirty(category, &draft), |row| {
+                        .when(self.settings_category_dirty(category, &draft, cx), |row| {
                             row.child(
                                 div()
                                     .absolute()

@@ -19,11 +19,7 @@ impl LiveLauncher {
         request: BrowserQueryRequest,
     ) -> HostRequest<BrowserWorkbenchSnapshot> {
         let service = self.application.browser_workbench();
-        self.request(async move {
-            tokio::task::spawn_blocking(move || service.query(request))
-                .await
-                .context("browser workbench query worker failed")?
-        })
+        self.blocking_request(move || service.query(request))
     }
 
     pub fn activate_browser_tab(

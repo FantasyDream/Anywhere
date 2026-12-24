@@ -45,19 +45,7 @@ impl LauncherView {
                 cx,
             )
             .into_any_element();
-        div()
-            .id("web-list-surface")
-            .key_context("WebList")
-            .track_focus(&self.surface_focus_handle)
-            .on_action(cx.listener(Self::on_action_toggle_object_actions))
-            .on_action(cx.listener(Self::on_action_refresh_page))
-            .on_action(cx.listener(Self::on_action_focus_search))
-            .size_full()
-            .relative()
-            .child(page)
-            .when_some(panel, |page, panel| {
-                page.child(self.render_action_overlay(panel, cx))
-            })
+        self.render_tool_surface("web-list-surface", "WebList", page, panel, cx)
             .into_any_element()
     }
 
@@ -82,26 +70,15 @@ impl LauncherView {
                 self.web_list.model.empty_subtitle.clone(),
             )
         } else {
-            div()
-                .flex_1()
-                .min_h_0()
-                .relative()
-                .child(
-                    gpui_kit::uniform_list(
-                        "web-list-results",
-                        self.web_list.model.items.len(),
-                        cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
-                            range
-                                .map(|index| this.render_web_list_row(index, cx))
-                                .collect::<Vec<_>>()
-                        }),
-                    )
-                    .size_full()
-                    .px(px(metrics::LIST_PADDING_X))
-                    .track_scroll(&self.web_list.scroll),
-                )
-                .vertical_scrollbar(&self.web_list.scroll_base())
-                .into_any_element()
+            self.render_scrollable_uniform_list(
+                "web-list-results",
+                self.web_list.model.items.len(),
+                metrics::LIST_PADDING_X,
+                &self.web_list.scroll,
+                cx,
+                Self::render_web_list_row,
+            )
+            .into_any_element()
         }
     }
 
@@ -140,30 +117,24 @@ impl LauncherView {
                 let click_item = item.id.clone();
                 let click_action = primary.id.clone();
                 let select_id = item.id.clone();
-                row = row.trailing(
-                    div().pl(px(metrics::SPACE_XS)).flex().items_center().child(
-                        components::primary_row_action_at(
-                            format!("web-list-primary-{item_id}"),
-                            primary.title.clone(),
-                            self.reading_scale(),
-                        )
-                        .test_support()
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            if this
-                                .web_list
-                                .model
-                                .select_rendered_item(revision, index, &select_id)
-                            {
-                                this.execute_web_list_item_action(
-                                    click_item.clone(),
-                                    click_action.clone(),
-                                    cx,
-                                );
-                            }
-                        })),
-                    ),
-                );
+                row = row.trailing(self.render_row_primary_action(
+                    format!("web-list-primary-{item_id}"),
+                    primary.title.clone(),
+                    move |this, _, _, cx| {
+                        if this
+                            .web_list
+                            .model
+                            .select_rendered_item(revision, index, &select_id)
+                        {
+                            this.execute_web_list_item_action(
+                                click_item.clone(),
+                                click_action.clone(),
+                                cx,
+                            );
+                        }
+                    },
+                    cx,
+                ));
             }
         }
         let select_id = item.id.clone();
@@ -201,30 +172,21 @@ impl LauncherView {
         if item.actions.is_empty() {
             return None;
         }
-        let available = metrics::POPOVER_MAX_HEIGHT
-            - metrics::MENU_HEADER_HEIGHT
-            - 2. * metrics::CONTROL_BORDER_WIDTH;
-        let list_height = (item.actions.len() as f32 * metrics::MENU_ROW_HEIGHT).min(available);
-        let mut rows = div()
-            .id("web-list-object-action-list")
-            .size_full()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .overflow_y_scroll()
-            .track_scroll(&self.web_list.actions_scroll);
-        for (index, action) in item.actions.iter().enumerate() {
-            let item_id = item.id.clone();
-            let action_id = action.id.clone();
-            let icon = match action.icon.as_deref() {
-                Some("copy") => IconName::Copy,
-                Some("code") => IconName::Code,
-                Some("globe") => IconName::Globe,
-                Some("file") => IconName::File,
-                Some("clipboard") => IconName::Clipboard,
-                _ => IconName::ChevronRight,
-            };
-            rows = rows.child(
+        let rows = item
+            .actions
+            .iter()
+            .enumerate()
+            .map(|(index, action)| {
+                let item_id = item.id.clone();
+                let action_id = action.id.clone();
+                let icon = match action.icon.as_deref() {
+                    Some("copy") => IconName::Copy,
+                    Some("code") => IconName::Code,
+                    Some("globe") => IconName::Globe,
+                    Some("file") => IconName::File,
+                    Some("clipboard") => IconName::Clipboard,
+                    _ => IconName::ChevronRight,
+                };
                 components::action_popover_row_scaled(
                     format!("web-list-action-{index}"),
                     action.title.clone(),
@@ -239,25 +201,18 @@ impl LauncherView {
                     {
                         this.execute_web_list_item_action(item_id.clone(), action_id.clone(), cx);
                     }
-                })),
-            );
-        }
-        Some(
-            components::action_popover_scaled(
-                "web-list-actions-panel",
-                item.title,
-                self.reading_scale(),
-            )
-            .debug_selector(|| "web-list-actions-panel".into())
-            .child(
-                div()
-                    .relative()
-                    .h(px(list_height))
-                    .flex_none()
-                    .child(rows)
-                    .vertical_scrollbar(&self.web_list.actions_scroll),
-            )
-            .into_any_element(),
-        )
+                }))
+                .into_any_element()
+            })
+            .collect::<Vec<_>>();
+        Some(self.render_scrollable_action_popover(
+            "web-list-actions-panel",
+            "web-list-object-action-list",
+            item.title,
+            item.actions.len(),
+            &self.web_list.actions_scroll,
+            None,
+            rows,
+        ))
     }
 }

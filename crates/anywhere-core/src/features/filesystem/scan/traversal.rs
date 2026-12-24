@@ -183,20 +183,14 @@ impl ScanStore {
                 }
                 if last_publish.elapsed() >= Duration::from_millis(100) {
                     matches.flush()?;
-                    {
-                        let mut p = crate::core::sync::lock_for_revoke(
-                            &self.progress,
-                            "file_search_progress",
-                        );
-                        p.boundary = boundary;
-                        p.scanned = scanned;
-                        p.matches = match_count;
-                    }
-                    let progress = self.page_progress(boundary, match_count > PAGE_SIZE as u64);
-                    publish(ScanPage {
-                        hits: top.clone(),
-                        progress,
-                    })?;
+                    self.publish_scan_page(
+                        boundary,
+                        scanned,
+                        match_count,
+                        false,
+                        top.clone(),
+                        &mut publish,
+                    )?;
                     last_publish = Instant::now();
                 }
             }
@@ -205,24 +199,52 @@ impl ScanStore {
         drop(queue);
         drop(_queue_cleanup);
         matches.flush()?;
+        self.publish_scan_page(boundary, scanned, match_count, true, top, &mut publish)?;
+        Ok(())
+    }
+
+    fn publish_scan_page(
+        &self,
+        boundary: u64,
+        scanned: u64,
+        match_count: u64,
+        finished: bool,
+        hits: Vec<super::RankedHit>,
+        publish: &mut impl FnMut(ScanPage) -> Result<()>,
+    ) -> Result<()> {
         {
             let mut p = crate::core::sync::lock_for_revoke(&self.progress, "file_search_progress");
             p.boundary = boundary;
             p.scanned = scanned;
             p.matches = match_count;
-            p.finished = true;
+            if finished {
+                p.finished = true;
+            }
+            p.seq = p.seq.saturating_add(1);
         }
-        let progress = self.page_progress(boundary, match_count > PAGE_SIZE as u64);
+        let (progress, seq) = self.page_progress(boundary, match_count > PAGE_SIZE as u64);
         publish(ScanPage {
-            hits: top,
+            hits,
             progress,
-        })?;
-        Ok(())
+            seq,
+        })
     }
 
     pub(super) fn collect_canonical_roots(&self) -> Result<Vec<std::path::PathBuf>> {
+        let explicit = !self.scope.options.roots.is_empty();
         let mut roots = Vec::new();
         for root in self.scope.configured_roots()? {
+            if explicit
+                && root
+                    .symlink_metadata()
+                    .is_ok_and(|meta| meta.file_type().is_symlink())
+            {
+                self.issue(format!(
+                    "Search root authorization changed: {}",
+                    root.display()
+                ));
+                continue;
+            }
             match root.canonicalize() {
                 Ok(root) if root.is_dir() => {
                     if !roots.contains(&root) {
