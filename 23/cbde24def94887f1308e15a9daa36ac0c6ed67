@@ -1,0 +1,71 @@
+crates/anywhere-core/src/features/clipboard/content.rs
+  s_d576906266ae58::t_459545d5560fae 29-39,50,53-54,188-216
+crates/anywhere-core/src/persistence/clipboard.rs
+  s_d576906266ae58::t_f18f1901e3a397 19,26,99-106,116-138,759,790,822-847
+crates/anywhere-gpui/src/app.rs
+  s_d576906266ae58::t_f597083b4a6c9d 67-89,93,95-97
+crates/anywhere-gpui/src/app/shell_tests.rs
+  s_d576906266ae58::t_24b783a07f989d 615-715
+crates/anywhere-gpui/src/launcher/view/clipboard/render.rs
+  s_d576906266ae58::t_71812efe0d2fb7 299
+crates/anywhere-gpui/src/launcher/view/clipboard/requests.rs
+  s_d576906266ae58::t_d2f8cab7a85f8e 33,140-154,362-374,396-412,419-435,439,441,447-467,469-471
+crates/anywhere-gpui/src/launcher/view/home_tools.rs
+  s_d576906266ae58::t_11d80ae0541f42 5-6,9-41,221-230,273-281,300,320,330,418-422,425,469-471,476-487,489-532,535,548-550,706,721,787,804,862,865-868,906-907,913-915,918-921,1131-1136,1141,1146-1151,1155,1187,1190,1195,1203-1210,1215-1217,1222,1231-1239,1246-1250,1257-1261,1292-1297,1301,1320,1322-1336,1340,1348-1367,1375-1379,1386,1436-1438,1456-1485
+crates/anywhere-gpui/src/launcher/view/plugin_workspace/mod.rs
+  s_d576906266ae58::t_ee49b11fabd0a4 19-65
+crates/anywhere-gpui/src/launcher/view/settings/general.rs
+  s_d576906266ae58::t_5c63806e0bbc66 4-8,27,139,141-142,144-145,148,150-166,171-172,174-180,187,189-278,280,283-298,301-315
+crates/anywhere-gpui/src/launcher/view/streams.rs
+  s_d576906266ae58::t_ad6e04794a3161 179,200-213,229,235-243
+crates/anywhere-gpui/src/launcher/view/tasks/render.rs
+  s_d576906266ae58::t_37814b1e8a3ec2 301,344
+crates/anywhere-gpui/src/launcher/view/tests/clipboard/interaction.rs
+  s_d576906266ae58::t_992a7f844f471b 916,918-932,937-1050,1052-1102
+crates/anywhere-gpui/src/launcher/view/tests/home_tools_v3.rs
+  s_d576906266ae58::t_e21bb9c2a3438c 2-4,146,166,181,195-198,204-580
+crates/anywhere-gpui/src/launcher/view/tests/keyboard_v3.rs
+  s_d576906266ae58::t_7f2d6d3fb60f5b 150-213
+crates/anywhere-gpui/src/launcher/view/tests/t12_views_v3.rs
+  s_d576906266ae58::t_e1015d5d963754 278-515
+crates/anywhere-gpui/src/launcher/view/tests/text_pad_v3.rs
+  s_d576906266ae58::t_e685f561f86bf7 183-504
+crates/anywhere-gpui/src/launcher/view/text_pad/mod.rs
+  s_d576906266ae58::t_c65494e9068ed6 9,33,38,46-52,58,60,63,76,78,81,102,128-135,142,147,168,181-201,209-210,218-222,232-236,241-264,275-278,282-285,288-291,293-301,304-314,318-321,330-331,338-339,343,345-350,354-395,397,399-405,407-419,462,466-472,480-483,485,488-494,496-518,522,524-528,534,543-544,546,548,553-554,565-566,570-584,597-598,602-603,606-607,611,613,617,620-629,631-641,647,650-655,660-669,678-681,695,700-702,739-744,746-752,758-760,783-785,790-817,819-872,874-880,884-904,906-913,917-926,931-932,936,941-963,965-979,981-982,984-989,991-1002,1005,1007-1020,1025
+crates/anywhere-gpui/src/launcher/view/text_pad/render.rs
+  s_d576906266ae58::t_a5292e5e918085 7,11-12,25-29,53,56,58,82,86,108-247,251-252,256,261-265,269-270,280-282,300,318,339,353,362-367,399,408,417,436-461,472,490,499,502,508
+crates/anywhere-gpui/src/launcher/view/tool_window.rs
+  s_d576906266ae58::t_3acd1065ba6cbc 64-77
+crates/anywhere-gpui/src/platform/material.rs
+  s_d576906266ae58::t_a2657d00409751 86-89,467-468,542-543
+crates/anywhere-gpui/src/platform/material/macos.rs
+  s_d576906266ae58::t_dbab2fc6f5906e 2-4,104
+crates/anywhere-gpui/src/platform/material/windows.rs
+  s_d576906266ae58::t_c376337c0c8c30 3-4,148-153,240
+docs/native-ui-v3-progress.md
+  s_e969636ccaf2c1::t_a276d3709634ed 24
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "23cbde24def94887f1308e15a9daa36ac0c6ed67",
+  "prompts": {},
+  "sessions": {
+    "s_d576906266ae58": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a6b4-737c-7b10-a7a2-2bb8709e0ab6",
+        "model": "vercel/deepseek/deepseek-v4.1-flash-1214"
+      },
+      "human_author": "diwen.zhang <diwen.zhang@lkcoffee.com>"
+    },
+    "s_e969636ccaf2c1": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "292b2890-eb51-410f-9f6b-aa97e36f0380",
+        "model": "headless"
+      },
+      "human_author": "diwen.zhang <diwen.zhang@lkcoffee.com>"
+    }
+  }
+}
