@@ -9,7 +9,7 @@ use windows_sys::Win32::{
     UI::{
         HiDpi::GetDpiForWindow,
         Input::KeyboardAndMouse::{ReleaseCapture, SetCapture},
-        Shell::{DefSubclassProc, GetWindowSubclass, RemoveWindowSubclass, SetWindowSubclass},
+        Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
         WindowsAndMessaging::{
             GetClientRect, GetCursorPos, GetWindowLongW, GetWindowRect, IsWindow, IsZoomed,
             SendMessageW, SetWindowLongW, SetWindowPos, GWL_STYLE, HTBOTTOM, HTBOTTOMLEFT,
@@ -323,24 +323,6 @@ fn update_resize_drag(hwnd: HWND, host: &BackdropHost) {
             SWP_NOACTIVATE | SWP_NOZORDER,
         );
     }
-}
-
-fn with_backdrop_host<R>(hwnd: HWND, f: impl FnOnce(&BackdropHost) -> R) -> Option<R> {
-    let mut ref_data = 0usize;
-    // SAFETY: this function and the subclass both run on the window thread.
-    // The subclass owns ref_data for as long as it is registered.
-    let installed = unsafe {
-        GetWindowSubclass(
-            hwnd,
-            Some(backdrop_subclass_proc),
-            BACKDROP_SUBCLASS_ID,
-            &mut ref_data,
-        )
-    };
-    if installed == 0 || ref_data == 0 {
-        return None;
-    }
-    Some(f(unsafe { &*(ref_data as *const BackdropHost) }))
 }
 
 fn set_dark_appearance(hwnd: HWND) {

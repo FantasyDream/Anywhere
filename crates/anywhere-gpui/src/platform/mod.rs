@@ -653,7 +653,9 @@ platform_fn! {
 }
 
 #[cfg(windows)]
-pub(crate) use material::{apply_contrast_colors, system_text_scale};
+pub(crate) use material::{
+    apply_contrast_colors, apply_contrast_desktop_colors, system_text_scale,
+};
 
 pub(crate) fn window_uses_opaque_background(_window: &gpui_kit::Window) -> bool {
     uses_opaque_fallback()
