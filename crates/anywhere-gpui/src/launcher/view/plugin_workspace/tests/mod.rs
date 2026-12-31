@@ -120,7 +120,8 @@ fn modifiers() -> KeyModifiers {
 
 fn primary() -> KeyModifiers {
     KeyModifiers {
-        command: true,
+        command: cfg!(target_os = "macos"),
+        control: !cfg!(target_os = "macos"),
         modified: true,
         ..Default::default()
     }

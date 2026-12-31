@@ -22,7 +22,7 @@ use std::{
 
 pub const DEFAULT_CPU_BUDGET: Duration = Duration::from_millis(250);
 pub const INTERACTIVE_CPU_BUDGET: Duration = if cfg!(debug_assertions) {
-    Duration::from_millis(2000)
+    Duration::from_millis(6000)
 } else {
     Duration::from_millis(750)
 };

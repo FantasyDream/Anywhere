@@ -309,6 +309,7 @@ fn browser_workbench_switches_modes_and_requires_confirm_for_close_tab(cx: &mut 
         .update(cx, |_, window, cx| {
             view.update(cx, |view, cx| {
                 let route = serde_json::json!({"browser": "chrome", "mode": "tabs"}).to_string();
+                view.browser.model.supports_live_tabs = true;
                 view.open_browser_workbench(&route, window, cx);
                 assert_eq!(view.screen, Screen::BrowserWorkbench);
                 assert_eq!(view.browser.model.browser, BrowserKind::Chrome);
