@@ -1,0 +1,27 @@
+crates/anywhere-core/src/application/native_plugins/runtime.rs
+  s_efd7cb027a0862::t_e388ff640c94ea 25
+crates/anywhere-gpui/src/launcher/view/browser/model.rs
+  s_efd7cb027a0862::t_35f622834f5aa4 344,415,441
+crates/anywhere-gpui/src/launcher/view/plugin_workspace/tests/mod.rs
+  s_efd7cb027a0862::t_e4d3e63e170641 123-124
+crates/anywhere-gpui/src/launcher/view/tests/async_regressions.rs
+  s_efd7cb027a0862::t_ed6a11356ea7c7 312
+crates/anywhere-gpui/src/launcher/view/tests/mod.rs
+  s_efd7cb027a0862::t_04be55807add03 3704-3711
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "3edc157ae5b60505c7f095fa9dee48b44d024c00",
+  "prompts": {},
+  "sessions": {
+    "s_efd7cb027a0862": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2cb2e-228a-75b1-b0b7-8bf2e47a3d16",
+        "model": "vercel/deepseek/deepseek-v4.1-flash-1214"
+      },
+      "human_author": "diwen.zhang <diwen.zhang@lkcoffee.com>"
+    }
+  }
+}
