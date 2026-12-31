@@ -210,7 +210,7 @@ impl PreviewStore {
     clippy::permissions_set_readonly_false,
     reason = "Windows clears an attribute so stale private snapshots can be deleted"
 )]
-fn clear_readonly_files(dir: &Path) {
+fn clear_readonly_files(dir: &std::path::Path) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
