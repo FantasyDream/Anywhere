@@ -375,7 +375,7 @@ mod windows_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) fn merge(
     index: Result<Vec<FileSearchHit>>,
     scan: Result<Vec<FileSearchHit>>,
