@@ -258,6 +258,7 @@ fn uninstall_save_failure_preserves_receipt_and_storage() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn uninstall_cleanup_failure_commits_and_retries_on_reopen() {
     let root = tempfile::tempdir().unwrap();

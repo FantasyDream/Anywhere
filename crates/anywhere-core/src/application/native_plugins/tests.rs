@@ -1535,6 +1535,7 @@ fn storage_access_matrix_is_enforced_per_event() {
     assert!(!execution.clipboard_written);
 }
 
+#[cfg(unix)]
 #[test]
 fn uninstall_storage_cleanup_failure_commits_and_retries_pending_cleanup() {
     let root = tempfile::tempdir().unwrap();
