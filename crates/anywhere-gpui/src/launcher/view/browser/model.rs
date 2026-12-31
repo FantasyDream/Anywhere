@@ -340,7 +340,10 @@ mod tests {
 
     #[test]
     fn stale_revisions_and_switched_modes_are_dropped_cleanly() {
-        let mut model = BrowserPageModel::default();
+        let mut model = BrowserPageModel {
+            supports_live_tabs: true,
+            ..BrowserPageModel::default()
+        };
         model.begin_open(BrowserKind::Chrome, BrowserWorkbenchMode::Tabs);
         let rev1 = model.next_query_revision();
         assert!(model.set_mode(BrowserWorkbenchMode::Bookmarks));
@@ -410,7 +413,10 @@ mod tests {
 
     #[test]
     fn closing_single_duplicate_url_tab_keeps_peer_tab() {
-        let mut model = BrowserPageModel::default();
+        let mut model = BrowserPageModel {
+            supports_live_tabs: true,
+            ..BrowserPageModel::default()
+        };
         model.begin_open(BrowserKind::Chrome, BrowserWorkbenchMode::Tabs);
         let rev = model.next_query_revision();
         assert!(model.apply_snapshot(BrowserWorkbenchViewSnapshot {
@@ -435,7 +441,10 @@ mod tests {
 
     #[test]
     fn closing_tab_above_selection_keeps_selected_tab() {
-        let mut model = BrowserPageModel::default();
+        let mut model = BrowserPageModel {
+            supports_live_tabs: true,
+            ..BrowserPageModel::default()
+        };
         model.begin_open(BrowserKind::Chrome, BrowserWorkbenchMode::Tabs);
         let rev = model.next_query_revision();
         assert!(model.apply_snapshot(BrowserWorkbenchViewSnapshot {

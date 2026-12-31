@@ -3701,6 +3701,14 @@ fn capture_and_excluded_apps_belong_to_their_settings_pages(cx: &mut TestAppCont
         window.render_frame(cx);
         assert!(window.try_find("excluded-apps").is_none());
         assert!(window.try_find("excluded-apps-quick-add").is_some());
+        view.update(cx, |view, cx| {
+            let scroll =
+                view.settings_editor.controls().scrolls[SettingsCategory::Search as usize].clone();
+            let maximum = scroll.max_offset().y;
+            scroll.set_offset(gpui_kit::point(px(0.), -maximum));
+            cx.notify();
+        });
+        window.render_frame(cx);
         window.click("excluded-apps-toggle-bulk", cx);
         window.render_frame(cx);
         assert!(window.try_find("excluded-apps").is_some());
