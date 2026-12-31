@@ -9,21 +9,31 @@ use std::{
 
 pub(super) const MAX_STORAGE_BYTES: u64 = 512 * 1024 * 1024;
 
-pub(in crate::features::filesystem) struct BudgetWriter<W> {
+pub(crate) struct BudgetWriter<W> {
     writer: W,
     bytes: Arc<AtomicU64>,
+    limit: u64,
 }
 impl<W> BudgetWriter<W> {
+    #[cfg(test)]
     pub(super) fn new(writer: W, bytes: Arc<AtomicU64>) -> Self {
-        Self { writer, bytes }
+        Self::with_limit(writer, bytes, MAX_STORAGE_BYTES)
+    }
+    pub(super) fn with_limit(writer: W, bytes: Arc<AtomicU64>, limit: u64) -> Self {
+        Self {
+            writer,
+            bytes,
+            limit,
+        }
     }
 }
 impl<W: Write> Write for BudgetWriter<W> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let limit = self.limit;
         self.bytes
             .try_update(Ordering::AcqRel, Ordering::Acquire, |used| {
                 used.checked_add(bytes.len() as u64)
-                    .filter(|next| *next <= MAX_STORAGE_BYTES)
+                    .filter(|next| *next <= limit)
             })
             .map_err(|_| io::Error::other("temporary search storage exceeded 512 MiB"))?;
         let result = self.writer.write(bytes);

@@ -63,11 +63,16 @@ fn stdout_stderr_and_nonzero_exit_are_retained_and_arguments_are_literal() {
     let detail = wait(&manager, &id);
     assert_eq!(detail.summary.status, ExecutionSessionStatus::Failed);
     assert_eq!(detail.summary.exit_code, Some(7));
+    assert_eq!(
+        manager.working_directory(&id).unwrap().as_deref(),
+        dir.path().to_str()
+    );
     assert_eq!(detail.stdout, "中文🙂");
     assert_eq!(detail.stderr, "failure");
     manager.stop(&id).unwrap(); // Completed tasks are never signalled again.
     assert_eq!(manager.detail(&id).unwrap().unwrap(), detail);
     manager.remove(&id).unwrap();
+    assert!(manager.working_directory(&id).unwrap().is_none());
     assert!(manager.list().unwrap().is_empty());
 
     let literal = "$(touch unexpected); `whoami`";

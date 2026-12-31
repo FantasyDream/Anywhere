@@ -86,49 +86,6 @@ pub enum HostInteractionKind {
     Preview(PreviewResource),
 }
 
-pub(super) struct PendingPreview {
-    store: Arc<std::sync::Mutex<PreviewStore>>,
-    resource: PreviewResource,
-    claimed: Arc<AtomicBool>,
-}
-
-impl PendingPreview {
-    pub(super) fn new(
-        store: Arc<std::sync::Mutex<PreviewStore>>,
-        resource: PreviewResource,
-    ) -> Self {
-        Self {
-            store,
-            resource,
-            claimed: Arc::new(AtomicBool::new(false)),
-        }
-    }
-
-    fn claim_handle(
-        &self,
-        web: super::WebPluginBroker,
-        binding: WebDocumentBinding,
-        source: Source,
-    ) -> PreviewClaim {
-        PreviewClaim {
-            store: self.store.clone(),
-            id: self.resource.id.clone(),
-            claimed: self.claimed.clone(),
-            web,
-            binding,
-            source,
-        }
-    }
-}
-
-impl Drop for PendingPreview {
-    fn drop(&mut self) {
-        if !self.claimed.load(Ordering::Acquire) {
-            crate::core::sync::lock_for_revoke(&self.store, "previews").release(&self.resource.id);
-        }
-    }
-}
-
 impl HostInteraction {
     /// Return true only while the originating request can still accept input.
     pub fn is_current(&self) -> bool {
@@ -209,28 +166,6 @@ impl Application {
         Ok(receiver)
     }
 
-    pub(super) async fn show_web_preview(
-        &self,
-        binding: &WebDocumentBinding,
-        source: &Source,
-        request: &RequestTicket,
-        preview: PendingPreview,
-    ) -> WebResult<Value> {
-        let claim = preview.claim_handle(self.web_plugins.clone(), binding.clone(), source.clone());
-        self.request_host_interaction(
-            binding,
-            source,
-            request,
-            HostInteractionKind::Preview(preview.resource.clone()),
-            Some(claim),
-        )
-        .await?;
-        if !preview.claimed.load(Ordering::Acquire) {
-            return Err(error(WebErrorCode::Expired));
-        }
-        Ok(Value::Null)
-    }
-
     pub(super) async fn confirm_web_url(
         &self,
         binding: &WebDocumentBinding,
@@ -239,10 +174,7 @@ impl Application {
         url: Url,
     ) -> WebResult<Value> {
         let background = {
-            let mut web = self
-                .web_plugins
-                .lock()
-                .map_err(|_| error(WebErrorCode::HostFailure))?;
+            let mut web = self.web_plugins.rpc_service()?;
             web.is_background(binding, source.get())
                 .map_err(|_| error(WebErrorCode::UntrustedDocument))?
         };
@@ -275,7 +207,7 @@ impl Application {
         tokio::task::spawn_blocking(move || {
             control.check()?;
             {
-                let mut web = web.lock().map_err(|_| error(WebErrorCode::HostFailure))?;
+                let mut web = web.rpc_service()?;
                 // The binding also qualifies the installed package, its digest
                 // and grants. Revalidate at the commit point after consent.
                 let (invocation, entry) = web
@@ -312,10 +244,7 @@ impl Application {
     ) -> WebResult<()> {
         request.control.check()?;
         let (sender, _guard, background) = {
-            let mut web = self
-                .web_plugins
-                .lock()
-                .map_err(|_| error(WebErrorCode::HostFailure))?;
+            let mut web = self.web_plugins.rpc_service()?;
             let guard = web
                 .interactions
                 .gate
@@ -376,12 +305,9 @@ impl super::WebPluginService {
         source: Option<WebMessageSource<'_>>,
         next: BackgroundState,
     ) -> WebResult<()> {
-        self.authorize(binding, source)
-            .map_err(|_| error(WebErrorCode::UntrustedDocument))?;
         let invocation = self
-            .invocations
-            .get_mut(&binding.invocation_id)
-            .ok_or_else(|| error(WebErrorCode::Inactive))?;
+            .authorize(binding, source)
+            .map_err(|_| error(WebErrorCode::UntrustedDocument))?;
         let RuntimeLifecycle::Background { state } = &mut invocation.lifecycle else {
             return Err(error(WebErrorCode::PermissionDenied));
         };

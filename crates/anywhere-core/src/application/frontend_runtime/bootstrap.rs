@@ -1,17 +1,29 @@
 use super::{ApplicationRuntime, RuntimePaths, SharedServices};
 use crate::application::{
-    builtin_registry, settings_service::SettingsService, web_plugins::WebPackageStore, Application,
+    builtin_registry,
+    native_plugins::{NativePackageStore, BUILTIN_NATIVE_PACKAGES},
+    settings_service::SettingsService,
+    web_plugins::WebPackageStore,
+    Application,
 };
 use crate::persistence::usage::SqliteUsageRepository;
 use anyhow::Result;
 use anywhere_platform::Platform;
-use anywhere_protocol::web_plugin::WebPlatform;
+use anywhere_protocol::{native_plugin::NativePlatform, web_plugin::WebPlatform};
 use std::sync::{Arc, Mutex};
 
 fn resolve_web_platform(platform: &dyn anywhere_platform::Platform) -> Option<WebPlatform> {
     match platform.web_platform_id() {
         Some("macos") => Some(WebPlatform::Macos),
         Some("windows") => Some(WebPlatform::Windows),
+        _ => None,
+    }
+}
+
+fn resolve_native_platform(platform: &dyn anywhere_platform::Platform) -> Option<NativePlatform> {
+    match platform.web_platform_id() {
+        Some("macos") => Some(NativePlatform::Macos),
+        Some("windows") => Some(NativePlatform::Windows),
         _ => None,
     }
 }
@@ -55,6 +67,34 @@ impl ApplicationRuntime {
                 &paths.data_directory.join("web-storage.sqlite3"),
             )?,
         )?;
+        application.configure_native_storage(
+            crate::persistence::module_storage::ModuleStorageHost::open(
+                &paths.data_directory.join("native-storage.sqlite3"),
+            )?,
+        )?;
+
+        // Native packages win over legacy Web packages with the same id. Open
+        // the native store first so the Web store can disable superseded receipts.
+        let native_platform = resolve_native_platform(application.platform());
+        let native_packages = match native_platform {
+            Some(platform) => {
+                let store = match NativePackageStore::open_with_builtins(
+                    paths.data_directory.join("native-packages"),
+                    platform,
+                    BUILTIN_NATIVE_PACKAGES,
+                    application.as_ref(),
+                ) {
+                    Ok(store) => Some(store),
+                    Err(error) => {
+                        tracing::warn!(%error, "native_packages_unavailable");
+                        application.publish_native_catalog(Default::default())?;
+                        None
+                    }
+                };
+                Mutex::new(store)
+            }
+            None => Mutex::new(None),
+        };
 
         let web_platform = resolve_web_platform(application.platform());
         let web_packages = match web_platform {
@@ -83,7 +123,7 @@ impl ApplicationRuntime {
             browser: settings.browser()?,
             settings: Mutex::new(settings),
             web_packages,
-            web_platform,
+            native_packages,
             paths,
         });
         Ok(Arc::new(Self::new_window(application, shared)))

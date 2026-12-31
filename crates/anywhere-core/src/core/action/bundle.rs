@@ -70,7 +70,7 @@ impl ActionSpec {
             subtitle: None,
             shortcut: None,
             accepts: vec![ContextMatcher {
-                type_id: anywhere_protocol::canonical_context_type(self.accepts).into(),
+                type_id: self.accepts.into(),
             }],
             executor: ActionExecutor::Native(ActionHandlerRef::new(self.handler)),
             availability: self.availability.clone(),

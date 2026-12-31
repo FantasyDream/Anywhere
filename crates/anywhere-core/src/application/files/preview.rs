@@ -217,7 +217,7 @@ mod tests {
         {
             let mut session = app.session().unwrap();
             session.input_mode = InputMode::FileSearch;
-            session.state_mut().candidates = Arc::new(vec![candidate.presentation.clone()]);
+            session.state_mut().candidates = vec![candidate.presentation.clone()].into();
             session.execution.revision = Some(1);
             session.resolution.committed_revision = Some(1);
             session.execution.action_catalog_version = Some(app.resolver.catalog.version());

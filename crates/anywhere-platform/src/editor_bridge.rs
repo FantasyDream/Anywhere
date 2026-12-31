@@ -50,6 +50,8 @@ pub(crate) struct EditorBridgeReport {
     pub active_file_path: Option<String>,
     #[serde(default)]
     pub window_title_hint: Option<String>,
+    #[serde(default)]
+    pub unavailable_reason: Option<String>,
     pub observed_at_ms: i64,
     pub expires_at_ms: i64,
 }
@@ -226,7 +228,7 @@ fn select_focused_report<'a>(
         .filter(|report| report.window_focused && report.focus_lost_at_ms.is_none())
         .collect();
     if !active.is_empty() {
-        return pick_unique_report(&active, focused_window_title, |report| {
+        return pick_unique_report(&active, focused_window_title, true, |report| {
             (
                 report.focused_at_ms.unwrap_or(report.observed_at_ms),
                 report.focus_generation,
@@ -247,7 +249,7 @@ fn select_focused_report<'a>(
     if recent.is_empty() {
         return None;
     }
-    pick_unique_report(&recent, focused_window_title, |report| {
+    pick_unique_report(&recent, focused_window_title, false, |report| {
         (
             report.focus_lost_at_ms.unwrap_or(i64::MIN),
             report.focus_generation,
@@ -255,15 +257,58 @@ fn select_focused_report<'a>(
     })
 }
 
+fn focused_workspace_title(title: &str) -> Option<&str> {
+    if title.trim().is_empty()
+        || title.contains(['\n', '\r'])
+        || matches!(
+            title,
+            "Visual Studio Code"
+                | "Visual Studio Code - Insiders"
+                | "Cursor"
+                | "Windsurf"
+                | "VSCodium"
+        )
+    {
+        return None;
+    }
+    let segments: Vec<&str> = if title.contains(" — ") {
+        title.split(" — ").collect()
+    } else if title.contains(" – ") {
+        title.split(" – ").collect()
+    } else if title.contains(" - ") {
+        let stripped = [
+            " - Visual Studio Code - Insiders",
+            " - Visual Studio Code",
+            " - Cursor",
+            " - Windsurf",
+            " - VSCodium",
+        ]
+        .iter()
+        .find_map(|suffix| title.strip_suffix(suffix));
+        if let Some(prefix) = stripped {
+            return prefix.rsplit(" - ").next().filter(|part| !part.is_empty());
+        }
+        title.split(" - ").collect()
+    } else {
+        return None;
+    };
+    if segments.len() < 2 {
+        return None;
+    }
+    segments
+        .get(segments.len() - 2)
+        .copied()
+        .filter(|segment| !segment.is_empty())
+}
+
 fn pick_unique_report<'a>(
     candidates: &[&'a EditorBridgeReport],
     focused_window_title: Option<&str>,
+    allow_untitled_fallback: bool,
     rank: impl Fn(&EditorBridgeReport) -> (i64, u64),
 ) -> Option<&'a EditorBridgeReport> {
-    if candidates.len() == 1 {
-        return Some(candidates[0]);
-    }
     if let Some(title) = focused_window_title.filter(|title| !title.is_empty()) {
+        let workspace_title = focused_workspace_title(title)?;
         let title_matches: Vec<&'a EditorBridgeReport> = candidates
             .iter()
             .copied()
@@ -272,13 +317,30 @@ fn pick_unique_report<'a>(
                     .workspace_name
                     .as_deref()
                     .filter(|name| !name.is_empty())
-                    .is_some_and(|name| title.contains(name))
+                    .is_some_and(|name| name == workspace_title)
             })
             .collect();
+        if title_matches.is_empty() {
+            return None;
+        }
         if title_matches.len() == 1 {
             return Some(title_matches[0]);
         }
+        return pick_highest_ranked(&title_matches, rank);
     }
+    if !allow_untitled_fallback {
+        return None;
+    }
+    if candidates.len() == 1 {
+        return Some(candidates[0]);
+    }
+    pick_highest_ranked(candidates, rank)
+}
+
+fn pick_highest_ranked<'a>(
+    candidates: &[&'a EditorBridgeReport],
+    rank: impl Fn(&EditorBridgeReport) -> (i64, u64),
+) -> Option<&'a EditorBridgeReport> {
     let mut ranked: Vec<((i64, u64), &'a EditorBridgeReport)> = candidates
         .iter()
         .copied()
@@ -292,6 +354,9 @@ fn pick_unique_report<'a>(
 }
 
 fn extract_workspace_directory(report: &EditorBridgeReport) -> Option<PathBuf> {
+    if report.unavailable_reason.is_some() {
+        return None;
+    }
     if report
         .remote_name
         .as_deref()
@@ -384,6 +449,7 @@ mod tests {
             workspace_roots: vec![root.to_string_lossy().into_owned()],
             active_file_path: None,
             window_title_hint: None,
+            unavailable_reason: None,
             observed_at_ms: 1_000,
             expires_at_ms: 100_000,
         }
@@ -452,8 +518,19 @@ mod tests {
         .unwrap();
 
         assert_eq!(
-            read_directory_from_dir(&dir, &app, 20_000, None, always_same_process),
+            read_directory_from_dir(
+                &dir,
+                &app,
+                20_000,
+                Some("main.rs — beta — Visual Studio Code"),
+                always_same_process
+            ),
             Some(beta_canon.clone())
+        );
+        // Without a reliable focused window title, unfocused grace-period reports are not guessed.
+        assert_eq!(
+            read_directory_from_dir(&dir, &app, 20_000, None, always_same_process),
+            None
         );
         // Past the focus grace window, neither stale unfocused window is guessed.
         assert_eq!(
@@ -643,6 +720,191 @@ mod tests {
         assert_eq!(
             read_directory_from_dir(&dir, &cursor_app, 2_000, None, always_same_process),
             Some(app_pkg_canon)
+        );
+    }
+
+    #[test]
+    fn unavailable_current_window_prevents_falling_back_to_other_window_in_grace_period() {
+        let temp = tempfile::tempdir().unwrap();
+        let alpha = temp.path().join("alpha");
+        let beta = temp.path().join("beta");
+        std::fs::create_dir(&alpha).unwrap();
+        std::fs::create_dir(&beta).unwrap();
+        let app = vscode_app();
+
+        // Window B was recently unfocused (within FOCUS_GRACE_MS) with a valid project.
+        let mut window_b = report_for("win-b", &beta);
+        window_b.window_focused = false;
+        window_b.focus_lost_at_ms = Some(19_500);
+        window_b.focus_generation = 2;
+
+        // Window A is currently focused and atomically published an unavailable state
+        // (e.g. >32 roots) -> must NOT fall back to Window B.
+        let mut window_a_focused = report_for("win-a", &alpha);
+        window_a_focused.window_focused = true;
+        window_a_focused.focus_lost_at_ms = None;
+        window_a_focused.focused_at_ms = Some(20_000);
+        window_a_focused.workspace_roots.clear();
+        window_a_focused.unavailable_reason = Some("too_many_workspace_roots".into());
+        assert_eq!(
+            resolve_directory_from_reports(
+                &app,
+                &[window_a_focused.clone(), window_b.clone()],
+                20_500,
+                None,
+                always_same_process
+            ),
+            None
+        );
+
+        // Even after Window A loses focus to Anywhere (defocused more recently than Window B),
+        // it still shadows Window B and returns None instead of guessing beta.
+        let mut window_a_unfocused = window_a_focused;
+        window_a_unfocused.window_focused = false;
+        window_a_unfocused.focus_lost_at_ms = Some(20_100);
+        window_a_unfocused.focus_generation = 3;
+        assert_eq!(
+            resolve_directory_from_reports(
+                &app,
+                &[window_a_unfocused, window_b.clone()],
+                20_500,
+                None,
+                always_same_process
+            ),
+            None
+        );
+
+        // If Window A failed to publish its unavailable report and removed its session file,
+        // a focused window title identifying Window A must prevent falling back to Window B
+        // during Window B's 2.5s focus grace period.
+        assert_eq!(
+            resolve_directory_from_reports(
+                &app,
+                std::slice::from_ref(&window_b),
+                20_500,
+                Some("Workspace (Workspace) — Visual Studio Code"),
+                always_same_process
+            ),
+            None
+        );
+
+        // Even if Window A failed both publish and removeSession (leaving a stale report for
+        // an older workspace "legacy"), a focused window title for the new workspace prevents
+        // selecting either the stale report or Window B.
+        let mut stale_a = report_for("win-a", &alpha);
+        stale_a.workspace_name = Some("legacy".into());
+        assert_eq!(
+            resolve_directory_from_reports(
+                &app,
+                &[stale_a, window_b],
+                20_500,
+                Some("too-many-roots — Visual Studio Code"),
+                always_same_process
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn title_matching_rejects_substrings_filename_collisions_untitled_and_tied_same_name_projects()
+    {
+        let temp = tempfile::tempdir().unwrap();
+        let one_api = temp.path().join("one").join("api");
+        let two_api = temp.path().join("two").join("api");
+        let other = temp.path().join("other");
+        std::fs::create_dir_all(&one_api).unwrap();
+        std::fs::create_dir_all(&two_api).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        let two_api_canon = two_api.canonicalize().unwrap();
+        let app = vscode_app();
+
+        // Unfocused window named "api" in grace period.
+        let mut recent_api = report_for("win-one-api", &one_api);
+        recent_api.window_focused = false;
+        recent_api.focus_lost_at_ms = Some(19_500);
+        recent_api.focus_generation = 2;
+
+        // 1. Name containment, filename collisions, remote, and untitled titles must NOT match "api".
+        for title in [
+            None,
+            Some(""),
+            Some("Visual Studio Code"),
+            Some("Visual Studio Code - Insiders"),
+            Some("Untitled-1 — Visual Studio Code"),
+            Some("api-client — Visual Studio Code"),
+            Some("main.rs — api-client — Visual Studio Code"),
+            Some("api.rs — other — Visual Studio Code"),
+            Some("api — other — Visual Studio Code"),
+            Some("api.rs — Visual Studio Code"),
+            Some("main.rs — api [SSH: host] — Visual Studio Code"),
+        ] {
+            assert_eq!(
+                resolve_directory_from_reports(
+                    &app,
+                    std::slice::from_ref(&recent_api),
+                    20_000,
+                    title,
+                    always_same_process,
+                ),
+                None,
+                "title={title:?}"
+            );
+        }
+
+        // Exact workspace segment match in grace period resolves cleanly.
+        assert_eq!(
+            resolve_directory_from_reports(
+                &app,
+                std::slice::from_ref(&recent_api),
+                20_000,
+                Some("lib.rs — api — Visual Studio Code"),
+                always_same_process,
+            ),
+            Some(one_api.canonicalize().unwrap())
+        );
+
+        // 2. Same-name projects (/one/api vs /two/api): tied unfocused windows refuse to guess.
+        let mut recent_two_api_tied = report_for("win-two-api", &two_api);
+        recent_two_api_tied.window_focused = false;
+        recent_two_api_tied.focus_lost_at_ms = Some(19_500);
+        recent_two_api_tied.focus_generation = 2;
+        assert_eq!(
+            resolve_directory_from_reports(
+                &app,
+                &[recent_api.clone(), recent_two_api_tied.clone()],
+                20_000,
+                Some("lib.rs — api — Visual Studio Code"),
+                always_same_process,
+            ),
+            None
+        );
+
+        // Strictly newer focus_lost_at_ms or active focus breaks same-name tie deterministically.
+        recent_two_api_tied.focus_lost_at_ms = Some(19_800);
+        recent_two_api_tied.focus_generation = 3;
+        assert_eq!(
+            resolve_directory_from_reports(
+                &app,
+                &[recent_api.clone(), recent_two_api_tied],
+                20_000,
+                Some("lib.rs — api — Visual Studio Code"),
+                always_same_process,
+            ),
+            Some(two_api_canon.clone())
+        );
+
+        let mut active_two_api = report_for("win-two-api", &two_api);
+        active_two_api.window_focused = true;
+        active_two_api.focused_at_ms = Some(20_000);
+        assert_eq!(
+            resolve_directory_from_reports(
+                &app,
+                &[recent_api, active_two_api],
+                20_000,
+                Some("lib.rs - api - Visual Studio Code - Insiders"),
+                always_same_process,
+            ),
+            Some(two_api_canon)
         );
     }
 }

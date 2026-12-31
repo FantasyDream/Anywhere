@@ -27,7 +27,7 @@ fn candidate_pointer_events_obey_the_rendered_target(cx: &mut TestAppContext) {
             CandidateChange::NewRequest,
             CandidateChange::ObjectActions,
         ] {
-            cx.update_window(window, |_, window, cx| {
+            update_window(cx, window, |window, cx| {
                 view.update(cx, |view, cx| {
                     view.screen = Screen::Launcher;
                     view.model.object_actions_active = false;
@@ -77,8 +77,7 @@ fn candidate_pointer_events_obey_the_rendered_target(cx: &mut TestAppContext) {
                     !current,
                     "{change:?}, click count {click_count}"
                 );
-            })
-            .unwrap();
+            });
         }
     }
 }
@@ -115,7 +114,7 @@ fn delayed_prefill_respects_the_user_and_capture_lifetime(cx: &mut TestAppContex
     ] {
         let (window, view) = open_view(cx);
         let (sender, receiver) = tokio::sync::oneshot::channel();
-        cx.update_window(window, |_, window, cx| {
+        update_window(cx, window, |window, cx| {
             view.update(cx, |view, cx| {
                 view.presence.presented = true;
                 view.input_mode = InputMode::Environment;
@@ -146,8 +145,7 @@ fn delayed_prefill_respects_the_user_and_capture_lifetime(cx: &mut TestAppContex
                 }),
                 _ => {}
             }
-        })
-        .unwrap();
+        });
         cx.run_until_parked();
 
         let text = "https://example.org/from-capture";
@@ -173,8 +171,7 @@ fn delayed_prefill_respects_the_user_and_capture_lifetime(cx: &mut TestAppContex
         }
         cx.run_until_parked();
 
-        cx.update_window(window, |_, window, cx| {
-            window.render_frame(cx);
+        render_and_update(cx, window, |window, cx| {
             let view = view.read(cx);
             if matches!(
                 delivery,
@@ -228,8 +225,7 @@ fn delayed_prefill_respects_the_user_and_capture_lifetime(cx: &mut TestAppContex
                 let mut ime = gpui_kit::test::TestInput::new(handler, window);
                 assert_eq!(ime.marked_text_range(cx), Some(0..5));
             }
-        })
-        .unwrap();
+        });
         cx.update_window(window, |_, window, _| window.remove_window())
             .unwrap();
     }
@@ -241,30 +237,25 @@ fn dirty_settings_actions_stay_reachable_across_layouts_and_languages(cx: &mut T
     for locale in [Locale::En, Locale::Zh] {
         for scale in UiTextScale::ALL {
             for width in [480., 840.] {
-                cx.update_window(window, |_, window, cx| {
-                    view.update(cx, |view, cx| {
-                        view.locale = locale;
-                        view.preferences.ui_text_scale = scale;
-                        assert!(view.open_settings(window, cx));
-                        view.settings_editor.draft.launch_at_login =
-                            !view.preferences.launch_at_login;
-                    });
-                })
-                .unwrap();
+                update_view_in_window(cx, window, &view, |view, cx, window| {
+                    view.locale = locale;
+                    view.preferences.ui_text_scale = scale;
+                    assert!(view.open_settings(window, cx));
+                    view.settings_editor.draft.launch_at_login = !view.preferences.launch_at_login;
+                });
                 let viewport = gpui_kit::size(px(width), px(500.));
                 sync_test_viewport(cx, window, viewport);
-                cx.update_window(window, |_, window, cx| {
+                update_window(cx, window, |window, cx| {
                     assert_eq!(
                         window.try_find("settings-category-picker").is_some(),
                         width == 480.
                     );
                     window.press("escape", cx);
-                })
-                .unwrap();
+                });
                 cx.run_until_parked();
                 sync_test_viewport(cx, window, viewport);
 
-                cx.update_window(window, |_, window, cx| {
+                update_window(cx, window, |window, cx| {
                     assert!(
                         window.try_find("settings-close-prompt").is_some(),
                         "{locale:?} {scale:?} {width}"
@@ -305,25 +296,20 @@ fn dirty_settings_actions_stay_reachable_across_layouts_and_languages(cx: &mut T
                     window.click("keep-editing", cx);
                     assert!(view.update(cx, |view, cx| view.settings_dirty(cx)));
                     assert_eq!(view.read(cx).screen, Screen::Settings);
-                })
-                .unwrap();
+                });
                 cx.run_until_parked();
-                cx.update_window(window, |_, window, cx| {
-                    window.render_frame(cx);
+                render_and_update(cx, window, |window, cx| {
                     window.press("escape", cx);
                     window.render_frame(cx);
                     window.click("discard-settings", cx);
-                })
-                .unwrap();
+                });
                 cx.run_until_parked();
-                cx.update_window(window, |_, window, cx| {
-                    window.render_frame(cx);
+                render_and_update(cx, window, |window, cx| {
                     view.update(cx, |view, cx| {
                         assert_eq!(view.screen, Screen::Launcher);
                         assert!(view.active_editor_focused(window, cx));
                     });
-                })
-                .unwrap();
+                });
             }
         }
     }

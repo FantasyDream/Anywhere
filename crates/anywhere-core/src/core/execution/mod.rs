@@ -202,27 +202,35 @@ impl ExecutionSessionManager {
         Ok(summaries)
     }
 
-    pub fn detail(&self, id: &str) -> Result<Option<ExecutionSessionDetail>> {
-        let record = {
-            let manager = manager_state(&self.state)?;
-            let Some(record) = manager
-                .sessions
-                .get(id)
-                .map(|session| session.record.clone())
-            else {
-                return Ok(None);
-            };
-            record
+    fn read_session<T>(
+        &self,
+        id: &str,
+        read: impl FnOnce(&mut RecordState) -> T,
+    ) -> Result<Option<T>> {
+        let record = manager_state(&self.state)?
+            .sessions
+            .get(id)
+            .map(|s| Arc::clone(&s.record));
+        let Some(record) = record else {
+            return Ok(None);
         };
         let mut state = record
             .state
             .lock()
             .map_err(|_| anyhow::anyhow!("task unavailable"))?;
-        Ok(Some(ExecutionSessionDetail {
+        Ok(Some(read(&mut state)))
+    }
+
+    pub fn working_directory(&self, id: &str) -> Result<Option<String>> {
+        self.read_session(id, |state| state.summary.directory.clone())
+    }
+
+    pub fn detail(&self, id: &str) -> Result<Option<ExecutionSessionDetail>> {
+        self.read_session(id, |state| ExecutionSessionDetail {
             summary: state.summary.clone(),
             stdout: state.stdout.text(),
             stderr: state.stderr.text(),
-        }))
+        })
     }
 
     pub fn stop(&self, id: &str) -> Result<()> {

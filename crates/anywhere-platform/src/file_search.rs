@@ -35,7 +35,6 @@ pub(crate) fn provisional_query<'query>(
 ) -> Option<FileSearchQuery<'query>> {
     if roots.is_empty()
         || cancelled()
-        || options.engine == FileSearchEngine::DirectScan
         || text.len() > 256
         || text.trim().chars().count() < min_chars.max(1)
         || text.chars().any(char::is_control)
@@ -125,11 +124,6 @@ pub(crate) fn roots(options: &FileSearchOptions) -> Result<Vec<PathBuf>> {
     } else {
         normalize_roots(&options.roots)
     }
-}
-
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub(crate) fn searchable_path(path: &Path, include_hidden: bool) -> bool {
-    path.is_absolute() && searchable_components(path, include_hidden)
 }
 
 fn searchable_components(path: &Path, include_hidden: bool) -> bool {
@@ -381,41 +375,7 @@ mod windows_tests {
     }
 }
 
-#[cfg(any(target_os = "macos", target_os = "windows"))]
-pub(crate) fn search_pair(
-    primary: (&dyn FileSearchBackend, &FileSearchQuery<'_>),
-    secondary: (&dyn FileSearchBackend, &FileSearchQuery<'_>),
-    cancelled: &(dyn Fn() -> bool + Sync),
-) -> Result<FileIndexResults> {
-    let (first, second) = std::thread::scope(|scope| {
-        let first = scope.spawn(|| primary.0.search(primary.1, cancelled));
-        let second = scope.spawn(|| secondary.0.search(secondary.1, cancelled));
-        (
-            first
-                .join()
-                .unwrap_or_else(|_| Err(anyhow::anyhow!("primary search worker failed"))),
-            second
-                .join()
-                .unwrap_or_else(|_| Err(anyhow::anyhow!("secondary search worker failed"))),
-        )
-    });
-    if cancelled() {
-        return Ok(FileIndexResults::default());
-    }
-    let limit = primary.1.limit;
-    let truncated = first.as_ref().is_ok_and(|result| result.truncated)
-        || second.as_ref().is_ok_and(|result| result.truncated);
-    let hits = merge(
-        first.map(|result| result.hits),
-        second.map(|result| result.hits),
-        limit,
-    )?;
-    Ok(FileIndexResults {
-        truncated: truncated || hits.len() >= limit,
-        hits,
-    })
-}
-
+#[cfg(test)]
 pub(crate) fn merge(
     index: Result<Vec<FileSearchHit>>,
     scan: Result<Vec<FileSearchHit>>,

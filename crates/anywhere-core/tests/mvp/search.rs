@@ -2,29 +2,19 @@ use crate::support::*;
 
 #[tokio::test]
 async fn git_directory_offers_one_context_and_runs_git_only_on_request() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let (_dir, root) = canonical_temp_dir();
     std::fs::create_dir(root.join(".git")).unwrap();
-    let platform = Arc::new(TestPlatform::new(root.clone(), true));
+    let platform = test_platform(root.clone(), true);
     let app = app(platform.clone());
-    let state = app.activate().await.unwrap().unwrap();
-    let state = settled(&app, state.session_id, state.revision).await;
+    let state = activate_settled(&app).await;
 
     assert_eq!(
         titles(&state)[..3],
         ["Git Status", "Open Terminal Here", "Git Log"]
     );
     assert_eq!(context_types(&state), [DIRECTORY]);
-    let status = state
-        .candidates
-        .iter()
-        .find(|candidate| candidate.command_id.as_deref() == Some("core.git.status"))
-        .unwrap();
-    let terminal = state
-        .candidates
-        .iter()
-        .find(|candidate| candidate.command_id.as_deref() == Some("core.directory.terminal"))
-        .unwrap();
+    let status = candidate_row(&state, "core.git.status");
+    let terminal = candidate_row(&state, "core.directory.terminal");
     assert_eq!(status.context_keys, terminal.context_keys);
     assert!(state
         .context_summary
@@ -42,10 +32,7 @@ async fn git_directory_offers_one_context_and_runs_git_only_on_request() {
         ("core.git.log", "git log output"),
         ("core.git.diff", "git diff output"),
     ] {
-        let result = app
-            .execute(state.session_id, state.revision, candidate(&state, command))
-            .await
-            .unwrap();
+        let result = execute(&app, &state, command).await;
         assert!(result.succeeded(), "{command}: {result:?}");
         assert!(!result.close_window, "git output stays in the preview");
         assert_eq!(result.output_text.as_deref(), Some(expected));
@@ -55,17 +42,12 @@ async fn git_directory_offers_one_context_and_runs_git_only_on_request() {
 
 #[tokio::test]
 async fn context_identity_and_all_actions_survive_a_universal_query() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let (_dir, root) = canonical_temp_dir();
     std::fs::create_dir(root.join(".git")).unwrap();
-    let app = app(Arc::new(TestPlatform::new(root, true)));
-    let state = settled(&app, app.activate().await.unwrap().unwrap().session_id, 0).await;
+    let app = app(test_platform(root, true));
+    let state = settled(&app, activate(&app).await.session_id, 0).await;
     let key = state.preferred_context_key.clone().unwrap();
-    let filtered = app
-        .update_input(state.session_id, "copy".into(), 1)
-        .await
-        .unwrap()
-        .unwrap();
+    let filtered = update_input(&app, state.session_id, "copy".into(), 1).await;
     assert_eq!(
         filtered.preferred_context_key.as_deref(),
         Some(key.as_str())
@@ -84,19 +66,13 @@ async fn context_identity_and_all_actions_survive_a_universal_query() {
         .candidates
         .iter()
         .any(|candidate| candidate.id == git.id));
-    let result = app
-        .execute(filtered.session_id, filtered.revision, git.id.clone())
-        .await
-        .unwrap();
+    let result =
+        execute_candidate(&app, filtered.session_id, filtered.revision, git.id.clone()).await;
     assert!(
         result.succeeded(),
         "unfiltered context offers retain execution credentials"
     );
-    let restored = app
-        .update_input(state.session_id, String::new(), 2)
-        .await
-        .unwrap()
-        .unwrap();
+    let restored = update_input(&app, state.session_id, String::new(), 2).await;
     assert_eq!(
         restored.preferred_context_key.as_deref(),
         Some(key.as_str())
@@ -105,30 +81,20 @@ async fn context_identity_and_all_actions_survive_a_universal_query() {
 
 #[tokio::test]
 async fn searching_for_actions_matches_partial_words_and_keeps_object_actions() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let (_dir, root) = canonical_temp_dir();
     std::fs::create_dir(root.join(".git")).unwrap();
-    let platform = Arc::new(TestPlatform::new(root, true));
+    let platform = test_platform(root, true);
     let app = app(platform);
-    let state = app.activate().await.unwrap().unwrap();
-    let state = settled(&app, state.session_id, state.revision).await;
+    let state = activate_settled(&app).await;
 
-    let searched = app
-        .update_input(state.session_id, "git sta".into(), 1)
-        .await
-        .unwrap()
-        .unwrap();
+    let searched = update_input(&app, state.session_id, "git sta".into(), 1).await;
     assert_eq!(
         searched.candidates[0].command_id.as_deref(),
         Some("core.git.status")
     );
 
     // Typed-object actions stay reachable while searching.
-    let url = app
-        .update_input(state.session_id, "https://github.com".into(), 2)
-        .await
-        .unwrap()
-        .unwrap();
+    let url = update_input(&app, state.session_id, "https://github.com".into(), 2).await;
     let titles = titles(&url);
     assert!(titles.contains(&"Open in Default Browser"), "{titles:?}");
     // The text fallback now comes from the installed plugin; the host contributes none.
@@ -145,16 +111,15 @@ async fn searching_for_actions_matches_partial_words_and_keeps_object_actions() 
 /// revision has its own wait for the same memo.
 #[tokio::test]
 async fn a_pasted_document_does_not_match_the_application_index() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
-    let platform = Arc::new(TestPlatform::new(root, true));
+    let (_dir, root) = canonical_temp_dir();
+    let platform = test_platform(root, true);
     let app = app(platform);
-    let state = app.activate().await.unwrap().unwrap();
+    let state = activate(&app).await;
     let pasted = "chrome ".repeat(40_000);
     assert!(pasted.len() > 1024);
 
     let started = std::time::Instant::now();
-    let searched = app.update_input(state.session_id, pasted, 1).await.unwrap();
+    let searched = try_update_input(&app, state.session_id, pasted, 1).await;
     let elapsed = started.elapsed();
     // A generous bound: the guarded path measures well under a millisecond, and the
     // unguarded one took over a second on this machine.
@@ -180,15 +145,13 @@ async fn a_pasted_document_does_not_match_the_application_index() {
 
 #[tokio::test]
 async fn copy_path_is_hidden_when_the_clipboard_already_holds_the_directory() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let (_dir, root) = canonical_temp_dir();
     let platform = Arc::new(TestPlatform {
         clipboard: Mutex::new(Some(root.to_string_lossy().into_owned())),
         ..TestPlatform::new(root, true)
     });
     let app = app(platform);
-    let state = app.activate().await.unwrap().unwrap();
-    let state = settled(&app, state.session_id, state.revision).await;
+    let state = activate_settled(&app).await;
     assert!(
         !titles(&state).contains(&"Copy Path"),
         "{:?}",
@@ -204,14 +167,14 @@ async fn copy_path_is_hidden_when_the_clipboard_already_holds_the_directory() {
 
 #[tokio::test]
 async fn applications_are_searchable_but_never_appear_in_context_home() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = temp_dir();
     let home = dir.path().join("Applications");
     for name in ["Google Chrome", "Notes"] {
         std::fs::create_dir_all(home.join(format!("{name}.app/Contents"))).unwrap();
     }
-    let platform = Arc::new(TestPlatform::new(home.clone(), false));
+    let platform = test_platform(home.clone(), false);
     let app = app(platform.clone());
-    let state = app.activate().await.unwrap().unwrap();
+    let state = activate(&app).await;
     assert!(
         state
             .candidates
@@ -222,11 +185,7 @@ async fn applications_are_searchable_but_never_appear_in_context_home() {
     // Application search needs the background index; Home never waits for it.
     app.catalog_ready().await;
 
-    let searched = app
-        .update_input(state.session_id, "chrome".into(), 1)
-        .await
-        .unwrap()
-        .unwrap();
+    let searched = update_input(&app, state.session_id, "chrome".into(), 1).await;
     assert_eq!(searched.candidates[0].title, "Google Chrome");
     assert_eq!(searched.candidates[0].kind, CandidateKind::Application);
     assert_eq!(
@@ -255,18 +214,14 @@ async fn applications_are_searchable_but_never_appear_in_context_home() {
 /// Icons are fetched on demand for application candidates only.
 #[tokio::test]
 async fn application_icons_are_fetched_on_demand_for_application_candidates() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = temp_dir();
     let home = dir.path().join("Applications");
     std::fs::create_dir_all(home.join("Google Chrome.app/Contents")).unwrap();
-    let platform = Arc::new(TestPlatform::new(home, false));
+    let platform = test_platform(home, false);
     let app = app(platform);
-    let state = app.activate().await.unwrap().unwrap();
+    let state = activate(&app).await;
     app.catalog_ready().await;
-    let searched = app
-        .update_input(state.session_id, "chrome".into(), 1)
-        .await
-        .unwrap()
-        .unwrap();
+    let searched = update_input(&app, state.session_id, "chrome".into(), 1).await;
     let application_id = searched.candidates[0].id.clone();
     assert_eq!(searched.candidates[0].kind, CandidateKind::Application);
     assert_eq!(
@@ -274,11 +229,7 @@ async fn application_icons_are_fetched_on_demand_for_application_candidates() {
         Some(vec![0x89, b'P', b'N', b'G'])
     );
     // Non-application candidates have no icon, and unknown ids are not an error.
-    let url = app
-        .update_input(state.session_id, "https://example.com".into(), 2)
-        .await
-        .unwrap()
-        .unwrap();
+    let url = update_input(&app, state.session_id, "https://example.com".into(), 2).await;
     let action_id = candidate(&url, "core.url.open");
     assert!(app.application_icon(&action_id).unwrap().is_none());
     assert!(app.application_icon("missing-candidate").unwrap().is_none());
@@ -349,18 +300,16 @@ async fn a_disabled_candidate_cannot_execute() {
         }
     }
     impl MenuHost for NoGit {}
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let (_dir, root) = canonical_temp_dir();
     std::fs::create_dir(root.join(".git")).unwrap();
-    let inner = Arc::new(TestPlatform::new(root, true));
+    let inner = test_platform(root, true);
     let app = Application::new(
         Arc::new(NoGit(inner.clone())),
         registry(),
         Box::<MemoryUsage>::default(),
         vec![],
     );
-    let state = app.activate().await.unwrap().unwrap();
-    let state = settled(&app, state.session_id, state.revision).await;
+    let state = activate_settled(&app).await;
     let status = state
         .candidates
         .iter()
@@ -426,12 +375,8 @@ async fn a_disabled_text_fallback_cannot_execute() {
         Box::<MemoryUsage>::default(),
         vec![],
     );
-    let session = app.activate().await.unwrap().unwrap().session_id;
-    let state = app
-        .update_input(session, "zzzznotaname".into(), 1)
-        .await
-        .unwrap()
-        .unwrap();
+    let session = activate(&app).await.session_id;
+    let state = update_input(&app, session, "zzzznotaname".into(), 1).await;
     let fallback = state
         .candidates
         .iter()
@@ -451,8 +396,7 @@ async fn a_disabled_text_fallback_cannot_execute() {
 
 #[tokio::test]
 async fn git_false_and_missing_use_different_disabled_reasons() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let (_dir, root) = canonical_temp_dir();
     std::fs::create_dir(root.join(".git")).unwrap();
     let unavailable = Arc::new(TestPlatform {
         no_git: true,
@@ -470,11 +414,7 @@ async fn git_false_and_missing_use_different_disabled_reasons() {
         0,
     )
     .await;
-    let status = state
-        .candidates
-        .iter()
-        .find(|candidate| candidate.command_id.as_deref() == Some("core.git.status"))
-        .unwrap();
+    let status = candidate_row(&state, "core.git.status");
     assert_eq!(status.availability.state, AvailabilityState::Disabled);
     assert_eq!(status.availability.reason.as_deref(), Some("Git 不可用"));
 
@@ -483,17 +423,8 @@ async fn git_false_and_missing_use_different_disabled_reasons() {
         ..TestPlatform::new(root, true)
     });
     let missing_app = app(missing);
-    let state = settled(
-        &missing_app,
-        missing_app.activate().await.unwrap().unwrap().session_id,
-        0,
-    )
-    .await;
-    let status = state
-        .candidates
-        .iter()
-        .find(|candidate| candidate.command_id.as_deref() == Some("core.git.status"))
-        .unwrap();
+    let state = settled(&missing_app, activate(&missing_app).await.session_id, 0).await;
+    let status = candidate_row(&state, "core.git.status");
     assert_eq!(status.availability.state, AvailabilityState::Disabled);
     assert_eq!(
         status.availability.reason.as_deref(),
@@ -511,8 +442,7 @@ async fn git_false_and_missing_use_different_disabled_reasons() {
 
 #[tokio::test]
 async fn clipboard_absence_or_read_failure_does_not_hide_copy_url() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let (_dir, root) = canonical_temp_dir();
     for clipboard_error in [false, true] {
         let platform = Arc::new(TestPlatform {
             clipboard_error,
@@ -520,22 +450,17 @@ async fn clipboard_absence_or_read_failure_does_not_hide_copy_url() {
             ..TestPlatform::new(root.clone(), true)
         });
         let app = app(platform.clone());
-        let initial = app.activate().await.unwrap().unwrap();
+        let initial = activate(&app).await;
         let _ = settled(&app, initial.session_id, 0).await;
-        app.update_input(initial.session_id, "https://example.org/page".into(), 1)
-            .await
-            .unwrap()
-            .unwrap();
+        let _ = update_input(
+            &app,
+            initial.session_id,
+            "https://example.org/page".into(),
+            1,
+        )
+        .await;
         let state = settled(&app, initial.session_id, 1).await;
-        assert!(app
-            .execute(
-                state.session_id,
-                state.revision,
-                candidate(&state, "core.url.copy")
-            )
-            .await
-            .unwrap()
-            .succeeded());
+        assert!(execute(&app, &state, "core.url.copy").await.succeeded());
         assert!(platform
             .calls
             .lock()
@@ -546,16 +471,10 @@ async fn clipboard_absence_or_read_failure_does_not_hide_copy_url() {
 
 #[tokio::test]
 async fn clipboard_absence_or_read_failure_does_not_hide_copy_path() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
-    let missing = Arc::new(TestPlatform::new(root.clone(), true));
+    let (_dir, root) = canonical_temp_dir();
+    let missing = test_platform(root.clone(), true);
     let missing_app = app(missing);
-    let state = settled(
-        &missing_app,
-        missing_app.activate().await.unwrap().unwrap().session_id,
-        0,
-    )
-    .await;
+    let state = settled(&missing_app, activate(&missing_app).await.session_id, 0).await;
     assert!(
         titles(&state).contains(&"Copy Path"),
         "{:?}",
@@ -568,12 +487,7 @@ async fn clipboard_absence_or_read_failure_does_not_hide_copy_path() {
         ..TestPlatform::new(root, true)
     });
     let failed_app = app(failed);
-    let state = settled(
-        &failed_app,
-        failed_app.activate().await.unwrap().unwrap().session_id,
-        0,
-    )
-    .await;
+    let state = settled(&failed_app, activate(&failed_app).await.session_id, 0).await;
     assert!(
         titles(&state).contains(&"Copy Path"),
         "{:?}",
@@ -636,7 +550,7 @@ fn application_matching_is_not_charged_to_ranking() {
         .build()
         .unwrap();
     runtime.block_on(async {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = temp_dir();
         for index in 0..2_000 {
             std::fs::create_dir_all(dir.path().join(format!("Example Application {index}.app")))
                 .unwrap();
@@ -648,7 +562,7 @@ fn application_matching_is_not_charged_to_ranking() {
         // Activate first so the background scan starts, then let it finish: the index is
         // one scan per process, and a catalog injected before it lands would be
         // overwritten by it.
-        let state = app.activate().await.unwrap().unwrap();
+        let state = activate(&app).await;
         app.catalog_ready().await;
         // A real-sized index: the application phase has to be measurable for the split to
         // mean anything.
@@ -657,11 +571,7 @@ fn application_matching_is_not_charged_to_ranking() {
             use tracing_subscriber::layer::SubscriberExt;
             let subscriber = tracing_subscriber::registry().with(Capture(durations.clone()));
             let _guard = tracing::subscriber::set_default(subscriber);
-            let searched = app
-                .update_input(state.session_id, "example 1999".into(), 1)
-                .await
-                .unwrap()
-                .unwrap();
+            let searched = update_input(&app, state.session_id, "example 1999".into(), 1).await;
             assert!(
                 searched
                     .candidates

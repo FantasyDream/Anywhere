@@ -3,6 +3,7 @@ use anywhere_platform::FileSearchEngine;
 
 pub(crate) const DESKTOP_CONTEXT_CAPTURE: bool = cfg!(any(target_os = "macos", windows));
 pub(crate) const WEB_TOOLS: bool = cfg!(any(target_os = "macos", windows));
+pub(crate) const NATIVE_PLUGINS: bool = cfg!(any(target_os = "macos", windows));
 pub(crate) const FILE_SEARCH_PRIVACY_SETTINGS: bool = cfg!(target_os = "macos");
 
 pub(crate) const DEFAULT_UNIVERSAL_SHORTCUT: &str = if cfg!(windows) {
@@ -53,12 +54,8 @@ pub(crate) fn default_file_search_engine() -> FileSearchEngine {
 
 pub(crate) fn file_search_engine_label(engine: FileSearchEngine, locale: Locale) -> String {
     match engine {
-        FileSearchEngine::SystemIndex if cfg!(windows) => l10n::search_engine_windows_index(locale),
-        FileSearchEngine::SystemIndex => l10n::search_engine_system_index(locale),
-        FileSearchEngine::Everything => l10n::search_engine_everything(locale),
+        FileSearchEngine::Lightfind => l10n::search_engine_lightfind(locale),
         FileSearchEngine::Ripgrep => l10n::search_engine_ripgrep(locale),
-        FileSearchEngine::Combined => l10n::search_engine_combined(locale),
-        FileSearchEngine::DirectScan => l10n::search_engine_direct_scan(locale),
     }
 }
 

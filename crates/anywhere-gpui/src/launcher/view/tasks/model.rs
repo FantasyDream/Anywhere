@@ -6,6 +6,29 @@ struct CachedTaskOutput {
     text: gpui_kit::SharedString,
     lines: std::sync::Arc<Vec<std::ops::Range<usize>>>,
     longest_line: Option<usize>,
+    completed_max_cols: usize,
+    completed_longest_index: Option<usize>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FollowOutputRequest {
+    pub task_id: String,
+    pub diagnostics: bool,
+    pub generation: u64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum StopConfirmationChoice {
+    #[default]
+    Cancel,
+    Stop,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct StopTaskConfirmation {
+    pub(super) task_id: String,
+    pub(super) title: String,
+    pub(super) target: String,
 }
 
 #[derive(Debug)]
@@ -20,6 +43,7 @@ pub struct TasksPageModel {
     pub filter: String,
     pub follow_output: bool,
     pub follow_output_request: bool,
+    follow_output_generation: u64,
     pub diagnostics: bool,
     pub command_details_open: bool,
     pub tool_options_open: bool,
@@ -29,6 +53,8 @@ pub struct TasksPageModel {
     pub refresh_generation: u64,
     pub pending_selection: Option<String>,
     pub refresh_cancel: Option<tokio::sync::oneshot::Sender<()>>,
+    pub(super) stop_confirmation: Option<StopTaskConfirmation>,
+    pub(super) stop_confirmation_choice: StopConfirmationChoice,
 }
 
 impl Default for TasksPageModel {
@@ -44,6 +70,7 @@ impl Default for TasksPageModel {
             filter: String::new(),
             follow_output: true,
             follow_output_request: false,
+            follow_output_generation: 0,
             diagnostics: false,
             command_details_open: false,
             tool_options_open: false,
@@ -53,6 +80,8 @@ impl Default for TasksPageModel {
             refresh_generation: 0,
             pending_selection: None,
             refresh_cancel: None,
+            stop_confirmation: None,
+            stop_confirmation_choice: StopConfirmationChoice::Cancel,
         }
     }
 }
@@ -62,6 +91,7 @@ impl TasksPageModel {
         *self = Self {
             detail_request: self.detail_request,
             refresh_generation: self.refresh_generation,
+            follow_output_generation: self.follow_output_generation.wrapping_add(1),
             ..Default::default()
         };
     }
@@ -165,6 +195,14 @@ impl TasksPageModel {
     pub fn request_follow_output(&mut self) {
         self.follow_output = true;
         self.follow_output_request = true;
+        self.follow_output_generation = self.follow_output_generation.wrapping_add(1);
+    }
+
+    pub fn set_diagnostics(&mut self, diagnostics: bool) {
+        if self.diagnostics != diagnostics {
+            self.diagnostics = diagnostics;
+        }
+        self.request_follow_output();
     }
 
     pub fn output_lines_and_longest(
@@ -176,13 +214,31 @@ impl TasksPageModel {
                 return (cached.lines.clone(), cached.longest_line);
             }
         }
-        let mut lines = Vec::new();
-        let mut start = 0;
-        let mut count = 0;
-        let mut max_cols = 0usize;
-        let mut longest_index = None;
+        let incremental = self.output_cache.take().and_then(|mut cached| {
+            if text.len() > cached.text.len()
+                && text.starts_with(cached.text.as_str())
+                && !cached.lines.is_empty()
+            {
+                let lines = std::sync::Arc::make_mut(&mut cached.lines);
+                let last_start = lines.pop()?.start;
+                Some((
+                    cached.lines,
+                    last_start,
+                    cached.completed_max_cols,
+                    cached.completed_longest_index,
+                ))
+            } else {
+                None
+            }
+        });
+        let (mut lines_arc, scan_start, mut max_cols, mut longest_index) =
+            incremental.unwrap_or_else(|| (std::sync::Arc::new(Vec::new()), 0, 0usize, None));
+        let lines = std::sync::Arc::make_mut(&mut lines_arc);
+        let mut start = scan_start;
+        let mut count = 0usize;
         let mut current_cols = 0usize;
-        for (index, character) in text.char_indices() {
+        for (offset, character) in text[scan_start..].char_indices() {
+            let index = scan_start + offset;
             if character == '\n' || count == 256 {
                 let line_idx = lines.len();
                 if longest_index.is_none() || current_cols > max_cols {
@@ -199,18 +255,21 @@ impl TasksPageModel {
                 current_cols += if character.is_ascii() { 1 } else { 2 };
             }
         }
+        let completed_max_cols = max_cols;
+        let completed_longest_index = longest_index;
         let line_idx = lines.len();
         if longest_index.is_none() || current_cols > max_cols {
             longest_index = Some(line_idx);
         }
         lines.push(start..text.len());
-        let lines = std::sync::Arc::new(lines);
         self.output_cache = Some(CachedTaskOutput {
             text,
-            lines: lines.clone(),
+            lines: lines_arc.clone(),
             longest_line: longest_index,
+            completed_max_cols,
+            completed_longest_index,
         });
-        (lines, longest_index)
+        (lines_arc, longest_index)
     }
 
     pub fn output_lines(
@@ -224,10 +283,53 @@ impl TasksPageModel {
         std::mem::take(&mut self.follow_output_request) && self.follow_output
     }
 
+    pub fn take_follow_output_request_for(
+        &mut self,
+        task_id: &str,
+        diagnostics: bool,
+    ) -> Option<FollowOutputRequest> {
+        if !self.take_follow_output_request() {
+            return None;
+        }
+        Some(FollowOutputRequest {
+            task_id: task_id.to_owned(),
+            diagnostics,
+            generation: self.follow_output_generation,
+        })
+    }
+
+    pub fn is_follow_output_request_current(
+        &self,
+        request: &FollowOutputRequest,
+        detail_visible: bool,
+    ) -> bool {
+        detail_visible
+            && self.follow_output
+            && self.follow_output_generation == request.generation
+            && self.diagnostics == request.diagnostics
+            && self
+                .detail
+                .as_ref()
+                .is_some_and(|detail| detail.row.id == request.task_id)
+    }
+
+    pub fn rearm_follow_output_if_hidden(&mut self, request: &FollowOutputRequest) {
+        if self.follow_output
+            && self.follow_output_generation == request.generation
+            && self
+                .detail
+                .as_ref()
+                .is_some_and(|detail| detail.row.id == request.task_id)
+        {
+            self.follow_output_request = true;
+        }
+    }
+
     pub fn update_follow_output(&mut self, offset: gpui_kit::Pixels, maximum: gpui_kit::Pixels) {
         self.follow_output = offset + maximum <= gpui_kit::px(24.);
         if !self.follow_output {
             self.follow_output_request = false;
+            self.follow_output_generation = self.follow_output_generation.wrapping_add(1);
         }
     }
 
@@ -268,6 +370,8 @@ impl TasksPageModel {
     pub fn clear_detail(&mut self) {
         self.detail = None;
         self.output_cache = None;
+        self.follow_output_request = false;
+        self.follow_output_generation = self.follow_output_generation.wrapping_add(1);
         self.detail_request = self.detail_request.wrapping_add(1);
         self.detail_in_flight = false;
     }
@@ -292,6 +396,16 @@ impl TasksPageModel {
         {
             self.detail = Some(detail);
         }
+    }
+
+    pub(super) fn stoppable_row(&self, task_id: &str) -> Option<&ExecutionRow> {
+        self.rows
+            .iter()
+            .find(|row| row.id == task_id && row.status == ExecutionSessionStatus::Running)
+    }
+
+    pub(in crate::launcher::view) fn stop_confirmation_open(&self) -> bool {
+        self.stop_confirmation.is_some()
     }
 }
 

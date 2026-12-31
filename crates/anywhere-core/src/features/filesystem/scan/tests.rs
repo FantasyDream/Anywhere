@@ -224,7 +224,7 @@ fn continuous_external_sort_reaches_every_match_across_merge_levels() {
             .filter_map(Result::ok)
             .filter(|e| e.file_name().to_string_lossy().starts_with("sorted-"))
             .count(),
-        1
+        0
     );
 }
 
@@ -884,4 +884,475 @@ fn path_records_preserve_boundaries_and_reject_truncated_tails() {
     let mut oversized = ((MAX_RECORD + 2) as u32).to_le_bytes().to_vec();
     oversized.push(0);
     assert!(read_record(&mut oversized.as_slice()).is_err());
+}
+
+#[test]
+fn authorized_root_directory_is_executable_while_adjacent_and_revoked_roots_fail() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path().join("Projects");
+    let adjacent = fixture.path().join("Projects2");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::create_dir(&adjacent).unwrap();
+    let canonical_root = root.canonicalize().unwrap();
+    let opts = FileSearchOptions {
+        roots: vec![canonical_root.clone()],
+        restrict_to_roots: true,
+        include_hidden: true,
+        ..Default::default()
+    };
+    let store = ScanStore::new("Projects", FileSearchFilter::All, opts.clone()).unwrap();
+    let page = finish(&store);
+    assert_eq!(page.hits.len(), 1);
+    assert_eq!(page.hits[0].path, canonical_root);
+
+    let dir_context = |path: PathBuf| {
+        crate::core::context::ResolvedContext::new(
+            anywhere_protocol::DIRECTORY,
+            crate::core::context::ContextValue::Directory(path),
+            anywhere_protocol::ContextSource::UserInput,
+            "file-search",
+        )
+    };
+    assert!(validate_target_in_scope(
+        &opts,
+        &dir_context(canonical_root.clone())
+    ));
+    assert!(!regular_file_allowed_in_scope(
+        opts.clone(),
+        &canonical_root
+    ));
+    assert!(!validate_target_in_scope(
+        &opts,
+        &dir_context(adjacent.canonicalize().unwrap())
+    ));
+
+    let other = tempfile::tempdir().unwrap();
+    let revoked_opts = FileSearchOptions {
+        roots: vec![other.path().canonicalize().unwrap()],
+        restrict_to_roots: true,
+        ..Default::default()
+    };
+    assert!(!validate_target_in_scope(
+        &revoked_opts,
+        &dir_context(canonical_root.clone())
+    ));
+
+    #[cfg(unix)]
+    {
+        let link = other.path().join("link-to-root");
+        std::os::unix::fs::symlink(&canonical_root, &link).unwrap();
+        assert!(!validate_target_in_scope(&opts, &dir_context(link)));
+    }
+
+    std::fs::remove_dir(&canonical_root).unwrap();
+    std::fs::write(&canonical_root, b"replaced").unwrap();
+    assert!(!validate_target_in_scope(
+        &opts,
+        &dir_context(canonical_root)
+    ));
+}
+
+#[test]
+fn streaming_multi_run_sort_fits_tight_budget_and_cleans_up_on_overflow() {
+    let fixture = tempfile::tempdir().unwrap();
+    let mut store =
+        ScanStore::new("report", FileSearchFilter::All, options(fixture.path())).unwrap();
+    let mut writer = BufWriter::new(File::create(store.matches_path()).unwrap());
+    let mut boundary = 0u64;
+    let total = 2_400usize;
+    for i in (0..total).rev() {
+        let hit = store
+            .query
+            .rank(&fixture.path().join(format!("report-{i:05}.txt")), false)
+            .unwrap();
+        boundary += write_match_record(&mut writer, &hit).unwrap();
+    }
+    writer.flush().unwrap();
+    {
+        let mut progress = store.progress.lock().unwrap();
+        progress.boundary = boundary;
+        progress.matches = total as u64;
+        progress.finished = true;
+    }
+    // Old monolithic merge required ~2x+ output copy (matches + runs + merged);
+    // streaming multi-run cursors only need ~1x sorted runs alongside matches.
+    store.set_storage_budget(boundary + boundary / 4);
+    let mut displayed = std::collections::HashSet::new();
+    let mut names = Vec::new();
+    loop {
+        let batch = store.more(&displayed, &|| false).unwrap();
+        if batch.hits.is_empty() {
+            break;
+        }
+        for hit in batch.hits {
+            names.push(hit.path.file_name().unwrap().to_string_lossy().into_owned());
+            assert!(displayed.insert(hit.path));
+        }
+    }
+    assert_eq!(displayed.len(), total);
+    assert!(names.windows(2).all(|w| w[0] < w[1]));
+    assert_eq!(store.storage_used(), 0);
+
+    // Budget below the sorted delta size fails cleanly and releases all temp runs.
+    let mut tight =
+        ScanStore::new("report", FileSearchFilter::All, options(fixture.path())).unwrap();
+    let mut writer = BufWriter::new(File::create(tight.matches_path()).unwrap());
+    let mut boundary = 0u64;
+    for i in (0..total).rev() {
+        let hit = tight
+            .query
+            .rank(&fixture.path().join(format!("report-{i:05}.txt")), false)
+            .unwrap();
+        boundary += write_match_record(&mut writer, &hit).unwrap();
+    }
+    writer.flush().unwrap();
+    {
+        let mut progress = tight.progress.lock().unwrap();
+        progress.boundary = boundary;
+        progress.matches = total as u64;
+        progress.finished = true;
+    }
+    tight.set_storage_budget(boundary / 2);
+    assert!(tight
+        .more(&std::collections::HashSet::new(), &|| false)
+        .is_err());
+    assert_eq!(tight.storage_used(), 0);
+    assert_eq!(
+        std::fs::read_dir(tight.workspace())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().starts_with("sorted-"))
+            .count(),
+        0
+    );
+}
+
+#[test]
+fn segmented_external_sort_succeeds_across_16_17_32_62_segments_and_recovers_after_overflow() {
+    use std::sync::atomic::AtomicBool;
+
+    let fixture = tempfile::tempdir().unwrap();
+    let seg_items = 512usize; // matches test SORT_ITEMS
+    for segments in [16usize, 17, 32, 62] {
+        let total = segments * seg_items;
+        let mut store =
+            ScanStore::new("item", FileSearchFilter::All, options(fixture.path())).unwrap();
+        let mut boundary = 0u64;
+        {
+            let mut writer =
+                BufWriter::new(store.writer(File::create(store.matches_path()).unwrap()));
+            for i in (0..total).rev() {
+                let hit = store
+                    .query
+                    .rank(&fixture.path().join(format!("item-{i:06}.txt")), false)
+                    .unwrap();
+                boundary += write_match_record(&mut writer, &hit).unwrap();
+            }
+            writer.flush().unwrap();
+        }
+        {
+            let mut progress = store.progress.lock().unwrap();
+            progress.boundary = boundary;
+            progress.matches = total as u64;
+            progress.finished = true;
+        }
+        assert_eq!(store.storage_used(), boundary);
+        // 2.25x raw match bytes must succeed for 16, 17, 32, and 62 segments.
+        store.set_storage_budget(boundary * 9 / 4);
+
+        let mut seen_paths = std::collections::HashSet::new();
+        let mut names = Vec::with_capacity(total);
+        loop {
+            let batch = store.more_incremental(None, &|| false).unwrap();
+            for hit in batch.hits {
+                let name = hit.path.file_name().unwrap().to_string_lossy().into_owned();
+                names.push(name);
+                assert!(seen_paths.insert(hit.path));
+            }
+            if batch.progress.next_cursor.is_none() {
+                break;
+            }
+        }
+        assert_eq!(store.continuous.lock().unwrap().seen_capacity(), 0);
+        assert_eq!(seen_paths.len(), total, "segments={segments}");
+        assert!(
+            names.windows(2).all(|w| w[0] < w[1]),
+            "segments={segments} out of order"
+        );
+        assert_eq!(
+            store.storage_used(),
+            boundary,
+            "segments={segments} leaked temp runs"
+        );
+    }
+
+    // Overflow failure cleans up temp runs, increments issue_count, and rebuilds on retry.
+    let total = 17 * seg_items;
+    let mut store = ScanStore::new("item", FileSearchFilter::All, options(fixture.path())).unwrap();
+    let mut boundary = 0u64;
+    {
+        let mut writer = BufWriter::new(store.writer(File::create(store.matches_path()).unwrap()));
+        for i in (0..total).rev() {
+            let hit = store
+                .query
+                .rank(&fixture.path().join(format!("item-{i:06}.txt")), false)
+                .unwrap();
+            boundary += write_match_record(&mut writer, &hit).unwrap();
+        }
+        writer.flush().unwrap();
+    }
+    {
+        let mut progress = store.progress.lock().unwrap();
+        progress.boundary = boundary;
+        progress.matches = total as u64;
+        progress.finished = true;
+    }
+    store.set_storage_budget(boundary + boundary / 4);
+    assert!(store.more_incremental(None, &|| false).is_err());
+    assert_eq!(store.storage_used(), boundary);
+    assert_eq!(store.progress().issue_count, 1);
+
+    // Increasing budget after failure rebuilds from scratch and delivers all items in order.
+    store.set_storage_budget(boundary * 3);
+    let mut recovered = Vec::with_capacity(total);
+    loop {
+        let batch = store.more_incremental(None, &|| false).unwrap();
+        recovered.extend(
+            batch
+                .hits
+                .into_iter()
+                .map(|hit| hit.path.file_name().unwrap().to_string_lossy().into_owned()),
+        );
+        if batch.progress.next_cursor.is_none() {
+            break;
+        }
+    }
+    assert_eq!(recovered.len(), total);
+    assert!(recovered.windows(2).all(|w| w[0] < w[1]));
+    assert_eq!(store.storage_used(), boundary);
+
+    // Cancellation cleans up temp runs without incrementing issue_count.
+    let cancel_flag = AtomicBool::new(false);
+    let cancel_store =
+        ScanStore::new("item", FileSearchFilter::All, options(fixture.path())).unwrap();
+    let mut cancel_boundary = 0u64;
+    {
+        let mut writer =
+            BufWriter::new(cancel_store.writer(File::create(cancel_store.matches_path()).unwrap()));
+        for i in (0..total).rev() {
+            let hit = cancel_store
+                .query
+                .rank(&fixture.path().join(format!("item-{i:06}.txt")), false)
+                .unwrap();
+            cancel_boundary += write_match_record(&mut writer, &hit).unwrap();
+        }
+        writer.flush().unwrap();
+    }
+    {
+        let mut progress = cancel_store.progress.lock().unwrap();
+        progress.boundary = cancel_boundary;
+        progress.matches = total as u64;
+        progress.finished = true;
+    }
+    cancel_flag.store(true, std::sync::atomic::Ordering::Release);
+    assert!(cancel_store
+        .more_incremental(None, &|| cancel_flag
+            .load(std::sync::atomic::Ordering::Acquire))
+        .is_err());
+    assert_eq!(cancel_store.progress().issue_count, 0);
+    assert_eq!(cancel_store.storage_used(), cancel_boundary);
+
+    // Mid-merge cancellation with buffered records in BufWriter must discard the
+    // buffer before deleting the output chunk so drop() cannot leak budget.
+    let mid_merge_store =
+        ScanStore::new("item", FileSearchFilter::All, options(fixture.path())).unwrap();
+    let mut mid_boundary = 0u64;
+    {
+        let mut writer = BufWriter::new(
+            mid_merge_store.writer(File::create(mid_merge_store.matches_path()).unwrap()),
+        );
+        for i in (0..total).rev() {
+            let hit = mid_merge_store
+                .query
+                .rank(&fixture.path().join(format!("item-{i:06}.txt")), false)
+                .unwrap();
+            mid_boundary += write_match_record(&mut writer, &hit).unwrap();
+        }
+        writer.flush().unwrap();
+    }
+    {
+        let mut progress = mid_merge_store.progress.lock().unwrap();
+        progress.boundary = mid_boundary;
+        progress.matches = total as u64;
+        progress.finished = true;
+    }
+    let checks = std::sync::atomic::AtomicUsize::new(0);
+    let trigger = total + 10;
+    assert!(mid_merge_store
+        .more_incremental(None, &|| {
+            checks.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= trigger
+        })
+        .is_err());
+    assert_eq!(mid_merge_store.progress().issue_count, 0);
+    assert_eq!(mid_merge_store.storage_used(), mid_boundary);
+}
+
+#[test]
+fn pagination_peek_preserves_remaining_bytes_for_unconsumed_runs() {
+    let fixture = tempfile::tempdir().unwrap();
+    let seg_items = 512usize;
+    let store = ScanStore::new("item", FileSearchFilter::All, options(fixture.path())).unwrap();
+    let mut boundary = 0u64;
+    {
+        let mut writer = BufWriter::new(store.writer(File::create(store.matches_path()).unwrap()));
+        // Segment 1 (high rank): 4 * PAGE_SIZE + 16 items with short names (highest score).
+        for i in 0..(4 * PAGE_SIZE + 16) {
+            let hit = store
+                .query
+                .rank(&fixture.path().join(format!("item-{i:03}")), false)
+                .unwrap();
+            boundary += write_match_record(&mut writer, &hit).unwrap();
+        }
+        // Pad segment 1 up to seg_items with mid-rank items.
+        for i in (4 * PAGE_SIZE + 16)..seg_items {
+            let hit = store
+                .query
+                .rank(&fixture.path().join(format!("item-mid-{i:04}")), false)
+                .unwrap();
+            boundary += write_match_record(&mut writer, &hit).unwrap();
+        }
+        // Segment 2 (low rank): seg_items items that will stay unconsumed across pages.
+        for i in 0..seg_items {
+            let hit = store
+                .query
+                .rank(
+                    &fixture
+                        .path()
+                        .join(format!("zzz-very-long-low-rank-item-suffix-{i:04}.dat")),
+                    false,
+                )
+                .unwrap();
+            boundary += write_match_record(&mut writer, &hit).unwrap();
+        }
+        writer.flush().unwrap();
+    }
+    {
+        let mut progress = store.progress.lock().unwrap();
+        progress.boundary = boundary;
+        progress.matches = (2 * seg_items) as u64;
+        progress.finished = false;
+    }
+
+    let first_page = store.more_incremental(None, &|| false).unwrap();
+    assert_eq!(first_page.hits.len(), PAGE_SIZE);
+    let initial_remaining = store.run_remaining_bytes();
+    assert_eq!(initial_remaining.len(), 2);
+    let low_rank_initial = initial_remaining[1];
+    assert!(low_rank_initial > 0);
+
+    // Advance several pages that only consume from segment 1. Segment 2's
+    // remaining_bytes estimate must not erode on repeated peeks.
+    for _ in 0..3 {
+        let page = store.more_incremental(None, &|| false).unwrap();
+        assert_eq!(page.hits.len(), PAGE_SIZE);
+        let remaining = store.run_remaining_bytes();
+        assert_eq!(remaining.len(), 2);
+        assert_eq!(remaining[1], low_rank_initial);
+    }
+
+    // Draining the remaining matches consumes segment 2 cleanly and reclaims temp files.
+    while store
+        .more_incremental(None, &|| false)
+        .unwrap()
+        .progress
+        .next_cursor
+        .is_some()
+    {}
+    // A temporary pause must keep deduplication active for later commits.
+    assert!(store.continuous.lock().unwrap().seen_capacity() > 0);
+    store.progress.lock().unwrap().finished = true;
+    let final_page = store.more_incremental(None, &|| false).unwrap();
+    assert!(final_page.hits.is_empty());
+    assert_eq!(store.continuous.lock().unwrap().seen_capacity(), 0);
+    assert_eq!(store.storage_used(), boundary);
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinked_configured_root_is_rejected_and_does_not_escape_scope() {
+    let fixture = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("secret.txt"), "secret").unwrap();
+    let root_link = fixture.path().join("root-link");
+    std::os::unix::fs::symlink(outside.path(), &root_link).unwrap();
+
+    let opts = FileSearchOptions {
+        roots: vec![root_link.clone()],
+        restrict_to_roots: true,
+        ..Default::default()
+    };
+    let secret = outside.path().canonicalize().unwrap().join("secret.txt");
+    let ctx = crate::core::context::ResolvedContext::new(
+        anywhere_protocol::FILE,
+        crate::core::context::ContextValue::File(secret),
+        anywhere_protocol::ContextSource::UserInput,
+        "file-search",
+    );
+    assert!(!validate_target_in_scope(&opts, &ctx));
+
+    let store = ScanStore::new("secret", FileSearchFilter::All, opts).unwrap();
+    let mut hits = Vec::new();
+    store
+        .run(&|| false, |page| {
+            hits.extend(page.hits);
+            Ok(())
+        })
+        .unwrap();
+    assert!(hits.is_empty());
+    assert!(store.progress().issue_count >= 1);
+}
+
+#[test]
+fn reduce_runs_fails_before_merging_when_smallest_two_runs_exceed_headroom() {
+    let fixture = tempfile::tempdir().unwrap();
+    let seg_items = 512usize;
+    let total = 17 * seg_items;
+    let mut store = ScanStore::new("item", FileSearchFilter::All, options(fixture.path())).unwrap();
+    let mut boundary = 0u64;
+    let mut first_two_seg_bytes = 0u64;
+    {
+        let mut writer = BufWriter::new(store.writer(File::create(store.matches_path()).unwrap()));
+        for i in 0..total {
+            let hit = store
+                .query
+                .rank(&fixture.path().join(format!("item-{i:06}.txt")), false)
+                .unwrap();
+            let written = write_match_record(&mut writer, &hit).unwrap();
+            boundary += written;
+            if i < 2 * seg_items {
+                first_two_seg_bytes += written;
+            }
+        }
+        writer.flush().unwrap();
+    }
+    {
+        let mut progress = store.progress.lock().unwrap();
+        progress.boundary = boundary;
+        progress.matches = total as u64;
+        progress.finished = true;
+    }
+    // Budget fits matches + all 17 runs, but leaves less than the smallest two runs'
+    // merge headroom (< first_two_seg_bytes), so reduce_runs must fail cleanly before merging.
+    store.set_storage_budget(boundary * 2 + first_two_seg_bytes / 2);
+    assert!(store.more_incremental(None, &|| false).is_err());
+    assert_eq!(store.storage_used(), boundary);
+    assert_eq!(store.progress().issue_count, 1);
+    assert_eq!(
+        std::fs::read_dir(store.workspace())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().starts_with("sorted-"))
+            .count(),
+        0
+    );
 }

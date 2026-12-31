@@ -81,6 +81,36 @@ static MATERIAL_MODE: AtomicU8 = AtomicU8::new(WindowMaterialMode::Opaque.code()
 static APPEARANCE: AtomicU8 = AtomicU8::new(WindowAppearance::Dark.code());
 static INCREASE_CONTRAST: AtomicBool = AtomicBool::new(false);
 static REDUCE_MOTION: AtomicBool = AtomicBool::new(false);
+static EFFECT_UNAVAILABLE: AtomicBool = AtomicBool::new(false);
+
+pub(super) fn set_effect_unavailable(unavailable: bool) {
+    EFFECT_UNAVAILABLE.store(unavailable, Ordering::Release);
+}
+
+pub(crate) fn window_background_appearance(opaque: bool) -> gpui_kit::WindowBackgroundAppearance {
+    if opaque {
+        gpui_kit::WindowBackgroundAppearance::Opaque
+    } else {
+        gpui_kit::WindowBackgroundAppearance::Blurred
+    }
+}
+
+/// Opaque always wins. Only a successfully mounted native backdrop can
+/// replace GPUI blur, and a failed mount must never expose a bare desktop.
+#[cfg(any(target_os = "macos", test))]
+pub(super) fn renderer_background(
+    requested: gpui_kit::WindowBackgroundAppearance,
+    sync_glass: impl FnOnce(bool) -> bool,
+) -> gpui_kit::WindowBackgroundAppearance {
+    use gpui_kit::WindowBackgroundAppearance as Background;
+    let enabled = requested == Background::Blurred;
+    let attached = sync_glass(enabled);
+    if enabled && attached {
+        Background::Transparent
+    } else {
+        requested
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(crate) struct NativeSurfaces {
@@ -229,6 +259,13 @@ pub(crate) fn apply_contrast_colors(palette: &mut crate::ui::design_tokens::Pale
 }
 
 #[cfg(windows)]
+pub(crate) fn apply_contrast_desktop_colors(
+    palette: &mut crate::ui::design_tokens::desktop::DesktopPalette,
+) {
+    windows::apply_contrast_desktop_colors(palette);
+}
+
+#[cfg(windows)]
 pub(crate) fn system_text_scale() -> f32 {
     windows::system_text_scale()
 }
@@ -242,7 +279,10 @@ pub fn uses_reduce_motion() -> bool {
 }
 
 fn material_mode(environment: WindowMaterialEnvironment) -> WindowMaterialMode {
-    if environment.reduce_transparency {
+    if environment.reduce_transparency
+        || environment.increase_contrast
+        || EFFECT_UNAVAILABLE.load(Ordering::Acquire)
+    {
         WindowMaterialMode::Opaque
     } else {
         WindowMaterialMode::Blurred
@@ -262,16 +302,31 @@ pub(crate) fn plan_window_material(
     }
 }
 
-#[cfg(target_os = "macos")]
-fn plan_macos_window_material(
-    environment: WindowMaterialEnvironment,
-    corner_radius: f64,
-) -> WindowMaterialPlan {
-    let mut plan = plan_window_material(environment, corner_radius);
-    if environment.increase_contrast {
-        plan.mode = WindowMaterialMode::Opaque;
-    }
-    plan
+#[cfg(test)]
+pub(crate) fn test_material_lock() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+#[cfg(test)]
+pub(crate) fn set_material_environment_for_test(
+    appearance: WindowAppearance,
+    reduce_transparency: bool,
+    increase_contrast: bool,
+    effect_unavailable: bool,
+) {
+    EFFECT_UNAVAILABLE.store(effect_unavailable, Ordering::Release);
+    let plan = plan_window_material(
+        WindowMaterialEnvironment {
+            appearance,
+            reduce_transparency,
+            increase_contrast,
+            reduce_motion: false,
+        },
+        f64::from(crate::ui::LAUNCHER_CORNER_RADIUS),
+    );
+    remember_material_plan(plan);
 }
 
 pub(super) fn remember_material_plan(plan: WindowMaterialPlan) {
@@ -316,11 +371,6 @@ pub(crate) fn set_application_appearance(appearance: Option<WindowAppearance>) -
         let _ = appearance;
         false
     }
-}
-
-#[cfg(target_os = "macos")]
-pub(crate) fn install_window_material(window: &objc2_app_kit::NSWindow) -> bool {
-    macos::install_window_material(window)
 }
 
 #[cfg(test)]
@@ -431,6 +481,8 @@ mod tests {
 
     #[test]
     fn material_prefers_native_translucency_and_honors_reduce_transparency() {
+        let _guard = test_material_lock();
+        EFFECT_UNAVAILABLE.store(false, Ordering::Release);
         assert_eq!(
             material_mode(environment(WindowAppearance::Dark, false, false)),
             WindowMaterialMode::Blurred
@@ -443,37 +495,90 @@ mod tests {
 
     #[test]
     fn base_plan_preserves_appearance_and_accessibility_options() {
+        let _guard = test_material_lock();
+        EFFECT_UNAVAILABLE.store(false, Ordering::Release);
         for appearance in [WindowAppearance::Light, WindowAppearance::Dark] {
-            let plan = plan_window_material(environment(appearance, false, true), 18.0);
-            assert_eq!(plan.mode, WindowMaterialMode::Blurred);
-            assert_eq!(plan.appearance, appearance);
-            assert!(plan.increase_contrast);
-            assert!(!plan.reduce_motion);
-            assert_eq!(plan.corner_radius, 18.0);
-        }
-    }
+            let normal = plan_window_material(environment(appearance, false, false), 12.0);
+            assert_eq!(normal.mode, WindowMaterialMode::Blurred);
+            assert_eq!(normal.appearance, appearance);
+            assert!(!normal.increase_contrast);
+            assert!(!normal.reduce_motion);
+            assert_eq!(normal.corner_radius, 12.0);
 
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn macos_window_material_depends_on_system_accessibility_in_both_appearances() {
-        for appearance in [WindowAppearance::Light, WindowAppearance::Dark] {
-            let normal = environment(appearance, false, false);
-            assert_eq!(
-                plan_macos_window_material(normal, 18.0).mode,
-                WindowMaterialMode::Blurred
-            );
-            for (reduce_transparency, increase_contrast) in [(true, false), (false, true)] {
-                let accessibility = environment(appearance, reduce_transparency, increase_contrast);
-                assert_eq!(
-                    plan_macos_window_material(accessibility, 18.0).mode,
-                    WindowMaterialMode::Opaque
+            for (reduce_transparency, increase_contrast) in
+                [(true, false), (false, true), (true, true)]
+            {
+                let accessibility = plan_window_material(
+                    environment(appearance, reduce_transparency, increase_contrast),
+                    12.0,
                 );
+                assert_eq!(accessibility.mode, WindowMaterialMode::Opaque);
             }
         }
     }
 
     #[test]
+    fn native_glass_replaces_blur_only_when_attached_and_detaches_for_accessibility() {
+        use gpui_kit::WindowBackgroundAppearance as Background;
+        let mut transitions = Vec::new();
+        for (requested, attached, expected) in [
+            (Background::Blurred, false, Background::Blurred),
+            (Background::Blurred, true, Background::Transparent),
+            (Background::Opaque, false, Background::Opaque),
+            (Background::Blurred, true, Background::Transparent),
+        ] {
+            assert_eq!(
+                renderer_background(requested, |enabled| {
+                    transitions.push(enabled);
+                    attached
+                }),
+                expected
+            );
+        }
+        assert_eq!(transitions, [true, true, false, true]);
+    }
+
+    #[test]
+    fn window_background_restores_blurred_only_after_all_restrictions_clear() {
+        let _guard = test_material_lock();
+        for appearance in [WindowAppearance::Light, WindowAppearance::Dark] {
+            set_material_environment_for_test(appearance, false, false, false);
+            assert_eq!(
+                window_background_appearance(uses_opaque_fallback()),
+                gpui_kit::WindowBackgroundAppearance::Blurred
+            );
+
+            set_material_environment_for_test(appearance, true, true, true);
+            assert_eq!(
+                window_background_appearance(uses_opaque_fallback()),
+                gpui_kit::WindowBackgroundAppearance::Opaque
+            );
+
+            // Clearing only one or two restrictions keeps Opaque.
+            set_material_environment_for_test(appearance, false, true, true);
+            assert_eq!(
+                window_background_appearance(uses_opaque_fallback()),
+                gpui_kit::WindowBackgroundAppearance::Opaque
+            );
+            set_material_environment_for_test(appearance, false, false, true);
+            assert_eq!(
+                window_background_appearance(uses_opaque_fallback()),
+                gpui_kit::WindowBackgroundAppearance::Opaque
+            );
+
+            // Clearing the last restriction restores Blurred.
+            set_material_environment_for_test(appearance, false, false, false);
+            assert_eq!(
+                window_background_appearance(uses_opaque_fallback()),
+                gpui_kit::WindowBackgroundAppearance::Blurred
+            );
+        }
+    }
+
+    #[test]
     fn reduce_motion_is_forwarded_without_changing_the_native_material() {
+        let _guard = test_material_lock();
+        EFFECT_UNAVAILABLE.store(false, Ordering::Release);
         let mut environment = environment(WindowAppearance::Dark, false, false);
         environment.reduce_motion = true;
         let plan = plan_window_material(environment, 18.0);

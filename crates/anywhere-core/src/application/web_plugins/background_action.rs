@@ -62,6 +62,12 @@ fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
 }
 
 impl BackgroundFeedback {
+    pub(super) fn finish(self) -> (Option<String>, bool) {
+        let message = self.message.filter(|message| !message.trim().is_empty());
+        let close_window = self.close_window.unwrap_or(message.is_none());
+        (message, close_window)
+    }
+
     pub(super) fn parse(value: Value) -> Result<Self, BackgroundFailure> {
         if value.is_null() {
             return Ok(Self::default());
@@ -107,10 +113,7 @@ impl Application {
                     && session.state.revision == revision,
                 "plugin execution expired"
             );
-            let mut web = self
-                .web_plugins
-                .lock()
-                .map_err(|_| anyhow::anyhow!("plugin service unavailable"))?;
+            let mut web = self.web_plugins.plugin_service()?;
             let invocation = web
                 .invocations
                 .get(invocation_id)
@@ -130,10 +133,7 @@ impl Application {
             binding,
         };
         let result = self.run_background_command(&document.binding).await?;
-        let mut web = self
-            .web_plugins
-            .lock()
-            .map_err(|_| anyhow::anyhow!("plugin service unavailable"))?;
+        let mut web = self.web_plugins.plugin_service()?;
         let diagnostics = web.diagnostics.clone();
         let invocation = web.authorize(&document.binding, None)?;
         let feedback = BackgroundFeedback::parse(result).inspect_err(|&error| {
@@ -143,12 +143,10 @@ impl Application {
                 error,
             );
         })?;
-        let message = feedback
-            .message
-            .filter(|message| !message.trim().is_empty());
+        let (message, close_window) = feedback.finish();
         Ok(Some(BackgroundCompletion {
-            close_window: feedback.close_window.unwrap_or(message.is_none()),
             message,
+            close_window,
             usage: invocation.usage.clone(),
         }))
     }
@@ -169,10 +167,7 @@ impl Application {
         read_only_query: bool,
     ) -> Result<Value> {
         let (file, entrypoint, input, registered, job, package, diagnostics) = {
-            let mut web = self
-                .web_plugins
-                .lock()
-                .map_err(|_| anyhow::anyhow!("plugin service unavailable"))?;
+            let mut web = self.web_plugins.plugin_service()?;
             ensure!(
                 !web.backgrounds.contains_key(binding.runtime_id()),
                 "background command already started"

@@ -14,17 +14,16 @@ spec.loader.exec_module(acceptance)
 
 class DesktopAcceptanceTests(unittest.TestCase):
 
-    def test_inventory_reports_unmapped_and_subset_cases_as_pending(self):
-        mac = {case['id']: case for case in acceptance.entries('macos')}
-        windows = {case['id']: case for case in acceptance.entries('windows')}
-        self.assertEqual(mac['LCH-003']['coverage'], 'subset')
-        self.assertEqual(mac['FILE-017']['coverage'], 'unmapped')
-        self.assertEqual(windows['W-LCH-01']['coverage'], 'unmapped')
-        self.assertTrue(
-            all(case['status'] == 'Pending'
-                for case in (*mac.values(), *windows.values())))
+    def test_list_contains_only_executable_scenarios(self):
+        cases = list(acceptance.entries())
+        self.assertTrue(cases)
+        self.assertEqual([case['id'] for case in cases],
+                         list(acceptance.SCENARIOS))
+        for case in cases:
+            self.assertTrue(callable(acceptance.SCENARIOS[case['id']][1]))
+            self.assertEqual(case['status'], 'Pending')
         with self.assertRaisesRegex(ValueError, 'Unknown case IDs'):
-            list(acceptance.entries('macos', ['W-LCH-01']))
+            list(acceptance.entries(['unknown']))
 
     def test_existing_pid_and_bad_input_source_block_without_actions(self):
         native = Mock()
@@ -41,8 +40,7 @@ class DesktopAcceptanceTests(unittest.TestCase):
         self.assertEqual(report['desktop']['existing_pids'], [25])
 
     def test_missing_ocr_does_not_block_independent_scenarios(self):
-        cases = list(
-            acceptance.entries('macos', ['ENV-001', 'ENV-002', 'SET-001']))
+        cases = list(acceptance.entries(['ENV-001', 'ENV-002', 'SET-001']))
         ready = acceptance.ready_cases(cases, {'accessibility': True})
         self.assertEqual([case['id'] for case in ready], ['ENV-001', 'SET-001'])
         self.assertEqual(cases[1]['status'], 'Blocked')
@@ -55,13 +53,14 @@ class DesktopAcceptanceTests(unittest.TestCase):
                 encoding='utf-8')
             self.assertIn('universal_shortcut=alt+Space', subject.log_text())
 
-    def test_subset_result_can_pass_without_passing_the_parent(self):
-        test_case = next(acceptance.entries('macos', ['LCH-003']))
+    def test_success_reports_only_the_executed_scenario(self):
+        result = next(acceptance.entries(['LCH-003']))
+        action = Mock()
         with tempfile.TemporaryDirectory() as directory, patch.dict(
-                acceptance.SCENARIOS, {'LCH-003': ('partial', False, Mock())}):
-            acceptance.run_case(Mock(), {}, Path(directory), test_case)
-        self.assertEqual(test_case['scenario_status'], 'Pass')
-        self.assertEqual(test_case['status'], 'Pending')
+                acceptance.SCENARIOS, {'LCH-003': ('hotkey', action)}):
+            acceptance.run_case(Mock(), {}, Path(directory), result)
+        action.assert_called_once()
+        self.assertEqual(result['status'], 'Pass')
 
     def test_only_an_observed_mismatch_is_reported_as_failure(self):
         for error, expected_status in [
@@ -69,8 +68,8 @@ class DesktopAcceptanceTests(unittest.TestCase):
             (acceptance.Blocked('OCR not conclusive'), 'Blocked'),
         ]:
             with self.subTest(status=expected_status):
-                test_case = next(acceptance.entries('macos', ['ENV-002']))
-                scenario = ('cold start', True, Mock(side_effect=error))
+                test_case = next(acceptance.entries(['ENV-002']))
+                scenario = ('cold start', Mock(side_effect=error))
                 with tempfile.TemporaryDirectory() as directory, patch.dict(
                         acceptance.SCENARIOS, {'ENV-002': scenario}):
                     acceptance.run_case(Mock(), {}, Path(directory), test_case)
@@ -113,6 +112,54 @@ class DesktopAcceptanceTests(unittest.TestCase):
                 subject.stop()
         kill.assert_called_once_with(20, acceptance.signal.SIGTERM)
         self.assertFalse(subject.launch_requested)
+
+    def test_markdown_report_summarizes_counts_and_cases(self):
+        report = {
+            'run_id':
+                'desktop-acceptance-test',
+            'started_at':
+                'start',
+            'finished_at':
+                'end',
+            'host':
+                'host',
+            'checkout_head':
+                'abc',
+            'scope':
+                'all_scripted',
+            'complete':
+                False,
+            'status_counts': {
+                'Pass': 1,
+                'Fail': 1,
+                'Blocked': 0,
+                'Pending': 0
+            },
+            'environment': {
+                'input_source_restored': True
+            },
+            'cases': [
+                {
+                    'id': 'ENV-001',
+                    'scenario': 'launch',
+                    'status': 'Pass'
+                },
+                {
+                    'id': 'ACT-002',
+                    'scenario': 'scheme',
+                    'status': 'Fail',
+                    'reason': 'unsafe | action'
+                },
+            ],
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'report.md'
+            acceptance.write_markdown_report(path, report)
+            text = path.read_text(encoding='utf-8')
+        self.assertIn('| 1 | 1 | 0 | 0 |', text)
+        self.assertIn('ENV-001', text)
+        self.assertIn('unsafe \\| action', text)
+        self.assertIn('input_source_restored', text)
 
 
 if __name__ == '__main__':

@@ -1,6 +1,10 @@
 use super::*;
 use anywhere_protocol::LauncherState;
 
+fn page_down_needs_more(key: &str, target: usize, count: usize) -> bool {
+    key == "pagedown" && target + 1 >= count
+}
+
 impl LauncherView {
     pub(in crate::launcher::view) fn request_more_files(
         &mut self,
@@ -35,6 +39,10 @@ impl LauncherView {
         keyboard: bool,
         cx: &mut Context<Self>,
     ) {
+        let previous_issues = self
+            .model
+            .file_search_progress()
+            .map_or(0, |progress| progress.issue_count);
         self.file_search.page_generation = self.file_search.page_generation.wrapping_add(1);
         let generation = self.file_search.page_generation;
         self.file_search.page_in_flight = true;
@@ -74,8 +82,20 @@ impl LauncherView {
                             .as_mut()
                             .is_some_and(|gate| gate.accept(&state))
                         {
-                            this.apply_shared_state(state, cx);
+                            this.apply_shared_state(state.clone(), cx);
                             this.resize_current_window(cx);
+                        }
+                        if let Some(progress) = state.file_search.as_deref() {
+                            if progress.issue_count > previous_issues
+                                && progress.next_cursor.is_none()
+                            {
+                                let message = progress
+                                    .issue_examples
+                                    .last()
+                                    .cloned()
+                                    .unwrap_or_else(|| l10n::partial_results(this.locale));
+                                this.set_notice(message, components::NoticeKind::Warning);
+                            }
                         }
                         // The follow stream can publish the appended rows before
                         // this reply. Use the current rows in either delivery order.
@@ -157,17 +177,6 @@ impl LauncherView {
         match input.key {
             "down" if !modified => self.select_file_search(1, cx),
             "up" if !modified => self.select_file_search(-1, cx),
-            "tab"
-                if is_scope_tab_shortcut(input.key, input.modifiers)
-                    && self.active_editor_focused(window, cx) =>
-            {
-                if input.modifiers.shift {
-                    self.file_search.previous_filter();
-                } else {
-                    self.file_search.next_filter();
-                }
-                self.apply_file_filter_change(cx);
-            }
             "enter" | "return" => self.activate_selection(cx),
             "escape" => {
                 if self.model.object_actions_active {
@@ -205,10 +214,14 @@ impl LauncherView {
                     self.file_search.browsing = true;
                     self.model.selected = target;
                     self.notice = None;
+                    let load_more = page_down_needs_more(input.key, target, count);
                     if self.preview.open {
                         self.request_preview(cx);
                     }
                     self.reveal_result_row(target);
+                    if load_more {
+                        self.request_more_files(true, cx);
+                    }
                     cx.notify();
                 }
             }
@@ -275,5 +288,15 @@ impl LauncherView {
             self.schedule_selected_preview(cx);
         }
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn page_down_load_more_only_triggers_at_the_last_loaded_row() {
+        assert!(super::page_down_needs_more("pagedown", 9, 10));
+        assert!(!super::page_down_needs_more("pagedown", 8, 10));
+        assert!(!super::page_down_needs_more("pageup", 9, 10));
     }
 }

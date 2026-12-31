@@ -12,6 +12,7 @@ pub fn execute(
 ) -> Result<ExecutionOutput> {
     match executor {
         ActionExecutor::WebCommand(command) => Ok(ExecutionOutput::web(command.clone())),
+        ActionExecutor::NativePlugin(command) => Ok(ExecutionOutput::native(command.clone())),
         ActionExecutor::Native(handler) => handler.execute(context, platform),
     }
 }

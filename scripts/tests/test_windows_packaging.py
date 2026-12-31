@@ -48,6 +48,13 @@ def pe(path, machine=0x8664):
 
 class WindowsPackagingTests(unittest.TestCase):
 
+    def test_rejects_embedded_product_font_in_executable(self):
+        with self.executable.open('ab') as binary:
+            binary.write(bytes.fromhex('00010000001101000004001042415345'))
+            binary.write('Noto Sans SC'.encode('utf-16-be'))
+        with self.assertRaisesRegex(ValueError, 'embeds Noto Sans SC'):
+            common.require_windows_x64(self.executable)
+
     def setUp(self):
         trace_patch = patch.dict(os.environ,
                                  GIT_TRACE2_EVENT='0',
@@ -61,13 +68,11 @@ class WindowsPackagingTests(unittest.TestCase):
         self.root.mkdir()
         for relative in ('LICENSE', 'crates/anywhere-gpui/macos/Info.plist',
                          'crates/anywhere-gpui/windows/Anywhere.wxs',
-                         'resources/licenses/noto-sans-sc.txt',
-                         'docs/windows.md', 'docs/test-acceptance-windows.md',
+                         'resources/licenses/quickjs.txt', 'docs/windows.md',
                          'scripts/test-package/WINDOWS.md',
                          'scripts/test-package/fixtures.py',
                          'scripts/test-package/self_test.py',
-                         'scripts/test-package/run-app.py',
-                         'scripts/desktop-acceptance/run.py'):
+                         'scripts/test-package/run-app.py'):
             destination = self.root / relative
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_bytes((ROOT / relative).read_bytes())
@@ -103,7 +108,9 @@ class WindowsPackagingTests(unittest.TestCase):
             self.assertFalse(
                 any(name.endswith('.msi') for name in bundle.namelist()))
             bundle.extractall(destination)
-        return destination / 'Anywhere/QA'
+        qa = destination / 'Anywhere/QA'
+        self.assertFalse((qa / 'desktop-acceptance').exists())
+        return qa
 
     def test_zip_payload_manifest_checksum_and_standalone_self_test(self):
         qa = self.unpack()
@@ -113,6 +120,7 @@ class WindowsPackagingTests(unittest.TestCase):
         self.assertEqual(manifest['executable_sha256'],
                          hashlib.sha256(self.payload).hexdigest())
         self.assertEqual(manifest['architecture'], 'x64')
+        self.assertTrue(manifest['webview_free'])
         with zipfile.ZipFile(qa / 'tools.zip') as tools:
             for name in test_package.TOOLS:
                 self.assertEqual(tools.read(f'{name}.exe'), self.payload)
@@ -202,8 +210,7 @@ class WindowsPackagingTests(unittest.TestCase):
                     str(arg).split('=', 1)[1]
                     for arg in arguments
                     if str(arg).startswith('Notices=')))
-            self.assertIn('noto-sans-sc.txt',
-                          notices.read_text(encoding='utf-8'))
+            self.assertIn('quickjs.txt', notices.read_text(encoding='utf-8'))
 
         with patch.object(common.subprocess, 'run', side_effect=build):
             installer = release_package.package(self.executable, wix)

@@ -1,4 +1,8 @@
 use super::{path, MAX_MANIFEST_BYTES};
+use crate::manifest::{
+    label, segment, validate_context_projection_types, validate_keywords, validate_localized,
+    validate_package_header, validate_unique_types, MAX_COMMANDS, MAX_RESOLVERS,
+};
 use anyhow::{ensure, Context, Result};
 use anywhere_protocol::web_plugin::{
     PluginRuntime, WebPermission, WebPluginManifest, API_VERSION, MAX_PERMISSIONS, SCHEMA_VERSION,
@@ -26,27 +30,15 @@ pub fn validate_manifest(manifest: &WebPluginManifest) -> Result<()> {
         manifest.api_version == API_VERSION,
         "unsupported Web API version; rebuild the package with the Anywhere API {API_VERSION} SDK"
     );
-    ensure!(
-        namespace(&manifest.id) && manifest.id.len() <= 160,
-        "invalid Web plugin id"
-    );
-    ensure!(
-        !["core", "anywhere", "first-party", "web", "plugin"]
-            .contains(&manifest.id.split('.').next().unwrap_or_default()),
-        "reserved Web plugin id"
-    );
-    ensure!(label(&manifest.name, 200), "invalid Web plugin name");
-    ensure!(manifest.version.len() <= 128, "invalid package version");
-    semver::Version::parse(&manifest.version).context("invalid package version")?;
-    ensure!(
-        !manifest.platforms.is_empty() && manifest.platforms.len() <= 2,
-        "invalid Web platforms"
-    );
-    let platforms: BTreeSet<_> = manifest.platforms.iter().collect();
-    ensure!(
-        platforms.len() == manifest.platforms.len(),
-        "duplicate Web platform"
-    );
+    validate_package_header(
+        &manifest.id,
+        &manifest.name,
+        &manifest.version,
+        &manifest.platforms,
+        manifest.icon.as_deref(),
+        &["core", "anywhere", "first-party", "web", "plugin"],
+        "Web",
+    )?;
     if !manifest.entry.is_empty() {
         path::validate(&manifest.entry)?;
         ensure!(
@@ -62,7 +54,7 @@ pub fn validate_manifest(manifest: &WebPluginManifest) -> Result<()> {
             "background entry must be compiled JavaScript"
         );
         ensure!(
-            background.resolvers.len() <= 16,
+            background.resolvers.len() <= MAX_RESOLVERS,
             "too many background resolvers"
         );
         let mut ids = BTreeSet::new();
@@ -73,15 +65,8 @@ pub fn validate_manifest(manifest: &WebPluginManifest) -> Result<()> {
                     && export_name(&resolver.entrypoint),
                 "invalid or duplicate resolver"
             );
-            unique_types(&resolver.accepts)?;
-            unique_types(&resolver.produces)?;
-            ensure!(
-                !resolver.accepts.is_empty()
-                    && resolver.accepts.len() <= 8
-                    && !resolver.produces.is_empty()
-                    && resolver.produces.len() <= 8,
-                "invalid resolver types"
-            );
+            validate_unique_types(&resolver.accepts, 1, 8, "Web")?;
+            validate_unique_types(&resolver.produces, 1, 8, "Web")?;
             ensure!(
                 resolver
                     .produces
@@ -98,13 +83,9 @@ pub fn validate_manifest(manifest: &WebPluginManifest) -> Result<()> {
             );
         }
     }
-    if let Some(icon) = &manifest.icon {
-        path::validate(icon)?;
-        ensure!(icon.ends_with(".png"), "Web icon must be PNG");
-    }
     validate_permissions(manifest, &prefix)?;
     ensure!(
-        manifest.commands.len() <= 32
+        manifest.commands.len() <= MAX_COMMANDS
             && (!manifest.commands.is_empty()
                 || manifest
                     .background
@@ -135,19 +116,7 @@ pub fn validate_manifest(manifest: &WebPluginManifest) -> Result<()> {
             "command runtime has no entry resource"
         );
         ensure!(label(&command.title, 200), "invalid Web command title");
-        ensure!(
-            command.localized_titles.len() <= 32,
-            "too many localized Web titles"
-        );
-        let mut languages = BTreeSet::new();
-        for (language, title) in &command.localized_titles {
-            ensure!(
-                language_tag(language)
-                    && languages.insert(language.to_ascii_lowercase())
-                    && label(title, 200),
-                "invalid or duplicate localized Web title"
-            );
-        }
+        validate_localized(&command.localized_titles, "Web title")?;
         ensure!(
             command
                 .subtitle
@@ -159,20 +128,12 @@ pub fn validate_manifest(manifest: &WebPluginManifest) -> Result<()> {
             command.icon.as_deref().is_none_or(|icon| label(icon, 64)),
             "invalid Web command icon"
         );
-        ensure!(command.keywords.len() <= 16, "too many Web keywords");
-        let mut keywords = BTreeSet::new();
-        for keyword in &command.keywords {
-            ensure!(
-                label(keyword, 100) && keywords.insert(keyword),
-                "invalid or duplicate Web keyword"
-            );
-        }
-        ensure!(command.accepts.len() <= 16, "too many Web context matchers");
+        validate_keywords(&command.keywords, "Web")?;
         ensure!(
             !command.require_context || !command.accepts.is_empty(),
             "required Context needs accepted types"
         );
-        unique_types(&command.accepts)?;
+        validate_unique_types(&command.accepts, 0, 16, "Web")?;
         let matchers: BTreeSet<_> = command.input_matchers.iter().collect();
         ensure!(
             matchers.len() <= 8 && matchers.len() == command.input_matchers.len(),
@@ -210,23 +171,7 @@ fn validate_permissions(manifest: &WebPluginManifest, prefix: &str) -> Result<()
             "duplicate Web permission"
         );
         if let WebPermission::ContextRead { types } = permission {
-            ensure!(
-                !types.is_empty() && types.len() <= 16,
-                "invalid Context projection types"
-            );
-            unique_types(types)?;
-            ensure!(
-                types.iter().all(|kind| kind.starts_with(prefix)
-                    || matches!(
-                        kind.as_str(),
-                        anywhere_protocol::TEXT
-                            | anywhere_protocol::URL
-                            | anywhere_protocol::FILE
-                            | anywhere_protocol::DIRECTORY
-                            | anywhere_protocol::FILE_SELECTION
-                    )),
-                "unsupported Context projection type"
-            );
+            validate_context_projection_types(types, prefix, "Web")?;
         }
         if let WebPermission::UrlOpen { origins } = permission {
             super::urls::validate_origins(origins)?;
@@ -242,46 +187,6 @@ fn validate_permissions(manifest: &WebPluginManifest, prefix: &str) -> Result<()
         );
     }
     Ok(())
-}
-
-fn unique_types(types: &[String]) -> Result<()> {
-    let mut seen = BTreeSet::new();
-    for kind in types {
-        ensure!(
-            namespace(kind) && kind.len() <= 160 && seen.insert(kind),
-            "invalid or duplicate Web context type"
-        );
-    }
-    Ok(())
-}
-
-fn label(value: &str, max: usize) -> bool {
-    !value.trim().is_empty() && value.len() <= max && !value.chars().any(char::is_control)
-}
-
-fn language_tag(value: &str) -> bool {
-    let mut parts = value.split('-');
-    value.len() <= 35
-        && parts.next().is_some_and(|language| {
-            (2..=8).contains(&language.len())
-                && language.bytes().all(|byte| byte.is_ascii_alphabetic())
-        })
-        && parts.all(|part| {
-            (1..=8).contains(&part.len()) && part.bytes().all(|byte| byte.is_ascii_alphanumeric())
-        })
-}
-
-fn namespace(value: &str) -> bool {
-    value.contains('.') && value.split('.').all(segment)
-}
-
-fn segment(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 64
-        && value.as_bytes()[0].is_ascii_lowercase()
-        && value
-            .bytes()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-' || c == b'_')
 }
 
 fn export_name(value: &str) -> bool {

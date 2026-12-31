@@ -1,10 +1,9 @@
 //! One current-tab URL snapshot from the captured foreground browser. Core
 //! freezes its identity before the launcher takes focus; this adapter never
 //! activates or searches other browsers.
-use super::native::launcher_application_identity_matches;
 use crate::{ApplicationInfo, ContextReadError};
 use anyhow::Result;
-use std::{ffi::CString, time::Duration};
+use std::time::Duration;
 
 const SAFARI_BUNDLE_ID: &str = "com.apple.Safari";
 const CHROME_BUNDLE_ID: &str = "com.google.Chrome";
@@ -30,11 +29,11 @@ impl Browser {
         }
     }
 
-    fn script(self) -> &'static str {
+    fn bundle_id(self) -> &'static str {
         match self {
-            Self::Safari => include_str!("../../native/safari_url.applescript"),
-            Self::Chrome => include_str!("../../native/chrome_url.applescript"),
-            Self::Edge => include_str!("../../native/edge_url.applescript"),
+            Self::Safari => SAFARI_BUNDLE_ID,
+            Self::Chrome => CHROME_BUNDLE_ID,
+            Self::Edge => EDGE_BUNDLE_ID,
         }
     }
 }
@@ -53,9 +52,9 @@ pub(super) fn current_url(application: &ApplicationInfo) -> Result<Option<String
     if !same_running_instance(application) {
         return Err(ContextReadError::ApplicationChanged.into());
     }
-    let result = super::automation::read(
-        browser.script(),
+    let result = super::automation::browser_current_url(
         application,
+        browser.bundle_id(),
         CAPTURE_TIMEOUT,
         MAX_URL_BYTES as u32,
     );
@@ -69,28 +68,13 @@ pub(super) fn current_url(application: &ApplicationInfo) -> Result<Option<String
 }
 
 fn same_running_instance(application: &ApplicationInfo) -> bool {
-    let Some(instance) = application
-        .instance_id
-        .as_deref()
-        .filter(|id| !id.is_empty())
-    else {
-        return false;
-    };
-    if application.pid <= 0 || !supports(&application.bundle_id) {
+    if application.pid <= 0
+        || application.instance_id.as_deref().is_none_or(str::is_empty)
+        || !supports(&application.bundle_id)
+    {
         return false;
     }
-    let Ok(bundle) = CString::new(application.bundle_id.as_str()) else {
-        return false;
-    };
-    let Ok(instance) = CString::new(instance) else {
-        return false;
-    };
-    // SAFETY: both strings remain alive for this synchronous FFI call. The native
-    // side only checks the running application's bundle, PID, and process start.
-    unsafe {
-        launcher_application_identity_matches(application.pid, bundle.as_ptr(), instance.as_ptr())
-            == 1
-    }
+    super::identity::status(application) == 1
 }
 
 fn validate_url(output: &str) -> Option<String> {
@@ -115,18 +99,9 @@ fn validate_url(output: &str) -> Option<String> {
     Some(output.to_owned())
 }
 
-const CHROME_TABS_SCRIPT: &str = include_str!("../../native/chrome_tabs.applescript");
-const EDGE_TABS_SCRIPT: &str = include_str!("../../native/edge_tabs.applescript");
 const TAB_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 const TAB_LIST_CAPACITY: u32 = 512 * 1024;
 const TAB_ACTION_CAPACITY: u32 = 1024;
-
-fn tabs_script(browser: crate::BrowserKind) -> &'static str {
-    match browser {
-        crate::BrowserKind::Chrome => CHROME_TABS_SCRIPT,
-        crate::BrowserKind::Edge => EDGE_TABS_SCRIPT,
-    }
-}
 
 pub(super) fn running_instances(
     browser: crate::BrowserKind,
@@ -152,17 +127,14 @@ pub(super) fn live_tabs(browser: crate::BrowserKind) -> Result<crate::BrowserTab
             tabs: Vec::new(),
         });
     }
-    let script = tabs_script(browser);
     let mut tabs = Vec::new();
     let mut permission_denied = false;
     let mut any_ready = false;
     let mut last_error: Option<String> = None;
 
     for instance in &instances {
-        match super::automation::run_subroutine(
-            script,
-            "list_tabs",
-            &[],
+        match super::automation::browser_list_tabs(
+            browser,
             &instance.application,
             TAB_TIMEOUT,
             TAB_LIST_CAPACITY,
@@ -279,31 +251,46 @@ fn verified_running_target(target: &crate::BrowserTabTarget) -> Result<Applicati
         .ok_or_else(|| anyhow::anyhow!("browser instance restarted or exited"))
 }
 
-pub(super) fn activate_tab(target: &crate::BrowserTabTarget) -> Result<()> {
+#[derive(Clone, Copy)]
+enum TabAction {
+    Activate,
+    Close,
+}
+
+fn run_tab_action(target: &crate::BrowserTabTarget, action: TabAction) -> Result<ApplicationInfo> {
     let application = verified_running_target(target)?;
-    let reply = super::automation::run_subroutine(
-        tabs_script(target.browser),
-        "activate_tab",
-        &[&target.window_id, &target.tab_id],
-        &application,
-        TAB_TIMEOUT,
-        TAB_ACTION_CAPACITY,
-    )?;
+    let reply = match action {
+        TabAction::Activate => super::automation::browser_activate_tab(
+            target.browser,
+            &application,
+            &target.window_id,
+            &target.tab_id,
+            TAB_TIMEOUT,
+            TAB_ACTION_CAPACITY,
+        )?,
+        TabAction::Close => super::automation::browser_close_tab(
+            target.browser,
+            &application,
+            &target.window_id,
+            &target.tab_id,
+            TAB_TIMEOUT,
+            TAB_ACTION_CAPACITY,
+        )?,
+    };
     anyhow::ensure!(reply.trim() == "1", "browser tab no longer exists");
+    Ok(application)
+}
+
+pub(super) fn activate_tab(target: &crate::BrowserTabTarget) -> Result<()> {
+    let application = run_tab_action(target, TabAction::Activate)?;
+    if !same_running_instance(&application) {
+        return Err(ContextReadError::ApplicationChanged.into());
+    }
     super::application::activate_running_application(&application)
 }
 
 pub(super) fn close_tab(target: &crate::BrowserTabTarget) -> Result<()> {
-    let application = verified_running_target(target)?;
-    let reply = super::automation::run_subroutine(
-        tabs_script(target.browser),
-        "close_tab",
-        &[&target.window_id, &target.tab_id],
-        &application,
-        TAB_TIMEOUT,
-        TAB_ACTION_CAPACITY,
-    )?;
-    anyhow::ensure!(reply.trim() == "1", "browser tab no longer exists");
+    run_tab_action(target, TabAction::Close)?;
     Ok(())
 }
 

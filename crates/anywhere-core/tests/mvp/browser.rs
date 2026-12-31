@@ -165,7 +165,7 @@ impl BrowserWorkbenchHost for FakeBrowserPlatform {
 
 #[tokio::test]
 async fn uninstalled_browser_actions_stay_hidden_until_manually_enabled_and_launch_workbench() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = temp_dir();
     let platform = Arc::new(FakeBrowserPlatform::new(tmp.path()));
     let app = anywhere_core::application::Application::new(
         platform,
@@ -175,7 +175,7 @@ async fn uninstalled_browser_actions_stay_hidden_until_manually_enabled_and_laun
     );
     let mut settings = SettingsService::open(tmp.path().join("extensions.json"), &app).unwrap();
 
-    let id = app.activate().await.unwrap().unwrap().session_id;
+    let id = activate(&app).await.session_id;
     let initial = settled(&app, id, 0).await;
     let action_id = "core.browser.chrome.bookmarks";
     assert!(app
@@ -187,22 +187,15 @@ async fn uninstalled_browser_actions_stay_hidden_until_manually_enabled_and_laun
         .unwrap();
     app.deactivate(id).unwrap();
 
-    let id = app.activate().await.unwrap().unwrap().session_id;
+    let id = activate(&app).await.session_id;
     settled(&app, id, 0).await;
-    let found = app
-        .update_input(id, "Chrome Bookmarks".into(), 1)
-        .await
-        .unwrap()
-        .unwrap();
+    let found = update_input(&app, id, "Chrome Bookmarks".into(), 1).await;
     let candidate = found
         .candidates
         .iter()
         .find(|row| row.command_id.as_deref() == Some(action_id))
         .expect("manual browser override exposes Chrome Bookmarks");
-    let result = app
-        .execute(id, found.revision, candidate.id.clone())
-        .await
-        .unwrap();
+    let result = execute_candidate(&app, id, found.revision, candidate.id.clone()).await;
     let Some(anywhere_protocol::HostView::NativeTool { id: page_id, input }) = result.view else {
         panic!("expected Browser Workbench HostView::NativeTool");
     };
@@ -219,7 +212,7 @@ async fn uninstalled_browser_actions_stay_hidden_until_manually_enabled_and_laun
 
 #[tokio::test]
 async fn browser_workbench_queries_tabs_bookmarks_and_wal_history_with_profile_identity() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = temp_dir();
     let platform = Arc::new(FakeBrowserPlatform::new(tmp.path()));
 
     let p_default = platform.chrome_root.join("Default");

@@ -13,11 +13,17 @@ url.workspace = true
 tempfile = "3"
 clipboard-rs = "=0.3.5"
 which = "8.0.6"
+lightfind = { git = "https://github.com/NomaDamas/lightfind.git", rev = "a9bf5ccd714d8ad9db34e43950a0971e6ef3ff86" }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = "0.3.2"
+objc2-foundation = "0.3.2"
+objc2-core-foundation = "0.3.2"
+objc2-core-graphics = "0.3.2"
+block2 = "0.6"
 objc2 = { version = "0.6", features = ["exception"] }
 
 [target.'cfg(windows)'.dependencies]
@@ -53,6 +59,3 @@ windows-sys = { version = "0.61.2", features = [
   "Win32_UI_Shell_Common",
   "Win32_UI_WindowsAndMessaging",
 ] }
-
-[build-dependencies]
-cc = "1"

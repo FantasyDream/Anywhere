@@ -43,6 +43,7 @@ pub(crate) fn defer_native_window_update<T: 'static>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::open_window;
     use gpui_kit::{AppContext as _, Entity, Render, TestAppContext, WindowOptions};
     use std::{cell::Cell, rc::Rc};
 
@@ -55,18 +56,15 @@ mod tests {
     }
 
     fn open_view(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<TestView>) {
-        cx.update(|cx| {
-            gpui_kit::open_window(
-                WindowOptions {
-                    show: false,
-                    focus: false,
-                    ..Default::default()
-                },
-                cx,
-                |_, cx| cx.new(|_| TestView(false)),
-            )
-        })
-        .unwrap()
+        open_window(
+            cx,
+            WindowOptions {
+                show: false,
+                focus: false,
+                ..Default::default()
+            },
+            |_, cx| cx.new(|_| TestView(false)),
+        )
     }
 
     #[gpui_kit::test]

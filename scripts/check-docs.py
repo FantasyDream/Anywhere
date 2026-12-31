@@ -132,7 +132,7 @@ def main():
     failures, links = check_documents(ROOT, documents)
     for name in [
             "LICENSE", "CONTRIBUTING.md", "CODE_OF_CONDUCT.md", "SECURITY.md",
-            "SUPPORT.md", "CHANGELOG.md", ".github/PULL_REQUEST_TEMPLATE.md",
+            "SUPPORT.md", "docs/README.md", ".github/PULL_REQUEST_TEMPLATE.md",
             ".github/ISSUE_TEMPLATE/bug_report.yml",
             ".github/ISSUE_TEMPLATE/feature_request.yml"
     ]:

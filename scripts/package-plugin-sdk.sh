@@ -17,30 +17,40 @@ const out = process.argv[2];
 const [result] = JSON.parse(await readFile(join(out, 'pack.json'), 'utf8'));
 const files = new Set(result.files.map(file => file.path));
 for (const path of [
-  'dist/index.js',
   'dist/background.js',
-  'dist/mock.js',
+  'dist/native.js',
   'tools/anywhere-plugin.mjs',
+  'tools/native.mjs',
+  'templates/native/src/main.ts',
+  'templates/native/build.mjs',
+  'templates/native/manifest.json',
+  'templates/list/manifest.json',
+  'templates/list/src/main.ts',
+  'tools/list-test.mjs',
   'tools/unicode-case-fold.json',
   'tools/skill/SKILL.md',
-  'styles/controls.css',
   'styles/tokens.css',
   'styles/fonts.css',
-  'styles/fonts/NotoSansSC-Regular.ttf',
-  'styles/fonts/NotoSansSC-Medium.ttf',
-  'styles/fonts/NotoSansSC-SemiBold.ttf',
-  'styles/fonts/NotoSansSC-Bold.ttf',
-  'styles/fonts/FiraMono-Regular.ttf',
-  'styles/fonts/noto-sans-sc.txt',
-  'styles/fonts/fira-mono.txt',
   'schemas/web-plugin-manifest-editor.schema.json',
   'schemas/web-plugin-bridge.schema.json',
+  'schemas/native-plugin-manifest.schema.json',
+  'schemas/native-plugin-manifest-editor.schema.json',
+  'schemas/native-plugin-bridge.schema.json',
   'LICENSE',
 ]) {
   if (!files.has(path)) throw new Error(`SDK archive is missing ${path}`);
 }
-if ([...files].some(path => path.endsWith('package.py') || path.includes('vendor/'))) {
+if ([...files].some(path => ['dist/index.js', 'dist/mock.js', 'tools/dev.mjs'].includes(path) || path.endsWith('package.py') || path.includes('vendor/'))) {
   throw new Error('SDK archive contains retired or redundant files');
+}
+const styles = [...files].filter(path => path.startsWith('styles/'));
+const expectedStyles = ['styles/fonts.css', 'styles/tokens.css'];
+const unexpectedStyles = styles.filter(path => !expectedStyles.includes(path));
+if (unexpectedStyles.length) {
+  throw new Error(`SDK archive contains unexpected style files: ${unexpectedStyles.join(', ')}`);
+}
+if ([...files].some(path => /\.(?:ttf|otf|woff2?)$/i.test(path))) {
+  throw new Error('SDK archive contains bundled font files');
 }
 const archive = await readFile(join(out, result.filename));
 const sha256 = createHash('sha256').update(archive).digest('hex');

@@ -128,7 +128,7 @@ impl Application {
                 && ticket.generation.load(Ordering::Acquire) == ticket.expected,
             "object actions expired"
         );
-        session.resolution.object_actions = actions;
+        session.resolution.object_actions = Arc::new(actions);
         session.note_snapshot_inputs();
         Ok(())
     }
@@ -267,8 +267,7 @@ mod tests {
         },
     };
 
-    #[test]
-    fn latest_object_request_wins_before_either_result_is_published() {
+    fn directory_actions() -> (Application, [Candidate; 2]) {
         let registry = builtin_registry();
         let facts = SessionFacts::default();
         let usage = |_: &str, _: &str| UsageStats::default();
@@ -279,13 +278,15 @@ mod tests {
             0,
             crate::features::context_semantic,
         );
-        let objects = ["/fixtures/alpha", "/fixtures/beta"].map(|path| {
-            let context = ResolvedContext::new(
+        let contexts = ["/fixtures/alpha", "/fixtures/beta"].map(|path| {
+            ResolvedContext::new(
                 DIRECTORY,
                 ContextValue::Directory(path.into()),
                 ContextSource::UserInput,
                 "test",
-            );
+            )
+        });
+        let objects = contexts.clone().map(|context| {
             engine
                 .search(&Query::parse(""), &[context], &[])
                 .candidates
@@ -308,6 +309,7 @@ mod tests {
             session.actions = app.resolver.base_registry();
             session.execution.revision = Some(0);
             session.resolution.committed_revision = Some(0);
+            session.resolution.committed_contexts = contexts.to_vec();
             for object in &objects {
                 session
                     .execution
@@ -315,6 +317,12 @@ mod tests {
                     .insert(object.presentation.id.clone().into(), object.clone());
             }
         }
+        (app, objects)
+    }
+
+    #[test]
+    fn latest_object_request_wins_before_either_result_is_published() {
+        let (app, objects) = directory_actions();
         let queued_first = app.select_action_object(1, 0);
         let old = app
             .prepare_object_actions(
@@ -420,5 +428,69 @@ mod tests {
         )
         .unwrap();
         assert!(app.resolve_object_actions(prepared).is_err());
+    }
+
+    #[test]
+    fn object_actions_reject_stale_selection_and_revalidate_on_catalog_or_fact_changes() {
+        let (app, objects) = directory_actions();
+        let first = app
+            .file_actions_snapshot(
+                app.select_action_object(1, 0),
+                objects[0].presentation.id.clone(),
+            )
+            .unwrap();
+        let first_action_id = first.result_actions[0].id.clone();
+        assert!(!first_action_id.contains(":catalog:"));
+
+        // Replacing object_actions with the second object makes the first object's selection stale.
+        let second = app
+            .file_actions_snapshot(
+                app.select_action_object(1, 0),
+                objects[1].presentation.id.clone(),
+            )
+            .unwrap();
+        assert!(second
+            .result_actions
+            .iter()
+            .all(|action| action.id != first_action_id));
+        assert!(
+            crate::application::execution::request::ExecutionRequest::prepare(
+                &app,
+                1,
+                0,
+                first_action_id,
+            )
+            .is_err()
+        );
+
+        // Reloading the catalog stamps candidate IDs on revalidation and blocks old IDs.
+        let old_action_id = second.result_actions[0].id.clone();
+        let updated_registry = builtin_registry();
+        app.resolver.catalog.replace_registry(updated_registry);
+        let bumped = app.resolver.recompute_current(1).unwrap();
+        assert!(bumped
+            .result_actions
+            .iter()
+            .all(|action| action.id.contains(":catalog:2")));
+        assert!(
+            crate::application::execution::request::ExecutionRequest::prepare(
+                &app,
+                1,
+                0,
+                old_action_id,
+            )
+            .is_err()
+        );
+
+        // Removing the underlying action revokes it cleanly on revalidation.
+        {
+            let mut session = app.session().unwrap();
+            session.actions = Arc::new(ActionRegistry::default());
+        }
+        app.resolver
+            .catalog
+            .replace_registry(ActionRegistry::default());
+        let revoked = app.resolver.recompute_current(1).unwrap();
+        assert!(revoked.result_actions.is_empty());
     }
 }

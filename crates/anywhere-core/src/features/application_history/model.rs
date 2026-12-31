@@ -155,7 +155,7 @@ pub trait SourceLoader: Send + Sync {
 pub struct Item {
     pub id: String,
     pub source_id: String,
-    pub entry: Entry,
+    pub entry: std::sync::Arc<Entry>,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Notice {

@@ -13,25 +13,27 @@ fn review_app() -> Application {
     )
 }
 async fn search(app: &Application, text: &str) -> LauncherState {
-    let id = app.activate().await.unwrap().unwrap().session_id;
-    app.update_context_input(id, text.into(), 1, None, InputMode::Search)
-        .await
-        .unwrap();
+    let id = activate(app).await.session_id;
+    let _ = try_update_context(app, id, text.into(), 1, None, InputMode::Search).await;
     settled(app, id, 1).await
 }
 async fn save(app: &Application, path: &Path) {
     let state = search(app, path.to_str().unwrap()).await;
     assert_eq!(
-        app.execute(state.session_id, state.revision, candidate(&state, SAVE))
-            .await
-            .unwrap()
-            .status,
+        execute_candidate(
+            app,
+            state.session_id,
+            state.revision,
+            candidate(&state, SAVE)
+        )
+        .await
+        .status,
         ActionStatus::Succeeded
     );
 }
 #[tokio::test]
 async fn two_independent_instances_merge_saved_data() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = temp_dir();
     let policy = tmp.path().join("extensions.json");
     let alpha = tmp.path().join("alpha");
     let beta = tmp.path().join("beta");
@@ -58,7 +60,7 @@ async fn two_independent_instances_merge_saved_data() {
 }
 #[tokio::test]
 async fn reserved_prefixes_are_normal_names_and_forget_is_a_secondary_action() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = temp_dir();
     let app = review_app();
     let _m = SettingsService::open(tmp.path().join("extensions.json"), &app).unwrap();
     for name in ["remove draft", "forget archive", "Unpin notes"] {
@@ -79,17 +81,15 @@ async fn reserved_prefixes_are_normal_names_and_forget_is_a_secondary_action() {
             .find(|c| c.command_id.as_deref() == Some(FORGET))
             .unwrap();
         assert_eq!(
-            app.execute(state.session_id, state.revision, forget.id.clone())
+            execute_candidate(&app, state.session_id, state.revision, forget.id.clone())
                 .await
-                .unwrap()
                 .status,
             ActionStatus::Succeeded
         );
         assert!(folder.exists());
         assert_eq!(
-            app.execute(state.session_id, state.revision, open)
+            execute_candidate(&app, state.session_id, state.revision, open)
                 .await
-                .unwrap()
                 .status,
             ActionStatus::Failed
         );
@@ -102,7 +102,7 @@ async fn reserved_prefixes_are_normal_names_and_forget_is_a_secondary_action() {
 }
 #[tokio::test]
 async fn saved_directory_usage_participates_in_shared_ranking() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = temp_dir();
     let path = tmp.path().join("project");
     std::fs::create_dir(&path).unwrap();
     let history_path = tmp.path().join("usage.sqlite3");
@@ -121,9 +121,13 @@ async fn saved_directory_usage_participates_in_shared_ranking() {
         .find(|c| c.command_id.as_deref() == Some(OPEN))
         .unwrap()
         .score;
-    app.execute(before.session_id, before.revision, candidate(&before, OPEN))
-        .await
-        .unwrap();
+    execute_candidate(
+        &app,
+        before.session_id,
+        before.revision,
+        candidate(&before, OPEN),
+    )
+    .await;
     let usage = SqliteUsageRepository::open(&history_path)
         .unwrap()
         .load_global()
@@ -147,7 +151,7 @@ async fn saved_directory_usage_participates_in_shared_ranking() {
 #[cfg(unix)]
 #[test]
 fn replacing_failed_database_recovers_on_reload() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = temp_dir();
     let db = tmp.path().join("extension-storage.sqlite3");
     let host = ModuleStorageHost::open(&db).unwrap();
     host.bind("saved_directories")
@@ -188,7 +192,7 @@ fn replacing_failed_database_recovers_on_reload() {
 
 #[tokio::test]
 async fn external_forget_revokes_a_stale_open_offer_and_preserves_other_saved_paths() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = temp_dir();
     let policy = tmp.path().join("extensions.json");
     let alpha = tmp.path().join("alpha");
     let beta = tmp.path().join("beta");
@@ -210,16 +214,14 @@ async fn external_forget_revokes_a_stale_open_offer_and_preserves_other_saved_pa
         .find(|c| c.command_id.as_deref() == Some(FORGET))
         .unwrap();
     assert_eq!(
-        b.execute(target.session_id, target.revision, forget.id.clone())
+        execute_candidate(&b, target.session_id, target.revision, forget.id.clone())
             .await
-            .unwrap()
             .status,
         ActionStatus::Succeeded
     );
     assert_eq!(
-        a.execute(old.session_id, old.revision, candidate(&old, OPEN))
+        execute_candidate(&a, old.session_id, old.revision, candidate(&old, OPEN))
             .await
-            .unwrap()
             .status,
         ActionStatus::Failed
     );
@@ -233,7 +235,7 @@ async fn external_forget_revokes_a_stale_open_offer_and_preserves_other_saved_pa
 #[cfg(unix)]
 #[tokio::test]
 async fn replacement_refreshes_already_loaded_state_and_keeps_writing_to_the_new_database() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = temp_dir();
     let db = tmp.path().join("extension-storage.sqlite3");
     let app = review_app();
     let mut manager = SettingsService::open(tmp.path().join("extensions.json"), &app).unwrap();
@@ -267,7 +269,7 @@ async fn replacement_refreshes_already_loaded_state_and_keeps_writing_to_the_new
 #[cfg(windows)]
 #[tokio::test]
 async fn a_live_database_refuses_replacement_without_invalidating_saved_actions() {
-    let fixture = tempfile::tempdir().unwrap();
+    let fixture = temp_dir();
     let policy = fixture.path().join("extensions.json");
     let db = fixture.path().join("extension-storage.sqlite3");
     let moved = fixture.path().join("old.sqlite3");

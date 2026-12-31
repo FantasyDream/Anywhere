@@ -21,3 +21,5 @@ __pycache__/
 *.py[cod]
 /plugins/examples/background-context/dist/
 /plugins/plugin-sdk/styles/fonts/
+
+/scripts/macos-tools/target/

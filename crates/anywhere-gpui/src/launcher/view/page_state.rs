@@ -1,13 +1,248 @@
 use super::*;
 use gpui_kit::UniformListScrollHandle;
 
+pub(super) fn step_clamped(current: usize, len: usize, forward: bool) -> usize {
+    if forward {
+        current.saturating_add(1).min(len.saturating_sub(1))
+    } else {
+        current.saturating_sub(1)
+    }
+}
+
+pub(super) fn step_wrapped(current: usize, len: usize, forward: bool) -> usize {
+    if len == 0 {
+        return 0;
+    }
+    if forward {
+        (current + 1) % len
+    } else if current == 0 {
+        len - 1
+    } else {
+        current - 1
+    }
+}
+
+pub(super) fn preserve_selected_id<T>(
+    items: &[T],
+    previous_id: Option<&str>,
+    id_of: impl Fn(&T) -> &str,
+) -> usize {
+    previous_id
+        .and_then(|id| items.iter().position(|item| id_of(item) == id))
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) struct PendingQueryStats {
+    pub(super) created: u64,
+    pub(super) cancelled: u64,
+    pub(super) fired: u64,
+    pub(super) dispatched: u64,
+    pub(super) accepted: u64,
+}
+
+#[derive(Default)]
+pub(super) struct PendingQuery {
+    revision: u64,
+    timer: Option<gpui_kit::Task<()>>,
+    #[cfg(test)]
+    pub(super) stats: PendingQueryStats,
+}
+
+impl PendingQuery {
+    pub(super) fn schedule(
+        &mut self,
+        delay: Duration,
+        cx: &mut Context<LauncherView>,
+        on_fire: impl FnOnce(&mut LauncherView, u64, &mut Context<LauncherView>) + 'static,
+    ) -> u64 {
+        if self.timer.take().is_some() {
+            #[cfg(test)]
+            {
+                self.stats.cancelled += 1;
+            }
+        }
+        self.revision = self.revision.wrapping_add(1);
+        let revision = self.revision;
+        #[cfg(test)]
+        {
+            self.stats.created += 1;
+        }
+        self.timer = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(delay).await;
+            let _ = this.update(cx, |this, cx| on_fire(this, revision, cx));
+        }));
+        revision
+    }
+
+    pub(super) fn cancel(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
+        if self.timer.take().is_some() {
+            #[cfg(test)]
+            {
+                self.stats.cancelled += 1;
+            }
+        }
+    }
+
+    pub(super) fn take_if_current(&mut self, revision: u64) -> bool {
+        if self.revision == revision {
+            self.timer = None;
+            #[cfg(test)]
+            {
+                self.stats.fired += 1;
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    #[inline]
+    pub(super) fn record_dispatched(&mut self) {
+        #[cfg(test)]
+        {
+            self.stats.dispatched += 1;
+        }
+    }
+
+    #[inline]
+    pub(super) fn record_accepted(&mut self) {
+        #[cfg(test)]
+        {
+            self.stats.accepted += 1;
+        }
+    }
+}
+
 pub(super) struct SearchTool<Model, Controls = ()> {
     pub(super) model: Model,
     input: Option<Entity<InputState>>,
     pub(super) scroll: UniformListScrollHandle,
     pub(super) actions_scroll: ScrollHandle,
+    pub(super) pending: PendingQuery,
     pub(super) controls: Controls,
     _input_event: Option<Subscription>,
+}
+
+impl LauncherView {
+    pub(in crate::launcher::view) fn defer_on_window(
+        &self,
+        cx: &mut Context<Self>,
+        update: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let window_handle = self.window_handle;
+        let view = cx.weak_entity();
+        cx.defer(move |cx| {
+            let _ = window_handle.update(cx, |_, window, cx| {
+                let _ = view.update(cx, |this, cx| update(this, window, cx));
+            });
+        });
+    }
+
+    pub(in crate::launcher::view) fn build_standalone(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        live: Arc<LiveLauncher>,
+        locale: Locale,
+        kind: ViewKind,
+        screen: Screen,
+    ) -> Self {
+        let locale = live
+            .presentation_preferences()
+            .map(|preferences| locale_for_language(preferences.ui_language))
+            .unwrap_or(locale);
+        let mut view = Self::build(
+            window,
+            cx,
+            LauncherModel::loading(locale),
+            locale,
+            Some(live),
+            None,
+            kind,
+        );
+        view.screen = screen;
+        view
+    }
+
+    pub(super) fn poll_tool_request<Reply: 'static>(
+        &mut self,
+        request: crate::host::HostRequest<Reply>,
+        is_valid: impl FnOnce(&mut Self) -> bool + 'static,
+        apply: impl FnOnce(&mut Self, Result<Reply, Option<String>>, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn(async move |this, cx| {
+            let result = match request.await {
+                Ok(Ok(reply)) => Ok(reply),
+                Ok(Err(error)) => Err(Some(error)),
+                Err(_) => Err(None),
+            };
+            let _ = this.update(cx, |this, cx| {
+                if !is_valid(this) {
+                    return;
+                }
+                apply(this, result, cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(in crate::launcher::view) fn handle_action_menu_key(
+        &mut self,
+        key: &str,
+        actions_scroll: &ScrollHandle,
+        step: impl FnOnce(&mut Self, bool) -> usize,
+        on_enter: impl FnOnce(&mut Self, &mut Context<Self>) -> bool,
+        on_close: impl FnOnce(&mut Self),
+        cx: &mut Context<Self>,
+    ) -> crate::launcher::view::input::KeyFlow {
+        match key {
+            "down" | "up" => {
+                let selected = step(self, key == "down");
+                actions_scroll.scroll_to_item(selected);
+                cx.notify();
+            }
+            "enter" | "return" => {
+                if on_enter(self, cx) {
+                    cx.notify();
+                }
+            }
+            "escape" => {
+                on_close(self);
+                cx.notify();
+            }
+            _ => {}
+        }
+        crate::launcher::view::input::KeyFlow::Handled
+    }
+
+    pub(in crate::launcher::view) fn select_and_reveal(
+        &mut self,
+        select: impl FnOnce(&mut Self) -> usize,
+        cx: &mut Context<Self>,
+    ) {
+        let index = select(self);
+        self.reveal_result_row(index);
+        cx.notify();
+    }
+
+    pub(in crate::launcher::view) fn clear_query_or_go_back(
+        &mut self,
+        has_query: bool,
+        clear_and_requery: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if has_query {
+            clear_and_requery(self, window, cx);
+            cx.notify();
+        } else {
+            self.go_back(window, cx);
+        }
+    }
 }
 
 impl<Model: Default, Controls: Default> SearchTool<Model, Controls> {
@@ -25,6 +260,7 @@ impl<Model: Default, Controls: Default> SearchTool<Model, Controls> {
             model: Model::default(),
             scroll: UniformListScrollHandle::new(),
             actions_scroll: ScrollHandle::new(),
+            pending: PendingQuery::default(),
             controls,
             _input_event,
         }
@@ -154,36 +390,34 @@ mod tests {
 
     mod tests_helper {
         use super::*;
+        use crate::test_support::open_window;
 
         pub(super) fn build_tool_window_view(
             kind: ViewKind,
             cx: &mut gpui_kit::TestAppContext,
         ) -> (gpui_kit::AnyWindowHandle, Entity<LauncherView>) {
             cx.update(gpui_kit::init);
-            cx.update(|cx| {
-                gpui_kit::open_window(
-                    gpui_kit::WindowOptions {
-                        show: false,
-                        focus: false,
-                        ..Default::default()
-                    },
-                    cx,
-                    |window, cx| {
-                        cx.new(|cx| {
-                            LauncherView::build(
-                                window,
-                                cx,
-                                LauncherModel::preview(Locale::En),
-                                Locale::En,
-                                None,
-                                None,
-                                kind,
-                            )
-                        })
-                    },
-                )
-            })
-            .unwrap()
+            open_window(
+                cx,
+                gpui_kit::WindowOptions {
+                    show: false,
+                    focus: false,
+                    ..Default::default()
+                },
+                move |window, cx| {
+                    cx.new(|cx| {
+                        LauncherView::build(
+                            window,
+                            cx,
+                            LauncherModel::preview(Locale::En),
+                            Locale::En,
+                            None,
+                            None,
+                            kind,
+                        )
+                    })
+                },
+            )
         }
     }
 

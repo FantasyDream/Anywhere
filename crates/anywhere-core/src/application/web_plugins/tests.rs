@@ -41,15 +41,41 @@ pub(super) fn package_named(
     accepts: serde_json::Value,
     body: &str,
 ) -> VerifiedWebPackage {
-    let manifest = serde_json::json!({"schemaVersion":1,"id":id,"name":"Example","version":"1.0.0","apiVersion":"2","platforms":["macos"],"entry":"index.html","permissions":permissions,"commands":[{"id":"open","title":"Text Pad","keywords":["scratchpad"],"accepts":accepts,"entrypoint":"workspace"}]});
-    package_manifest(manifest, body)
+    let manifest = serde_json::json!({
+        "schemaVersion": 1,
+        "id": id,
+        "name": "Example",
+        "version": "1.0.0",
+        "apiVersion": "2",
+        "platforms": ["macos"],
+        "background": {"entry": "dist/background.js", "resolvers": []},
+        "permissions": permissions,
+        "commands": [{
+            "id": "open",
+            "title": "Text Pad",
+            "keywords": ["scratchpad"],
+            "accepts": accepts,
+            "runtime": "background",
+            "entrypoint": "workspace"
+        }]
+    });
+    verified_package(manifest, &[("dist/background.js", body.as_bytes())])
 }
 pub(super) fn package_manifest(manifest: serde_json::Value, body: &str) -> VerifiedWebPackage {
+    if manifest.get("background").is_some() {
+        verified_package(manifest, &[("dist/background.js", body.as_bytes())])
+    } else {
+        verified_package(manifest, &[("index.html", body.as_bytes())])
+    }
+}
+pub(super) fn verified_package(
+    manifest: serde_json::Value,
+    assets: &[(&str, &[u8])],
+) -> VerifiedWebPackage {
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
-    for (name, bytes) in [
-        ("manifest.json", serde_json::to_vec(&manifest).unwrap()),
-        ("index.html", body.as_bytes().to_vec()),
-    ] {
+    for (name, bytes) in std::iter::once(("manifest.json", serde_json::to_vec(&manifest).unwrap()))
+        .chain(assets.iter().map(|(name, bytes)| (*name, bytes.to_vec())))
+    {
         zip.start_file(
             name,
             SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored),
@@ -143,7 +169,7 @@ pub(super) fn start(
     command: &crate::core::action::web_command::WebCommandRef,
     input: &ResolvedContext,
 ) -> String {
-    let HostView::WebPlugin { invocation_id } = service
+    let (HostView::WebPlugin { invocation_id } | HostView::WebList { invocation_id }) = service
         .start(
             command,
             input,
@@ -194,7 +220,7 @@ fn catalog_requires_exact_review_and_platform_and_rejects_duplicate_ids() {
 
 #[test]
 fn windows_bind_keeps_the_custom_protocol_origin_used_by_the_host() {
-    let manifest = serde_json::json!({"schemaVersion":1,"id":"dev.example.tool","name":"Example","version":"1.0.0","apiVersion":"2","platforms":["windows"],"entry":"index.html","permissions":[{"name":"context.read","types":[TEXT]}],"commands":[{"id":"open","title":"Text Pad","keywords":["scratchpad"],"accepts":[TEXT],"entrypoint":"workspace"}]});
+    let manifest = serde_json::json!({"schemaVersion":1,"id":"dev.example.tool","name":"Example","version":"1.0.0","apiVersion":"2","platforms":["windows"],"background":{"entry":"dist/background.js","resolvers":[]},"permissions":[{"name":"context.read","types":[TEXT]}],"commands":[{"id":"open","title":"Text Pad","keywords":["scratchpad"],"accepts":[TEXT],"runtime":"background","entrypoint":"workspace"}]});
     let package = package_manifest(manifest, "hello");
     let catalog =
         WebPluginCatalog::prepare(WebPlatform::Windows, [(&package, approval(&package))]).unwrap();
@@ -213,7 +239,7 @@ fn windows_bind_keeps_the_custom_protocol_origin_used_by_the_host() {
 fn normal_search_never_exports_keywords_or_unmatched_text_fallbacks() {
     let package = package(
         serde_json::json!([{"name":"context.read","types":[TEXT]}]),
-        serde_json::json!([TEXT]),
+        serde_json::json!([]),
         "hello",
     );
     let (mut service, registry) = service(&package);
@@ -250,7 +276,18 @@ fn normal_search_never_exports_keywords_or_unmatched_text_fallbacks() {
             reason: WebInputReason::NoObject
         }
     );
-    let selected = offers(&registry, "Text Pad", &[context("actual selection")], None);
+    let text_package = self::package(
+        serde_json::json!([{"name":"context.read","types":[TEXT]}]),
+        serde_json::json!([TEXT]),
+        "hello",
+    );
+    let (_, text_registry) = self::service(&text_package);
+    let selected = offers(
+        &text_registry,
+        "Text Pad",
+        &[context("actual selection")],
+        None,
+    );
     assert_eq!(selected.len(), 1);
     assert_eq!(
         selected[0].context().unwrap().value.text(),
@@ -475,38 +512,36 @@ async fn application_executes_committed_candidate_records_only_ready_and_revokes
     app.publish_web_catalog(catalog(&package)).unwrap();
     let session_id = app.begin_activation().unwrap();
     let registry = app.resolver.base_registry();
-    let candidate = offers(&registry, "Text Pad", &[], None).remove(0);
-    let candidate_id = candidate.presentation.id.clone();
-    {
-        let mut session = app.session().unwrap();
-        session.identity.source_app = "before.app".into();
-        session.identity.frontmost = Some(anywhere_platform::ApplicationInfo {
-            bundle_id: "before.app".into(),
-            name: "Before".into(),
-            pid: 42,
-            instance_id: Some("private process identity".into()),
-        });
-        session.execution.revision = Some(0);
-        session.execution.action_catalog_version = Some(app.resolver.catalog.version());
-        session
-            .execution
-            .candidates
-            .insert(candidate_id.clone().into(), candidate);
-    }
-    let result = app.execute(session_id, 0, candidate_id).await.unwrap();
-    assert!(result.succeeded(), "{:?}", result.error);
-    assert!(!result.close_window);
-    let HostView::WebPlugin { invocation_id } = result.view.unwrap() else {
-        panic!("wrong view");
+    let frontmost = anywhere_platform::ApplicationInfo {
+        bundle_id: "before.app".into(),
+        name: "Before".into(),
+        pid: 42,
+        instance_id: Some("private process identity".into()),
     };
-    assert!(app
-        .resolver
-        .history
-        .lock()
-        .unwrap()
-        .load_global()
-        .unwrap()
-        .is_empty());
+    let mut entry = ResolvedContext::new(
+        ENTRY_CONTEXT,
+        ContextValue::Text(String::new().into()),
+        ContextSource::UserInput,
+        "test",
+    );
+    entry.session_id = session_id;
+    let invocation_id = {
+        let mut web = app.web_plugins.lock().unwrap();
+        let HostView::WebPlugin { invocation_id } = web
+            .start(
+                &reference(&registry),
+                &entry,
+                session_id,
+                0,
+                Some(&frontmost),
+                "before.app",
+            )
+            .unwrap()
+        else {
+            panic!("wrong view");
+        };
+        invocation_id
+    };
     let binding = app
         .bind_web_document(&invocation_id, WebPlatform::Macos)
         .unwrap();
@@ -522,23 +557,11 @@ async fn application_executes_committed_candidate_records_only_ready_and_revokes
         })
     );
     assert_eq!(binding.content_digest(), package.digest());
-    for id in ["ready1", "ready2"] {
-        rpc_value(&app, &binding, id, "lifecycle.ready").await;
-    }
     let reloaded = app
         .bind_web_document(&invocation_id, WebPlatform::Macos)
         .unwrap();
-    rpc_value(&app, &reloaded, "ready3", "lifecycle.ready").await;
-    let usage = app.resolver.history.lock().unwrap().load_global().unwrap();
-    assert_eq!(
-        crate::core::ranking::usage::lookup_usage(
-            &usage,
-            "web:dev.example.tool:open",
-            ENTRY_CONTEXT,
-        )
-        .execute_count,
-        1
-    );
+    assert!(app.web_invocation(&binding, source(&binding)).is_err());
+    assert!(app.web_invocation(&reloaded, source(&reloaded)).is_ok());
     app.suspend_session(session_id).await.unwrap();
     assert!(app
         .bind_web_document(&invocation_id, WebPlatform::Macos)
@@ -583,9 +606,7 @@ fn current_app_aggregates_context_commands_and_global_tools_do_not_create_scopes
     assert!(offers(&registry, "", &[], None).is_empty());
     let entry = crate::features::tools::EntrySource { search: &search };
     let shortcuts = entry.binding_offers(&[]);
-    assert_eq!(shortcuts.len(), 1);
-    assert_eq!(shortcuts[0].context().unwrap().type_id, ENTRY_CONTEXT);
-    assert!(entry.binding_offers(&results.candidates).is_empty());
+    assert!(shortcuts.is_empty());
 }
 
 #[tokio::test]
@@ -640,19 +661,9 @@ async fn normal_window_document_survives_new_launcher_sessions_and_obeys_catalog
     let binding = app
         .bind_web_document(&invocation, WebPlatform::Macos)
         .unwrap();
-    let (tool, state, invocation) = app.tool_window(&binding).unwrap();
-    let child = tool
-        .bind_web_document(&invocation, WebPlatform::Macos)
-        .unwrap();
-    assert_ne!(child.runtime_id(), binding.runtime_id());
-    assert!(app.web_invocation(&child, source(&child)).is_err());
-    let fresh = app.begin_activation().unwrap();
-    app.suspend_session_now(fresh).unwrap();
-    assert!(tool.is_session_active(state.session_id));
-    assert!(tool.web_invocation(&child, source(&child)).is_ok());
+    assert!(app.tool_window(&binding).is_err());
     app.publish_web_catalog(Default::default()).unwrap();
-    assert!(!tool.is_session_active(state.session_id));
-    assert!(tool.web_invocation(&child, source(&child)).is_err());
+    assert!(app.web_invocation(&binding, source(&binding)).is_err());
 }
 
 #[tokio::test(start_paused = true)]
@@ -708,20 +719,18 @@ async fn poisoned_locks_still_revoke_web_and_capture_while_denying_rpc() {
     app.publish_web_catalog(catalog(&pkg)).unwrap();
 
     let session = app.begin_activation().unwrap();
-    let state = app
-        .update_context_input(session, "Text Pad".into(), 1, None, InputMode::Search)
-        .await
-        .unwrap()
-        .unwrap();
-    let candidate = state
-        .candidates
-        .iter()
-        .find(|candidate| candidate.command_id.as_deref() == Some("web:dev.example.tool:open"))
-        .unwrap();
-    let result = app.execute(session, 1, candidate.id.clone()).await.unwrap();
-    let HostView::WebPlugin { invocation_id } = result.view.unwrap() else {
-        panic!("expected WebPlugin view");
-    };
+    let mut entry = ResolvedContext::new(
+        ENTRY_CONTEXT,
+        ContextValue::Text(String::new().into()),
+        ContextSource::UserInput,
+        "test",
+    );
+    entry.session_id = session;
+    let invocation_id = start(
+        &mut app.web_plugins.lock().unwrap(),
+        &reference(&app.resolver.base_registry()),
+        &entry,
+    );
     let binding = app
         .bind_web_document(&invocation_id, WebPlatform::Macos)
         .unwrap();
@@ -748,23 +757,18 @@ async fn poisoned_locks_still_revoke_web_and_capture_while_denying_rpc() {
     let app2 = Arc::new(self::app());
     app2.publish_web_catalog(catalog(&pkg)).unwrap();
     let replacement = app2.begin_activation().unwrap();
-    let state = app2
-        .update_context_input(replacement, "Text Pad".into(), 1, None, InputMode::Search)
-        .await
-        .unwrap()
-        .unwrap();
-    let candidate = state
-        .candidates
-        .iter()
-        .find(|candidate| candidate.command_id.as_deref() == Some("web:dev.example.tool:open"))
-        .unwrap();
-    let result = app2
-        .execute(replacement, 1, candidate.id.clone())
-        .await
-        .unwrap();
-    let HostView::WebPlugin { invocation_id } = result.view.unwrap() else {
-        panic!("expected WebPlugin view");
-    };
+    let mut entry2 = ResolvedContext::new(
+        ENTRY_CONTEXT,
+        ContextValue::Text(String::new().into()),
+        ContextSource::UserInput,
+        "test",
+    );
+    entry2.session_id = replacement;
+    let invocation_id = start(
+        &mut app2.web_plugins.lock().unwrap(),
+        &reference(&app2.resolver.base_registry()),
+        &entry2,
+    );
     let bound_before_deactivate = app2
         .bind_web_document(&invocation_id, WebPlatform::Macos)
         .unwrap();
@@ -821,10 +825,6 @@ async fn catalog_republish_preserves_unchanged_packages_and_standalone_tool_wind
     let keep_binding = app
         .bind_web_document(&keep_inv, WebPlatform::Macos)
         .unwrap();
-    let (keep_window, _, keep_win_inv) = app.tool_window(&keep_binding).unwrap();
-    let keep_win_binding = keep_window
-        .bind_web_document(&keep_win_inv, WebPlatform::Macos)
-        .unwrap();
 
     // Re-open `keep_binding` as the parent document while updating `update` from v1 to v2.
     let next = WebPluginCatalog::prepare(
@@ -835,9 +835,6 @@ async fn catalog_republish_preserves_unchanged_packages_and_standalone_tool_wind
     app.publish_web_catalog(next).unwrap();
     assert!(app
         .web_invocation(&keep_binding, source(&keep_binding))
-        .is_ok());
-    assert!(keep_window
-        .web_invocation(&keep_win_binding, source(&keep_win_binding))
         .is_ok());
 
     // Now open a standalone tool window for `update_v2`, then remove `update` only:
@@ -855,23 +852,13 @@ async fn catalog_republish_preserves_unchanged_packages_and_standalone_tool_wind
     let update_binding = app
         .bind_web_document(&update_inv, WebPlatform::Macos)
         .unwrap();
-    let (update_window, _, update_win_inv) = app.tool_window(&update_binding).unwrap();
-    let update_win_binding = update_window
-        .bind_web_document(&update_win_inv, WebPlatform::Macos)
-        .unwrap();
 
     let only_keep =
         WebPluginCatalog::prepare(WebPlatform::Macos, [(&keep, approval(&keep))]).unwrap();
     app.publish_web_catalog(only_keep).unwrap();
 
-    assert!(keep_window
-        .web_invocation(&keep_win_binding, source(&keep_win_binding))
-        .is_ok());
     assert!(app
         .web_invocation(&update_binding, source(&update_binding))
-        .is_err());
-    assert!(update_window
-        .web_invocation(&update_win_binding, source(&update_win_binding))
         .is_err());
 }
 
@@ -910,14 +897,32 @@ async fn file_search_object_actions_include_web_commands_and_block_replaced_targ
     std::fs::write(&file_path, "hello").unwrap();
     std::fs::write(&secret_path, "secret").unwrap();
 
-    let pkg = package(
-        serde_json::json!([
-            {"name": "context.read", "types": ["core.file"]},
-            {"name": "resources.read"},
-            {"name": "preview.open"}
-        ]),
-        serde_json::json!(["core.file"]),
-        "<!doctype html><html><body>ok</body></html>",
+    let pkg = verified_package(
+        serde_json::json!({
+            "schemaVersion": 1,
+            "id": "dev.example.tool",
+            "name": "Example",
+            "version": "1.0.0",
+            "apiVersion": "2",
+            "platforms": ["macos"],
+            "background": {"entry": "dist/background.js", "resolvers": []},
+            "permissions": [
+                {"name": "context.read", "types": ["core.file"]},
+                {"name": "resources.read"}
+            ],
+            "commands": [{
+                "id": "open",
+                "title": "Text Pad",
+                "keywords": ["scratchpad"],
+                "accepts": ["core.file"],
+                "runtime": "list",
+                "entrypoint": "workspace"
+            }]
+        }),
+        &[(
+            "dist/background.js",
+            b"export function workspace() { return { items: [] }; }",
+        )],
     );
     let mut base = ActionRegistry::default();
     for bundle in crate::features::builtin_action_bundles() {
@@ -988,7 +993,7 @@ async fn file_search_object_actions_include_web_commands_and_block_replaced_targ
         .await
         .unwrap();
     assert_eq!(ok.status, ActionStatus::Succeeded);
-    assert!(matches!(ok.view, Some(HostView::WebPlugin { .. })));
+    assert!(matches!(ok.view, Some(HostView::WebList { .. })));
 
     // Replacing the searched regular file with a symlink before execution must fail cleanly.
     std::fs::remove_file(&file_path).unwrap();
@@ -999,4 +1004,73 @@ async fn file_search_object_actions_include_web_commands_and_block_replaced_targ
         .await
         .unwrap();
     assert_eq!(blocked.status, ActionStatus::Failed);
+}
+
+#[test]
+fn hybrid_package_blocks_webview_pre_dispatch_while_preserving_background_and_list() {
+    let manifest = serde_json::json!({
+        "schemaVersion": 1,
+        "id": "dev.example.hybrid",
+        "name": "Hybrid",
+        "version": "1.0.0",
+        "apiVersion": "2",
+        "platforms": ["macos"],
+        "entry": "index.html",
+        "permissions": [{"name": "context.read", "types": [TEXT]}],
+        "background": {
+            "entry": "background.js"
+        },
+        "commands": [
+            {"id": "open", "title": "Web View", "accepts": [TEXT], "entrypoint": "workspace"},
+            {"id": "bg", "title": "Background", "accepts": [TEXT], "entrypoint": "bg", "runtime": "background"},
+            {"id": "list", "title": "List", "accepts": [TEXT], "entrypoint": "list", "runtime": "list"}
+        ]
+    });
+    let pkg = verified_package(
+        manifest,
+        &[
+            ("index.html", b"hello"),
+            ("background.js", b"export default {};"),
+        ],
+    );
+    let catalog = WebPluginCatalog::prepare(WebPlatform::Macos, [(&pkg, approval(&pkg))]).unwrap();
+    let registry = catalog.append_to(&ActionRegistry::default()).unwrap();
+
+    let web_def = registry.get("web:dev.example.hybrid:open").unwrap();
+    let bg_def = registry.get("web:dev.example.hybrid:bg").unwrap();
+    let list_def = registry.get("web:dev.example.hybrid:list").unwrap();
+    assert!(matches!(
+        web_def.availability,
+        crate::core::action::availability::AvailabilityRule::Disabled { .. }
+    ));
+    assert!(matches!(
+        bg_def.availability,
+        crate::core::action::availability::AvailabilityRule::Enabled
+    ));
+    assert!(matches!(
+        list_def.availability,
+        crate::core::action::availability::AvailabilityRule::Enabled
+    ));
+
+    let mut service = WebPluginService::default();
+    service.replace_catalog(catalog);
+
+    let crate::core::action::descriptor::ActionExecutor::WebCommand(web_cmd) = &web_def.executor
+    else {
+        panic!("expected WebCommand");
+    };
+    let crate::core::action::descriptor::ActionExecutor::WebCommand(bg_cmd) = &bg_def.executor
+    else {
+        panic!("expected WebCommand");
+    };
+    let err = service
+        .start(web_cmd, &context("text"), 1, 1, None, "Finder")
+        .unwrap_err();
+    assert!(err.to_string().contains("WebView-free"));
+    assert!(matches!(
+        service
+            .start(bg_cmd, &context("text"), 1, 1, None, "Finder")
+            .unwrap(),
+        HostView::WebPlugin { .. }
+    ));
 }

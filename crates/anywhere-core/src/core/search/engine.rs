@@ -82,6 +82,18 @@ impl<'a> ActionSearch<'a> {
         extra: &[&dyn CandidateSource],
         scope_id: Option<&str>,
     ) -> CandidateSet {
+        self.search_scoped_until(query, contexts, extra, scope_id, None)
+            .expect("uncancelled search returns results")
+    }
+
+    pub fn search_scoped_until(
+        &self,
+        query: &Query,
+        contexts: &[ResolvedContext],
+        extra: &[&dyn CandidateSource],
+        scope_id: Option<&str>,
+        should_continue: Option<&(dyn Fn() -> bool + Sync)>,
+    ) -> Option<CandidateSet> {
         let mut sources: Vec<&dyn CandidateSource> = Vec::with_capacity(extra.len() + 2);
         sources.push(&self.matcher);
         if scope_id.is_none() {
@@ -89,7 +101,7 @@ impl<'a> ActionSearch<'a> {
         }
         sources.push(&self.fallback);
         self.engine
-            .search_scoped(query, contexts, &sources, scope_id)
+            .search_scoped_until(query, contexts, &sources, scope_id, should_continue)
     }
 }
 
@@ -111,6 +123,18 @@ impl SearchEngine<'_> {
         sources: &[&dyn CandidateSource],
         scope_id: Option<&str>,
     ) -> CandidateSet {
+        self.search_scoped_until(query, contexts, sources, scope_id, None)
+            .expect("uncancelled search returns results")
+    }
+
+    pub fn search_scoped_until(
+        &self,
+        query: &Query,
+        contexts: &[ResolvedContext],
+        sources: &[&dyn CandidateSource],
+        scope_id: Option<&str>,
+        should_continue: Option<&(dyn Fn() -> bool + Sync)>,
+    ) -> Option<CandidateSet> {
         let search = SearchContext {
             query,
             contexts,
@@ -120,15 +144,27 @@ impl SearchEngine<'_> {
                 facts: self.facts,
                 now: self.now,
             },
+            should_continue,
         };
-        let mut ranked = Vec::new();
-        let mut fallback = Vec::new();
-        for source in sources {
-            match source.stage() {
-                SourceStage::Ranked => ranked.push(*source),
-                SourceStage::Fallback => fallback.push(*source),
-            }
+        let is_cancelled = || should_continue.is_some_and(|check| !check());
+        if is_cancelled() {
+            return None;
         }
+        let group_filter = super::scope::group_filter(scope_id, self.facts.frontmost.as_ref());
+        let gather = |source: &dyn CandidateSource, existing: &[_]| {
+            let mut batch = source.contribute(&search, existing);
+            if scope_id.is_some() {
+                batch.retain(|candidate| {
+                    candidate.presentation.kind == anywhere_protocol::CandidateKind::Action
+                        && group_filter.is_none_or(|group| candidate.presentation.group_id == group)
+                });
+            }
+            batch
+        };
+        let (ranked, fallback): (Vec<_>, Vec<_>) = sources
+            .iter()
+            .copied()
+            .partition(|source| source.stage() == SourceStage::Ranked);
 
         // Matching. Action matching and other ranked sources are timed apart: folding
         // application matching into `ranking_us` once hid a 1.2s regression behind a
@@ -136,15 +172,14 @@ impl SearchEngine<'_> {
         let mut matcher_us = 0;
         let mut sources_us = 0;
         let mut candidates = Vec::new();
-        let group_filter = super::scope::group_filter(scope_id, self.facts.frontmost.as_ref());
         for source in ranked {
+            if is_cancelled() {
+                return None;
+            }
             let started = Instant::now();
-            let mut batch = source.contribute(&search, &[]);
-            if scope_id.is_some() {
-                batch.retain(|candidate| {
-                    candidate.presentation.kind == anywhere_protocol::CandidateKind::Action
-                        && group_filter.is_none_or(|group| candidate.presentation.group_id == group)
-                });
+            let batch = gather(source, &[]);
+            if is_cancelled() {
+                return None;
             }
             let elapsed = started.elapsed().as_micros() as u64;
             if source.id() == "actions" {
@@ -152,9 +187,16 @@ impl SearchEngine<'_> {
             } else {
                 sources_us += elapsed;
             }
-            candidates.extend(batch);
+            if candidates.is_empty() {
+                candidates = batch;
+            } else {
+                candidates.extend(batch);
+            }
         }
 
+        if is_cancelled() {
+            return None;
+        }
         let ranking_started = Instant::now();
         candidates.sort_by(if query.is_empty() {
             compare_empty_query_candidates
@@ -163,24 +205,24 @@ impl SearchEngine<'_> {
         });
         deduplicate_actions(&mut candidates);
         for source in fallback {
-            let mut batch = source.contribute(&search, &candidates);
-            if scope_id.is_some() {
-                batch.retain(|candidate| {
-                    candidate.presentation.kind == anywhere_protocol::CandidateKind::Action
-                        && group_filter.is_none_or(|group| candidate.presentation.group_id == group)
-                });
+            if is_cancelled() {
+                return None;
             }
+            let batch = gather(source, &candidates);
             candidates.extend(batch);
+        }
+        if is_cancelled() {
+            return None;
         }
 
         let ranking_us = ranking_started.elapsed().as_micros() as u64;
 
-        CandidateSet {
+        Some(CandidateSet {
             candidates,
             matcher_us,
             sources_us,
             ranking_us,
-        }
+        })
     }
 }
 
@@ -243,6 +285,82 @@ mod tests {
             keywords: &[],
             primary_action: false,
         }
+    }
+
+    #[test]
+    fn rows_share_only_their_own_context_and_keep_clipboard_text_private() {
+        let mut registry = ActionRegistry::default();
+        for id in ["test.first", "test.second"] {
+            registry
+                .register(text_action(id, id, AvailabilityRule::Enabled).descriptor("test"))
+                .unwrap();
+        }
+        let contexts = ["secret", "private"].map(|text| {
+            ResolvedContext::new(
+                TEXT,
+                ContextValue::Text(text.into()),
+                ContextSource::Clipboard,
+                "fixture",
+            )
+        });
+        let rows = ActionMatcher::new(&registry, &no_usage, &facts(), 0, |_| 0)
+            .match_actions(&Query::default(), &contexts);
+        assert_eq!(rows.len(), 4);
+        for (pair, context) in rows.as_chunks::<2>().0.iter().zip(&contexts) {
+            assert!(std::ptr::eq(
+                pair[0].context().unwrap(),
+                pair[1].context().unwrap()
+            ));
+            for row in pair {
+                assert_eq!(row.context(), Some(context));
+                let presentation = &row.presentation;
+                assert_eq!(
+                    presentation.id,
+                    action_candidate_id(presentation.command_id.as_deref().unwrap(), context)
+                );
+                assert_eq!(presentation.subtitle, Some(context.display_detail()));
+                assert_eq!(presentation.execution_target_label, presentation.subtitle);
+            }
+        }
+    }
+
+    #[test]
+    fn dedup_keeps_rank_and_unions_roots_without_merging_different_targets() {
+        let mut registry = ActionRegistry::default();
+        registry
+            .register(text_action("test.run", "Run", AvailabilityRule::Enabled).descriptor("test"))
+            .unwrap();
+        let contexts = ["a", "b", "a", "a"].map(|text| {
+            ResolvedContext::new(
+                TEXT,
+                ContextValue::Text(text.into()),
+                ContextSource::UserInput,
+                "fixture",
+            )
+        });
+        let mut rows = ActionMatcher::new(&registry, &no_usage, &facts(), 0, |_| 0)
+            .match_actions(&Query::default(), &contexts);
+        rows[0].presentation.title = "first".into();
+        rows[2].presentation.owning_app = Some("app".into());
+        rows[2].presentation.context_keys = vec!["extra".into()];
+        rows[3].presentation.context_keys = vec!["extra".into(), "last".into()];
+        let first_key = rows[0].presentation.context_keys[0].clone();
+        let mut workspace = rows[0].clone();
+        if let super::super::candidate::CandidateTarget::Action { context, .. } =
+            &mut workspace.target
+        {
+            std::sync::Arc::make_mut(context).type_id = LAUNCHER_ENTRY_CONTEXT.into();
+        }
+        rows.insert(0, workspace);
+        deduplicate_actions(&mut rows);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].presentation.title, "first");
+        assert_eq!(rows[0].presentation.owning_app.as_deref(), Some("app"));
+        assert_eq!(
+            rows[0].presentation.context_keys,
+            [first_key, "extra".into(), "last".into()]
+        );
+        assert_eq!(rows[1].context(), Some(&contexts[1]));
     }
 
     fn registry_with_text_actions(actions: Vec<ActionSpec>) -> ActionRegistry {
@@ -840,6 +958,39 @@ mod tests {
             let require = availability_of(&set, "test.text.require").expect(query);
             assert_eq!(require.state, AvailabilityState::Disabled, "{query}");
             assert_eq!(require.reason.as_deref(), Some("git is not installed"));
+        }
+    }
+
+    #[test]
+    fn text_fallback_omits_already_ranked_actions_across_the_index_threshold() {
+        for count in [16, 17, 100] {
+            let mut registry = ActionRegistry::default();
+            for index in 0..count {
+                let mut action =
+                    text_action("hit", "Hit", AvailabilityRule::Enabled).descriptor("test");
+                action.id = format!("hit.{index}");
+                registry.register(action).unwrap();
+            }
+            registry
+                .register(
+                    text_action("other", "Other", AvailabilityRule::Enabled).descriptor("test"),
+                )
+                .unwrap();
+            let context = ResolvedContext::new(
+                TEXT,
+                ContextValue::Text("payload".into()),
+                ContextSource::Clipboard,
+                "fixture",
+            );
+            let set = ActionSearch::new(&registry, &no_usage, &facts(), 0, |_| 0).search(
+                &Query::parse("hit"),
+                &[context],
+                &[],
+            );
+            assert_eq!(set.candidates.len(), count + 1);
+            let last = set.candidates.last().unwrap();
+            assert_eq!(last.presentation.command_id.as_deref(), Some("other"));
+            assert_eq!(last.context().unwrap().source, ContextSource::UserInput);
         }
     }
 

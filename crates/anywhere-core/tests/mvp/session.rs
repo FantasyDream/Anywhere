@@ -2,38 +2,26 @@ use crate::support::*;
 
 #[tokio::test]
 async fn expired_directory_identity_does_not_poison_search_or_the_next_activation() {
-    let dir = tempfile::tempdir().unwrap();
-    let platform = Arc::new(TestPlatform::new(dir.path().canonicalize().unwrap(), true));
+    let dir = temp_dir();
+    let platform = test_platform(dir.path().canonicalize().unwrap(), true);
     *platform.directory_error.lock().unwrap() =
         Some(anywhere_platform::ContextReadError::ApplicationChanged);
     let app = app(platform.clone());
-    let first = app.activate().await.unwrap().unwrap();
-    let first = settled(&app, first.session_id, first.revision).await;
+    let first = activate_settled(&app).await;
     assert!(first.diagnostics.is_empty(), "{:?}", first.diagnostics);
     assert!(!first.context_summary.iter().any(|c| c.type_id == DIRECTORY));
 
-    let searched = app
-        .update_context_input(
-            first.session_id,
-            "https://example.com".into(),
-            1,
-            None,
-            InputMode::Search,
-        )
-        .await
-        .unwrap()
-        .unwrap();
-    let searched = settled(&app, searched.session_id, searched.revision).await;
+    let searched = context_query(
+        &app,
+        first.session_id,
+        "https://example.com".into(),
+        1,
+        None,
+        InputMode::Search,
+    )
+    .await;
     assert!(searched.diagnostics.is_empty());
-    assert!(app
-        .execute(
-            searched.session_id,
-            searched.revision,
-            candidate(&searched, "core.url.copy")
-        )
-        .await
-        .unwrap()
-        .succeeded());
+    assert!(execute(&app, &searched, "core.url.copy").await.succeeded());
     assert_eq!(
         platform.directory_captures.load(Ordering::Relaxed),
         1,
@@ -41,24 +29,22 @@ async fn expired_directory_identity_does_not_poison_search_or_the_next_activatio
     );
 
     *platform.directory_error.lock().unwrap() = None;
-    let next = app.activate().await.unwrap().unwrap();
-    let next = settled(&app, next.session_id, next.revision).await;
+    let next = activate_settled(&app).await;
     assert!(next.context_summary.iter().any(|c| c.type_id == DIRECTORY));
     assert_eq!(platform.directory_captures.load(Ordering::Relaxed), 2);
 }
 
 #[tokio::test]
 async fn unsupported_directory_stays_quiet_but_permission_failures_are_diagnosed() {
-    let dir = tempfile::tempdir().unwrap();
-    let platform = Arc::new(TestPlatform::new(dir.path().canonicalize().unwrap(), true));
+    let dir = temp_dir();
+    let platform = test_platform(dir.path().canonicalize().unwrap(), true);
     let app = app(platform.clone());
     for (error, quiet) in [
         (anywhere_platform::ContextReadError::Unsupported, true),
         (anywhere_platform::ContextReadError::PermissionDenied, false),
     ] {
         *platform.directory_error.lock().unwrap() = Some(error);
-        let state = app.activate().await.unwrap().unwrap();
-        let state = settled(&app, state.session_id, state.revision).await;
+        let state = activate_settled(&app).await;
         assert_eq!(
             state.diagnostics.is_empty(),
             quiet,
@@ -91,7 +77,7 @@ async fn a_slow_activation_cannot_replace_a_newer_activation() {
         async move { application.activate().await }
     });
     platform.frontmost_started.notified().await;
-    let second = application.activate().await.unwrap().unwrap();
+    let second = activate(&application).await;
     gate.release();
     let old = first.await.unwrap().unwrap();
     assert!(
@@ -127,7 +113,7 @@ async fn an_activation_can_be_cancelled_before_capture_finishes() {
         .await
         .unwrap()
         .is_none());
-    let next = application.activate().await.unwrap().unwrap();
+    let next = activate(&application).await;
     assert!(next.session_id > session);
 }
 
@@ -158,7 +144,7 @@ async fn a_slow_candidate_source_does_not_hold_the_session_lock() {
         started: started.clone(),
     }));
     let application = Arc::new(application);
-    let state = application.activate().await.unwrap().unwrap();
+    let state = activate(&application).await;
     application.catalog_ready().await;
     let session_id = state.session_id;
     let query = tokio::spawn({
@@ -237,16 +223,14 @@ async fn a_registered_handler_executes_through_the_public_facade() {
         Box::<MemoryUsage>::default(),
         vec![],
     );
-    let session = application.activate().await.unwrap().unwrap().session_id;
+    let session = activate(&application).await.session_id;
     let state = application
         .update_input(session, "https://example.com".into(), 1)
         .await
         .unwrap()
         .unwrap();
-    let result = application
-        .execute(session, 1, candidate(&state, "test.marker"))
-        .await
-        .unwrap();
+    let result =
+        execute_candidate(&application, session, 1, candidate(&state, "test.marker")).await;
     assert!(result.succeeded());
     assert!(platform
         .calls
@@ -258,10 +242,10 @@ async fn a_registered_handler_executes_through_the_public_facade() {
 
 #[tokio::test]
 async fn scenarios_a_to_f_use_the_same_facade_and_executor() {
-    let dir = tempfile::tempdir().unwrap();
-    let platform = Arc::new(TestPlatform::new(dir.path().canonicalize().unwrap(), true));
+    let dir = temp_dir();
+    let platform = test_platform(dir.path().canonicalize().unwrap(), true);
     let app = app(platform.clone());
-    let state = app.activate().await.unwrap().unwrap();
+    let state = activate(&app).await;
     let session = state.session_id;
     assert_eq!(
         titles(&state)[..3],
@@ -270,21 +254,16 @@ async fn scenarios_a_to_f_use_the_same_facade_and_executor() {
     assert_eq!(context_types(&state), [DIRECTORY]);
     assert_eq!(context_actions(&state, DIRECTORY).len(), 3);
     assert!(context_actions(&state, DIRECTORY).contains(&"Copy Path"));
-    assert!(app
-        .execute(
-            session,
-            state.revision,
-            candidate(&state, "core.directory.terminal")
-        )
-        .await
-        .unwrap()
-        .succeeded());
+    assert!(execute_candidate(
+        &app,
+        session,
+        state.revision,
+        candidate(&state, "core.directory.terminal")
+    )
+    .await
+    .succeeded());
 
-    let url = app
-        .update_input(session, "https://github.com".into(), 1)
-        .await
-        .unwrap()
-        .unwrap();
+    let url = update_input(&app, session, "https://github.com".into(), 1).await;
     assert_eq!(
         url.candidates[0].command_id.as_deref(),
         Some("core.url.open")
@@ -315,11 +294,14 @@ async fn scenarios_a_to_f_use_the_same_facade_and_executor() {
             .all(|context| context.candidate_ids.is_empty()),
         "foreground application without actions stays in the graph, outside navigation"
     );
-    assert!(app
-        .execute(session, url.revision, candidate(&url, "core.url.copy"))
-        .await
-        .unwrap()
-        .succeeded());
+    assert!(execute_candidate(
+        &app,
+        session,
+        url.revision,
+        candidate(&url, "core.url.copy")
+    )
+    .await
+    .succeeded());
     assert_eq!(
         platform.calls.lock().unwrap().last().unwrap(),
         &("copy".into(), "https://github.com/".into())
@@ -342,11 +324,7 @@ async fn scenarios_a_to_f_use_the_same_facade_and_executor() {
 
     let path = dir.path().join("existing file.txt");
     std::fs::write(&path, "hello").unwrap();
-    let file = app
-        .update_input(session, path.to_string_lossy().into_owned(), 3)
-        .await
-        .unwrap()
-        .unwrap();
+    let file = update_input(&app, session, path.to_string_lossy().into_owned(), 3).await;
     for command in ["core.file.open", "core.file.reveal", "core.file.copy"] {
         assert!(app
             .execute(session, file.revision, candidate(&file, command))
@@ -356,11 +334,7 @@ async fn scenarios_a_to_f_use_the_same_facade_and_executor() {
     }
     let nested = dir.path().join("nested");
     std::fs::create_dir(&nested).unwrap();
-    let directory = app
-        .update_input(session, nested.to_string_lossy().into_owned(), 4)
-        .await
-        .unwrap()
-        .unwrap();
+    let directory = update_input(&app, session, nested.to_string_lossy().into_owned(), 4).await;
     assert_eq!(
         directory
             .candidates
@@ -372,20 +346,19 @@ async fn scenarios_a_to_f_use_the_same_facade_and_executor() {
     assert!(directory.candidates[0].score > directory.candidates.last().unwrap().score);
 
     // The search command comes from the example plugin; the host ships none.
-    let text = app
-        .update_input(session, "hello world".into(), 5)
-        .await
-        .unwrap()
-        .unwrap();
+    let text = update_input(&app, session, "hello world".into(), 5).await;
     assert_eq!(
         text.candidates[0].command_id.as_deref(),
         Some("example.search")
     );
-    assert!(app
-        .execute(session, text.revision, candidate(&text, "example.search"))
-        .await
-        .unwrap()
-        .succeeded());
+    assert!(execute_candidate(
+        &app,
+        session,
+        text.revision,
+        candidate(&text, "example.search")
+    )
+    .await
+    .succeeded());
     let last_call = platform
         .calls
         .lock()
@@ -404,11 +377,7 @@ async fn scenarios_a_to_f_use_the_same_facade_and_executor() {
         "Finder context is captured once per session, not once per revision"
     );
 
-    let cleared = app
-        .update_input(session, String::new(), 6)
-        .await
-        .unwrap()
-        .unwrap();
+    let cleared = update_input(&app, session, String::new(), 6).await;
     assert_eq!(
         titles(&cleared)[..3],
         ["Open Terminal Here", "Copy Path", "Open Directory"],
@@ -418,19 +387,14 @@ async fn scenarios_a_to_f_use_the_same_facade_and_executor() {
 
 #[tokio::test]
 async fn a_superseded_revision_does_not_keep_waiting_for_the_directory() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let (_dir, root) = canonical_temp_dir();
     let platform = Arc::new(TestPlatform {
         capture_delay: Some(Duration::from_millis(500)),
         ..TestPlatform::new(root, true)
     });
     let app = Arc::new(app_with_budget(platform.clone(), Duration::from_millis(30)));
-    let first = app.activate().await.unwrap().unwrap();
-    let superseded = app
-        .update_input(first.session_id, "hello world".into(), 1)
-        .await
-        .unwrap()
-        .unwrap();
+    let first = activate(&app).await;
+    let superseded = update_input(&app, first.session_id, "hello world".into(), 1).await;
     assert_eq!(superseded.revision, 1);
     // The replaced revision's late pass gave up on its own wait instead of parking on the
     // memo; nothing about it may reach the user.
@@ -471,29 +435,20 @@ async fn a_superseded_revision_does_not_keep_waiting_for_the_directory() {
 /// builds the first snapshot — so the index is skipped for queries far longer than a name.
 #[tokio::test]
 async fn a_session_keeps_captured_facts_until_the_next_activation() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let (_dir, root) = canonical_temp_dir();
     std::fs::create_dir(root.join(".git")).unwrap();
-    let platform = Arc::new(TestPlatform::new(root.clone(), true));
+    let platform = test_platform(root.clone(), true);
     let app = app(platform.clone());
-    let first = settled(&app, app.activate().await.unwrap().unwrap().session_id, 0).await;
+    let first = settled(&app, activate(&app).await.session_id, 0).await;
     assert!(titles(&first).contains(&"Copy Path"));
-    let git = first
-        .candidates
-        .iter()
-        .find(|candidate| candidate.command_id.as_deref() == Some("core.git.status"))
-        .unwrap();
+    let git = candidate_row(&first, "core.git.status");
     assert_eq!(git.availability.state, AvailabilityState::Enabled);
 
     *platform.clipboard.lock().unwrap() = Some(root.to_string_lossy().into_owned());
-    let same = app
-        .update_input(first.session_id, String::new(), 1)
-        .await
-        .unwrap()
-        .unwrap();
+    let same = update_input(&app, first.session_id, String::new(), 1).await;
     assert!(titles(&same).contains(&"Copy Path"), "{:?}", titles(&same));
 
-    let second = settled(&app, app.activate().await.unwrap().unwrap().session_id, 0).await;
+    let second = settled(&app, activate(&app).await.session_id, 0).await;
     assert!(
         !titles(&second).contains(&"Copy Path"),
         "{:?}",
@@ -540,9 +495,9 @@ async fn a_budget_cut_resumes_the_provider_call_instead_of_repeating_it() {
         }
     }
 
-    let dir = tempfile::tempdir().unwrap();
+    let dir = temp_dir();
     let mut app = app_with_budget(
-        Arc::new(TestPlatform::new(dir.path().canonicalize().unwrap(), false)),
+        test_platform(dir.path().canonicalize().unwrap(), false),
         Duration::from_millis(20),
     )
     .with_content_grace(Duration::from_millis(20));
@@ -562,7 +517,7 @@ async fn a_budget_cut_resumes_the_provider_call_instead_of_repeating_it() {
     }))
     .unwrap();
 
-    let state = app.activate().await.unwrap().unwrap();
+    let state = activate(&app).await;
     let worker = Arc::new(app);
     let pending = tokio::spawn({
         let worker = worker.clone();
@@ -611,8 +566,8 @@ async fn a_budget_cut_resumes_the_provider_call_instead_of_repeating_it() {
 #[tokio::test]
 async fn old_async_results_are_discarded_after_revision_session_and_hide() {
     for transition in ["revision", "session", "hide"] {
-        let dir = tempfile::tempdir().unwrap();
-        let mut app = app(Arc::new(TestPlatform::new(dir.path().into(), false)));
+        let dir = temp_dir();
+        let mut app = app(test_platform(dir.path().into(), false));
         let started = Arc::new(Notify::new());
         let release = Arc::new(Notify::new());
         app.register_provider(Arc::new(DelayedProvider {
@@ -627,7 +582,7 @@ async fn old_async_results_are_discarded_after_revision_session_and_hide() {
         }))
         .unwrap();
         let app = Arc::new(app);
-        let state = app.activate().await.unwrap().unwrap();
+        let state = activate(&app).await;
         let worker = app.clone();
         let session_id = state.session_id;
         let pending =
@@ -636,16 +591,14 @@ async fn old_async_results_are_discarded_after_revision_session_and_hide() {
         match transition {
             "revision" => {
                 assert_eq!(
-                    app.update_input(state.session_id, "fast".into(), 2)
+                    update_input(&app, state.session_id, "fast".into(), 2)
                         .await
-                        .unwrap()
-                        .unwrap()
                         .input,
                     "fast"
                 );
             }
             "session" => {
-                assert!(app.activate().await.unwrap().unwrap().session_id > state.session_id);
+                assert!(activate(&app).await.session_id > state.session_id);
             }
             "hide" => app.deactivate(state.session_id).unwrap(),
             _ => unreachable!(),
@@ -665,13 +618,12 @@ async fn old_async_results_are_discarded_after_revision_session_and_hide() {
 
 #[tokio::test]
 async fn a_zero_budget_commits_a_partial_snapshot_then_appends_late_context() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let (_dir, root) = canonical_temp_dir();
     std::fs::create_dir(root.join(".git")).unwrap();
-    let platform = Arc::new(TestPlatform::new(root.clone(), true));
+    let platform = test_platform(root.clone(), true);
     // Grace disabled: this test covers the pure budget path and the late append.
     let app = app_with_budget(platform.clone(), Duration::ZERO).with_content_grace(Duration::ZERO);
-    let state = app.activate().await.unwrap().unwrap();
+    let state = activate(&app).await;
     let session = state.session_id;
     assert!(
         state
@@ -704,12 +656,11 @@ async fn a_zero_budget_commits_a_partial_snapshot_then_appends_late_context() {
 
 #[tokio::test]
 async fn candidate_ids_stay_stable_when_late_context_reorders_the_list() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let (dir, root) = canonical_temp_dir();
     std::fs::create_dir(root.join(".git")).unwrap();
-    let platform = Arc::new(TestPlatform::new(root, true));
+    let platform = test_platform(root, true);
     let app = app_with_budget(platform, Duration::ZERO).with_content_grace(Duration::ZERO);
-    let state = settled(&app, app.activate().await.unwrap().unwrap().session_id, 0).await;
+    let state = settled(&app, activate(&app).await.session_id, 0).await;
     let copy_id = candidate(&state, "core.directory.copy");
     assert!(
         !copy_id.contains(dir.path().canonicalize().unwrap().to_str().unwrap()),
@@ -722,24 +673,19 @@ async fn candidate_ids_stay_stable_when_late_context_reorders_the_list() {
 
 #[tokio::test]
 async fn late_context_never_overwrites_a_newer_revision() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let (_dir, root) = canonical_temp_dir();
     std::fs::create_dir(root.join(".git")).unwrap();
-    let platform = Arc::new(TestPlatform::new(root, true));
+    let platform = test_platform(root, true);
     let first_capture = platform.push_gate();
     let second_capture = platform.push_gate();
     let app =
         Arc::new(app_with_budget(platform, Duration::ZERO).with_content_grace(Duration::ZERO));
-    let state = app.activate().await.unwrap().unwrap();
+    let state = activate(&app).await;
     assert!(state
         .context_summary
         .iter()
         .all(|context| context.type_id != DIRECTORY));
-    let typed = app
-        .update_input(state.session_id, "hello".into(), 1)
-        .await
-        .unwrap()
-        .unwrap();
+    let typed = update_input(&app, state.session_id, "hello".into(), 1).await;
     assert_eq!(typed.revision, 1);
     first_capture.release();
     second_capture.release();
@@ -763,8 +709,7 @@ async fn late_context_never_overwrites_a_newer_revision() {
 /// echoed a revision it had not received yet would otherwise get the stale action.
 #[tokio::test]
 async fn a_candidate_from_a_superseded_revision_cannot_execute() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let (_dir, root) = canonical_temp_dir();
     // A slow ambient capture makes each revision cost real time, so the window between
     // "revision current" and "candidates published" is wide rather than theoretical.
     let platform = Arc::new(TestPlatform {
@@ -775,15 +720,11 @@ async fn a_candidate_from_a_superseded_revision_cannot_execute() {
         platform.clone(),
         Duration::from_millis(200),
     ));
-    let session = app.activate().await.unwrap().unwrap().session_id;
+    let session = activate(&app).await.session_id;
     // Revision 0 carries a URL action for example.org. Its id is a function of the
     // command and the context, so revision 1 publishes the *same* id for example.com:
     // executing the old id at the new revision must not reach the old target.
-    let first = app
-        .update_input(session, "https://example.org".into(), 1)
-        .await
-        .unwrap()
-        .unwrap();
+    let first = update_input(&app, session, "https://example.org".into(), 1).await;
     let url_id = candidate(&first, "core.url.copy");
     assert_eq!(first.revision, 1);
     assert!(
@@ -833,7 +774,7 @@ async fn a_candidate_from_a_superseded_revision_cannot_execute() {
         next_url_id, url_id,
         "the revision's action id must belong to its own context"
     );
-    let executed = app.execute(session, 2, next_url_id).await.unwrap();
+    let executed = execute_candidate(&app, session, 2, next_url_id).await;
     assert!(executed.succeeded(), "{executed:?}");
     assert!(
         platform
@@ -866,11 +807,10 @@ fn a_queued_action_does_not_run_after_the_session_is_dismissed() {
         .build()
         .unwrap();
     runtime.block_on(async {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
-        let platform = Arc::new(TestPlatform::new(root, true));
+        let (_dir, root) = canonical_temp_dir();
+        let platform = test_platform(root, true);
         let app = Arc::new(app(platform.clone()));
-        let state = settled(&app, app.activate().await.unwrap().unwrap().session_id, 0).await;
+        let state = settled(&app, activate(&app).await.session_id, 0).await;
         let copy_id = candidate(&state, "core.directory.copy");
 
         let gate = CaptureGate::new();
@@ -930,8 +870,7 @@ fn a_queued_action_does_not_run_after_the_session_is_dismissed() {
 /// A late append must be observable by a *host*, not only by an in-crate helper.
 #[tokio::test]
 async fn late_context_is_visible_through_the_host_facing_snapshot_api() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let (_dir, root) = canonical_temp_dir();
     std::fs::create_dir(root.join(".git")).unwrap();
     let platform = Arc::new(TestPlatform {
         capture_delay: Some(Duration::from_millis(120)),
@@ -939,7 +878,7 @@ async fn late_context_is_visible_through_the_host_facing_snapshot_api() {
     });
     let app =
         app_with_budget(platform, Duration::from_millis(20)).with_content_grace(Duration::ZERO);
-    let first = app.activate().await.unwrap().unwrap();
+    let first = activate(&app).await;
     assert_eq!(first.snapshot_seq, 1);
     assert!(!first.candidates.iter().any(|candidate| candidate
         .command_id
@@ -977,14 +916,13 @@ async fn late_context_is_visible_through_the_host_facing_snapshot_api() {
 
 #[tokio::test]
 async fn a_slow_directory_capture_still_shows_context_actions_without_typing() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let (_dir, root) = canonical_temp_dir();
     let platform = Arc::new(TestPlatform {
         capture_delay: Some(Duration::from_millis(150)),
         ..TestPlatform::new(root, true)
     });
     let app = app_with_budget(platform, Duration::from_millis(40));
-    let state = app.activate().await.unwrap().unwrap();
+    let state = activate(&app).await;
     assert_eq!(state.revision, 0);
     let opened = titles(&state);
     assert!(
@@ -1008,7 +946,7 @@ async fn a_slow_directory_capture_still_shows_context_actions_without_typing() {
 /// so it must not present an unfinished revision as final.
 #[tokio::test]
 async fn an_index_that_arrives_late_reaches_the_settled_snapshot() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = temp_dir();
     std::fs::create_dir_all(dir.path().join("Google Chrome.app/Contents")).unwrap();
     let gate = CaptureGate::new();
     let platform = Arc::new(TestPlatform {
@@ -1018,7 +956,7 @@ async fn an_index_that_arrives_late_reaches_the_settled_snapshot() {
     let app =
         Arc::new(app_with_budget(platform, Duration::ZERO).with_content_grace(Duration::ZERO));
     let mut index = app.index_updates();
-    let first = app.activate().await.unwrap().unwrap();
+    let first = activate(&app).await;
     assert!(
         !first
             .candidates
@@ -1027,11 +965,7 @@ async fn an_index_that_arrives_late_reaches_the_settled_snapshot() {
         "the scan must not have published yet: {first:?}"
     );
     assert_eq!(*index.borrow(), 0, "the app index is not ready yet");
-    let searched = app
-        .update_input(first.session_id, "chrome".into(), 1)
-        .await
-        .unwrap()
-        .unwrap();
+    let searched = update_input(&app, first.session_id, "chrome".into(), 1).await;
     assert!(
         !searched
             .candidates
@@ -1084,18 +1018,13 @@ async fn an_index_that_arrives_late_reaches_the_settled_snapshot() {
 
 #[tokio::test]
 async fn a_new_install_is_found_on_the_next_activation() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let (_dir, root) = canonical_temp_dir();
     std::fs::create_dir_all(root.join("Old.app/Contents")).unwrap();
-    let app = app(Arc::new(TestPlatform::new(root.clone(), false)));
+    let app = app(test_platform(root.clone(), false));
 
-    let first = app.activate().await.unwrap().unwrap();
+    let first = activate(&app).await;
     app.catalog_ready().await;
-    let old = app
-        .update_input(first.session_id, "old".into(), 1)
-        .await
-        .unwrap()
-        .unwrap();
+    let old = update_input(&app, first.session_id, "old".into(), 1).await;
     assert!(
         titles(&old).contains(&"Old"),
         "the first scan must see what was already installed: {:?}",
@@ -1103,13 +1032,9 @@ async fn a_new_install_is_found_on_the_next_activation() {
     );
 
     std::fs::create_dir_all(root.join("NewApp.app/Contents")).unwrap();
-    let second = app.activate().await.unwrap().unwrap();
+    let second = activate(&app).await;
     app.catalog_ready().await;
-    let searched = app
-        .update_input(second.session_id, "newapp".into(), 1)
-        .await
-        .unwrap()
-        .unwrap();
+    let searched = update_input(&app, second.session_id, "newapp".into(), 1).await;
     assert!(
         titles(&searched).contains(&"NewApp"),
         "a newly installed app must be searchable without restarting: {:?}",
@@ -1121,15 +1046,14 @@ async fn a_new_install_is_found_on_the_next_activation() {
 /// one step before the Git provider runs.
 #[tokio::test]
 async fn first_snapshot_waits_for_the_step_after_the_directory() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let (_dir, root) = canonical_temp_dir();
     std::fs::create_dir(root.join(".git")).unwrap();
     let platform = Arc::new(TestPlatform {
         capture_delay: Some(Duration::from_millis(60)),
         ..TestPlatform::new(root, true)
     });
     let app = app_with_budget(platform, Duration::from_millis(30));
-    let state = app.activate().await.unwrap().unwrap();
+    let state = activate(&app).await;
     let titles = titles(&state);
     assert!(
         titles.contains(&"Git Status"),
@@ -1147,8 +1071,7 @@ async fn first_snapshot_grace_is_bounded_and_late_pass_still_completes() {
     let _recording = RECORDING_TEST.lock().await;
     let fields = recorded_fields();
     fields.lock().unwrap().clear();
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let (_dir, root) = canonical_temp_dir();
     let platform = Arc::new(TestPlatform {
         capture_delay: Some(Duration::from_millis(250)),
         ..TestPlatform::new(root, true)
@@ -1156,7 +1079,7 @@ async fn first_snapshot_grace_is_bounded_and_late_pass_still_completes() {
     let app = app_with_budget(platform, Duration::from_millis(20))
         .with_content_grace(Duration::from_millis(60));
     let started = std::time::Instant::now();
-    let state = app.activate().await.unwrap().unwrap();
+    let state = activate(&app).await;
     let elapsed = started.elapsed();
     assert!(
         elapsed < Duration::from_millis(600),
@@ -1179,26 +1102,21 @@ async fn first_snapshot_grace_is_bounded_and_late_pass_still_completes() {
 
 #[tokio::test]
 async fn finder_provider_ignores_other_apps_and_failures_do_not_report_success() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = temp_dir();
     let mut platform = TestPlatform::new(dir.path().into(), false);
     platform.fail = true;
     let platform = Arc::new(platform);
     let app = app(platform.clone());
-    let state = app.activate().await.unwrap().unwrap();
+    let state = activate(&app).await;
     assert_eq!(platform.directory_captures.load(Ordering::Relaxed), 0);
-    let state = app
-        .update_input(state.session_id, "https://example.com".into(), 1)
-        .await
-        .unwrap()
-        .unwrap();
-    let result = app
-        .execute(
-            state.session_id,
-            state.revision,
-            candidate(&state, "core.url.open"),
-        )
-        .await
-        .unwrap();
+    let state = update_input(&app, state.session_id, "https://example.com".into(), 1).await;
+    let result = execute_candidate(
+        &app,
+        state.session_id,
+        state.revision,
+        candidate(&state, "core.url.open"),
+    )
+    .await;
     assert!(!result.succeeded());
     assert!(!result.close_window);
     assert!(result.notice().contains("simulated platform failure"));
@@ -1206,10 +1124,10 @@ async fn finder_provider_ignores_other_apps_and_failures_do_not_report_success()
 
 #[tokio::test]
 async fn subscription_replays_the_latest_snapshot() {
-    let dir = tempfile::tempdir().unwrap();
-    let platform = Arc::new(TestPlatform::new(dir.path().canonicalize().unwrap(), true));
+    let dir = temp_dir();
+    let platform = test_platform(dir.path().canonicalize().unwrap(), true);
     let app = app(platform);
-    let state = app.activate().await.unwrap().unwrap();
+    let state = activate(&app).await;
     // Subscribing after activation still sees the committed state.
     let updates = app.state_updates();
     let latest = updates
@@ -1223,13 +1141,12 @@ async fn subscription_replays_the_latest_snapshot() {
 
 #[tokio::test]
 async fn snapshot_sequence_increases_for_late_enrichment() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let (_dir, root) = canonical_temp_dir();
     std::fs::create_dir(root.join(".git")).unwrap();
-    let platform = Arc::new(TestPlatform::new(root, true));
+    let platform = test_platform(root, true);
     // Grace off so the first snapshot is genuinely cut and a late pass must follow.
     let app = app_with_budget(platform, Duration::ZERO).with_content_grace(Duration::ZERO);
-    let first = app.activate().await.unwrap().unwrap();
+    let first = activate(&app).await;
     let late = settled(&app, first.session_id, first.revision).await;
     assert!(
         late.snapshot_seq > first.snapshot_seq,
@@ -1257,8 +1174,7 @@ async fn every_named_performance_metric_is_emitted_for_one_activation() {
     let _recording = RECORDING_TEST.lock().await;
     let fields = recorded_fields();
     fields.lock().unwrap().clear();
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let (_dir, root) = canonical_temp_dir();
     std::fs::create_dir(root.join(".git")).unwrap();
     // A capture slower than the budget, so the first snapshot is certainly cut short
     // *while a provider is in flight* and a late pass follows. With an instantaneous
@@ -1269,7 +1185,7 @@ async fn every_named_performance_metric_is_emitted_for_one_activation() {
         ..TestPlatform::new(root, true)
     });
     let app = app_with_budget(platform, Duration::ZERO).with_content_grace(Duration::ZERO);
-    let state = app.activate().await.unwrap().unwrap();
+    let state = activate(&app).await;
     // The late pass is what settles the cut-short provider and emits its duration.
     let _ = settled(&app, state.session_id, state.revision).await;
 
@@ -1298,11 +1214,10 @@ fn a_queued_action_does_not_run_after_hidden_session_resumes() {
         .build()
         .unwrap();
     runtime.block_on(async {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
-        let platform = Arc::new(TestPlatform::new(root, true));
+        let (_dir, root) = canonical_temp_dir();
+        let platform = test_platform(root, true);
         let app = Arc::new(app(platform.clone()));
-        let state = settled(&app, app.activate().await.unwrap().unwrap().session_id, 0).await;
+        let state = settled(&app, activate(&app).await.session_id, 0).await;
         let copy_id = candidate(&state, "core.directory.copy");
 
         let gate = CaptureGate::new();

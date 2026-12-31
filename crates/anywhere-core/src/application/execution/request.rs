@@ -36,6 +36,7 @@ pub(in crate::application) struct ExecutionRequest {
     registry: Arc<ActionRegistry>,
     executions: Arc<ExecutionSessionManager>,
     web_plugins: crate::application::web_plugins::WebPluginBroker,
+    native_plugins: crate::application::native_plugins::NativePluginBroker,
     record_id: BusinessActionId,
     context_type: String,
     guarded_target: Option<u64>,
@@ -147,6 +148,7 @@ impl ExecutionRequest {
         let guarded_target = candidate.target.execution_token();
         let records_usage = candidate.target.records_usage();
         let web_plugins = app.web_plugins.clone();
+        let native_plugins = app.native_plugins.clone();
         let record_id = crate::core::action::identity::BusinessActionId::new(
             candidate
                 .presentation
@@ -186,6 +188,7 @@ impl ExecutionRequest {
             registry,
             executions,
             web_plugins,
+            native_plugins,
             record_id,
             context_type,
             guarded_target,

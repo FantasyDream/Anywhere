@@ -1,7 +1,6 @@
 import {decodeDocument} from './actions.mjs';
 import {utf8Length} from './text.mjs';
-import {JSON_CONTEXT} from './input.mjs';
-export {JSON_CONTEXT} from './input.mjs';
+export const JSON_CONTEXT = 'plugin.dev.anywhere.json-workspace.json';
 export const MAX_RECOGNITION_BYTES = 16 * 1024;
 
 /** Normalize outer escaping while retaining JSON tokens, never JS numeric values. */

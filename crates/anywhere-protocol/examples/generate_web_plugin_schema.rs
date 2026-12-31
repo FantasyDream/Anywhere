@@ -20,6 +20,17 @@ fn main() -> Result<(), Box<dyn Error>> {
     {
         titles.insert("maxProperties".into(), 32.into());
     }
+    // Older archives may contain an HTML command. New SDK projects can only
+    // publish background and list handlers and must state their runtime.
+    let command = &mut schema["$defs"]["WebCommand"];
+    command["required"]
+        .as_array_mut()
+        .ok_or("command shape")?
+        .push("runtime".into());
+    command["properties"]["runtime"]
+        .as_object_mut()
+        .ok_or("runtime shape")?
+        .remove("default");
     schema["x-anywhere-commandIcons"] = serde_json::to_value(COMMAND_ICONS)?;
     let mut editor = schema.clone();
     editor["properties"]["$schema"] = serde_json::json!({ "type": "string" });

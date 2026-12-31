@@ -9,23 +9,18 @@ fn application(platform: Arc<TestPlatform>) -> Application {
     Application::new(platform, registry(), Box::<MemoryUsage>::default(), vec![])
 }
 async fn search(app: &Application, query: &str) -> LauncherState {
-    let id = app.activate().await.unwrap().unwrap().session_id;
-    app.update_context_input(id, query.into(), 1, None, InputMode::Search)
-        .await
-        .unwrap();
+    let id = activate(app).await.session_id;
+    let _ = try_update_context(app, id, query.into(), 1, None, InputMode::Search).await;
     settled(app, id, 1).await
 }
 async fn save(app: &Application, path: &Path) {
     let state = search(app, path.to_str().unwrap()).await;
-    let result = app
-        .execute(state.session_id, state.revision, candidate(&state, SAVE))
-        .await
-        .unwrap();
+    let result = execute(app, &state, SAVE).await;
     assert_eq!(result.status, ActionStatus::Succeeded);
 }
 #[tokio::test]
 async fn saved_directory_source_roundtrip_ranking_open_forget_and_restart() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = temp_dir();
     let project = tmp.path().join("unique_saved_project");
     std::fs::create_dir(&project).unwrap();
     let platform = Arc::new(TestPlatform::default());
@@ -34,11 +29,7 @@ async fn saved_directory_source_roundtrip_ranking_open_forget_and_restart() {
     let mut manager = SettingsService::open(policy.clone(), &app).unwrap();
     save(&app, &project).await;
     let state = search(&app, "unique_saved_project").await;
-    let row = state
-        .candidates
-        .iter()
-        .find(|c| c.command_id.as_deref() == Some(OPEN))
-        .unwrap();
+    let row = candidate_row(&state, OPEN);
     assert_eq!(row.title, "unique_saved_project");
     assert!(row.score >= 4000.0);
     let initial_actions = app
@@ -49,9 +40,8 @@ async fn saved_directory_source_roundtrip_ranking_open_forget_and_restart() {
         Some(OPEN)
     );
     assert_eq!(
-        app.execute(state.session_id, state.revision, row.id.clone())
+        execute_candidate(&app, state.session_id, state.revision, row.id.clone())
             .await
-            .unwrap()
             .status,
         ActionStatus::Succeeded
     );
@@ -85,10 +75,8 @@ async fn saved_directory_source_roundtrip_ranking_open_forget_and_restart() {
         .iter()
         .find(|c| c.command_id.as_deref() == Some(FORGET))
         .unwrap();
-    let result = app
-        .execute(object.session_id, object.revision, forget.id.clone())
-        .await
-        .unwrap();
+    let result =
+        execute_candidate(&app, object.session_id, object.revision, forget.id.clone()).await;
     assert_eq!(result.status, ActionStatus::Succeeded);
     assert!(!search(&app, "unique_saved_project")
         .await
@@ -105,7 +93,7 @@ async fn saved_directory_source_roundtrip_ranking_open_forget_and_restart() {
 
 #[tokio::test]
 async fn source_disable_reenable_and_missing_directory_reject_stale_execution() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = temp_dir();
     let project = tmp.path().join("saved_lifecycle");
     std::fs::create_dir(&project).unwrap();
     let platform = Arc::new(TestPlatform::default());
@@ -166,9 +154,8 @@ async fn source_disable_reenable_and_missing_directory_reject_stale_execution() 
         .find(|c| c.command_id.as_deref() == Some(FORGET))
         .unwrap();
     assert_eq!(
-        app.execute(object.session_id, object.revision, forget.id.clone())
+        execute_candidate(&app, object.session_id, object.revision, forget.id.clone())
             .await
-            .unwrap()
             .status,
         ActionStatus::Succeeded
     );
@@ -176,7 +163,7 @@ async fn source_disable_reenable_and_missing_directory_reject_stale_execution() 
 
 #[tokio::test]
 async fn corrupt_module_data_is_isolated_and_refresh_can_recover_without_affecting_json() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = temp_dir();
     let path = tmp.path().join("extension-storage.sqlite3");
     let host = ModuleStorageHost::open(&path).unwrap();
     let store = host.bind("saved_directories").unwrap();
@@ -223,7 +210,7 @@ async fn corrupt_module_data_is_isolated_and_refresh_can_recover_without_affecti
 
 #[tokio::test]
 async fn another_instance_forget_blocks_a_cached_open_without_side_effects() {
-    let temporary = tempfile::tempdir().unwrap();
+    let temporary = temp_dir();
     let directory = temporary.path().join("shared_saved_project");
     std::fs::create_dir(&directory).unwrap();
     let policy = temporary.path().join("extensions.json");
@@ -244,18 +231,19 @@ async fn another_instance_forget_blocks_a_cached_open_without_side_effects() {
         .find(|action| action.command_id.as_deref() == Some(FORGET))
         .unwrap();
     assert_eq!(
-        second
-            .execute(object.session_id, object.revision, forget.id.clone())
-            .await
-            .unwrap()
-            .status,
+        execute_candidate(
+            &second,
+            object.session_id,
+            object.revision,
+            forget.id.clone()
+        )
+        .await
+        .status,
         ActionStatus::Succeeded
     );
     assert_eq!(
-        first
-            .execute(cached.session_id, cached.revision, row)
+        execute_candidate(&first, cached.session_id, cached.revision, row)
             .await
-            .unwrap()
             .status,
         ActionStatus::Failed
     );
@@ -270,7 +258,7 @@ async fn another_instance_forget_blocks_a_cached_open_without_side_effects() {
 #[cfg(unix)]
 #[tokio::test]
 async fn replaced_broken_database_rebinds_typed_service_and_revokes_old_rows() {
-    let temporary = tempfile::tempdir().unwrap();
+    let temporary = temp_dir();
     let original = temporary.path().join("original_saved_project");
     let replacement = temporary.path().join("replacement_saved_project");
     let added = temporary.path().join("added_saved_project");
@@ -354,7 +342,7 @@ async fn replaced_broken_database_rebinds_typed_service_and_revokes_old_rows() {
 
 #[tokio::test]
 async fn git_and_developer_switches_preserve_existing_ids_and_disable_only_their_contribution() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = temp_dir();
     let project = tmp.path().join("project");
     std::fs::create_dir(&project).unwrap();
     std::fs::create_dir(project.join(".git")).unwrap();

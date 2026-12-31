@@ -3,25 +3,21 @@ use anywhere_core::application::settings_service::{SettingsChange, SettingsServi
 
 #[tokio::test]
 async fn uninstalled_history_actions_are_absent_from_search_and_shortcut_targets_by_default() {
-    let tmp = tempfile::tempdir().unwrap();
-    let app = app(Arc::new(TestPlatform::new(tmp.path().into(), false)));
+    let tmp = temp_dir();
+    let app = app(test_platform(tmp.path().into(), false));
     let mut settings = SettingsService::open(tmp.path().join("extensions.json"), &app).unwrap();
     let service = settings.application_history().unwrap();
     assert!(service
         .sources()
         .iter()
         .all(|source| !source.action_enabled));
-    let id = app.activate().await.unwrap().unwrap().session_id;
+    let id = activate(&app).await.session_id;
     let first = settled(&app, id, 0).await;
     let action = "core.application_history.webstorm.open";
     assert!(app
         .resolve_action_binding(id, first.revision, action)
         .is_err());
-    let off = app
-        .update_input(id, "WebStorm Recent Projects".into(), 1)
-        .await
-        .unwrap()
-        .unwrap();
+    let off = update_input(&app, id, "WebStorm Recent Projects".into(), 1).await;
     assert!(!off.candidates.iter().any(|row| row
         .command_id
         .as_deref()
@@ -30,13 +26,9 @@ async fn uninstalled_history_actions_are_absent_from_search_and_shortcut_targets
         .set_application_history_action_enabled(&app, "webstorm", true)
         .unwrap();
     app.deactivate(id).unwrap();
-    let id = app.activate().await.unwrap().unwrap().session_id;
+    let id = activate(&app).await.session_id;
     settled(&app, id, 0).await;
-    let on = app
-        .update_input(id, "WebStorm Recent Projects".into(), 1)
-        .await
-        .unwrap()
-        .unwrap();
+    let on = update_input(&app, id, "WebStorm Recent Projects".into(), 1).await;
     assert!(on
         .candidates
         .iter()
@@ -65,7 +57,7 @@ async fn uninstalled_history_actions_are_absent_from_search_and_shortcut_targets
 
 #[tokio::test]
 async fn a_broken_user_adapter_does_not_break_the_native_feature_catalog() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = temp_dir();
     let directory = tmp.path().join("application-history-sources/broken");
     std::fs::create_dir_all(&directory).unwrap();
     std::fs::write(directory.join("source.json"), "{invalid").unwrap();
@@ -80,7 +72,7 @@ async fn a_broken_user_adapter_does_not_break_the_native_feature_catalog() {
             .active
     );
     assert!(statuses.iter().find(|s| s.id == "git").unwrap().active);
-    let first = settled(&app, app.activate().await.unwrap().unwrap().session_id, 0).await;
+    let first = settled(&app, activate(&app).await.session_id, 0).await;
     assert!(app
         .resolve_action_binding(
             first.session_id,
@@ -92,7 +84,7 @@ async fn a_broken_user_adapter_does_not_break_the_native_feature_catalog() {
 
 #[tokio::test]
 async fn user_history_actions_register_once_and_switch_off_search_bindings_and_old_execution() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = temp_dir();
     let directory = tmp.path().join("application-history-sources/example");
     std::fs::create_dir_all(&directory).unwrap();
     std::fs::write(directory.join("source.json"), r#"{"schema":1,"id":"example","title":"Example","file_hint":"history.json","applications":["example.editor"],"action":{"title":"Example Recent Items"},"reader":{"format":"json"}}"#).unwrap();
@@ -111,7 +103,7 @@ async fn user_history_actions_register_once_and_switch_off_search_bindings_and_o
         .set_application_history_action_enabled(&app, "example", true)
         .unwrap();
     let action = "core.application_history.example.open";
-    let first = settled(&app, app.activate().await.unwrap().unwrap().session_id, 0).await;
+    let first = settled(&app, activate(&app).await.session_id, 0).await;
     let old = candidate(&first, action);
     assert_eq!(
         app.resolve_action_binding(first.session_id, first.revision, action)
@@ -130,16 +122,12 @@ async fn user_history_actions_register_once_and_switch_off_search_bindings_and_o
         .resolve_action_binding(first.session_id, first.revision, action)
         .is_err());
     app.deactivate(first.session_id).unwrap();
-    let off = settled(&app, app.activate().await.unwrap().unwrap().session_id, 0).await;
+    let off = settled(&app, activate(&app).await.session_id, 0).await;
     assert!(!off
         .context_candidates
         .iter()
         .any(|row| row.command_id.as_deref() == Some(action)));
-    let query = app
-        .update_input(off.session_id, "Example Recent Items".into(), 1)
-        .await
-        .unwrap()
-        .unwrap();
+    let query = update_input(&app, off.session_id, "Example Recent Items".into(), 1).await;
     assert!(!query
         .candidates
         .iter()
@@ -148,7 +136,7 @@ async fn user_history_actions_register_once_and_switch_off_search_bindings_and_o
         .set_application_history_action_enabled(&app, "example", true)
         .unwrap();
     app.deactivate(off.session_id).unwrap();
-    let on = settled(&app, app.activate().await.unwrap().unwrap().session_id, 0).await;
+    let on = settled(&app, activate(&app).await.session_id, 0).await;
     assert!(on
         .context_candidates
         .iter()
@@ -170,7 +158,7 @@ async fn history_entries_match_current_app_and_bind_independently_without_duplic
         ("com.jetbrains.WebStorm", "webstorm", "idea"),
         ("md.obsidian", "obsidian", "idea"),
     ] {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = temp_dir();
         let project = tmp.path().join("project");
         std::fs::create_dir_all(project.join(".git")).unwrap();
         std::fs::write(
@@ -192,7 +180,7 @@ async fn history_entries_match_current_app_and_bind_independently_without_duplic
                 .set_application_history_action_enabled(&app, source, true)
                 .unwrap();
         }
-        let id = app.activate().await.unwrap().unwrap().session_id;
+        let id = activate(&app).await.session_id;
         let state = settled(&app, id, 0).await;
         let own = format!("core.application_history.{source}.open");
         let another = format!("core.application_history.{other}.open");
@@ -242,10 +230,7 @@ async fn history_entries_match_current_app_and_bind_independently_without_duplic
             .resolve_action_binding(id, state.revision, &another)
             .unwrap();
         assert_eq!(binding.len(), 1);
-        let output = app
-            .execute(id, state.revision, binding[0].id.clone())
-            .await
-            .unwrap();
+        let output = execute_candidate(&app, id, state.revision, binding[0].id.clone()).await;
         let Some(HostView::NativeTool { input, .. }) = output.view else {
             panic!("expected a history page")
         };
@@ -272,7 +257,7 @@ async fn history_entries_match_current_app_and_bind_independently_without_duplic
 async fn history_objects_reuse_actions_without_leaking_targets_to_usage_or_accepting_stale_offers()
 {
     use anywhere_core::features::application_history::model::SourceMode;
-    let temp = tempfile::tempdir().unwrap();
+    let temp = temp_dir();
     let project = temp.path().join("history-only-project");
     std::fs::create_dir_all(project.join(".git")).unwrap();
     std::fs::write(
@@ -307,7 +292,7 @@ async fn history_objects_reuse_actions_without_leaking_targets_to_usage_or_accep
     settings
         .configure_application_history(&app, "idea", SourceMode::Custom, source.to_str())
         .unwrap();
-    let state = settled(&app, app.activate().await.unwrap().unwrap().session_id, 0).await;
+    let state = settled(&app, activate(&app).await.session_id, 0).await;
     let owner = history.open_session().unwrap();
     let item = history.search(owner, "", "idea").unwrap().items[0].clone();
     let actions = app
@@ -363,10 +348,7 @@ async fn history_objects_reuse_actions_without_leaking_targets_to_usage_or_accep
         .unwrap()
         .id
         .clone();
-    let result = app
-        .execute(state.session_id, state.revision, copy.clone())
-        .await
-        .unwrap();
+    let result = execute_candidate(&app, state.session_id, state.revision, copy.clone()).await;
     assert!(result.succeeded());
     let expected_copy =
         anywhere_platform::paths::display_path(&project.canonicalize().unwrap()).to_path_buf();
@@ -443,10 +425,10 @@ async fn history_objects_reuse_actions_without_leaking_targets_to_usage_or_accep
         .clone();
     history.set_action_enabled("vscode", false).unwrap();
     let calls = platform.calls.lock().unwrap().len();
-    assert!(!app
-        .execute(state.session_id, state.revision, current)
-        .await
-        .unwrap()
-        .succeeded());
+    assert!(
+        !execute_candidate(&app, state.session_id, state.revision, current)
+            .await
+            .succeeded()
+    );
     assert_eq!(platform.calls.lock().unwrap().len(), calls);
 }

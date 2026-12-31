@@ -4,6 +4,7 @@ import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {check} from './manifest.mjs';
 import {validateBuilt} from './pack.mjs';
+import {listQueryMethods, validateList} from './list-test.mjs';
 
 const bridge = new URL(
   '../schemas/web-plugin-bridge.schema.json',
@@ -43,8 +44,8 @@ function sample(types = [], readable = false) {
 
 export async function testProject(project, manifest) {
   await validateBuilt(project, manifest);
-  if (!manifest.background) {
-    process.stdout.write(`Built Web entry verified for ${manifest.id}\n`);
+  if (manifest.apiVersion === '1') {
+    process.stdout.write(`Built native entry verified for ${manifest.id}\n`);
     return;
   }
   execFileSync(
@@ -81,34 +82,35 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     });
     const methods = JSON.parse(schema).methods;
     const permissions = manifest.permissions.map(permission => permission.name);
-    const resolve = (definition, role) => {
+    const resolve = (definition, role, event) => {
       const canReadFile =
         role !== 'resolver' && permissions.includes('resources.read');
       const context = sample(definition.accepts, canReadFile);
+      const invocation =
+        role === 'resolver'
+          ? null
+          : {
+              pluginId: manifest.id,
+              commandId: definition.id,
+              entrypoint: definition.entrypoint,
+              input: context,
+              capabilities: {
+                urlOpen: permissions.includes('url.open'),
+                resourceRead:
+                  permissions.includes('resources.read') &&
+                  definition.accepts?.includes('core.file') === true,
+                previewOpen: false,
+                windowControl: false,
+              },
+            };
       return runBackgroundMock({
         source,
         entrypoint: definition.entrypoint,
         role,
         context,
-        invocation:
-          role === 'resolver'
-            ? null
-            : {
-                pluginId: manifest.id,
-                commandId: definition.id,
-                entrypoint: definition.entrypoint,
-                input: context,
-                capabilities: {
-                  urlOpen: permissions.includes('url.open'),
-                  resourceRead:
-                    permissions.includes('resources.read') &&
-                    definition.accepts?.includes('core.file') === true,
-                  previewOpen: false,
-                  windowControl: false,
-                },
-              },
+        invocation: event ? {...event, invocation} : invocation,
         permissions,
-        methods,
+        methods: event?.mode === 'query' ? listQueryMethods(methods) : methods,
       });
     };
     for (const resolver of manifest.background.resolvers ?? []) {
@@ -132,8 +134,31 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       );
     }
     for (const command of manifest.commands ?? []) {
-      if (command.runtime !== 'background') continue;
-      const {value, denied} = await resolve(command, 'background');
+      if (command.runtime !== 'background' && command.runtime !== 'list')
+        continue;
+      let event;
+      if (command.runtime === 'list') {
+        // A query and an explicit action get separate VMs, just like QuickJS.
+        const query = '';
+        const result = await resolve(command, 'background', {
+          mode: 'query',
+          query,
+        });
+        check(
+          !result.denied.length,
+          `List query ${command.id} attempted denied calls: ${result.denied.join(', ')}`,
+        );
+        const items = validateList(result.value, command.id);
+        const item = items.find(item => item.actions?.length);
+        if (!item) continue;
+        event = {
+          mode: 'action',
+          query,
+          itemId: item.id,
+          actionId: item.actions[0].id,
+        };
+      }
+      const {value, denied} = await resolve(command, 'background', event);
       check(
         !denied.length,
         `Action ${command.id} attempted denied calls: ${denied.join(', ')}`,

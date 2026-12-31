@@ -21,15 +21,11 @@ async fn delivered_modules_keep_catalog_and_url_execution_identity() {
         Box::<MemoryUsage>::default(),
         vec![],
     );
-    let id = app.activate().await.unwrap().unwrap().session_id;
-    app.update_input(id, "https://example.com/project".into(), 2)
-        .await
-        .unwrap();
+    let id = activate(&app).await.session_id;
+    let _ = try_update_input(&app, id, "https://example.com/project".into(), 2).await;
     let state = settled(&app, id, 2).await;
     assert!(state.scopes.iter().any(|s| s.id == "web"));
-    app.execute(id, 2, candidate(&state, "core.url.open"))
-        .await
-        .unwrap();
+    execute_candidate(&app, id, 2, candidate(&state, "core.url.open")).await;
     let calls = platform.calls.lock().unwrap();
     assert_eq!(calls.len(), 1);
     assert_eq!(

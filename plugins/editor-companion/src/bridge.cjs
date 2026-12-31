@@ -14,6 +14,21 @@ const BRIDGE_ENV_DIR = 'ANYWHERE_EDITOR_CONTEXT_DIR';
  * Map a VS Code-compatible host to Anywhere's canonical bundle identifier.
  * Returns `null` for unsupported forks so unrelated editors never impersonate a supported app.
  */
+function normalizeLocalRoot(folderPath) {
+  if (!folderPath) {
+    return null;
+  }
+  const isWindows =
+    /^[a-zA-Z]:[\\/]/.test(folderPath) || folderPath.startsWith('\\\\');
+  const mod = isWindows ? path.win32 : path.posix;
+  const normalized = mod.normalize(folderPath);
+  const parsed = mod.parse(normalized);
+  if (normalized === parsed.root) {
+    return normalized;
+  }
+  return normalized.replace(/[\\/]+$/, '');
+}
+
 function resolveCanonicalBundleId({
   appName = '',
   uriScheme = '',
@@ -196,11 +211,39 @@ class EditorBridgePublisher {
     this.updateFocus(windowFocused, nowMs);
     const roots = [];
     for (const folder of Array.isArray(workspaceFolders)
-      ? workspaceFolders.slice(0, MAX_WORKSPACE_ROOTS)
+      ? workspaceFolders
       : []) {
-      const folderPath = localFsPath(folder?.uri);
+      const folderPath = normalizeLocalRoot(localFsPath(folder?.uri));
       if (folderPath && !roots.includes(folderPath)) {
         roots.push(folderPath);
+      }
+      if (roots.length > MAX_WORKSPACE_ROOTS) {
+        return {
+          protocolVersion: PROTOCOL_VERSION,
+          adapterId: ADAPTER_ID,
+          sessionId: safeSessionId,
+          bundleId,
+          extensionPid: pid,
+          parentPid: Number.isInteger(ppid) && ppid > 0 ? ppid : null,
+          windowFocused: this.windowFocused,
+          focusGeneration: this.focusGeneration,
+          focusedAtMs: this.focusedAtMs,
+          focusLostAtMs: this.focusLostAtMs,
+          remoteName:
+            typeof remoteName === 'string' && remoteName.length > 0
+              ? remoteName
+              : null,
+          workspaceName:
+            typeof workspaceName === 'string' && workspaceName.length > 0
+              ? workspaceName
+              : null,
+          workspaceFile: null,
+          workspaceRoots: [],
+          activeFilePath: null,
+          unavailableReason: 'too_many_workspace_roots',
+          observedAtMs: nowMs,
+          expiresAtMs: nowMs + this.ttlMs,
+        };
       }
     }
     return {
@@ -250,11 +293,20 @@ class EditorBridgePublisher {
       `.${report.sessionId}.${process.pid}.tmp`,
     );
     const payload = JSON.stringify(report);
-    fs.writeFileSync(temp, payload, {encoding: 'utf8', mode: 0o600});
-    if (process.platform !== 'win32') {
-      fs.chmodSync(temp, 0o600);
+    try {
+      fs.writeFileSync(temp, payload, {encoding: 'utf8', mode: 0o600});
+      if (process.platform !== 'win32') {
+        fs.chmodSync(temp, 0o600);
+      }
+      fs.renameSync(temp, target);
+    } catch (error) {
+      try {
+        fs.unlinkSync(temp);
+      } catch {
+        // Ignore cleanup failures for temporary files.
+      }
+      throw error;
     }
-    fs.renameSync(temp, target);
     this.lastSessionPath = target;
     return target;
   }
@@ -264,14 +316,16 @@ class EditorBridgePublisher {
       return;
     }
     const target = this.lastSessionPath;
-    this.lastSessionPath = null;
     try {
       const stat = safeLstat(target);
-      if (stat && !stat.isSymbolicLink()) {
-        fs.unlinkSync(target);
+      if (!stat || stat.isSymbolicLink()) {
+        this.lastSessionPath = null;
+        return;
       }
+      fs.unlinkSync(target);
+      this.lastSessionPath = null;
     } catch {
-      // Best-effort shutdown cleanup.
+      // Retain lastSessionPath so a subsequent refresh/dispose can retry deletion.
     }
   }
 }
@@ -308,6 +362,7 @@ module.exports = {
   BRIDGE_ENV_DIR,
   DEFAULT_TTL_MS,
   EditorBridgePublisher,
+  MAX_WORKSPACE_ROOTS,
   PROTOCOL_VERSION,
   localFsPath,
   resolveCanonicalBundleId,

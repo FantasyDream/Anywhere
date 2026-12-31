@@ -34,13 +34,11 @@ def validate(qa: Path) -> dict:
         qa / 'README.md',
         qa / 'fixtures.py',
         qa / ('run-app.sh' if macos else 'run-app.py'),
-        qa / 'desktop-acceptance/run.py',
-        qa / f'docs/test-acceptance-{system}.md',
     ]
     if macos:
         required += [
-            app / 'Contents/Info.plist',
-            qa / 'desktop-acceptance/MacDesktop.swift'
+            app / 'Contents/Info.plist', qa / 'desktop-acceptance/run.py',
+            app / 'Contents/Helpers/mac-desktop'
         ]
     missing = [str(path) for path in required if not path.is_file()]
     if missing:
@@ -80,6 +78,9 @@ def validate(qa: Path) -> dict:
             plugin_sdk=Path(sdk_name).name == sdk_name and
             plugin_sdk.is_file() and
             sha256(plugin_sdk) == manifest['plugin_sdk']['sha256'],
+            desktop_adapter=(app /
+                             'Contents/Helpers/mac-desktop').stat().st_mode &
+            0o111 != 0,
             run_script=(qa / 'run-app.sh').stat().st_mode & 0o111 != 0,
         )
     else:
@@ -95,13 +96,8 @@ def validate(qa: Path) -> dict:
 
 def main() -> int:
     manifest = validate(QA)
-    run(
-        sys.executable,
-        str(QA / 'desktop-acceptance/run.py'),
-        'list',
-        '--platform',
-        manifest['platform'],
-    )
+    if manifest['platform'] == 'macos':
+        run(sys.executable, str(QA / 'desktop-acceptance/run.py'), 'list')
     with tempfile.TemporaryDirectory(prefix='anywhere-fixtures-') as directory:
         run(
             sys.executable,

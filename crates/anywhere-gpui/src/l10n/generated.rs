@@ -771,7 +771,7 @@ pub fn search_app_actions(locale: Locale, app: &str) -> String {
     let values = &[("app", app.to_string())];
     match locale {
         Locale::En => fill("Search {app} actions…", values),
-        Locale::Zh => fill("搜索 {app} 的操作…", values),
+        Locale::Zh => fill("搜索{app}的操作…", values),
     }
 }
 
@@ -1056,6 +1056,13 @@ pub fn built_in(locale: Locale) -> String {
     match locale {
         Locale::En => "Built in".to_string(),
         Locale::Zh => "内置功能".to_string(),
+    }
+}
+
+pub fn package_content_digest(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Content digest".to_string(),
+        Locale::Zh => "内容摘要".to_string(),
     }
 }
 
@@ -1619,6 +1626,13 @@ pub fn web_tools(locale: Locale) -> String {
     }
 }
 
+pub fn native_plugins(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Native plugins".to_string(),
+        Locale::Zh => "原生插件".to_string(),
+    }
+}
+
 pub fn import(locale: Locale) -> String {
     match locale {
         Locale::En => "Import…".to_string(),
@@ -1630,6 +1644,60 @@ pub fn no_web_tools_installed(locale: Locale) -> String {
     match locale {
         Locale::En => "No Web tools installed.".to_string(),
         Locale::Zh => "尚未安装 Web 工具。".to_string(),
+    }
+}
+
+pub fn no_native_plugins_installed(locale: Locale) -> String {
+    match locale {
+        Locale::En => "No native plugins installed.".to_string(),
+        Locale::Zh => "尚未安装原生插件。".to_string(),
+    }
+}
+
+pub fn import_local_native_plugin(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Import a local native plugin".to_string(),
+        Locale::Zh => "导入本地原生插件".to_string(),
+    }
+}
+
+pub fn background(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Background".to_string(),
+        Locale::Zh => "后台".to_string(),
+    }
+}
+
+pub fn native_runtime_summary(
+    locale: Locale,
+    workspace: &str,
+    background: &str,
+    resolvers: &str,
+) -> String {
+    let values = &[
+        ("workspace", workspace.to_string()),
+        ("background", background.to_string()),
+        ("resolvers", resolvers.to_string()),
+    ];
+    match locale {
+        Locale::En => fill("{workspace} workspace commands, {background} background commands, {resolvers} resolvers", values),
+        Locale::Zh => fill("{workspace} 个工作台命令、{background} 个后台命令、{resolvers} 个识别器", values),
+    }
+}
+
+pub fn native_permission_https(locale: Locale, domains: &str) -> String {
+    let values = &[("domains", domains.to_string())];
+    match locale {
+        Locale::En => fill("Send data over HTTPS to {domains}", values),
+        Locale::Zh => fill("通过 HTTPS 向以下域名发送数据：{domains}", values),
+    }
+}
+
+pub fn native_permission_storage(locale: Locale, keys: &str) -> String {
+    let values = &[("keys", keys.to_string())];
+    match locale {
+        Locale::En => fill("storage.local: {keys}", values),
+        Locale::Zh => fill("storage.local：{keys}", values),
     }
 }
 
@@ -1904,6 +1972,13 @@ pub fn file_search_incomplete_help(locale: Locale) -> String {
     match locale {
         Locale::En => "Check that you can access the search locations, then retry.".to_string(),
         Locale::Zh => "请检查搜索位置能否访问，然后重试。".to_string(),
+    }
+}
+
+pub fn try_another_keyword(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Try another app name or action keyword".to_string(),
+        Locale::Zh => "试试其他应用名或操作关键词".to_string(),
     }
 }
 
@@ -2412,6 +2487,13 @@ pub fn open_system_settings_failed(locale: Locale) -> String {
             "System Settings could not be opened. Open the system settings manually.".to_string()
         }
         Locale::Zh => "无法打开系统设置，请手动打开。".to_string(),
+    }
+}
+
+pub fn shelf_copy_and_return_short(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Copy and return".to_string(),
+        Locale::Zh => "复制并返回".to_string(),
     }
 }
 
@@ -2994,24 +3076,10 @@ pub fn search_engine_description(locale: Locale) -> String {
     }
 }
 
-pub fn search_engine_system_index(locale: Locale) -> String {
+pub fn search_engine_lightfind(locale: Locale) -> String {
     match locale {
-        Locale::En => "System Index".to_string(),
-        Locale::Zh => "系统索引".to_string(),
-    }
-}
-
-pub fn search_engine_windows_index(locale: Locale) -> String {
-    match locale {
-        Locale::En => "Windows Search".to_string(),
-        Locale::Zh => "Windows 搜索索引".to_string(),
-    }
-}
-
-pub fn search_engine_everything(locale: Locale) -> String {
-    match locale {
-        Locale::En => "Everything".to_string(),
-        Locale::Zh => "Everything".to_string(),
+        Locale::En => "Lightfind".to_string(),
+        Locale::Zh => "Lightfind".to_string(),
     }
 }
 
@@ -3019,20 +3087,6 @@ pub fn search_engine_ripgrep(locale: Locale) -> String {
     match locale {
         Locale::En => "Ripgrep".to_string(),
         Locale::Zh => "Ripgrep".to_string(),
-    }
-}
-
-pub fn search_engine_combined(locale: Locale) -> String {
-    match locale {
-        Locale::En => "Combined".to_string(),
-        Locale::Zh => "组合模式".to_string(),
-    }
-}
-
-pub fn search_engine_direct_scan(locale: Locale) -> String {
-    match locale {
-        Locale::En => "Direct Scan".to_string(),
-        Locale::Zh => "直接扫描".to_string(),
     }
 }
 
@@ -3241,6 +3295,15 @@ pub fn web_tools_settings_description(locale: Locale) -> String {
     }
 }
 
+pub fn native_plugins_settings_description(locale: Locale) -> String {
+    match locale {
+        Locale::En => {
+            "Install, review permissions, update, roll back, or remove native plugins".to_string()
+        }
+        Locale::Zh => "安装、审查权限、更新、回滚或移除原生插件".to_string(),
+    }
+}
+
 pub fn manage_web_tools(locale: Locale) -> String {
     match locale {
         Locale::En => "Manage…".to_string(),
@@ -3330,6 +3393,20 @@ pub fn global_shortcut_registration_failed(locale: Locale, error: &str) -> Strin
     match locale {
         Locale::En => fill("Could not register global shortcuts: {error}. Choose different shortcuts in Shortcuts settings, or retry after releasing the conflicting keys.", values),
         Locale::Zh => fill("全局快捷键注册失败：{error}。请在快捷键设置中更换按键，或解除冲突后重试。", values),
+    }
+}
+
+pub fn shortcut_in_use(locale: Locale, name: &str) -> String {
+    let values = &[("name", name.to_string())];
+    match locale {
+        Locale::En => fill(
+            "The {name} shortcut is in use. Choose another shortcut or free it and retry.",
+            values,
+        ),
+        Locale::Zh => fill(
+            "「{name}」快捷键已被占用。请更换按键，或解除冲突后重试。",
+            values,
+        ),
     }
 }
 
@@ -3900,5 +3977,402 @@ pub fn browser_results_truncated(locale: Locale) -> String {
     }
 }
 
+pub fn quick_tools_title(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Quick Tools".to_string(),
+        Locale::Zh => "常用工具".to_string(),
+    }
+}
+
+pub fn all_tools_title(locale: Locale) -> String {
+    match locale {
+        Locale::En => "All Tools".to_string(),
+        Locale::Zh => "全部工具".to_string(),
+    }
+}
+
+pub fn edit_quick_tools(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Edit Quick Tools".to_string(),
+        Locale::Zh => "编辑常用工具".to_string(),
+    }
+}
+
+pub fn edit_short(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Edit".to_string(),
+        Locale::Zh => "编辑".to_string(),
+    }
+}
+
+pub fn reset_default(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Reset Default".to_string(),
+        Locale::Zh => "恢复默认".to_string(),
+    }
+}
+
+pub fn done_label(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Done".to_string(),
+        Locale::Zh => "完成".to_string(),
+    }
+}
+
+pub fn recent_used(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Recent".to_string(),
+        Locale::Zh => "最近使用".to_string(),
+    }
+}
+
+pub fn suggested_label(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Suggested".to_string(),
+        Locale::Zh => "建议".to_string(),
+    }
+}
+
+pub fn more_label(locale: Locale) -> String {
+    match locale {
+        Locale::En => "More".to_string(),
+        Locale::Zh => "更多".to_string(),
+    }
+}
+
+pub fn always_show_quick_tools(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Always show favorites".to_string(),
+        Locale::Zh => "始终显示常用工具".to_string(),
+    }
+}
+
+pub fn compact_mode(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Compact Mode".to_string(),
+        Locale::Zh => "精简模式".to_string(),
+    }
+}
+
+pub fn move_left(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Move Left".to_string(),
+        Locale::Zh => "向左移".to_string(),
+    }
+}
+
+pub fn move_right(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Move Right".to_string(),
+        Locale::Zh => "向右移".to_string(),
+    }
+}
+
+pub fn remove_from_quick_tools(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Remove from Quick Tools".to_string(),
+        Locale::Zh => "从常用工具中移除".to_string(),
+    }
+}
+
+pub fn pin_to_quick_tools(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Pin to Quick Tools".to_string(),
+        Locale::Zh => "固定到常用工具".to_string(),
+    }
+}
+
+pub fn pinned_tools_limit_hint(locale: Locale, count: i64) -> String {
+    let values = &[("count", count.to_string())];
+    match locale {
+        Locale::En => fill("{count} pinned. Unpin a tool to add another.", values),
+        Locale::Zh => fill("已固定 {count} 项，先取消一项再添加", values),
+    }
+}
+
+pub fn pinned_tools_count(locale: Locale, count: i64) -> String {
+    let values = &[("count", count.to_string())];
+    match locale {
+        Locale::En => fill("{count}/5 pinned", values),
+        Locale::Zh => fill("已固定 {count}/5", values),
+    }
+}
+
+pub fn select_hint(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Select".to_string(),
+        Locale::Zh => "选择".to_string(),
+    }
+}
+
+pub fn confirm_hint(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Confirm".to_string(),
+        Locale::Zh => "确认".to_string(),
+    }
+}
+
+pub fn reorder_hint(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Reorder".to_string(),
+        Locale::Zh => "排序".to_string(),
+    }
+}
+
+pub fn pin_hint(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Pin".to_string(),
+        Locale::Zh => "固定".to_string(),
+    }
+}
+
+pub fn unpin_hint(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Unpin".to_string(),
+        Locale::Zh => "取消固定".to_string(),
+    }
+}
+
+pub fn pinned_state(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Pinned".to_string(),
+        Locale::Zh => "已固定".to_string(),
+    }
+}
+
+pub fn unpinned_state(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Not pinned".to_string(),
+        Locale::Zh => "未固定".to_string(),
+    }
+}
+
+pub fn tool_search_placeholder(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Search apps, files, or actions...".to_string(),
+        Locale::Zh => "搜索应用、文件或操作…".to_string(),
+    }
+}
+
+pub fn tool_unavailable_missing(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Not installed or unavailable".to_string(),
+        Locale::Zh => "未安装或当前不可用".to_string(),
+    }
+}
+
+pub fn home_preferences_save_failed(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Failed to save quick tools order".to_string(),
+        Locale::Zh => "保存常用工具顺序失败".to_string(),
+    }
+}
+
+pub fn retry_label(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Retry".to_string(),
+        Locale::Zh => "重试".to_string(),
+    }
+}
+
+pub fn open_in_json_workspace(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Open in JSON Workspace".to_string(),
+        Locale::Zh => "在 JSON 工作台中打开".to_string(),
+    }
+}
+
+pub fn text_pad_title(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Text Pad".to_string(),
+        Locale::Zh => "文本草稿".to_string(),
+    }
+}
+
+pub fn text_pad_placeholder(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Write or paste temporary notes for this session…".to_string(),
+        Locale::Zh => "输入或粘贴仅在当前会话保留的临时文本…".to_string(),
+    }
+}
+
+pub fn text_pad_session_scope(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Session-only draft (not written to disk)".to_string(),
+        Locale::Zh => "仅保留在当前会话，关闭或放弃后清除".to_string(),
+    }
+}
+
+pub fn text_pad_discard_title(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Discard unsaved draft?".to_string(),
+        Locale::Zh => "放弃未保存的文本草稿？".to_string(),
+    }
+}
+
+pub fn text_pad_discard_detail(locale: Locale) -> String {
+    match locale {
+        Locale::En => "You can copy the text before closing, or continue editing.".to_string(),
+        Locale::Zh => "你可以在关闭前复制正文，或继续编辑。".to_string(),
+    }
+}
+
+pub fn text_pad_new_draft(locale: Locale) -> String {
+    match locale {
+        Locale::En => "New draft".to_string(),
+        Locale::Zh => "新建草稿".to_string(),
+    }
+}
+
+pub fn text_pad_draft_tab(locale: Locale, index: i64) -> String {
+    let values = &[("index", index.to_string())];
+    match locale {
+        Locale::En => fill("Draft {index}", values),
+        Locale::Zh => fill("草稿 {index}", values),
+    }
+}
+
+pub fn text_pad_close_tab_title(locale: Locale, index: i64) -> String {
+    let values = &[("index", index.to_string())];
+    match locale {
+        Locale::En => fill("Discard draft {index}?", values),
+        Locale::Zh => fill("放弃草稿 {index}？", values),
+    }
+}
+
+pub fn text_pad_discard_pending_title(locale: Locale, count: i64, index: i64) -> String {
+    let values = &[("count", count.to_string()), ("index", index.to_string())];
+    match locale {
+        Locale::En => fill("Discard {count} unsaved drafts? (Draft {index})", values),
+        Locale::Zh => fill("放弃 {count} 个未保存草稿？（当前：草稿 {index}）", values),
+    }
+}
+
+pub fn text_pad_limit_exceeded(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Draft limit is 1 MiB. Edit rejected to preserve existing text.".to_string(),
+        Locale::Zh => "草稿上限为 1 MiB，已拒绝本次写入以保留原文。".to_string(),
+    }
+}
+
+pub fn text_pad_window_copy_scope(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Independent window copy (not written to disk)".to_string(),
+        Locale::Zh => "独立窗口副本（仅保留在当前会话内存）".to_string(),
+    }
+}
+
+pub fn discard_label(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Discard".to_string(),
+        Locale::Zh => "放弃".to_string(),
+    }
+}
+
+pub fn load_sample(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Sample".to_string(),
+        Locale::Zh => "示例".to_string(),
+    }
+}
+
+pub fn clear_label(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Clear".to_string(),
+        Locale::Zh => "清空".to_string(),
+    }
+}
+
+pub fn web_host_disabled_notice(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Legacy Web plugins are disabled in this WebView-free build".to_string(),
+        Locale::Zh => "当前无网页版不包含旧版 WebView 宿主，无法打开传统网页插件".to_string(),
+    }
+}
+
+pub fn all_packages_filter(locale: Locale) -> String {
+    match locale {
+        Locale::En => "All".to_string(),
+        Locale::Zh => "全部".to_string(),
+    }
+}
+
+pub fn kind_app_badge(locale: Locale) -> String {
+    match locale {
+        Locale::En => "App".to_string(),
+        Locale::Zh => "应用".to_string(),
+    }
+}
+
+pub fn kind_tool_badge(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Tool".to_string(),
+        Locale::Zh => "工具".to_string(),
+    }
+}
+
+pub fn kind_file_badge(locale: Locale) -> String {
+    match locale {
+        Locale::En => "File".to_string(),
+        Locale::Zh => "文件".to_string(),
+    }
+}
+
+pub fn kind_action_badge(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Action".to_string(),
+        Locale::Zh => "操作".to_string(),
+    }
+}
+
+pub fn link(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Link".to_string(),
+        Locale::Zh => "链接".to_string(),
+    }
+}
+
+pub fn file_search_incomplete(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Search incomplete".to_string(),
+        Locale::Zh => "搜索未完成".to_string(),
+    }
+}
+
+pub fn file_search_no_results_help(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Try a shorter name or check the spelling.".to_string(),
+        Locale::Zh => "试试更短的关键词，或检查名称拼写。".to_string(),
+    }
+}
+
+pub fn saved_directories(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Saved Directories".to_string(),
+        Locale::Zh => "已保存的目录".to_string(),
+    }
+}
+
+pub fn workspace_input_placeholder(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Paste or type text here".to_string(),
+        Locale::Zh => "在此粘贴或输入文本".to_string(),
+    }
+}
+
+pub fn workspace_output_placeholder(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Run to see the result here".to_string(),
+        Locale::Zh => "运行后在此显示结果".to_string(),
+    }
+}
+
+pub fn workspace_formula_placeholder(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Enter an expression".to_string(),
+        Locale::Zh => "输入表达式".to_string(),
+    }
+}
+
 /// Stable message count for generated-resource verification.
-pub const MESSAGE_COUNT: usize = 528;
+pub const MESSAGE_COUNT: usize = 592;

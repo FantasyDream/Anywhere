@@ -333,10 +333,6 @@ pub(super) fn set_key_event_is_repeat_for_test(repeated: bool) {
     KEY_REPEAT.set(repeated);
 }
 
-pub(super) fn has_window_backdrop(window: &Window) -> bool {
-    window_hwnd(window).is_some_and(backdrop::has_material)
-}
-
 fn window_hwnd(window: &Window) -> Option<HWND> {
     match HasWindowHandle::window_handle(window).ok()?.as_raw() {
         RawWindowHandle::Win32(handle) => Some(handle.hwnd.get() as HWND),
@@ -387,21 +383,6 @@ pub(super) fn notify_accessibility_display_changed() {
             let _ = sender.try_send(PlatformEvent::AccessibilityDisplayChanged);
         }
     });
-}
-
-pub(super) fn configure_webview_builder<'a>(
-    builder: wry::WebViewBuilder<'a>,
-) -> wry::WebViewBuilder<'a> {
-    use wry::WebViewBuilderExtWindows as _;
-    builder.with_https_scheme(true)
-}
-
-pub(super) fn web_document_origin(canonical_origin: &str) -> String {
-    if let Some(host) = canonical_origin.strip_prefix("anywhere-plugin://") {
-        format!("https://anywhere-plugin.{host}")
-    } else {
-        canonical_origin.to_owned()
-    }
 }
 
 pub(super) fn default_product_paths(

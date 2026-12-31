@@ -13,6 +13,13 @@ pub struct SearchContext<'a> {
     pub contexts: &'a [ResolvedContext],
     pub scope_id: Option<&'a str>,
     pub ranking: SourceRanking<'a>,
+    pub should_continue: Option<&'a (dyn Fn() -> bool + Sync)>,
+}
+
+impl SearchContext<'_> {
+    pub fn is_cancelled(&self) -> bool {
+        self.should_continue.is_some_and(|check| !check())
+    }
 }
 
 /// All sources use the activation's immutable facts, history and clock.

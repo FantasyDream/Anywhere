@@ -1,7 +1,37 @@
 import Sandbox from '@nyariv/sandboxjs';
 import {parseExpressionAt} from 'acorn';
-import {QueryError} from './expression.mjs';
+import {QueryError, exactNumber} from './expression.mjs';
 import {MAX_BYTES, transform} from './json.mjs';
+import {utf8Length} from './text.mjs';
+
+// SandboxJS reads the host console while building its default globals, even
+// when a custom globals map is supplied. QuickJS has no console; user formulas
+// still only see the explicit globals object below.
+if (typeof globalThis.console === 'undefined') {
+  globalThis.console = Object.freeze({
+    debug() {},
+    error() {},
+    info() {},
+    log() {},
+    table() {},
+    warn() {},
+  });
+}
+if (typeof globalThis.Intl === 'undefined') {
+  globalThis.Intl = undefined;
+}
+for (const name of [
+  'setTimeout',
+  'setInterval',
+  'clearTimeout',
+  'clearInterval',
+]) {
+  if (typeof globalThis[name] === 'undefined') {
+    globalThis[name] = function unavailableTimer() {
+      throw new Error('Timers are unavailable');
+    };
+  }
+}
 
 // A calculation expression, not a script/program. No loops, declarations,
 // mutation, getters, async work or imports; arrows are for map/filter/reduce.
@@ -95,9 +125,7 @@ const replacements = new Map([
       function (separator = ',') {
         if (typeof separator !== 'string')
           throw new QueryError('Join separator must be a string');
-        const encoder = new TextEncoder();
-        let bytes =
-          Math.max(0, this.length - 1) * encoder.encode(separator).length;
+        let bytes = Math.max(0, this.length - 1) * utf8Length(separator);
         for (const value of this) {
           if (
             value !== null &&
@@ -105,9 +133,9 @@ const replacements = new Map([
             !['string', 'number', 'boolean'].includes(typeof value)
           )
             throw new QueryError('Join accepts primitive values only');
-          bytes += encoder.encode(
+          bytes += utf8Length(
             value === null || value === undefined ? '' : String(value),
-          ).length;
+          );
           if (bytes > MAX_BYTES)
             throw new QueryError('Calculation result exceeds 1 MiB');
         }
@@ -115,6 +143,14 @@ const replacements = new Map([
       },
   ],
 ]);
+
+// Acorn has already rounded node.value. Check the original spelling instead.
+function exactLiteral(node) {
+  const raw = node.raw.replaceAll('_', '');
+  if (/^0[xob]/i.test(raw)) return Number.isSafeInteger(node.value);
+  const decimal = raw.replace(/^\./, '0.').replace(/\.(?=[eE]|$)/, '.0');
+  return Number(decimal) === node.value && exactNumber(decimal);
+}
 
 function compileSource(expression) {
   let ast;
@@ -149,6 +185,14 @@ function compileSource(expression) {
         'Use a synchronous calculation expression; scripts and mutation are not supported',
       );
     }
+    if (
+      node.type === 'Literal' &&
+      typeof node.value === 'number' &&
+      !exactLiteral(node)
+    )
+      throw new QueryError(
+        'JavaScript numeric literal exceeds numeric precision',
+      );
     if (node.type === 'ThisExpression') roots.push(node);
     if (
       node.type === 'ArrowFunctionExpression' &&
@@ -169,26 +213,15 @@ function compileSource(expression) {
   return `return (${source});`;
 }
 
-function clone(value) {
-  if (Array.isArray(value)) return value.map(clone);
-  if (value && typeof value === 'object') {
-    const copy = Object.create(null);
-    for (const [key, child] of Object.entries(value)) copy[key] = clone(child);
-    return copy;
-  }
-  return value;
-}
-
 /** Serialize only data, never invoking a user getter, toJSON or conversion hook. */
 function resultText(value, spaces) {
   if (value === undefined) return 'undefined';
   const parts = [],
-    active = new Set(),
-    encoder = new TextEncoder();
+    active = new Set();
   let bytes = 0,
     nodes = 0;
   function append(text) {
-    bytes += encoder.encode(text).length;
+    bytes += utf8Length(text);
     if (bytes > MAX_BYTES)
       throw new QueryError('Calculation result exceeds 1 MiB');
     parts.push(text);
@@ -253,10 +286,7 @@ export function calculate(document, expression, spaces = 2) {
   try {
     // Eagerly parse nested arrows too: lazy function parsing does not share the
     // same operation budget. Disable dynamic compilation even outside Host CSP.
-    const execution = sandbox.compile(
-      source,
-      true,
-    )({__json: clone(document.data)});
+    const execution = sandbox.compile(source, true)({__json: document.data});
     execution.context.allowJit = false;
     const value = execution.run();
     return {output: resultText(value, spaces), count: 1};

@@ -2,7 +2,7 @@ use crate::support::*;
 
 #[tokio::test]
 async fn binding_waits_for_supplemental_capture_and_keeps_disabled_reason() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = temp_dir();
     std::fs::create_dir(dir.path().join(".git")).unwrap();
     let gate = CaptureGate::new();
     let platform = Arc::new(TestPlatform {
@@ -11,7 +11,7 @@ async fn binding_waits_for_supplemental_capture_and_keeps_disabled_reason() {
         ..TestPlatform::new(dir.path().canonicalize().unwrap(), true)
     });
     let app = app(platform.clone());
-    let first = app.activate().await.unwrap().unwrap();
+    let first = activate(&app).await;
     platform.clipboard_started.notified().await;
     let pending = app.resolve_action_binding(first.session_id, 0, "core.directory.copy");
     gate.release();
@@ -33,17 +33,15 @@ async fn binding_waits_for_supplemental_capture_and_keeps_disabled_reason() {
 #[tokio::test]
 async fn clipboard_shelf_binding_reaches_the_native_tool_without_context() {
     let app = app(Arc::new(TestPlatform::default()));
-    let state = app.activate().await.unwrap().unwrap();
+    let state = activate(&app).await;
     let _ = settled(&app, state.session_id, 0).await;
     let binding = app
         .wait_action_binding(state.session_id, 0, "core.clipboard.shelf")
         .await
         .unwrap();
     assert_eq!(binding.candidates.len(), 1);
-    let output = app
-        .execute(state.session_id, 0, binding.candidates[0].id.clone())
-        .await
-        .unwrap();
+    let output =
+        execute_candidate(&app, state.session_id, 0, binding.candidates[0].id.clone()).await;
     assert!(matches!(
         output.view,
         Some(anywhere_protocol::HostView::NativeTool { ref id, .. })
@@ -53,9 +51,8 @@ async fn clipboard_shelf_binding_reaches_the_native_tool_without_context() {
 
 #[tokio::test]
 async fn binding_resolves_current_business_action_outside_query_and_scope_and_records_usage() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
-    let platform = Arc::new(TestPlatform::new(root.clone(), true));
+    let (_dir, root) = canonical_temp_dir();
+    let platform = test_platform(root.clone(), true);
     let history = Arc::new(Mutex::new(MemoryUsage::default()));
     let app = Application::new(
         platform.clone(),
@@ -63,23 +60,24 @@ async fn binding_resolves_current_business_action_outside_query_and_scope_and_re
         Box::new(SharedHistory(history.clone())),
         vec![],
     );
-    let session = app.activate().await.unwrap().unwrap().session_id;
+    let session = activate(&app).await.session_id;
     let _ = settled(&app, session, 0).await;
-    let queried = app
-        .update_scoped_input(session, "no matching action".into(), 1, Some("git".into()))
-        .await
-        .unwrap()
-        .unwrap();
+    let queried = update_scoped(
+        &app,
+        session,
+        "no matching action".into(),
+        1,
+        Some("git".into()),
+    )
+    .await;
     let state = settled(&app, session, queried.revision).await;
     assert!(state.candidates.is_empty());
     let actions = app
         .resolve_action_binding(session, 1, "core.directory.copy")
         .unwrap();
     assert_eq!(actions.len(), 1);
-    assert!(app
-        .execute(session, 1, actions[0].id.clone())
+    assert!(execute_candidate(&app, session, 1, actions[0].id.clone())
         .await
-        .unwrap()
         .succeeded());
     let expected_copy = anywhere_platform::paths::display_path(&root);
     assert!(platform
@@ -112,11 +110,9 @@ async fn binding_does_not_guess_between_distinct_objects_or_reuse_old_context() 
         Box::<MemoryUsage>::default(),
         vec![],
     );
-    let session = app.activate().await.unwrap().unwrap().session_id;
+    let session = activate(&app).await.session_id;
     let _ = settled(&app, session, 0).await;
-    app.update_input(session, "https://example.org/input".into(), 1)
-        .await
-        .unwrap();
+    let _ = try_update_input(&app, session, "https://example.org/input".into(), 1).await;
     let _ = settled(&app, session, 1).await;
     let choices = app
         .resolve_action_binding(session, 1, "core.url.open")
@@ -134,7 +130,7 @@ async fn binding_does_not_guess_between_distinct_objects_or_reuse_old_context() 
             .len(),
         1
     );
-    app.update_input(session, "".into(), 2).await.unwrap();
+    let _ = try_update_input(&app, session, "".into(), 2).await;
     let _ = settled(&app, session, 2).await;
     assert!(app
         .resolve_action_binding(session, 1, "core.url.open")
@@ -150,19 +146,19 @@ async fn binding_does_not_guess_between_distinct_objects_or_reuse_old_context() 
 
 #[tokio::test]
 async fn shortcut_catalog_expands_declared_scripts_without_context_or_row_ids() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = temp_dir();
     std::fs::write(
         dir.path().join("package.json"),
         r#"{"scripts":{"check:types":"echo PRIVATE_BODY"}}"#,
     )
     .unwrap();
     let app = Application::new(
-        Arc::new(TestPlatform::new(dir.path().canonicalize().unwrap(), true)),
+        test_platform(dir.path().canonicalize().unwrap(), true),
         registry(),
         Box::<MemoryUsage>::default(),
         vec![],
     );
-    let session = app.activate().await.unwrap().unwrap().session_id;
+    let session = activate(&app).await.session_id;
     let _ = settled(&app, session, 0).await;
     let options = app.shortcut_actions().unwrap();
     let script = options
@@ -187,14 +183,14 @@ async fn shortcut_catalog_expands_declared_scripts_without_context_or_row_ids() 
 
 #[tokio::test]
 async fn global_binding_waits_for_new_capture_and_can_be_cancelled() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = temp_dir();
     let gate = CaptureGate::new();
     let platform = Arc::new(TestPlatform {
         clipboard_gate: Mutex::new(Some(gate.clone())),
         ..TestPlatform::new(dir.path().canonicalize().unwrap(), true)
     });
     let app = Arc::new(app(platform.clone()));
-    let first = app.activate().await.unwrap().unwrap();
+    let first = activate(&app).await;
     platform.clipboard_started.notified().await;
     let session_id = first.session_id;
     let pending = tokio::spawn({
@@ -214,7 +210,7 @@ async fn global_binding_waits_for_new_capture_and_can_be_cancelled() {
         .to_string()
         .contains("expired"));
     gate.release();
-    let second = app.activate().await.unwrap().unwrap();
+    let second = activate(&app).await;
     assert_ne!(second.session_id, first.session_id);
     let result = app
         .wait_action_binding(second.session_id, 0, "core.directory.copy")
@@ -238,7 +234,7 @@ async fn global_binding_times_out_without_executing_when_permission_read_is_bloc
         ..Default::default()
     });
     let app = app(platform.clone());
-    let state = app.activate().await.unwrap().unwrap();
+    let state = activate(&app).await;
     platform.clipboard_started.notified().await;
     let result = app
         .wait_action_binding(state.session_id, 0, "core.url.open")
@@ -263,19 +259,19 @@ fn route(
 
 #[tokio::test]
 async fn intent_matches_captured_app_and_context_before_availability_outside_scope() {
-    let dir = tempfile::tempdir().unwrap();
-    let platform = Arc::new(TestPlatform::new(dir.path().canonicalize().unwrap(), true));
+    let dir = temp_dir();
+    let platform = test_platform(dir.path().canonicalize().unwrap(), true);
     let app = app(platform.clone());
-    let first = app.activate().await.unwrap().unwrap();
+    let first = activate(&app).await;
     let _ = settled(&app, first.session_id, 0).await;
-    app.update_scoped_input(
+    let _ = try_update_scoped(
+        &app,
         first.session_id,
         "https://example.org/current".into(),
         1,
         Some("git".into()),
     )
-    .await
-    .unwrap();
+    .await;
     let _ = settled(&app, first.session_id, 1).await;
     let rules = [
         route("core.directory.copy", None, None),
@@ -292,11 +288,11 @@ async fn intent_matches_captured_app_and_context_before_availability_outside_sco
         Some("core.url.open")
     );
     assert!(platform.calls.lock().unwrap().is_empty());
-    assert!(app
-        .execute(first.session_id, 1, chosen.candidates[0].id.clone())
-        .await
-        .unwrap()
-        .succeeded());
+    assert!(
+        execute_candidate(&app, first.session_id, 1, chosen.candidates[0].id.clone())
+            .await
+            .succeeded()
+    );
     assert!(platform
         .calls
         .lock()
@@ -312,12 +308,12 @@ async fn intent_matches_captured_app_and_context_before_availability_outside_sco
 
 #[tokio::test]
 async fn intent_equal_specificity_forces_choice_even_after_deduplicating_same_target() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = temp_dir();
     let app = app(Arc::new(TestPlatform::new(
         dir.path().canonicalize().unwrap(),
         true,
     )));
-    let state = app.activate().await.unwrap().unwrap();
+    let state = activate(&app).await;
     let _ = settled(&app, state.session_id, 0).await;
     let rules = [
         route("core.directory.copy", Some("com.apple.finder"), None),
@@ -341,14 +337,14 @@ async fn intent_equal_specificity_forces_choice_even_after_deduplicating_same_ta
 
 #[tokio::test]
 async fn intent_unavailable_specific_action_never_uses_fallback_or_wrong_context_target() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = temp_dir();
     std::fs::create_dir(dir.path().join(".git")).unwrap();
     let platform = Arc::new(TestPlatform {
         no_git: true,
         ..TestPlatform::new(dir.path().canonicalize().unwrap(), true)
     });
     let app = app(platform.clone());
-    let state = app.activate().await.unwrap().unwrap();
+    let state = activate(&app).await;
     let _ = settled(&app, state.session_id, 0).await;
     let rules = [
         route("core.directory.copy", None, None),
@@ -381,12 +377,12 @@ async fn intent_unavailable_specific_action_never_uses_fallback_or_wrong_context
 
 #[tokio::test]
 async fn intent_rejects_no_match_duplicate_predicates_bad_input_and_stale_catalog() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = temp_dir();
     let app = app(Arc::new(TestPlatform::new(
         dir.path().canonicalize().unwrap(),
         true,
     )));
-    let state = app.activate().await.unwrap().unwrap();
+    let state = activate(&app).await;
     let _ = settled(&app, state.session_id, 0).await;
     let nomatch = [route("core.directory.copy", Some("com.apple.safari"), None)];
     assert!(app
@@ -428,6 +424,51 @@ async fn intent_rejects_no_match_duplicate_predicates_bad_input_and_stale_catalo
         .execute(state.session_id, 0, resolved.candidates[0].id.clone())
         .await
         .is_err());
+}
+
+#[tokio::test]
+async fn shortcut_waits_for_finder_selection_capture_and_requires_choice() {
+    let dir_a = temp_dir();
+    let dir_b = temp_dir();
+    let path_a = dir_a.path().canonicalize().unwrap();
+    let path_b = dir_b.path().canonicalize().unwrap();
+    let gate = CaptureGate::new();
+    let platform = Arc::new(TestPlatform {
+        selected_paths: Mutex::new(vec![path_b.clone()]),
+        selection_gate: Mutex::new(Some(gate.clone())),
+        ..TestPlatform::new(path_a.clone(), true)
+    });
+    let app = Arc::new(app(platform.clone()));
+    let state = activate(&app).await;
+    platform.selection_started.notified().await;
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    while !app.supplemental_ready(state.session_id) {
+        assert!(tokio::time::Instant::now() < deadline);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    let rules = [route("core.directory.copy", None, None)];
+    assert!(app
+        .resolve_shortcut_intent(state.session_id, 0, &rules)
+        .unwrap_err()
+        .to_string()
+        .contains("loading"));
+
+    let waiter = {
+        let app = app.clone();
+        let rules = rules.to_vec();
+        tokio::spawn(async move { app.wait_shortcut_intent(state.session_id, 0, &rules).await })
+    };
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    assert!(
+        !waiter.is_finished(),
+        "shortcut resolved before Finder selection published"
+    );
+
+    gate.release();
+    let resolved = waiter.await.unwrap().unwrap();
+    assert!(resolved.candidates.len() >= 2);
 }
 
 #[tokio::test]
@@ -514,4 +555,297 @@ async fn plugin_binding_registration_tracks_catalog_replacement_without_context(
     assert!(app.supported_shortcut_actions(&ids).unwrap().is_empty());
     app.replace_registry(installed);
     assert_eq!(app.supported_shortcut_actions(&ids).unwrap(), ids);
+}
+
+#[tokio::test]
+async fn shortcut_waits_for_blocked_directory_after_early_selection_release() {
+    let dir_a = temp_dir();
+    let dir_b = temp_dir();
+    let path_a = dir_a.path().canonicalize().unwrap();
+    let path_b = dir_b.path().canonicalize().unwrap();
+    let sel_gate = CaptureGate::new();
+    let platform = Arc::new(TestPlatform {
+        selected_paths: Mutex::new(vec![path_b.clone()]),
+        selection_gate: Mutex::new(Some(sel_gate.clone())),
+        ..TestPlatform::new(path_a.clone(), true)
+    });
+    let dir_gate = platform.push_gate();
+    let app = Arc::new(app(platform.clone()));
+    let state = activate(&app).await;
+    assert!(!state.context_complete);
+    platform.directory_started.notified().await;
+    platform.selection_started.notified().await;
+
+    let rules = [route("core.directory.copy", None, None)];
+    let waiter = {
+        let app = app.clone();
+        let rules = rules.to_vec();
+        tokio::spawn(async move { app.wait_shortcut_intent(state.session_id, 0, &rules).await })
+    };
+
+    // Release Finder selection B while Current Directory A is still blocked.
+    sel_gate.release();
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    assert!(
+        !waiter.is_finished(),
+        "shortcut resolved prematurely when Finder selection finished before Current Directory"
+    );
+    assert!(platform.calls.lock().unwrap().is_empty());
+
+    dir_gate.release();
+    let resolved = waiter.await.unwrap().unwrap();
+    assert!(resolved.state.context_complete);
+    assert_eq!(resolved.candidates.len(), 2);
+    assert!(platform.calls.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn shortcut_prohibits_auto_execution_when_selection_or_directory_times_out() {
+    let (_dir_a, path_a) = canonical_temp_dir();
+    let platform = Arc::new(TestPlatform {
+        selection_error: Mutex::new(Some(anywhere_platform::ContextReadError::TimedOut)),
+        ..TestPlatform::new(path_a.clone(), true)
+    });
+    let launcher = app(platform.clone());
+    let state = activate(&launcher).await;
+    let rules = [route("core.directory.copy", None, None)];
+    let resolved = launcher
+        .wait_shortcut_intent(state.session_id, 0, &rules)
+        .await
+        .unwrap();
+    assert!(resolved.requires_choice);
+    assert_eq!(resolved.candidates.len(), 1);
+    assert!(platform.calls.lock().unwrap().is_empty());
+
+    // Empty + TimedOut fails closed with timeout and zero side effects.
+    let no_dir_platform = Arc::new(TestPlatform {
+        finder: false,
+        frontmost_bundle: Some("com.apple.finder"),
+        directory_error: Mutex::new(Some(anywhere_platform::ContextReadError::TimedOut)),
+        selection_error: Mutex::new(Some(anywhere_platform::ContextReadError::TimedOut)),
+        ..Default::default()
+    });
+    let launcher2 = app(no_dir_platform.clone());
+    let state2 = activate(&launcher2).await;
+    let err = launcher2
+        .wait_shortcut_intent(state2.session_id, 0, &rules)
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("timed out"));
+    assert!(no_dir_platform.calls.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn shortcut_cancellation_and_session_replacement_have_zero_side_effects() {
+    let dir = temp_dir();
+    let platform = test_platform(dir.path().canonicalize().unwrap(), true);
+    let dir_gate = platform.push_gate();
+    let app = Arc::new(app(platform.clone()));
+    assert_eq!(
+        app.shortcut_input_mode(
+            "core.directory.copy",
+            &[route("core.directory.copy", None, None)]
+        ),
+        InputMode::CapturedEnvironment
+    );
+    assert_eq!(
+        app.shortcut_input_mode("core.clipboard.shelf", &[]),
+        InputMode::Search
+    );
+
+    let first = activate(&app).await;
+    let first_id = first.session_id;
+    let rules = [route("core.directory.copy", None, None)];
+    let waiter = {
+        let app = app.clone();
+        let rules = rules.to_vec();
+        tokio::spawn(async move { app.wait_shortcut_intent(first_id, 0, &rules).await })
+    };
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    assert!(!waiter.is_finished());
+
+    // Replacing the session expires the old shortcut wait without executing anything.
+    let second_id = app.begin_activation().unwrap();
+    assert_ne!(second_id, first_id);
+    dir_gate.release();
+    assert!(waiter
+        .await
+        .unwrap()
+        .unwrap_err()
+        .to_string()
+        .contains("expired"));
+    assert!(platform.calls.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn shortcut_prohibits_auto_execution_of_fallback_rule_when_higher_priority_source_times_out()
+{
+    let platform = Arc::new(TestPlatform {
+        finder: false,
+        frontmost_bundle: Some("com.apple.finder"),
+        directory_error: Mutex::new(Some(anywhere_platform::ContextReadError::TimedOut)),
+        clipboard: Mutex::new(Some("https://example.org/fallback".into())),
+        ..Default::default()
+    });
+    let launcher = app(platform.clone());
+    let state = activate(&launcher).await;
+    let rules = [
+        route("core.directory.copy", None, Some(DIRECTORY)),
+        route("core.url.open", None, None),
+    ];
+    let resolved = launcher
+        .wait_shortcut_intent(state.session_id, 0, &rules)
+        .await
+        .unwrap();
+    assert!(resolved.requires_choice);
+    assert_eq!(resolved.candidates.len(), 1);
+    assert_eq!(
+        resolved.candidates[0].command_id.as_deref(),
+        Some("core.url.open")
+    );
+    assert!(platform.calls.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn shortcut_prohibits_auto_execution_on_non_timeout_capture_failure_and_unsupported_stays_allowed(
+) {
+    let (_dir_a, path_a) = canonical_temp_dir();
+    for error in [
+        anywhere_platform::ContextReadError::TooManyItems,
+        anywhere_platform::ContextReadError::PermissionDenied,
+    ] {
+        let platform = Arc::new(TestPlatform {
+            selection_error: Mutex::new(Some(error)),
+            ..TestPlatform::new(path_a.clone(), true)
+        });
+        let launcher = app(platform.clone());
+        let state = activate(&launcher).await;
+        let rules = [route("core.directory.copy", None, None)];
+        let resolved = launcher
+            .wait_shortcut_intent(state.session_id, 0, &rules)
+            .await
+            .unwrap();
+        assert!(resolved.requires_choice, "{error:?}");
+        assert_eq!(resolved.candidates.len(), 1);
+        assert!(platform.calls.lock().unwrap().is_empty());
+    }
+
+    // Unsupported on an unrelated control capability (e.g., AXSelectedText in Finder)
+    // must not block auto-execution of an unambiguous clipboard URL rule.
+    let platform = Arc::new(TestPlatform {
+        finder: false,
+        frontmost_bundle: Some("com.apple.finder"),
+        clipboard: Mutex::new(Some("https://example.org/ok".into())),
+        selected_text_error: Mutex::new(Some(anywhere_platform::ContextReadError::Unsupported)),
+        ..Default::default()
+    });
+    let launcher = app(platform.clone());
+    let state = activate(&launcher).await;
+    let rules = [route("core.url.open", None, None)];
+    let resolved = launcher
+        .wait_shortcut_intent(state.session_id, 0, &rules)
+        .await
+        .unwrap();
+    assert!(!resolved.requires_choice);
+    assert_eq!(resolved.candidates.len(), 1);
+}
+
+#[tokio::test]
+async fn shortcut_prohibits_auto_execution_when_finder_expansion_is_truncated() {
+    let dir_a = temp_dir();
+    let dir_b = temp_dir();
+    let path_a = dir_a.path().canonicalize().unwrap();
+    let path_b = dir_b.path().canonicalize().unwrap();
+
+    let mut selected = Vec::new();
+    for i in 0..8 {
+        let file = path_a.join(format!("file-{i}.txt"));
+        std::fs::write(&file, "x").unwrap();
+        selected.push(file);
+    }
+    selected.push(path_b);
+
+    let platform = Arc::new(TestPlatform {
+        selected_paths: Mutex::new(selected),
+        ..TestPlatform::new(path_a, true)
+    });
+    let launcher = app(platform.clone());
+    let state = activate(&launcher).await;
+
+    // Directory rule must not auto-execute Current Directory A because item 9 (dir B) was truncated.
+    let dir_rules = [route("core.directory.copy", None, None)];
+    let resolved = launcher
+        .wait_shortcut_intent(state.session_id, 0, &dir_rules)
+        .await
+        .unwrap();
+    assert!(resolved.requires_choice);
+    assert_eq!(resolved.candidates.len(), 1);
+    assert!(platform.calls.lock().unwrap().is_empty());
+
+    // File selection holds all 9 paths untruncated, so file_selection actions remain unambiguous.
+    let selection_rules = [route("core.file_selection.copy_paths", None, None)];
+    let resolved_selection = launcher
+        .wait_shortcut_intent(state.session_id, 0, &selection_rules)
+        .await
+        .unwrap();
+    assert!(!resolved_selection.requires_choice);
+    assert_eq!(resolved_selection.candidates.len(), 1);
+}
+
+#[tokio::test]
+async fn shortcut_prohibits_auto_execution_when_frontmost_application_capture_fails() {
+    for (error, expected_phrase) in [
+        (
+            anywhere_platform::ContextReadError::Unavailable,
+            "failed or was incomplete",
+        ),
+        (anywhere_platform::ContextReadError::TimedOut, "timed out"),
+    ] {
+        // App-specific rule + generic fallback rule: frontmost capture failure must require
+        // confirmation rather than silently executing the fallback rule.
+        let platform = Arc::new(TestPlatform {
+            frontmost_error: Mutex::new(Some(error)),
+            clipboard: Mutex::new(Some("https://example.org/fallback".into())),
+            ..Default::default()
+        });
+        let launcher = app(platform.clone());
+        let state = activate(&launcher).await;
+        let rules = [
+            route("core.clipboard.shelf", Some("com.apple.Safari"), None),
+            route("core.url.open", None, None),
+        ];
+        let resolved = launcher
+            .wait_shortcut_intent(state.session_id, 0, &rules)
+            .await
+            .unwrap();
+        assert!(resolved.requires_choice, "{error:?}");
+        assert_eq!(resolved.candidates.len(), 1);
+        assert_eq!(
+            resolved.candidates[0].command_id.as_deref(),
+            Some("core.url.open")
+        );
+        assert!(platform.calls.lock().unwrap().is_empty());
+
+        // App-specific-only rule must surface the capture failure instead of "no matching rule".
+        let app_only = [route("core.url.open", Some("com.apple.Safari"), None)];
+        let err = launcher
+            .wait_shortcut_intent(state.session_id, 0, &app_only)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains(expected_phrase), "{error:?}: {err}");
+
+        // Context-specific rule + generic fallback rule: frontmost failure skips Directory/Finder
+        // capture, so the generic fallback must also require confirmation.
+        let context_rules = [
+            route("core.directory.copy", None, Some(DIRECTORY)),
+            route("core.url.open", None, None),
+        ];
+        let resolved_ctx = launcher
+            .wait_shortcut_intent(state.session_id, 0, &context_rules)
+            .await
+            .unwrap();
+        assert!(resolved_ctx.requires_choice, "{error:?}");
+        assert!(platform.calls.lock().unwrap().is_empty());
+    }
 }

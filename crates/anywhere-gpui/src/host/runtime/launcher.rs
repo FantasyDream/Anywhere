@@ -28,6 +28,18 @@ impl LiveLauncher {
         })
     }
 
+    pub fn wait_for_frontmost(&self, session_id: SessionId) -> HostRequest<()> {
+        let application = self.application.application().clone();
+        self.request(async move {
+            let _ = tokio::time::timeout(
+                std::time::Duration::from_millis(500),
+                application.wait_for_frontmost(session_id),
+            )
+            .await;
+            Ok(())
+        })
+    }
+
     pub fn resume_current(&self) -> HostRequest<Option<Arc<LauncherState>>> {
         let application = self.application.application().clone();
         let session_id = self.session_id();

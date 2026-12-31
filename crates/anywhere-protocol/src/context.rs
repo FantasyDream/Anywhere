@@ -5,28 +5,12 @@ use serde::{Deserialize, Serialize};
 pub const LAUNCHER_ENTRY_CONTEXT: &str = "core.launcher";
 pub const TEXT: &str = "core.text";
 pub const URL: &str = "core.url";
-/// Canonical JSON context type introduced in V0.2.
 pub const JSON_DOCUMENT: &str = "json.document";
-/// Legacy V0.1 JSON context type. Normalized to `json.document` at the registry boundary.
-pub const JSON_LEGACY: &str = "core.json";
 pub const FILE: &str = "core.file";
 pub const FILE_SELECTION: &str = "core.file_selection";
 pub const DIRECTORY: &str = "core.directory";
 pub const APPLICATION: &str = "core.application";
 pub const GIT_REPOSITORY: &str = "git.repository";
-
-pub fn is_json_context(type_id: &str) -> bool {
-    type_id == JSON_DOCUMENT || type_id == JSON_LEGACY
-}
-
-/// V0.1 type ids accepted from existing plugins, mapped to their V0.2 canonical name.
-pub fn canonical_context_type(type_id: &str) -> &str {
-    if type_id == JSON_LEGACY {
-        JSON_DOCUMENT
-    } else {
-        type_id
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

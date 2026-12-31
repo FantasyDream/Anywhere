@@ -18,6 +18,7 @@ pub mod groups;
 pub mod policy;
 pub mod services;
 pub mod text;
+pub mod text_pad;
 pub mod tools;
 
 pub mod developer;

@@ -17,7 +17,7 @@ pub fn hud_toast(message: impl Into<SharedString>, icon: IconName, tint: Hsla) -
         .rounded(px(metrics::TOAST_RADIUS))
         .bg(theme::action_menu_surface())
         .border(px(metrics::DIVIDER_WIDTH))
-        .border_color(tint.opacity(0.45))
+        .border_color(theme::control_border())
         .child(
             Icon::new(icon)
                 .size(px(metrics::ICON_SIZE))

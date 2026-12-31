@@ -1,3 +1,0 @@
-/* The standard tool layout owns the editor; metadata stays beside its label. */
-label { font-size: var(--aw-heading-size); font-weight: var(--aw-heading-weight); }
-output { font-variant-numeric: tabular-nums; }

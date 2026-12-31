@@ -2,6 +2,10 @@ use super::*;
 
 impl LiveLauncher {
     pub fn execute(&self, revision: Revision, candidate_id: String) -> HostRequest<ActionResult> {
+        #[cfg(test)]
+        if let Ok(mut calls) = self.launcher_diagnostics.execute_calls.lock() {
+            calls.push((revision, candidate_id.clone()));
+        }
         let application = self.application.application().clone();
         let session_id = self.session_id();
         self.request(async move {
@@ -14,6 +18,39 @@ impl LiveLauncher {
     pub fn shortcut_catalog(&self) -> HostRequest<Vec<ShortcutCatalogAction>> {
         let application = self.application.application().clone();
         self.blocking_request(move || application.shortcut_actions())
+    }
+
+    pub fn shortcut_input_mode(&self, binding: &ActionShortcutBinding) -> InputMode {
+        let routes = binding
+            .routes
+            .iter()
+            .map(|route| ShortcutRoute {
+                action_id: route.action_id.clone(),
+                app_bundle_id: route.app_bundle_id.clone(),
+                context_type: route.context_type.clone(),
+            })
+            .collect::<Vec<_>>();
+        self.application
+            .application()
+            .shortcut_input_mode(&binding.action_id, &routes)
+    }
+
+    pub fn wait_command_binding(
+        &self,
+        session_id: SessionId,
+        revision: Revision,
+        action_id: String,
+    ) -> HostRequest<BindingResolution> {
+        #[cfg(test)]
+        self.launcher_diagnostics
+            .wait_command_binding_calls
+            .fetch_add(1, Ordering::Relaxed);
+        let application = self.application.application().clone();
+        self.request(async move {
+            application
+                .wait_action_binding(session_id, revision, &action_id)
+                .await
+        })
     }
 
     pub fn wait_action_shortcut(
@@ -46,17 +83,22 @@ impl LiveLauncher {
         })
     }
 
-    pub fn application_icon(
+    fn spawn_icon_request(
         &self,
         candidate_id: String,
+        kind: &'static str,
+        load: fn(
+            &anywhere_core::Application,
+            &str,
+        ) -> Result<Option<anywhere_platform::RawIconImage>>,
     ) -> tokio::sync::oneshot::Receiver<Option<anywhere_platform::RawIconImage>> {
         let application = self.application.application().clone();
         let (sender, receiver) = tokio::sync::oneshot::channel();
         self.runtime().spawn_blocking(move || {
-            let image = match application.application_icon_bgra(&candidate_id) {
+            let image = match load(&application, &candidate_id) {
                 Ok(image) => image,
                 Err(error) => {
-                    tracing::debug!(%error, candidate_id, "application_icon_unavailable");
+                    tracing::debug!(%error, candidate_id, kind, "icon_unavailable");
                     None
                 }
             };
@@ -65,23 +107,15 @@ impl LiveLauncher {
         receiver
     }
 
-    pub fn file_icon(
+    pub fn application_icon(
         &self,
         candidate_id: String,
     ) -> tokio::sync::oneshot::Receiver<Option<anywhere_platform::RawIconImage>> {
-        let application = self.application.application().clone();
-        let (sender, receiver) = tokio::sync::oneshot::channel();
-        self.runtime().spawn_blocking(move || {
-            let image = match application.file_icon_bgra(&candidate_id) {
-                Ok(image) => image,
-                Err(error) => {
-                    tracing::debug!(%error, candidate_id, "file_icon_unavailable");
-                    None
-                }
-            };
-            let _ = sender.send(image);
-        });
-        receiver
+        self.spawn_icon_request(
+            candidate_id,
+            "application",
+            anywhere_core::Application::application_icon_bgra,
+        )
     }
 
     pub fn object_actions(

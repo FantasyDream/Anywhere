@@ -61,6 +61,14 @@ impl ClipboardHost for Clipboard {
             ))
         })))
     }
+    fn watch_clipboard(
+        &self,
+        _: Box<dyn Fn() + Send>,
+    ) -> Result<Box<dyn anywhere_platform::clipboard::ClipboardWatch>> {
+        struct NoopWatch;
+        impl anywhere_platform::clipboard::ClipboardWatch for NoopWatch {}
+        Ok(Box::new(NoopWatch))
+    }
 }
 
 #[test]
@@ -755,4 +763,149 @@ fn preview_admission_serializes_bodies_without_blocking_policy_or_storage() {
     release_tx.send(()).unwrap();
     assert!(first.join().unwrap().unwrap().is_none());
     assert!(second.join().unwrap().unwrap().is_none());
+}
+
+#[test]
+fn watch_failure_persists_until_retry_succeeds_and_establishes_baseline() {
+    struct FlakyWatchPlatform {
+        fail_watch: std::sync::atomic::AtomicBool,
+        watch_calls: AtomicUsize,
+        generation: AtomicI64,
+    }
+    struct NoopWatch;
+    impl anywhere_platform::clipboard::ClipboardWatch for NoopWatch {}
+    impl ClipboardHost for FlakyWatchPlatform {
+        fn copy_text(&self, _: &str) -> Result<()> {
+            Ok(())
+        }
+        fn request_clipboard_history_access(&self) -> Result<()> {
+            Ok(())
+        }
+        fn clipboard_generation(&self) -> Result<i64> {
+            Ok(self.generation.load(Ordering::Relaxed))
+        }
+        fn clipboard_history_payload(
+            &self,
+            generation: i64,
+        ) -> Result<Option<anywhere_platform::clipboard::ClipboardPayload>> {
+            Ok(Some(anywhere_platform::clipboard::ClipboardPayload::text(
+                &format!("gen-{generation}"),
+            )))
+        }
+        fn watch_clipboard(
+            &self,
+            _: Box<dyn Fn() + Send>,
+        ) -> Result<Box<dyn anywhere_platform::clipboard::ClipboardWatch>> {
+            self.watch_calls.fetch_add(1, Ordering::Relaxed);
+            if self.fail_watch.load(Ordering::Relaxed) {
+                anyhow::bail!("watch unavailable");
+            }
+            Ok(Box::new(NoopWatch))
+        }
+    }
+
+    let (_directory, service) = service();
+    let platform = Arc::new(FlakyWatchPlatform {
+        fail_watch: std::sync::atomic::AtomicBool::new(true),
+        watch_calls: AtomicUsize::new(0),
+        generation: AtomicI64::new(10),
+    });
+
+    service.start(platform.clone()).unwrap();
+    let status = service.status().unwrap();
+    assert!(!status.recording);
+    assert_eq!(status.notice, Some(HistoryNotice::MonitoringUnavailable));
+
+    service.request_recording(true, platform.as_ref()).unwrap();
+    let status = service.status().unwrap();
+    assert!(status.recording_enabled);
+    assert!(!status.recording);
+    assert_eq!(status.notice, Some(HistoryNotice::MonitoringUnavailable));
+
+    service.pause(5, platform.as_ref()).unwrap();
+    service.pause(0, platform.as_ref()).unwrap();
+    service.clear().unwrap();
+    service
+        .set_feature_enabled(false, platform.as_ref())
+        .unwrap();
+    service
+        .set_feature_enabled(true, platform.as_ref())
+        .unwrap();
+    let status = service.status().unwrap();
+    assert!(!status.recording);
+    assert_eq!(status.notice, Some(HistoryNotice::MonitoringUnavailable));
+
+    platform.fail_watch.store(false, Ordering::Relaxed);
+    platform.generation.store(42, Ordering::Relaxed);
+    service.start(platform.clone()).unwrap();
+    let status = service.status().unwrap();
+    assert!(status.recording);
+    assert_eq!(status.notice, None);
+    // Duplicate retry must not install a second watcher.
+    service.start(platform.clone()).unwrap();
+    assert_eq!(platform.watch_calls.load(Ordering::Relaxed), 4);
+    // Polling at the recovered baseline generation must not backfill old content.
+    service.poll(platform.as_ref(), 100).unwrap();
+    assert!(service.search("").unwrap().is_empty());
+    platform.generation.store(43, Ordering::Relaxed);
+    service.poll(platform.as_ref(), 101).unwrap();
+    assert_eq!(service.search("").unwrap().len(), 1);
+
+    // Toggling recording via request_recording recovers monitoring automatically too.
+    let (_dir2, service2) = self::service();
+    let platform2 = Arc::new(FlakyWatchPlatform {
+        fail_watch: std::sync::atomic::AtomicBool::new(true),
+        watch_calls: AtomicUsize::new(0),
+        generation: AtomicI64::new(50),
+    });
+    service2.start(platform2.clone()).unwrap();
+    assert!(!service2.status().unwrap().recording);
+    platform2.fail_watch.store(false, Ordering::Relaxed);
+    platform2.generation.store(55, Ordering::Relaxed);
+    service2
+        .request_recording(true, platform2.as_ref())
+        .unwrap();
+    let recovered = service2.status().unwrap();
+    assert!(recovered.recording);
+    assert_eq!(recovered.notice, None);
+    assert_eq!(platform2.watch_calls.load(Ordering::Relaxed), 2);
+    // Idempotent second call does not re-register watcher.
+    service2
+        .request_recording(true, platform2.as_ref())
+        .unwrap();
+    assert_eq!(platform2.watch_calls.load(Ordering::Relaxed), 2);
+}
+
+#[test]
+fn clear_reestablishes_baseline_so_first_new_copy_is_recorded() {
+    let (_directory, history) = service();
+    let platform = Clipboard::default();
+    platform.generation.store(10, Ordering::SeqCst);
+    history.request_recording(true, &platform).unwrap();
+
+    platform.generation.store(11, Ordering::SeqCst);
+    history.poll(&platform, 1).unwrap();
+    assert_eq!(history.search("").unwrap().len(), 1);
+
+    history.clear_with_platform(&platform).unwrap();
+    assert!(history.search("").unwrap().is_empty());
+
+    // Re-polling the pre-clear generation must not re-import old content.
+    history.poll(&platform, 2).unwrap();
+    assert!(history.search("").unwrap().is_empty());
+
+    // The very first copy after clear must be captured immediately.
+    platform.generation.store(12, Ordering::SeqCst);
+    history.poll(&platform, 3).unwrap();
+    let items = history.search("").unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].summary, "generation 12");
+
+    // When paused, clear must not re-establish a capture baseline.
+    history.pause(5, &platform).unwrap();
+    platform.generation.store(13, Ordering::SeqCst);
+    history.clear_with_platform(&platform).unwrap();
+    history.pause(0, &platform).unwrap();
+    history.poll(&platform, 4).unwrap();
+    assert_eq!(history.search("").unwrap().len(), 0);
 }

@@ -13,7 +13,6 @@ export const limits = {
 export const errorCodes = ["INVALID_REQUEST","UNSUPPORTED_METHOD","INCOMPATIBLE_PROTOCOL","UNTRUSTED_DOCUMENT","INACTIVE","PERMISSION_DENIED","DUPLICATE_REQUEST","QUOTA_EXCEEDED","BUSY","TOO_LARGE","EXPIRED","CANCELLED","USER_CANCELLED","TIMEOUT","STORAGE_UNAVAILABLE","HOST_FAILURE"] as const;
 export type Calls = {
   "invocation.get": Record<string, never>;
-  "lifecycle.ready": Record<string, never>;
   "state.subscribe": Record<string, never>;
   "state.get": Record<string, never>;
   "context.get": Record<string, never>;
@@ -32,12 +31,9 @@ export type Calls = {
   "text.read": { "sequence": number; "ticket": string };
   "text.cancel": { "ticket": string };
   "request.cancel": { "requestId": string };
-  "window.back": Record<string, never>;
-  "window.close": Record<string, never>;
   "url.open": { "url": string };
   "resources.stat": { "handle": string };
   "resources.readText": { "handle": string; "maxBytes"?: number };
-  "preview.open": { "handle": string };
 };
 export const methodTimeouts = {
   "app.getFrontmost": 5000,
@@ -48,8 +44,6 @@ export const methodTimeouts = {
   "input.get": 5000,
   "input.set": 5000,
   "invocation.get": 5000,
-  "lifecycle.ready": 5000,
-  "preview.open": 5000,
   "request.cancel": 5000,
   "resources.readText": 5000,
   "resources.stat": 5000,
@@ -63,13 +57,10 @@ export const methodTimeouts = {
   "text.chunk": 5000,
   "text.commit": 5000,
   "text.read": 5000,
-  "url.open": 30000,
-  "window.back": 5000,
-  "window.close": 5000
+  "url.open": 30000
 } as const;
 export type CallResults = {
   "invocation.get": { "capabilities": WebCapabilities; "commandId": string; "entrypoint": string; "input": WebInput; "pluginId": string };
-  "lifecycle.ready": null;
   "state.subscribe": { "context": WebInput; "input": string | null; "version": number };
   "state.get": { "context": WebInput; "input": string | null; "version": number };
   "context.get": { "kind": "empty"; "reason": WebInputReason } | { "kind": "text"; "source": string; "text": string } | { "kind": "url"; "source": string; "url": string } | { "kind": "data"; "typeId": string; "value": JsonValue } | { "items": Array<WebResource>; "kind": "resources"; "source": string };
@@ -88,12 +79,9 @@ export type CallResults = {
   "text.read": { "done": boolean; "sequence": number; "text": string };
   "text.cancel": null;
   "request.cancel": { "cancelled": boolean };
-  "window.back": null;
-  "window.close": null;
   "url.open": null;
   "resources.stat": { "bytes"?: number | null; "handle": string; "kind": WebResourceKind; "modifiedMs"?: number | null; "name": string };
   "resources.readText": string;
-  "preview.open": null;
 };
 export type WebInvocation = { "capabilities": WebCapabilities; "commandId": string; "entrypoint": string; "input": WebInput; "pluginId": string };
 export type WebCapabilities = { "previewOpen": boolean; "resourceRead": boolean; "urlOpen": boolean; "windowControl": boolean };

@@ -14,7 +14,6 @@ use std::{
 };
 
 const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
-pub(super) const MAX_PREVIEW_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Clone)]
 pub(super) struct SelectedResource {

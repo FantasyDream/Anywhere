@@ -17,7 +17,7 @@ pub fn action_popover_scaled(
         .flex()
         .flex_col()
         .overflow_hidden()
-        .rounded(px(metrics::FILTER_RADIUS))
+        .rounded(px(metrics::MODAL_RADIUS))
         .bg(theme::action_menu_surface())
         .border(px(metrics::CONTROL_BORDER_WIDTH))
         .border_color(theme::control_border())
@@ -47,12 +47,15 @@ pub fn action_popover_row_scaled(
     let label = label.into();
     let color = if !enabled {
         theme::muted()
-    } else if selected {
-        theme::result_ink(true)
     } else if icon == IconName::Trash {
         theme::danger()
     } else {
-        theme::primary()
+        theme::result_ink(selected)
+    };
+    let shortcut_color = if enabled {
+        theme::result_detail_ink(selected)
+    } else {
+        theme::muted()
     };
     div()
         .id(id.into())
@@ -60,6 +63,9 @@ pub fn action_popover_row_scaled(
         .role(gpui_kit::Role::ListBoxOption)
         .aria_label(label.clone())
         .aria_selected(selected)
+        .aria_disabled(!enabled)
+        .when_some(shortcut, |row, key| row.aria_description(key.to_owned()))
+        .tooltip(text_tooltip(label.clone()))
         .w_full()
         .min_h(px(metrics::MENU_ROW_HEIGHT * scale))
         .flex_none()
@@ -72,6 +78,7 @@ pub fn action_popover_row_scaled(
         .focus_visible(|style| style.border_color(theme::selected_border()))
         .text_color(color)
         .when(enabled, |row| row.cursor_pointer())
+        .when(!enabled, |row| row.cursor_not_allowed())
         .child(
             Icon::new(icon)
                 .size(px(metrics::ICON_SIZE * scale))
@@ -85,15 +92,21 @@ pub fn action_popover_row_scaled(
                 .label_text_scaled(scale)
                 .child(label),
         )
-        .when_some(
-            shortcut.or((selected && enabled).then_some("↵")),
-            |row, key| {
-                row.child(
-                    div()
-                        .caption_text_scaled(scale)
-                        .text_color(theme::result_detail_ink(selected))
-                        .child(key.to_owned()),
-                )
-            },
+        // Reserve the return icon's space so moving selection keeps the same ellipsis.
+        .child(
+            div()
+                .flex_none()
+                .min_w(px(metrics::ROW_KEYCAP_ICON_SIZE * scale))
+                .whitespace_nowrap()
+                .caption_text_scaled(scale)
+                .text_color(shortcut_color)
+                .when_some(shortcut, |slot, key| slot.child(key.to_owned()))
+                .when(shortcut.is_none() && selected && enabled, |slot| {
+                    slot.child(
+                        Icon::new(IconName::CornerDownLeft)
+                            .size(px(metrics::ROW_KEYCAP_ICON_SIZE * scale))
+                            .text_color(shortcut_color),
+                    )
+                }),
         )
 }

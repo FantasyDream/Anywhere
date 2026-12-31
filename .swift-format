@@ -1,8 +1,0 @@
-{
-  "version": 1,
-  "lineLength": 100,
-  "indentation": {"spaces": 2},
-  "lineBreakBeforeEachArgument": true,
-  "lineBreakBeforeEachGenericRequirement": true,
-  "reflowMultilineStringLiterals": "never"
-}

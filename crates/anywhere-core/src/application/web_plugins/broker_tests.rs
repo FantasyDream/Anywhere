@@ -139,6 +139,27 @@ fn reply(raw: String) -> Value {
     assert!(raw.len() <= MAX_FRAME_BYTES);
     serde_json::from_str(&raw).unwrap()
 }
+async fn call_value(
+    app: &Application,
+    binding: &WebDocumentBinding,
+    id: &str,
+    method: &str,
+    params: Value,
+) -> Value {
+    reply(call(app, binding, id, method, params).await)
+}
+async fn wait_pending(app: &Application, binding: &WebDocumentBinding, request_id: &str) {
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while !app
+            .web_plugins
+            .has_pending_rpc(&binding.invocation_id, request_id)
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+}
 fn permissions() -> Value {
     json!([{"name":"clipboard.readText"},{"name":"clipboard.writeText"},{"name":"storage.local"},{"name":"context.read","types":[anywhere_protocol::TEXT]}])
 }
@@ -155,11 +176,11 @@ async fn installed_permissions_allow_direct_clipboard_io_and_requests_cannot_rep
         ModuleStorageHost::memory().unwrap(),
         "one",
     );
-    let read = reply(call(&app, &binding, "read", "clipboard.readText", json!({})).await);
+    let read = call_value(&app, &binding, "read", "clipboard.readText", json!({})).await;
     assert_eq!(read["result"]["value"], "synthetic clipboard");
     assert_eq!(port.reads.load(Ordering::Acquire), 1);
     assert_eq!(
-        reply(call(&app, &binding, "read", "clipboard.readText", json!({})).await)["error"]["code"],
+        call_value(&app, &binding, "read", "clipboard.readText", json!({})).await["error"]["code"],
         "DUPLICATE_REQUEST"
     );
     assert_eq!(port.reads.load(Ordering::Acquire), 1);
@@ -176,16 +197,14 @@ async fn installed_permissions_allow_direct_clipboard_io_and_requests_cannot_rep
     assert!(copy.get("error").is_none());
     assert_eq!(*port.writes.lock().unwrap(), ["exact granted text"]);
     assert_eq!(
-        reply(
-            call(
-                &app,
-                &binding,
-                "spoof",
-                "clipboard.readText",
-                json!({"userGesture":true})
-            )
-            .await
-        )["error"]["code"],
+        call_value(
+            &app,
+            &binding,
+            "spoof",
+            "clipboard.readText",
+            json!({"userGesture":true})
+        )
+        .await["error"]["code"],
         "INVALID_REQUEST"
     );
     let (denied, denied_binding) = setup(
@@ -195,29 +214,25 @@ async fn installed_permissions_allow_direct_clipboard_io_and_requests_cannot_rep
         "two",
     );
     assert_eq!(
-        reply(
-            call(
-                &denied,
-                &denied_binding,
-                "x",
-                "clipboard.readText",
-                json!({})
-            )
-            .await
-        )["error"]["code"],
+        call_value(
+            &denied,
+            &denied_binding,
+            "x",
+            "clipboard.readText",
+            json!({})
+        )
+        .await["error"]["code"],
         "PERMISSION_DENIED"
     );
     assert_eq!(
-        reply(
-            call(
-                &denied,
-                &denied_binding,
-                "y",
-                "text.begin",
-                json!({"bytes":20})
-            )
-            .await
-        )["error"]["code"],
+        call_value(
+            &denied,
+            &denied_binding,
+            "y",
+            "text.begin",
+            json!({"bytes":20})
+        )
+        .await["error"]["code"],
         "PERMISSION_DENIED"
     );
 }
@@ -234,42 +249,36 @@ async fn persistent_storage_is_scoped_to_plugin_source_and_rejects_namespace_ove
         "original",
     );
     assert_eq!(
-        reply(
-            call(
-                &app,
-                &binding,
-                "set",
-                "storage.set",
-                json!({"key":"prefs","value":{"indent":2}})
-            )
-            .await
-        )["result"]["value"],
+        call_value(
+            &app,
+            &binding,
+            "set",
+            "storage.set",
+            json!({"key":"prefs","value":{"indent":2}})
+        )
+        .await["result"]["value"],
         Value::Null
     );
     assert_eq!(
-        reply(
-            call(
-                &app,
-                &binding,
-                "namespace",
-                "storage.get",
-                json!({"key":"prefs","namespace":"other"})
-            )
-            .await
-        )["error"]["code"],
+        call_value(
+            &app,
+            &binding,
+            "namespace",
+            "storage.get",
+            json!({"key":"prefs","namespace":"other"})
+        )
+        .await["error"]["code"],
         "INVALID_REQUEST"
     );
     assert_eq!(
-        reply(
-            call(
-                &app,
-                &binding,
-                "key",
-                "storage.get",
-                json!({"key":"../prefs"})
-            )
-            .await
-        )["error"]["code"],
+        call_value(
+            &app,
+            &binding,
+            "key",
+            "storage.get",
+            json!({"key":"../prefs"})
+        )
+        .await["error"]["code"],
         "INVALID_REQUEST"
     );
     drop(app);
@@ -280,16 +289,14 @@ async fn persistent_storage_is_scoped_to_plugin_source_and_rejects_namespace_ove
         "original",
     );
     assert_eq!(
-        reply(
-            call(
-                &restarted,
-                &binding,
-                "get",
-                "storage.get",
-                json!({"key":"prefs"})
-            )
-            .await
-        )["result"]["value"]["indent"],
+        call_value(
+            &restarted,
+            &binding,
+            "get",
+            "storage.get",
+            json!({"key":"prefs"})
+        )
+        .await["result"]["value"]["indent"],
         2
     );
     let (other, other_binding) = setup(
@@ -299,28 +306,24 @@ async fn persistent_storage_is_scoped_to_plugin_source_and_rejects_namespace_ove
         "different source",
     );
     assert_eq!(
-        reply(
-            call(
-                &other,
-                &other_binding,
-                "get",
-                "storage.get",
-                json!({"key":"prefs"})
-            )
-            .await
-        )["result"]["value"],
-        Value::Null
-    );
-    assert!(reply(
-        call(
-            &restarted,
-            &binding,
-            "remove",
-            "storage.remove",
+        call_value(
+            &other,
+            &other_binding,
+            "get",
+            "storage.get",
             json!({"key":"prefs"})
         )
-        .await
+        .await["result"]["value"],
+        Value::Null
+    );
+    assert!(call_value(
+        &restarted,
+        &binding,
+        "remove",
+        "storage.remove",
+        json!({"key":"prefs"})
     )
+    .await
     .get("error")
     .is_none());
 }
@@ -334,34 +337,30 @@ async fn storage_quota_failures_preserve_existing_values() {
         "quota",
     );
     for n in 0..17 {
-        assert!(reply(
-            call(
-                &app,
-                &binding,
-                &format!("r{n}"),
-                "storage.set",
-                json!({"key":format!("k{n}"),"value":"x".repeat(60000)})
-            )
-            .await
+        assert!(call_value(
+            &app,
+            &binding,
+            &format!("r{n}"),
+            "storage.set",
+            json!({"key":format!("k{n}"),"value":"x".repeat(60000)})
         )
+        .await
         .get("error")
         .is_none());
     }
     assert_eq!(
-        reply(
-            call(
-                &app,
-                &binding,
-                "full",
-                "storage.set",
-                json!({"key":"overflow","value":"y".repeat(60000)})
-            )
-            .await
-        )["error"]["code"],
+        call_value(
+            &app,
+            &binding,
+            "full",
+            "storage.set",
+            json!({"key":"overflow","value":"y".repeat(60000)})
+        )
+        .await["error"]["code"],
         "QUOTA_EXCEEDED"
     );
     assert_eq!(
-        reply(call(&app, &binding, "old", "storage.get", json!({"key":"k0"})).await)["result"]
+        call_value(&app, &binding, "old", "storage.get", json!({"key":"k0"})).await["result"]
             ["value"]
             .as_str()
             .unwrap()
@@ -369,16 +368,14 @@ async fn storage_quota_failures_preserve_existing_values() {
         60000
     );
     assert_eq!(
-        reply(
-            call(
-                &app,
-                &binding,
-                "missing",
-                "storage.get",
-                json!({"key":"overflow"})
-            )
-            .await
-        )["result"]["value"],
+        call_value(
+            &app,
+            &binding,
+            "missing",
+            "storage.get",
+            json!({"key":"overflow"})
+        )
+        .await["result"]["value"],
         Value::Null
     );
 }
@@ -405,16 +402,14 @@ async fn large_unicode_copy_is_bounded_sequenced_and_only_runs_on_commit() {
     );
     let ticket = begin["result"]["value"]["ticket"].as_str().unwrap();
     assert_eq!(
-        reply(
-            call(
-                &app,
-                &binding,
-                "wrong",
-                "text.chunk",
-                json!({"ticket":ticket,"sequence":1,"text":"x"})
-            )
-            .await
-        )["error"]["code"],
+        call_value(
+            &app,
+            &binding,
+            "wrong",
+            "text.chunk",
+            json!({"ticket":ticket,"sequence":1,"text":"x"})
+        )
+        .await["error"]["code"],
         "INVALID_REQUEST"
     );
     let mut sequence = 0;
@@ -424,16 +419,14 @@ async fn large_unicode_copy_is_bounded_sequenced_and_only_runs_on_commit() {
         while !text.is_char_boundary(end) {
             end -= 1;
         }
-        assert!(reply(
-            call(
-                &app,
-                &binding,
-                &format!("chunk{sequence}"),
-                "text.chunk",
-                json!({"ticket":ticket,"sequence":sequence,"text":&text[offset..end]})
-            )
-            .await
+        assert!(call_value(
+            &app,
+            &binding,
+            &format!("chunk{sequence}"),
+            "text.chunk",
+            json!({"ticket":ticket,"sequence":sequence,"text":&text[offset..end]})
         )
+        .await
         .get("error")
         .is_none());
         sequence += 1;
@@ -466,19 +459,17 @@ async fn large_input_is_downloaded_in_bounded_utf8_chunks_and_ticket_is_single_u
     let reference = reference(&app.resolver.base_registry());
     let id = start_broker(&app.web_plugins, &reference, &context(&text));
     let binding = app.bind_web_document(&id, WebPlatform::Macos).unwrap();
-    let response = reply(call(&app, &binding, "input", "invocation.get", json!({})).await);
+    let response = call_value(&app, &binding, "input", "invocation.get", json!({})).await;
     let ticket = response["result"]["transfer"]["ticket"].as_str().unwrap();
     assert_eq!(
-        reply(
-            call(
-                &app,
-                &binding,
-                "wrong",
-                "text.read",
-                json!({"ticket":ticket,"sequence":1})
-            )
-            .await
-        )["error"]["code"],
+        call_value(
+            &app,
+            &binding,
+            "wrong",
+            "text.read",
+            json!({"ticket":ticket,"sequence":1})
+        )
+        .await["error"]["code"],
         "INVALID_REQUEST"
     );
     let mut data = String::new();
@@ -506,16 +497,14 @@ async fn large_input_is_downloaded_in_bounded_utf8_chunks_and_ticket_is_single_u
     let input: Value = serde_json::from_str(&data).unwrap();
     assert_eq!(input["input"]["text"], text);
     assert_eq!(
-        reply(
-            call(
-                &app,
-                &binding,
-                "again",
-                "text.read",
-                json!({"ticket":ticket,"sequence":sequence})
-            )
-            .await
-        )["error"]["code"],
+        call_value(
+            &app,
+            &binding,
+            "again",
+            "text.read",
+            json!({"ticket":ticket,"sequence":sequence})
+        )
+        .await["error"]["code"],
         "EXPIRED"
     );
     drop(binding);
@@ -533,7 +522,7 @@ async fn queued_clipboard_operation_is_rechecked_after_hide_and_errors_do_not_le
         ModuleStorageHost::memory().unwrap(),
         "hide",
     );
-    let failure = reply(call(&app, &binding, "read", "clipboard.readText", json!({})).await);
+    let failure = call_value(&app, &binding, "read", "clipboard.readText", json!({})).await;
     assert_eq!(failure["error"]["code"], "HOST_FAILURE");
     assert!(!failure.to_string().contains("/Users"));
     assert!(!failure.to_string().contains("sensitive"));
@@ -555,25 +544,14 @@ async fn queued_clipboard_operation_is_rechecked_after_hide_and_errors_do_not_le
         )
         .await
     });
-    tokio::time::timeout(Duration::from_secs(2), async {
-        loop {
-            if app
-                .web_plugins
-                .has_pending_rpc(&binding.invocation_id, "copy")
-            {
-                break;
-            }
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .unwrap();
+    wait_pending(&app, &binding, "copy").await;
     app.suspend_session(1).await.unwrap();
     drop(held);
     assert!(reply(copy.await.unwrap()).get("error").is_some());
     assert!(port.writes.lock().unwrap().is_empty());
     assert!(
-        reply(call(&app, &binding, "stale", "invocation.get", json!({})).await)
+        call_value(&app, &binding, "stale", "invocation.get", json!({}))
+            .await
             .get("error")
             .is_some()
     );
@@ -646,19 +624,7 @@ async fn cancelled_queued_requests_release_bookkeeping_without_waiting_for_worke
             )
             .await
         });
-        tokio::time::timeout(Duration::from_secs(2), async {
-            loop {
-                if app
-                    .web_plugins
-                    .has_pending_rpc(&binding.invocation_id, "queued-copy")
-                {
-                    break;
-                }
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .unwrap();
+        wait_pending(&app, &binding, "queued-copy").await;
         if hidden {
             app.suspend_session(1).await.unwrap();
         } else {
@@ -698,7 +664,6 @@ async fn idle_documents_eagerly_release_expired_transfers_without_new_requests()
         ModuleStorageHost::memory().unwrap(),
         "sweep",
     );
-    super::tests::rpc_value(&app, &binding, "ready", "lifecycle.ready").await;
     let id = binding.invocation_id.clone();
     app.web_plugins.begin_test_text(&id, 100);
     tokio::task::yield_now().await;
@@ -712,16 +677,14 @@ async fn plugin_identity_and_source_both_isolate_storage() {
     let store = ModuleStorageHost::memory().unwrap();
     let port = Arc::new(ClipboardPort::default());
     let (first, a) = setup(permissions(), port.clone(), store.clone(), "same source");
-    assert!(reply(
-        call(
-            &first,
-            &a,
-            "set",
-            "storage.set",
-            json!({"key":"private","value":"one"})
-        )
-        .await
+    assert!(call_value(
+        &first,
+        &a,
+        "set",
+        "storage.set",
+        json!({"key":"private","value":"one"})
     )
+    .await
     .get("error")
     .is_none());
     let (second, b) = setup_named(
@@ -732,7 +695,7 @@ async fn plugin_identity_and_source_both_isolate_storage() {
         "same source",
     );
     assert_eq!(
-        reply(call(&second, &b, "get", "storage.get", json!({"key":"private"})).await)["result"]
+        call_value(&second, &b, "get", "storage.get", json!({"key":"private"})).await["result"]
             ["value"],
         Value::Null
     );
@@ -767,30 +730,28 @@ async fn snapshot_input_and_live_app_require_separate_grants_and_reject_closed_d
         ModuleStorageHost::memory().unwrap(),
         "state",
     );
-    let value = reply(call(&app, &binding, "state", "state.get", json!({})).await);
+    let value = call_value(&app, &binding, "state", "state.get", json!({})).await;
     assert_eq!(
         value["result"]["value"]["context"]["text"],
         "synthetic input"
     );
     assert_eq!(value["result"]["value"]["input"], "");
     assert!(
-        reply(call(&app, &binding, "source", "app.getSource", json!({})).await)["result"]["value"]
+        call_value(&app, &binding, "source", "app.getSource", json!({})).await["result"]["value"]
             .is_null()
     );
     assert!(
-        reply(call(&app, &binding, "live", "app.getFrontmost", json!({})).await)["result"]["value"]
+        call_value(&app, &binding, "live", "app.getFrontmost", json!({})).await["result"]["value"]
             .is_null()
     );
-    assert!(reply(
-        call(
-            &app,
-            &binding,
-            "write",
-            "input.set",
-            json!({"text":"hello"})
-        )
-        .await
+    assert!(call_value(
+        &app,
+        &binding,
+        "write",
+        "input.set",
+        json!({"text":"hello"})
     )
+    .await
     .get("error")
     .is_none());
     assert_eq!(app.session().unwrap().state.input, "hello");
@@ -813,7 +774,8 @@ async fn snapshot_input_and_live_app_require_separate_grants_and_reject_closed_d
         .is_err());
     assert!(app.wait_web_state(&binding, 0).await.is_err());
     assert!(
-        reply(call(&app, &binding, "late", "input.set", json!({"text":"wrong"})).await)
+        call_value(&app, &binding, "late", "input.set", json!({"text":"wrong"}))
+            .await
             .get("error")
             .is_some()
     );
@@ -826,20 +788,18 @@ async fn snapshot_input_and_live_app_require_separate_grants_and_reject_closed_d
     );
     for method in ["input.get", "app.getSource", "app.getFrontmost"] {
         assert_eq!(
-            reply(
-                call(
-                    &app,
-                    &binding,
-                    &format!("denied_{}", method.replace('.', "_")),
-                    method,
-                    json!({})
-                )
-                .await
-            )["error"]["code"],
+            call_value(
+                &app,
+                &binding,
+                &format!("denied_{}", method.replace('.', "_")),
+                method,
+                json!({})
+            )
+            .await["error"]["code"],
             "PERMISSION_DENIED"
         );
     }
-    let value = reply(call(&app, &binding, "state", "state.get", json!({})).await);
+    let value = call_value(&app, &binding, "state", "state.get", json!({})).await;
     assert!(value["result"]["value"]["input"].is_null());
     assert_eq!(
         value["result"]["value"]["context"]["reason"],
@@ -899,12 +859,12 @@ async fn source_application_is_frozen_while_frontmost_is_queried_live() {
         .bind_web_document(&invocation_id, WebPlatform::Macos)
         .unwrap();
     assert_eq!(
-        reply(call(&app, &binding, "source", "app.getSource", json!({})).await)["result"]["value"]
+        call_value(&app, &binding, "source", "app.getSource", json!({})).await["result"]["value"]
             ["id"],
         "app.source"
     );
     assert_eq!(
-        reply(call(&app, &binding, "live", "app.getFrontmost", json!({})).await)["result"]["value"]
+        call_value(&app, &binding, "live", "app.getFrontmost", json!({})).await["result"]["value"]
             ["id"],
         "app.live"
     );
@@ -1029,65 +989,38 @@ async fn file_capabilities_are_scoped_to_the_captured_identity_and_document() {
         panic!("selected file missing");
     };
     let item = &items[0];
-    assert!(item.readable && item.previewable);
+    assert!(item.readable && !item.previewable);
     let params = json!({"handle":item.handle});
-    let stat = reply(call(&app, &binding, "stat", "resources.stat", params.clone()).await);
+    let stat = call_value(&app, &binding, "stat", "resources.stat", params.clone()).await;
     assert_eq!(stat["result"]["value"]["bytes"], 7);
     assert_eq!(stat["result"]["value"]["name"], "选区.csv");
     assert_eq!(
-        reply(call(&app, &binding, "read", "resources.readText", params.clone()).await)["result"]
+        call_value(&app, &binding, "read", "resources.readText", params.clone()).await["result"]
             ["value"],
         "a,b\n1,2"
     );
     assert_eq!(
-        reply(
-            call(
-                &app,
-                &binding,
-                "forged",
-                "resources.readText",
-                json!({"handle":"forged"})
-            )
-            .await
-        )["error"]["code"],
+        call_value(
+            &app,
+            &binding,
+            "forged",
+            "resources.readText",
+            json!({"handle":"forged"})
+        )
+        .await["error"]["code"],
         "EXPIRED"
     );
     assert_eq!(
-        reply(
-            call(
-                &app,
-                &binding,
-                "small",
-                "resources.readText",
-                json!({"handle":item.handle,"maxBytes":6})
-            )
-            .await
-        )["error"]["code"],
+        call_value(
+            &app,
+            &binding,
+            "small",
+            "resources.readText",
+            json!({"handle":item.handle,"maxBytes":6})
+        )
+        .await["error"]["code"],
         "TOO_LARGE"
     );
-    let mut interactions = app.web_host_interactions().unwrap();
-    let preview = {
-        let app = app.clone();
-        let binding = binding.clone();
-        let params = params.clone();
-        tokio::spawn(
-            async move { reply(call(&app, &binding, "preview", "preview.open", params).await) },
-        )
-    };
-    let offer = interactions.recv().await.unwrap();
-    let HostInteractionKind::Preview(resource) = &offer.kind else {
-        panic!("missing native preview")
-    };
-    let snapshot = PathBuf::from(&resource.paths[0]);
-    let preview_id = resource.id.clone();
-    assert_ne!(snapshot, path);
-    assert_eq!(snapshot.extension().unwrap(), "csv");
-    assert!(snapshot.metadata().unwrap().permissions().readonly());
-    assert_eq!(std::fs::read_to_string(&snapshot).unwrap(), "a,b\n1,2");
-    offer.respond(Ok(()));
-    assert!(preview.await.unwrap().get("result").is_some());
-    app.release_preview(&preview_id).unwrap();
-    assert!(!snapshot.exists());
 
     for (case, data, expected) in [
         ("empty", vec![], None),
@@ -1105,45 +1038,29 @@ async fn file_capabilities_are_scoped_to_the_captured_identity_and_document() {
         ),
     ] {
         std::fs::write(&path, data).unwrap();
-        let response =
-            reply(call(&app, &binding, case, "resources.readText", params.clone()).await);
+        let response = call_value(&app, &binding, case, "resources.readText", params.clone()).await;
         assert_eq!(response["error"]["code"].as_str(), expected, "{case}");
     }
     std::fs::write(&path, "a,b\n1,2").unwrap();
-    let (tool, _, tool_id) = app.tool_window(&binding).unwrap();
-    let tool_binding = tool
-        .bind_web_document(&tool_id, WebPlatform::Macos)
-        .unwrap();
-    let WebInput::Resources { items, .. } = tool
-        .web_invocation(&tool_binding, source(&tool_binding))
-        .unwrap()
-        .input
-    else {
-        panic!("tool file missing")
-    };
-    assert_ne!(items[0].handle, item.handle);
     app.web_plugins.suspend().unwrap();
     let resumed = app
         .resume_web_document(&binding, WebPlatform::Macos)
         .unwrap();
     assert_eq!(
-        reply(
-            call(
-                &app,
-                &resumed,
-                "restored",
-                "resources.readText",
-                params.clone()
-            )
-            .await
-        )["result"]["value"],
+        call_value(
+            &app,
+            &resumed,
+            "restored",
+            "resources.readText",
+            params.clone()
+        )
+        .await["result"]["value"],
         "a,b\n1,2"
     );
     std::fs::rename(&path, dir.join("previous.csv")).unwrap();
     std::fs::write(&path, "replacement").unwrap();
     assert_eq!(
-        reply(call(&app, &resumed, "replaced", "resources.readText", params).await)["error"]
-            ["code"],
+        call_value(&app, &resumed, "replaced", "resources.readText", params).await["error"]["code"],
         "EXPIRED"
     );
 }

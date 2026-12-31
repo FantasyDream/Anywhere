@@ -50,10 +50,10 @@ fn main() -> Result<()> {
                 excluded_directory_names: args.get(4).map(|n| vec![n.clone()]).unwrap_or_default(),
                 engine: match args.get(5).map(String::as_str) {
                     Some("ripgrep") => anywhere_platform::FileSearchEngine::Ripgrep,
-                    Some("combined") => anywhere_platform::FileSearchEngine::Combined,
-                    _ => anywhere_platform::FileSearchEngine::SystemIndex,
+                    _ => anywhere_platform::FileSearchEngine::Lightfind,
                 },
                 include_hidden: args.get(6).is_some_and(|v| v == "hidden"),
+                search_contents: false,
             };
             let roots = if options.roots.is_empty() {
                 vec![anywhere_platform::paths::home_directory().context("home directory unavailable")?.canonicalize()?]

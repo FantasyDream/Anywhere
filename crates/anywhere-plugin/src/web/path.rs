@@ -3,7 +3,7 @@ use unicode_casefold::UnicodeCaseFold;
 use unicode_normalization::UnicodeNormalization;
 
 /// One portable spelling. Never repair or percent-decode an archive entry name.
-pub(super) fn validate(path: &str) -> Result<()> {
+pub(crate) fn validate(path: &str) -> Result<()> {
     ensure!(
         !path.is_empty() && path.len() <= 1024,
         "invalid asset path length"
@@ -38,11 +38,11 @@ pub(super) fn validate(path: &str) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn key(path: &str) -> String {
+pub(crate) fn key(path: &str) -> String {
     path.nfc().case_fold().nfc().collect()
 }
 
-pub(super) fn allowed_asset(path: &str) -> bool {
+pub(crate) fn allowed_asset(path: &str) -> bool {
     if matches!(path, "LICENSE" | "NOTICE") {
         return true;
     }
@@ -70,4 +70,12 @@ pub(super) fn allowed_asset(path: &str) -> bool {
             | "otf"
             | "map"
     )
+}
+
+pub(crate) fn allowed_native_asset(path: &str) -> bool {
+    if matches!(path, "LICENSE" | "NOTICE") {
+        return true;
+    }
+    let extension = path.rsplit('.').next().unwrap_or_default();
+    matches!(extension, "js" | "mjs" | "json" | "txt" | "md" | "png")
 }

@@ -1,7 +1,7 @@
 //! Preparing a private local data file is an OS concern, independent of SQLite.
 use anyhow::{ensure, Context, Result};
 use std::{
-    fs::OpenOptions,
+    fs::{File, OpenOptions},
     io::Write as _,
     path::Path,
     sync::{Mutex, MutexGuard},
@@ -33,7 +33,7 @@ pub fn replace_file(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-pub fn prepare_file(path: &Path) -> Result<()> {
+pub fn open_private_file(path: &Path) -> Result<File> {
     if let Ok(metadata) = std::fs::symlink_metadata(path) {
         ensure!(
             metadata.file_type().is_file(),
@@ -57,7 +57,11 @@ pub fn prepare_file(path: &Path) -> Result<()> {
         use std::os::unix::fs::PermissionsExt;
         file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
     }
-    Ok(())
+    Ok(file)
+}
+
+pub fn prepare_file(path: &Path) -> Result<()> {
+    open_private_file(path).map(|_| ())
 }
 
 #[cfg(test)]

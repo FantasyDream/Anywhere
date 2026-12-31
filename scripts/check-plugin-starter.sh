@@ -16,10 +16,12 @@ python3 scripts/check-docs.py --package "$STARTER_WORK/sdk"
 cmp "$ROOT/LICENSE" "$STARTER_WORK/sdk/LICENSE"
 CLI="$STARTER_WORK/sdk/tools/anywhere-plugin.mjs"
 
-for variant in web ts background hybrid; do
+for variant in default native list background; do
   project="$STARTER_WORK/my-$variant"
-  if [[ "$variant" == web ]]; then
+  if [[ "$variant" == default ]]; then
     node "$CLI" init "$project"
+  elif [[ "$variant" == native || "$variant" == list ]]; then
+    node "$CLI" init "$project" --template "$variant"
   else
     node "$CLI" init "$project" "--$variant"
   fi
@@ -37,7 +39,7 @@ for variant in web ts background hybrid; do
       echo 'Built validation unexpectedly accepted a missing dist.' >&2
       exit 1
     fi
-    if [[ "$variant" != web ]]; then npm run check; fi
+    npm run check
     if [[ "$variant" == background ]]; then npm run dev; else npm run build; fi
     node "$CLI" test
     node "$CLI" validate --built
@@ -46,20 +48,24 @@ for variant in web ts background hybrid; do
     cmp "output/my-$variant.awplugin" output/repacked.awplugin
   )
   package="$project/output/my-$variant.awplugin"
+  if [[ "$variant" == default || "$variant" == native ]]; then
+    cargo run -p anywhere-plugin --example inspect_native_package --locked -- "$package"
+    continue
+  fi
   cargo run -p anywhere-plugin --example inspect_web_package --locked -- "$package"
   if [[ "$(uname -s)" == Darwin ]]; then
     mkdir "$STARTER_WORK/host-$variant"
     ANYWHERE_DATA_DIR="$STARTER_WORK/host-$variant" cargo run -p anywhere-core --example web_sdk_conformance --locked -- --import "$package"
   fi
-  if [[ "$variant" != background ]]; then
-    node "$ROOT/plugins/plugin-sdk/test/dev-server.mjs" "$project"
+  if [[ "$variant" == list ]]; then
+    cargo run -p anywhere-core --example web_sdk_conformance --locked -- --list "$package"
   fi
 done
 
-if node "$CLI" init "$STARTER_WORK/my-web"; then
+if node "$CLI" init "$STARTER_WORK/my-default"; then
   echo 'Starter unexpectedly overwrote an existing directory.' >&2
   exit 1
 fi
 mkdir -p "$ROOT/build/plugin-sdk"
-cp "$STARTER_WORK/my-web/output/my-web.awplugin" "$ROOT/build/plugin-sdk/text-transform.awplugin"
+cp "$STARTER_WORK/my-default/output/my-default.awplugin" "$ROOT/build/plugin-sdk/text-transform.awplugin"
 cargo run -p anywhere-core --example web_sdk_conformance --locked -- --background "$STARTER_WORK/my-background/output/my-background.awplugin"

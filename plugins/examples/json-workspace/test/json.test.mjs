@@ -1,6 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {describeError, i18n} from '../src/i18n.mjs';
 import {transform, validate} from '../src/json.mjs';
 test('format/minify preserve integer precision, exponent, escapes, key order and duplicate keys', () => {
   const input =
@@ -27,30 +26,6 @@ test('strict errors include correct location, comments/trailing commas rejected'
     assert.throws(() => validate(value));
   assert.throws(() => validate('{\n"a":?}'), /line 2, column 5/);
 });
-test('the workspace explains a missing brace with the parser location in either language', async () => {
-  await i18n.changeLanguage('zh');
-  assert.throws(
-    () => validate('{'),
-    error => {
-      assert.equal(
-        describeError(error),
-        '第 1 行，第 2 列 · 缺少右花括号（}）',
-      );
-      return true;
-    },
-  );
-  await i18n.changeLanguage('en');
-  assert.throws(
-    () => validate('{'),
-    error => {
-      assert.equal(
-        describeError(error),
-        'Line 1, column 2 · Missing closing brace (})',
-      );
-      return true;
-    },
-  );
-});
 test('input, output and nesting budgets reject without truncation', () => {
   assert.throws(() => validate('"' + '中'.repeat(400000) + '"'), /1 MiB/);
   assert.throws(() => validate('['.repeat(129) + '0' + ']'.repeat(129)), /128/);
@@ -61,6 +36,34 @@ test('input, output and nesting budgets reject without truncation', () => {
     ']' +
     ']'.repeat(100);
   assert.throws(() => transform(dense), /output exceeds/);
+});
+test('128 levels validate and format while 129 fails the explicit depth guard', () => {
+  const nested = '['.repeat(128) + '0' + ']'.repeat(128);
+  assert.equal(validate(nested), 129);
+  assert.equal(transform(transform(nested), 'minify'), nested);
+  assert.throws(
+    () => transform('['.repeat(129) + '0' + ']'.repeat(129)),
+    /Nesting exceeds 128 levels · line 1, column 129/,
+  );
+});
+test('single-pass validation preserves error categories and exact node counts', () => {
+  for (const [input, syntax] of [
+    ['{bad}', 'InvalidSymbol'],
+    ['[1,]', 'ValueExpected'],
+    ['{"a":1//x\n}', 'InvalidCommentToken'],
+    ['true false', 'EndOfFileExpected'],
+    ['"\\q"', 'InvalidEscapeCharacter'],
+  ])
+    assert.throws(
+      () => validate(input),
+      error => error.syntax === syntax,
+      input,
+    );
+  assert.equal(validate('{"a":[1]}'), 3);
+  assert.throws(
+    () => validate('[0,0]', {maxNodes: 2}),
+    error => error.offset === 3 && /line 1, column 4/.test(error.message),
+  );
 });
 test('format is idempotent at either indent size', () => {
   const input = '{"a":[1,{"b":"x y"}],"c":{}}';

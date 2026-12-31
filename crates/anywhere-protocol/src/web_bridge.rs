@@ -33,7 +33,6 @@ pub struct WebResourceStat {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum WebRole {
-    Webview,
     Background,
     Resolver,
 }
@@ -49,9 +48,8 @@ pub struct MethodSpec {
     pub result_schema: fn() -> schemars::Schema,
 }
 
-const ALL: &[WebRole] = &[WebRole::Webview, WebRole::Background, WebRole::Resolver];
-const EXPLICIT: &[WebRole] = &[WebRole::Webview, WebRole::Background];
-const WEBVIEW: &[WebRole] = &[WebRole::Webview];
+const ALL: &[WebRole] = &[WebRole::Background, WebRole::Resolver];
+const EXPLICIT: &[WebRole] = &[WebRole::Background];
 
 macro_rules! methods {
     ($( $variant:ident { $($(#[$field_meta:meta])* $field:ident: $param:ty),* } =>
@@ -125,7 +123,6 @@ struct CancellationResult {
 
 methods! {
     InvocationGet {} => ("invocation.get", EXPLICIT, None, REQUEST_TIMEOUT_MS, WebInvocation),
-    Ready {} => ("lifecycle.ready", WEBVIEW, None, REQUEST_TIMEOUT_MS, ()),
     StateSubscribe {} => ("state.subscribe", ALL, None, REQUEST_TIMEOUT_MS, PluginSnapshot),
     StateGet {} => ("state.get", ALL, None, REQUEST_TIMEOUT_MS, PluginSnapshot),
     ContextGet {} => ("context.get", ALL, None, REQUEST_TIMEOUT_MS, WebInput),
@@ -144,12 +141,9 @@ methods! {
     TextRead { ticket: String, sequence: u32 } => ("text.read", EXPLICIT, None, REQUEST_TIMEOUT_MS, TextChunkResult),
     TextCancel { ticket: String } => ("text.cancel", EXPLICIT, None, REQUEST_TIMEOUT_MS, ()),
     Cancel { request_id: String } => ("request.cancel", EXPLICIT, None, REQUEST_TIMEOUT_MS, CancellationResult),
-    WindowBack {} => ("window.back", WEBVIEW, None, REQUEST_TIMEOUT_MS, ()),
-    WindowClose {} => ("window.close", WEBVIEW, None, REQUEST_TIMEOUT_MS, ()),
     UrlOpen { url: String } => ("url.open", EXPLICIT, Some("url.open"), URL_TIMEOUT_MS, ()),
     ResourceStat { handle: String } => ("resources.stat", EXPLICIT, Some("resources.read"), REQUEST_TIMEOUT_MS, WebResourceStat),
     ResourceReadText { handle: String, #[serde(default, deserialize_with = "optional_limit")] #[cfg_attr(feature = "web-schema", schemars(with = "usize"))] max_bytes: Option<usize> } => ("resources.readText", EXPLICIT, Some("resources.read"), REQUEST_TIMEOUT_MS, String),
-    PreviewOpen { handle: String } => ("preview.open", WEBVIEW, Some("preview.open"), REQUEST_TIMEOUT_MS, ()),
 }
 
 fn optional_limit<'de, D: serde::Deserializer<'de>>(value: D) -> Result<Option<usize>, D::Error> {

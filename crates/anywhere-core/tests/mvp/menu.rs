@@ -37,8 +37,8 @@ async fn a_cold_menu_home_prefers_basic_edit_commands_over_settings_and_execute(
         ["Copy", "Paste", "Cut", "Select All", "Find"],
         ["复制", "粘贴", "剪切", "全选", "查找"],
     ] {
-        let directory = tempfile::tempdir().unwrap();
-        let platform = Arc::new(TestPlatform::new(directory.path().into(), false));
+        let directory = temp_dir();
+        let platform = test_platform(directory.path().into(), false);
         let mut items: Vec<_> = basic
             .iter()
             .map(|title| sample_menu(title, &["Edit", title], true))
@@ -48,7 +48,7 @@ async fn a_cold_menu_home_prefers_basic_edit_commands_over_settings_and_execute(
         }
         with_menus(&platform, items);
         let app = app(platform);
-        let first = app.activate().await.unwrap().unwrap();
+        let first = activate(&app).await;
         wait_for_title(&app, first.session_id, "Execute All").await;
         let state = settled(&app, first.session_id, first.revision).await;
         let top: Vec<_> = state.context_candidates.iter().take(5).collect();
@@ -66,10 +66,7 @@ async fn a_cold_menu_home_prefers_basic_edit_commands_over_settings_and_execute(
 
 #[tokio::test]
 async fn menu_actions_belong_to_application_context_without_a_menu_root() {
-    let platform = Arc::new(TestPlatform::new(
-        tempfile::tempdir().unwrap().path().into(),
-        false,
-    ));
+    let platform = Arc::new(TestPlatform::new(temp_dir().path().into(), false));
     with_menus(
         &platform,
         vec![sample_menu(
@@ -79,7 +76,7 @@ async fn menu_actions_belong_to_application_context_without_a_menu_root() {
         )],
     );
     let app = app(platform);
-    let first = app.activate().await.unwrap().unwrap();
+    let first = activate(&app).await;
     let state = wait_for_title(&app, first.session_id, "Toggle Terminal").await;
     assert_eq!(context_types(&state), [APPLICATION]);
     let action = state
@@ -114,14 +111,10 @@ async fn menu_actions_belong_to_application_context_without_a_menu_root() {
 
 #[tokio::test]
 async fn unauthorized_menu_access_hides_the_application_context_entry() {
-    let platform = Arc::new(TestPlatform::new(
-        tempfile::tempdir().unwrap().path().into(),
-        false,
-    ));
+    let platform = Arc::new(TestPlatform::new(temp_dir().path().into(), false));
     *platform.menu_items.lock().unwrap() = vec![sample_menu("About", &["App", "About"], true)];
     let app = app(platform);
-    let state = app.activate().await.unwrap().unwrap();
-    let state = settled(&app, state.session_id, state.revision).await;
+    let state = activate_settled(&app).await;
     tokio::time::sleep(Duration::from_millis(30)).await;
     let latest = app.latest_state(state.session_id).unwrap();
     assert!(
@@ -140,14 +133,14 @@ async fn unauthorized_menu_access_hides_the_application_context_entry() {
 
 #[tokio::test]
 async fn revoked_access_removes_menus_but_preserves_other_actions_and_can_recover() {
-    let dir = tempfile::tempdir().unwrap();
-    let platform = Arc::new(TestPlatform::new(dir.path().canonicalize().unwrap(), true));
+    let dir = temp_dir();
+    let platform = test_platform(dir.path().canonicalize().unwrap(), true);
     with_menus(
         &platform,
         vec![sample_menu("About", &["App", "About"], true)],
     );
     let app = app(platform.clone());
-    let first = app.activate().await.unwrap().unwrap();
+    let first = activate(&app).await;
     let state = wait_for_title(&app, first.session_id, "About").await;
     let about = state
         .candidates
@@ -195,7 +188,7 @@ async fn discovery_started_before_access_revocation_cannot_republish_menus() {
     let gate = CaptureGate::new();
     *platform.menu_gate.lock().unwrap() = Some(gate.clone());
     let app = app(platform.clone());
-    let first = app.activate().await.unwrap().unwrap();
+    let first = activate(&app).await;
     for _ in 0..100 {
         if platform.menu_discoveries.load(Ordering::SeqCst) > 0 {
             break;
@@ -218,17 +211,13 @@ async fn discovery_started_before_access_revocation_cannot_republish_menus() {
 
 #[tokio::test]
 async fn a_disabled_menu_action_is_hidden() {
-    let platform = Arc::new(TestPlatform::new(
-        tempfile::tempdir().unwrap().path().into(),
-        false,
-    ));
+    let platform = Arc::new(TestPlatform::new(temp_dir().path().into(), false));
     with_menus(
         &platform,
         vec![sample_menu("Save", &["File", "Save"], false)],
     );
     let app = app(platform);
-    let state = app.activate().await.unwrap().unwrap();
-    let state = settled(&app, state.session_id, state.revision).await;
+    let state = activate_settled(&app).await;
     tokio::time::sleep(Duration::from_millis(30)).await;
     let latest = app.latest_state(state.session_id).unwrap();
     assert!(
@@ -247,10 +236,9 @@ async fn a_disabled_menu_action_is_hidden() {
 
 #[tokio::test]
 async fn late_menu_discovery_keeps_directory_identity_and_adds_application_context() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let (_dir, root) = canonical_temp_dir();
     std::fs::create_dir(root.join(".git")).unwrap();
-    let platform = Arc::new(TestPlatform::new(root, true));
+    let platform = test_platform(root, true);
     with_menus(
         &platform,
         vec![sample_menu("New Folder", &["File", "New Folder"], true)],
@@ -258,7 +246,7 @@ async fn late_menu_discovery_keeps_directory_identity_and_adds_application_conte
     let gate = CaptureGate::new();
     *platform.menu_gate.lock().unwrap() = Some(gate.clone());
     let app = app(platform);
-    let first = app.activate().await.unwrap().unwrap();
+    let first = activate(&app).await;
     assert!(
         !first
             .candidates
@@ -278,10 +266,7 @@ async fn late_menu_discovery_keeps_directory_identity_and_adds_application_conte
 
 #[tokio::test]
 async fn a_warm_menu_cache_is_on_the_first_snapshot() {
-    let platform = Arc::new(TestPlatform::new(
-        tempfile::tempdir().unwrap().path().into(),
-        false,
-    ));
+    let platform = Arc::new(TestPlatform::new(temp_dir().path().into(), false));
     with_menus(
         &platform,
         vec![sample_menu(
@@ -291,10 +276,10 @@ async fn a_warm_menu_cache_is_on_the_first_snapshot() {
         )],
     );
     let app = app(platform);
-    let first = app.activate().await.unwrap().unwrap();
+    let first = activate(&app).await;
     wait_for_title(&app, first.session_id, "Toggle Terminal").await;
     app.deactivate(first.session_id).unwrap();
-    let second = app.activate().await.unwrap().unwrap();
+    let second = activate(&app).await;
     assert!(
         second
             .candidates
@@ -311,16 +296,13 @@ async fn a_warm_menu_cache_is_on_the_first_snapshot() {
 
 #[tokio::test]
 async fn a_missing_menu_item_fails_without_crashing() {
-    let platform = Arc::new(TestPlatform::new(
-        tempfile::tempdir().unwrap().path().into(),
-        false,
-    ));
+    let platform = Arc::new(TestPlatform::new(temp_dir().path().into(), false));
     with_menus(
         &platform,
         vec![sample_menu("About", &["App", "About"], true)],
     );
     let app = app(platform.clone());
-    let first = app.activate().await.unwrap().unwrap();
+    let first = activate(&app).await;
     let state = wait_for_title(&app, first.session_id, "About").await;
     let about = state
         .candidates
@@ -339,26 +321,20 @@ async fn a_missing_menu_item_fails_without_crashing() {
 
 #[tokio::test]
 async fn an_enabled_menu_action_performs() {
-    let platform = Arc::new(TestPlatform::new(
-        tempfile::tempdir().unwrap().path().into(),
-        false,
-    ));
+    let platform = Arc::new(TestPlatform::new(temp_dir().path().into(), false));
     with_menus(
         &platform,
         vec![sample_menu("About", &["App", "About"], true)],
     );
     let app = app(platform.clone());
-    let first = app.activate().await.unwrap().unwrap();
+    let first = activate(&app).await;
     let state = wait_for_title(&app, first.session_id, "About").await;
     let about = state
         .candidates
         .iter()
         .find(|candidate| candidate.title == "About")
         .unwrap();
-    let result = app
-        .execute(state.session_id, state.revision, about.id.clone())
-        .await
-        .unwrap();
+    let result = execute_candidate(&app, state.session_id, state.revision, about.id.clone()).await;
     assert!(result.succeeded(), "{}", result.notice());
     assert_eq!(platform.menu_performs.load(Ordering::Relaxed), 1);
 }
@@ -377,7 +353,7 @@ async fn unverified_menu_execution_neither_records_success_nor_failure() {
         Box::new(SharedHistory(history.clone())),
         vec![],
     );
-    let first = app.activate().await.unwrap().unwrap();
+    let first = activate(&app).await;
     let state = wait_for_title(&app, first.session_id, "About").await;
     let about = state
         .candidates
@@ -385,33 +361,23 @@ async fn unverified_menu_execution_neither_records_success_nor_failure() {
         .find(|candidate| candidate.title == "About")
         .unwrap();
 
-    let success = app
-        .execute(state.session_id, state.revision, about.id.clone())
-        .await
-        .unwrap();
+    let success = execute_candidate(&app, state.session_id, state.revision, about.id.clone()).await;
     assert!(success.succeeded(), "{}", success.notice());
     assert!(success.close_window);
     assert!(history.lock().unwrap().0.is_empty());
 
     *platform.menu_perform_error.lock().unwrap() = Some("menu is unavailable".into());
-    let failure = app
-        .execute(state.session_id, state.revision, about.id.clone())
-        .await
-        .unwrap();
+    let failure = execute_candidate(&app, state.session_id, state.revision, about.id.clone()).await;
     assert!(!failure.succeeded());
     assert!(history.lock().unwrap().0.is_empty());
 }
 
 #[tokio::test]
 async fn trusted_empty_menus_hide_the_application_context_entry() {
-    let platform = Arc::new(TestPlatform::new(
-        tempfile::tempdir().unwrap().path().into(),
-        false,
-    ));
+    let platform = Arc::new(TestPlatform::new(temp_dir().path().into(), false));
     with_menus(&platform, vec![]);
     let app = app(platform);
-    let state = app.activate().await.unwrap().unwrap();
-    let state = settled(&app, state.session_id, state.revision).await;
+    let state = activate_settled(&app).await;
     tokio::time::sleep(Duration::from_millis(30)).await;
     let latest = app.latest_state(state.session_id).unwrap();
     assert!(
@@ -428,10 +394,7 @@ async fn trusted_empty_menus_hide_the_application_context_entry() {
 
 #[tokio::test]
 async fn a_pid_or_version_change_misses_the_menu_cache() {
-    let platform = Arc::new(TestPlatform::new(
-        tempfile::tempdir().unwrap().path().into(),
-        false,
-    ));
+    let platform = Arc::new(TestPlatform::new(temp_dir().path().into(), false));
     *platform.menu_version.lock().unwrap() = Some("1.0".into());
     with_menus(
         &platform,
@@ -442,7 +405,7 @@ async fn a_pid_or_version_change_misses_the_menu_cache() {
         )],
     );
     let app = app(platform.clone());
-    let first = app.activate().await.unwrap().unwrap();
+    let first = activate(&app).await;
     wait_for_title(&app, first.session_id, "Toggle Terminal").await;
     app.deactivate(first.session_id).unwrap();
 
@@ -451,7 +414,7 @@ async fn a_pid_or_version_change_misses_the_menu_cache() {
     *platform.menu_items.lock().unwrap() = vec![sample_menu("About", &["App", "About"], true)];
     let gate = CaptureGate::new();
     *platform.menu_gate.lock().unwrap() = Some(gate.clone());
-    let second = app.activate().await.unwrap().unwrap();
+    let second = activate(&app).await;
     assert!(
         !second.candidates.iter().any(|candidate| {
             candidate.title == "Toggle Terminal" || candidate.title == "About"
@@ -469,16 +432,13 @@ async fn a_pid_or_version_change_misses_the_menu_cache() {
 
 #[tokio::test]
 async fn a_menu_action_disabled_after_discovery_fails_without_crashing() {
-    let platform = Arc::new(TestPlatform::new(
-        tempfile::tempdir().unwrap().path().into(),
-        false,
-    ));
+    let platform = Arc::new(TestPlatform::new(temp_dir().path().into(), false));
     with_menus(
         &platform,
         vec![sample_menu("About", &["App", "About"], true)],
     );
     let app = app(platform.clone());
-    let first = app.activate().await.unwrap().unwrap();
+    let first = activate(&app).await;
     let state = wait_for_title(&app, first.session_id, "About").await;
     let about = state
         .candidates
@@ -486,10 +446,7 @@ async fn a_menu_action_disabled_after_discovery_fails_without_crashing() {
         .find(|candidate| candidate.title == "About")
         .unwrap();
     *platform.menu_items.lock().unwrap() = vec![sample_menu("About", &["App", "About"], false)];
-    let result = app
-        .execute(state.session_id, state.revision, about.id.clone())
-        .await
-        .unwrap();
+    let result = execute_candidate(&app, state.session_id, state.revision, about.id.clone()).await;
     assert!(!result.succeeded());
     assert!(result.notice().contains("不可用") || result.notice().contains("not found"));
     assert!(!result.close_window);
@@ -501,26 +458,20 @@ async fn menu_discovery_and_execute_emit_tracing_fields() {
     let _recording = RECORDING_TEST.lock().await;
     let fields = recorded_fields();
     fields.lock().unwrap().clear();
-    let platform = Arc::new(TestPlatform::new(
-        tempfile::tempdir().unwrap().path().into(),
-        false,
-    ));
+    let platform = Arc::new(TestPlatform::new(temp_dir().path().into(), false));
     with_menus(
         &platform,
         vec![sample_menu("About", &["App", "About"], true)],
     );
     let app = app(platform.clone());
-    let first = app.activate().await.unwrap().unwrap();
+    let first = activate(&app).await;
     let state = wait_for_title(&app, first.session_id, "About").await;
     let about = state
         .candidates
         .iter()
         .find(|candidate| candidate.title == "About")
         .unwrap();
-    let result = app
-        .execute(state.session_id, state.revision, about.id.clone())
-        .await
-        .unwrap();
+    let result = execute_candidate(&app, state.session_id, state.revision, about.id.clone()).await;
     assert!(result.succeeded(), "{}", result.notice());
     let seen = fields.lock().unwrap().clone();
     for field in [
@@ -541,10 +492,10 @@ async fn menu_discovery_and_execute_emit_tracing_fields() {
 
 #[tokio::test]
 async fn menu_permission_does_not_disable_finder_directory_actions() {
-    let dir = tempfile::tempdir().unwrap();
-    let platform = Arc::new(TestPlatform::new(dir.path().canonicalize().unwrap(), true));
+    let dir = temp_dir();
+    let platform = test_platform(dir.path().canonicalize().unwrap(), true);
     let app = app(platform.clone());
-    let first = app.activate().await.unwrap().unwrap();
+    let first = activate(&app).await;
     let state = settled(&app, first.session_id, first.revision).await;
     assert!(context_types(&state).contains(&DIRECTORY));
     assert!(state
@@ -568,7 +519,7 @@ async fn prompting_granted_access_does_not_duplicate_discovery() {
     let gate = CaptureGate::new();
     *platform.menu_gate.lock().unwrap() = Some(gate.clone());
     let app = app(platform.clone());
-    let first = app.activate().await.unwrap().unwrap();
+    let first = activate(&app).await;
     for _ in 0..100 {
         if platform.menu_discoveries.load(Ordering::SeqCst) > 0 {
             break;
@@ -587,14 +538,11 @@ async fn missing_menu_locator_refreshes_the_current_session() {
     let platform = Arc::new(TestPlatform::default());
     with_menus(&platform, vec![sample_menu("Old", &["App", "Old"], true)]);
     let app = app(platform.clone());
-    let first = app.activate().await.unwrap().unwrap();
+    let first = activate(&app).await;
     let state = wait_for_title(&app, first.session_id, "Old").await;
     let old = state.candidates.iter().find(|c| c.title == "Old").unwrap();
     *platform.menu_items.lock().unwrap() = vec![sample_menu("New", &["App", "New"], true)];
-    let result = app
-        .execute(state.session_id, state.revision, old.id.clone())
-        .await
-        .unwrap();
+    let result = execute_candidate(&app, state.session_id, state.revision, old.id.clone()).await;
     assert!(!result.succeeded());
     let refreshed = wait_for_title(&app, first.session_id, "New").await;
     assert!(!refreshed.candidates.iter().any(|c| c.id == old.id));
@@ -612,7 +560,7 @@ async fn stale_discovery_cannot_replace_a_newer_session_or_its_cache() {
     let old_gate = CaptureGate::new();
     *platform.menu_gate.lock().unwrap() = Some(old_gate.clone());
     let app = app(platform.clone());
-    let first = app.activate().await.unwrap().unwrap();
+    let first = activate(&app).await;
     for _ in 0..100 {
         if platform.menu_discoveries.load(Ordering::SeqCst) > 0 {
             break;
@@ -621,7 +569,7 @@ async fn stale_discovery_cannot_replace_a_newer_session_or_its_cache() {
     }
     app.deactivate(first.session_id).unwrap();
     *platform.menu_items.lock().unwrap() = vec![sample_menu("New", &["App", "New"], true)];
-    let second = app.activate().await.unwrap().unwrap();
+    let second = activate(&app).await;
     wait_for_title(&app, second.session_id, "New").await;
     old_gate.release();
     tokio::time::sleep(Duration::from_millis(30)).await;
@@ -634,7 +582,7 @@ async fn stale_discovery_cannot_replace_a_newer_session_or_its_cache() {
     app.deactivate(second.session_id).unwrap();
     let gate = CaptureGate::new();
     *platform.menu_gate.lock().unwrap() = Some(gate.clone());
-    let third = app.activate().await.unwrap().unwrap();
+    let third = activate(&app).await;
     gate.release();
     assert!(third.candidates.iter().any(|c| c.title == "New"));
     assert!(!third.candidates.iter().any(|c| c.title == "Old"));
@@ -648,7 +596,7 @@ async fn captured_menu_handler_rejects_restarted_application_even_with_same_pid(
         vec![sample_menu("About", &["App", "About"], true)],
     );
     let app = app(platform.clone());
-    let first = app.activate().await.unwrap().unwrap();
+    let first = activate(&app).await;
     let state = wait_for_title(&app, first.session_id, "About").await;
     let candidate = state
         .candidates
@@ -656,10 +604,8 @@ async fn captured_menu_handler_rejects_restarted_application_even_with_same_pid(
         .find(|c| c.title == "About")
         .unwrap();
     *platform.menu_instance.lock().unwrap() = Some("restarted".into());
-    let result = app
-        .execute(state.session_id, state.revision, candidate.id.clone())
-        .await
-        .unwrap();
+    let result =
+        execute_candidate(&app, state.session_id, state.revision, candidate.id.clone()).await;
     assert!(!result.succeeded());
     assert!(result.notice().contains("instance changed"));
     assert_eq!(platform.menu_performs.load(Ordering::SeqCst), 0);
@@ -673,12 +619,12 @@ async fn failed_execution_refresh_supersedes_the_same_sessions_slow_scan() {
     });
     with_menus(&platform, vec![sample_menu("Old", &["App", "Old"], true)]);
     let app = app(platform.clone());
-    let warm = app.activate().await.unwrap().unwrap();
+    let warm = activate(&app).await;
     wait_for_title(&app, warm.session_id, "Old").await;
     app.deactivate(warm.session_id).unwrap();
     let gate = CaptureGate::new();
     *platform.menu_gate.lock().unwrap() = Some(gate.clone());
-    let state = app.activate().await.unwrap().unwrap();
+    let state = activate(&app).await;
     for _ in 0..100 {
         if platform.menu_discoveries.load(Ordering::SeqCst) >= 2 {
             break;
@@ -687,10 +633,7 @@ async fn failed_execution_refresh_supersedes_the_same_sessions_slow_scan() {
     }
     let old = state.candidates.iter().find(|c| c.title == "Old").unwrap();
     *platform.menu_items.lock().unwrap() = vec![sample_menu("New", &["App", "New"], true)];
-    let result = app
-        .execute(state.session_id, state.revision, old.id.clone())
-        .await
-        .unwrap();
+    let result = execute_candidate(&app, state.session_id, state.revision, old.id.clone()).await;
     assert!(!result.succeeded());
     wait_for_title(&app, state.session_id, "New").await;
     gate.release();
@@ -714,8 +657,7 @@ async fn hidden_menu_reappears_with_the_same_identity_when_enabled() {
     .id
     .clone();
     let app = app(platform.clone());
-    let state = app.activate().await.unwrap().unwrap();
-    let state = settled(&app, state.session_id, state.revision).await;
+    let state = activate_settled(&app).await;
     assert!(!state
         .candidates
         .iter()
@@ -724,7 +666,7 @@ async fn hidden_menu_reappears_with_the_same_identity_when_enabled() {
     let mut item = sample_menu("Save", &["File", "Save"], true);
     item.shortcut = Some("⌘S".into());
     *platform.menu_items.lock().unwrap() = vec![item];
-    let next = app.activate().await.unwrap().unwrap();
+    let next = activate(&app).await;
     let ready = wait_for_title(&app, next.session_id, "Save").await;
     let save = ready.candidates.iter().find(|c| c.title == "Save").unwrap();
     assert_eq!(save.command_id.as_ref(), Some(&expected));
@@ -738,12 +680,12 @@ async fn rescan_capabilities_reject_old_requests_even_when_business_id_is_reused
     save.identifiers[1] = Some("reused".into());
     with_menus(&platform, vec![save]);
     let app = app(platform.clone());
-    let warm = app.activate().await.unwrap().unwrap();
+    let warm = activate(&app).await;
     wait_for_title(&app, warm.session_id, "Save").await;
     app.deactivate(warm.session_id).unwrap();
     let gate = CaptureGate::new();
     *platform.menu_gate.lock().unwrap() = Some(gate.clone());
-    let old = app.activate().await.unwrap().unwrap();
+    let old = activate(&app).await;
     let save = old.candidates.iter().find(|c| c.title == "Save").unwrap();
     let mut delete = sample_menu("Delete", &["Tools", "Delete"], true);
     delete.identifiers[1] = Some("reused".into());
@@ -776,14 +718,10 @@ async fn reranking_preserves_the_current_menu_capability() {
         vec![sample_menu("Save", &["File", "Save"], true)],
     );
     let app = app(platform);
-    let first = app.activate().await.unwrap().unwrap();
+    let first = activate(&app).await;
     let first = wait_for_title(&app, first.session_id, "Save").await;
     let save = first.candidates.iter().find(|c| c.title == "Save").unwrap();
-    let next = app
-        .update_input(first.session_id, "Save".into(), first.revision + 1)
-        .await
-        .unwrap()
-        .unwrap();
+    let next = update_input(&app, first.session_id, "Save".into(), first.revision + 1).await;
     let next = settled(&app, first.session_id, next.revision).await;
     let filtered = next.candidates.iter().find(|c| c.title == "Save").unwrap();
     assert_eq!(save.id, filtered.id);
@@ -800,7 +738,7 @@ async fn sqlite_menu_history_is_quarantined_across_identity_transitions_and_reop
         "renamed-path",
         "same-path",
     ] {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = temp_dir();
         let database = dir.path().join("usage.db");
         let platform = Arc::new(TestPlatform::default());
         let identity = platform.frontmost_application().unwrap().unwrap();
@@ -843,7 +781,7 @@ async fn sqlite_menu_history_is_quarantined_across_identity_transitions_and_reop
             Box::new(SqliteUsageRepository::open(&database).unwrap()),
             vec![],
         );
-        let state = app.activate().await.unwrap().unwrap();
+        let state = activate(&app).await;
         wait_for_title(&app, state.session_id, &current.title).await;
         let state = settled(&app, state.session_id, state.revision).await;
         let candidate = state
@@ -852,11 +790,11 @@ async fn sqlite_menu_history_is_quarantined_across_identity_transitions_and_reop
             .find(|c| c.title == current.title)
             .unwrap();
         let score = candidate.score;
-        assert!(app
-            .execute(state.session_id, state.revision, candidate.id.clone())
-            .await
-            .unwrap()
-            .succeeded());
+        assert!(
+            execute_candidate(&app, state.session_id, state.revision, candidate.id.clone())
+                .await
+                .succeeded()
+        );
         app.deactivate(state.session_id).unwrap();
         drop(app);
         let mut history = SqliteUsageRepository::open(&database).unwrap();
@@ -882,7 +820,7 @@ async fn sqlite_menu_history_is_quarantined_across_identity_transitions_and_reop
             Box::new(SqliteUsageRepository::open(&database).unwrap()),
             vec![],
         );
-        let state = app.activate().await.unwrap().unwrap();
+        let state = activate(&app).await;
         wait_for_title(&app, state.session_id, &current.title).await;
         let state = settled(&app, state.session_id, state.revision).await;
         let candidate = state
@@ -909,7 +847,7 @@ fn queued_menu_execution_rechecks_the_discovery_before_calling_platform() {
                 vec![sample_menu("Save", &["File", "Save"], true)],
             );
             let app = app(platform.clone());
-            let state = app.activate().await.unwrap().unwrap();
+            let state = activate(&app).await;
             wait_for_title(&app, state.session_id, "Save").await;
             let state = settled(&app, state.session_id, state.revision).await;
             let save = state.candidates.iter().find(|c| c.title == "Save").unwrap();

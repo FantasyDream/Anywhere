@@ -18,6 +18,7 @@ pub struct WebPluginManifest {
     pub api_version: String,
     pub platforms: Vec<WebPlatform>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[cfg_attr(feature = "web-schema", schemars(skip))]
     pub entry: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background: Option<PluginBackground>,
@@ -61,6 +62,7 @@ pub enum WebPermission {
     #[serde(rename = "resources.read")]
     ResourcesRead {},
     #[serde(rename = "preview.open")]
+    #[cfg_attr(feature = "web-schema", schemars(skip))]
     PreviewOpen {},
 }
 
@@ -268,6 +270,7 @@ pub struct PluginBackground {
 #[serde(rename_all = "snake_case")]
 pub enum PluginRuntime {
     #[default]
+    #[cfg_attr(feature = "web-schema", schemars(skip))]
     Webview,
     Background,
     List,

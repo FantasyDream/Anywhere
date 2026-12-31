@@ -2,13 +2,13 @@
   "schemaVersion": 1,
   "id": "dev.anywhere.json-workspace",
   "name": "JSON Workspace",
-  "version": "0.7.4",
-  "apiVersion": "2",
+  "version": "0.8.0",
+  "apiVersion": "1",
   "platforms": [
     "macos",
     "windows"
   ],
-  "entry": "dist/index.html",
+  "entry": "dist/plugin.js",
   "permissions": [
     {
       "name": "context.read",
@@ -21,13 +21,34 @@
       "name": "clipboard.writeText"
     },
     {
-      "name": "storage.local"
+      "name": "storage.local",
+      "keys": [
+        "indent"
+      ]
+    }
+  ],
+  "storageKeys": [
+    "indent"
+  ],
+  "resolvers": [
+    {
+      "id": "json-document",
+      "accepts": [
+        "core.text"
+      ],
+      "produces": [
+        "plugin.dev.anywhere.json-workspace.json"
+      ]
     }
   ],
   "commands": [
     {
       "id": "open",
       "title": "JSON Workspace",
+      "localizedTitles": {
+        "en": "JSON Workspace",
+        "zh": "JSON 工作台"
+      },
       "keywords": [
         "json",
         "jsonpath",
@@ -40,15 +61,78 @@
       "accepts": [
         "plugin.dev.anywhere.json-workspace.json"
       ],
-      "entrypoint": "workspace",
-      "localizedTitles": {
-        "en": "JSON Workspace",
-        "zh": "JSON 工作台"
+      "inputPolicy": "optional",
+      "entrypoint": "open",
+      "runtime": "workspace",
+      "page": {
+        "modes": [
+          {
+            "id": "javascript",
+            "title": "JavaScript",
+            "localizedTitles": {
+              "en": "JavaScript",
+              "zh": "JavaScript"
+            },
+            "prefix": "this"
+          },
+          {
+            "id": "jsonpath",
+            "title": "JSONPath",
+            "localizedTitles": {
+              "en": "JSONPath",
+              "zh": "JSONPath"
+            },
+            "prefix": "$"
+          }
+        ],
+        "actions": [
+          {
+            "id": "copy-format",
+            "title": "Copy formatted",
+            "localizedTitles": {
+              "en": "Copy formatted",
+              "zh": "复制格式化"
+            },
+            "kind": "plugin"
+          },
+          {
+            "id": "copy-minify",
+            "title": "Copy minified",
+            "localizedTitles": {
+              "en": "Copy minified",
+              "zh": "复制压缩"
+            },
+            "kind": "plugin"
+          },
+          {
+            "id": "copy-escaped",
+            "title": "Copy escaped",
+            "localizedTitles": {
+              "en": "Copy escaped",
+              "zh": "复制转义"
+            },
+            "kind": "plugin"
+          },
+          {
+            "id": "copy-result",
+            "title": "Copy result",
+            "localizedTitles": {
+              "en": "Copy result",
+              "zh": "复制结果"
+            },
+            "kind": "copyResult"
+          }
+        ],
+        "debounceMs": 300
       }
     },
     {
       "id": "copy-format",
       "title": "Copy Formatted JSON",
+      "localizedTitles": {
+        "en": "Copy Formatted JSON",
+        "zh": "复制格式化 JSON"
+      },
       "keywords": [
         "json",
         "copy",
@@ -58,17 +142,17 @@
       "accepts": [
         "plugin.dev.anywhere.json-workspace.json"
       ],
-      "entrypoint": "copyFormatted",
-      "requireContext": true,
-      "runtime": "background",
-      "localizedTitles": {
-        "en": "Copy Formatted JSON",
-        "zh": "复制格式化 JSON"
-      }
+      "inputPolicy": "required",
+      "entrypoint": "copy-format",
+      "runtime": "background"
     },
     {
       "id": "copy-minify",
       "title": "Copy Minified JSON",
+      "localizedTitles": {
+        "en": "Copy Minified JSON",
+        "zh": "复制压缩 JSON"
+      },
       "keywords": [
         "json",
         "copy",
@@ -79,17 +163,17 @@
       "accepts": [
         "plugin.dev.anywhere.json-workspace.json"
       ],
-      "entrypoint": "copyMinified",
-      "requireContext": true,
-      "runtime": "background",
-      "localizedTitles": {
-        "en": "Copy Minified JSON",
-        "zh": "复制压缩 JSON"
-      }
+      "inputPolicy": "required",
+      "entrypoint": "copy-minify",
+      "runtime": "background"
     },
     {
       "id": "copy-escaped",
       "title": "Copy Escaped JSON",
+      "localizedTitles": {
+        "en": "Copy Escaped JSON",
+        "zh": "复制转义 JSON"
+      },
       "keywords": [
         "json",
         "copy",
@@ -99,28 +183,9 @@
       "accepts": [
         "plugin.dev.anywhere.json-workspace.json"
       ],
-      "entrypoint": "copyEscaped",
-      "requireContext": true,
-      "runtime": "background",
-      "localizedTitles": {
-        "en": "Copy Escaped JSON",
-        "zh": "复制转义 JSON"
-      }
+      "inputPolicy": "required",
+      "entrypoint": "copy-escaped",
+      "runtime": "background"
     }
-  ],
-  "background": {
-    "entry": "dist/background.js",
-    "resolvers": [
-      {
-        "id": "json-document",
-        "accepts": [
-          "core.text"
-        ],
-        "produces": [
-          "plugin.dev.anywhere.json-workspace.json"
-        ],
-        "entrypoint": "resolve"
-      }
-    ]
-  }
+  ]
 }

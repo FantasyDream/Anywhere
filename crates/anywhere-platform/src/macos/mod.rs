@@ -6,11 +6,13 @@
 mod aliases;
 mod application;
 mod automation;
+mod ax;
 mod browser;
-mod clipboard;
+pub(crate) mod clipboard;
 mod editor;
 mod finder;
-pub(crate) mod native;
+mod icons;
+mod identity;
 mod shell;
 
 use crate::{
@@ -22,21 +24,13 @@ use crate::{
     ClipboardHost, ContextReader, FileSearchHost, GitHost, GitOperation, GitOutput,
     InstalledApplications, MenuHost, ResourceOpener,
 };
-use anyhow::{Context, Result};
-use std::{
-    ffi::CString,
-    path::{Path, PathBuf},
-};
+use anyhow::Result;
+use std::path::{Path, PathBuf};
 
 /// The macOS implementation of the platform port.
 pub struct MacOsPlatform;
 
 mod file_search;
-
-pub(crate) use file_search::{
-    DEFAULT_ENGINE as DEFAULT_FILE_SEARCH_ENGINE,
-    SUPPORTED_ENGINES as SUPPORTED_FILE_SEARCH_ENGINES,
-};
 
 impl FileSearchHost for MacOsPlatform {
     fn file_search_supported(&self) -> bool {
@@ -44,11 +38,11 @@ impl FileSearchHost for MacOsPlatform {
     }
 
     fn supported_file_search_engines(&self) -> &'static [crate::FileSearchEngine] {
-        file_search::SUPPORTED_ENGINES
+        crate::supported_file_search_engines()
     }
 
     fn default_file_search_engine(&self) -> crate::FileSearchEngine {
-        file_search::DEFAULT_ENGINE
+        crate::default_file_search_engine()
     }
 
     fn search_provisional(
@@ -93,13 +87,13 @@ impl ApplicationHost for MacOsPlatform {
         application::launch_application(path)
     }
     fn application_icon(&self, path: &str, size: u32) -> Result<Option<Vec<u8>>> {
-        application::application_icon(path, size)
+        icons::application_icon(path, size)
     }
     fn application_icon_bgra(&self, path: &str, size: u32) -> Result<Option<crate::RawIconImage>> {
-        application::application_icon_bgra(path, size)
+        icons::application_icon_bgra(path, size)
     }
     fn file_icon_bgra(&self, path: &str, size: u32) -> Result<Option<crate::RawIconImage>> {
-        application::file_icon_bgra(path, size)
+        icons::file_icon_bgra(path, size)
     }
     fn application_version(&self, bundle_id: &str) -> Option<String> {
         application::application_version(bundle_id)
@@ -156,12 +150,12 @@ impl ContextReader for MacOsPlatform {
         }
     }
     fn selected_text(&self, application: &ApplicationInfo) -> Result<Option<String>> {
-        application::selected_text(application)
+        ax::selected_text(application)
     }
     fn file_selection_supported(&self, application: &ApplicationInfo) -> bool {
         application.bundle_id == "com.apple.finder"
     }
-    fn finder_selected_paths(&self, application: &ApplicationInfo) -> Result<Vec<PathBuf>> {
+    fn selected_file_paths(&self, application: &ApplicationInfo) -> Result<Vec<PathBuf>> {
         finder::selected_paths(application)
     }
     fn browser_current_url_supported(&self, application: &ApplicationInfo) -> bool {
@@ -207,17 +201,17 @@ impl ResourceOpener for MacOsPlatform {
 
 impl MenuHost for MacOsPlatform {
     fn accessibility_trusted(&self, prompt: bool) -> bool {
-        application::accessibility_trusted(prompt)
+        ax::accessibility_trusted(prompt)
     }
     fn discover_menu_actions(&self, app: &ApplicationInfo) -> Result<crate::MenuDiscovery> {
-        application::discover_menu_actions(app)
+        ax::discover_menu_actions(app)
     }
     fn perform_menu_action(
         &self,
         app: &ApplicationInfo,
         locator: &crate::MenuLocator,
     ) -> Result<()> {
-        application::perform_menu_action(app, locator)
+        ax::perform_menu_action(app, locator)
     }
 }
 
@@ -253,9 +247,4 @@ impl BrowserWorkbenchHost for MacOsPlatform {
     ) -> Result<()> {
         browser::open_url_in_profile(browser, profile_id, url)
     }
-}
-
-fn c_path(path: &str) -> Result<CString> {
-    let value = CString::new(path).with_context(|| format!("path is not valid C: {path}"))?;
-    Ok(value)
 }

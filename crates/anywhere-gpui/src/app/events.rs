@@ -16,7 +16,7 @@ use std::{
 };
 
 pub(super) fn install_status_and_shell_events(
-    launcher_window: AnyWindowHandle,
+    _launcher_window: AnyWindowHandle,
     shell: &gpui_kit::Entity<ProductShell>,
     status_actions: tokio::sync::mpsc::Sender<StatusItemAction>,
     cx: &mut GpuiApp,
@@ -70,21 +70,17 @@ pub(super) fn install_status_and_shell_events(
                             cx.background_executor()
                                 .timer(Duration::from_millis(0))
                                 .await;
-                            let opened = shell
+                            let opened = match shell
                                 .update(cx, |shell, cx| shell.open_tasks_window(Some(task_id), cx))
-                                .unwrap_or(false);
+                            {
+                                Ok(opened) => opened.await,
+                                Err(_) => false,
+                            };
                             if opened {
                                 crate::platform::activate_window_after_update(TASKS_WINDOW_TITLE);
                             }
                         })
                         .detach();
-                    }
-                    LauncherEvent::WebViewEscapeRequested => {
-                        let _ = launcher_window.update(cx, |_, window, cx| {
-                            let _ = shell.launcher.update(cx, |launcher, cx| {
-                                launcher.handle_web_view_escape_from_platform(window, cx)
-                            });
-                        });
                     }
                     LauncherEvent::QuitRequested => cx.quit(),
                     LauncherEvent::PreferencesApplied {
@@ -142,10 +138,88 @@ pub(super) fn install_status_and_shell_events(
     });
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum MainWindowPresentation {
+    Launcher,
+    Settings,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum PostShowFocus {
+    None,
+    ActiveEditor,
+    SettingsNavigation,
+}
+
+pub(super) fn should_apply_main_presentation(
+    window: AnyWindowHandle,
+    launcher: &Entity<LauncherView>,
+    epoch: &AtomicU64,
+    target_epoch: u64,
+    cx: &mut gpui_kit::AsyncApp,
+) -> bool {
+    if epoch.load(Ordering::Acquire) != target_epoch {
+        return false;
+    }
+    window
+        .update(cx, |_, _, cx| {
+            let view = launcher.read(cx);
+            view.window_handle() == window && view.is_presented()
+        })
+        .unwrap_or(false)
+}
+
+pub(super) async fn present_main_window(
+    window: AnyWindowHandle,
+    launcher: &Entity<LauncherView>,
+    epoch: &Arc<AtomicU64>,
+    initial_delay: Duration,
+    mode: MainWindowPresentation,
+    focus: PostShowFocus,
+    cx: &mut gpui_kit::AsyncApp,
+) {
+    let target_epoch = epoch.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
+    if !initial_delay.is_zero() {
+        cx.background_executor().timer(initial_delay).await;
+    }
+    if !should_apply_main_presentation(window, launcher, epoch, target_epoch, cx) {
+        return;
+    }
+    let (configured, label) = match mode {
+        MainWindowPresentation::Launcher => (
+            crate::platform::configure_main_window(PRODUCT_NAME),
+            "launcher_window_configuration_failed",
+        ),
+        MainWindowPresentation::Settings => (
+            crate::platform::configure_settings_window(PRODUCT_NAME),
+            "settings_window_configuration_failed",
+        ),
+    };
+    if !configured {
+        tracing::warn!("{label}");
+    }
+    crate::platform::show_main_window();
+    if focus == PostShowFocus::None {
+        return;
+    }
+    cx.background_executor()
+        .timer(Duration::from_millis(40))
+        .await;
+    if !should_apply_main_presentation(window, launcher, epoch, target_epoch, cx) {
+        return;
+    }
+    let _ = update_launcher(window, launcher, cx, |launcher, window, cx| match focus {
+        PostShowFocus::None => {}
+        PostShowFocus::ActiveEditor => launcher.refocus_active_editor(window, cx),
+        PostShowFocus::SettingsNavigation => launcher.focus_settings_navigation(window, cx),
+    });
+}
+
 pub(super) fn spawn_status_action_loop(
     mut status_receiver: tokio::sync::mpsc::Receiver<StatusItemAction>,
     status_window: AnyWindowHandle,
     status_shell: gpui_kit::Entity<ProductShell>,
+    activation_epoch: Arc<AtomicU64>,
     cx: &mut GpuiApp,
 ) {
     let launcher = status_shell.read(cx).launcher.clone();
@@ -171,24 +245,21 @@ pub(super) fn spawn_status_action_loop(
                     // The status callback still runs while AppKit owns the menu
                     // tracking loop. Let that menu close before activating an
                     // Accessory app, or macOS rejects the activation request.
-                    cx.background_executor()
-                        .timer(Duration::from_millis(80))
-                        .await;
-                    if !crate::platform::configure_main_window(PRODUCT_NAME) {
-                        tracing::warn!("launcher_window_configuration_failed");
-                    }
-                    crate::platform::show_main_window();
-                    cx.background_executor()
-                        .timer(Duration::from_millis(40))
-                        .await;
-                    let _ =
-                        update_launcher(status_window, &launcher, cx, |launcher, window, cx| {
-                            launcher.refocus_active_editor(window, cx)
-                        });
+                    present_main_window(
+                        status_window,
+                        &launcher,
+                        &activation_epoch,
+                        Duration::from_millis(80),
+                        MainWindowPresentation::Launcher,
+                        PostShowFocus::ActiveEditor,
+                        cx,
+                    )
+                    .await;
                 }
                 StatusItemAction::OpenTasks => {
-                    let opened =
-                        status_shell.update(cx, |shell, cx| shell.open_tasks_window(None, cx));
+                    let opened = status_shell
+                        .update(cx, |shell, cx| shell.open_tasks_window(None, cx))
+                        .await;
                     if !opened {
                         continue;
                     }
@@ -208,20 +279,16 @@ pub(super) fn spawn_status_action_loop(
                     if !opened {
                         continue;
                     }
-                    cx.background_executor()
-                        .timer(Duration::from_millis(80))
-                        .await;
-                    if !crate::platform::configure_settings_window(PRODUCT_NAME) {
-                        tracing::warn!("settings_window_configuration_failed");
-                    }
-                    crate::platform::show_main_window();
-                    cx.background_executor()
-                        .timer(Duration::from_millis(40))
-                        .await;
-                    let _ =
-                        update_launcher(status_window, &launcher, cx, |launcher, window, cx| {
-                            launcher.focus_settings_navigation(window, cx)
-                        });
+                    present_main_window(
+                        status_window,
+                        &launcher,
+                        &activation_epoch,
+                        Duration::from_millis(80),
+                        MainWindowPresentation::Settings,
+                        PostShowFocus::SettingsNavigation,
+                        cx,
+                    )
+                    .await;
                 }
                 StatusItemAction::Quit => {
                     let _ =
@@ -330,6 +397,7 @@ pub(super) fn install_global_hotkeys(
     cx: &mut gpui_kit::AsyncApp,
     window_handle: AnyWindowHandle,
     shell: &Entity<ProductShell>,
+    activation_epoch: Arc<AtomicU64>,
 ) {
     let (event_sender, mut event_receiver) = tokio::sync::mpsc::channel(64);
     global_hotkey::GlobalHotKeyEvent::set_event_handler(Some(move |event| {
@@ -355,40 +423,49 @@ pub(super) fn install_global_hotkeys(
                 continue;
             };
             let hotkey_started = std::time::Instant::now();
-            let should_show = update_launcher(
-                window_handle,
-                &launcher,
-                cx,
-                |launcher, window, cx| match action {
-                    HotKeyAction::CurrentApp => launcher.activate_from_hotkey(
-                        anywhere_protocol::InputMode::Environment,
-                        window,
-                        cx,
-                    ),
-                    HotKeyAction::Universal => launcher.activate_from_hotkey(
-                        anywhere_protocol::InputMode::Search,
-                        window,
-                        cx,
-                    ),
-                    HotKeyAction::ExecuteAction(binding) => {
-                        launcher.activate_action_shortcut(binding, window, cx)
-                    }
-                },
-            )
-            .unwrap_or(false);
+            let (should_show, wait_frontmost) =
+                update_launcher(window_handle, &launcher, cx, |launcher, window, cx| {
+                    let before = launcher.live_session_id();
+                    let should_show = match action {
+                        HotKeyAction::CurrentApp => launcher.activate_from_hotkey(
+                            anywhere_protocol::InputMode::Environment,
+                            window,
+                            cx,
+                        ),
+                        HotKeyAction::Universal => launcher.activate_from_hotkey(
+                            anywhere_protocol::InputMode::Search,
+                            window,
+                            cx,
+                        ),
+                        HotKeyAction::ExecuteAction(binding) => {
+                            launcher.activate_action_shortcut(binding, window, cx)
+                        }
+                    };
+                    let after = launcher.live_session_id();
+                    let wait_frontmost = if should_show && after != before {
+                        after.and_then(|session_id| launcher.wait_for_frontmost(session_id))
+                    } else {
+                        None
+                    };
+                    (should_show, wait_frontmost)
+                })
+                .unwrap_or((false, None));
             if !should_show {
                 continue;
             }
-            if !crate::platform::configure_main_window(PRODUCT_NAME) {
-                tracing::warn!("launcher_window_configuration_failed");
+            if let Some(wait) = wait_frontmost {
+                let _ = wait.await;
             }
-            crate::platform::show_main_window();
-            cx.background_executor()
-                .timer(Duration::from_millis(40))
-                .await;
-            let _ = update_launcher(window_handle, &launcher, cx, |launcher, window, cx| {
-                launcher.refocus_active_editor(window, cx);
-            });
+            present_main_window(
+                window_handle,
+                &launcher,
+                &activation_epoch,
+                Duration::ZERO,
+                MainWindowPresentation::Launcher,
+                PostShowFocus::ActiveEditor,
+                cx,
+            )
+            .await;
             tracing::debug!(
                 hotkey_to_visible_ms = hotkey_started.elapsed().as_secs_f64() * 1000.0,
                 "hotkey_to_visible_ms"

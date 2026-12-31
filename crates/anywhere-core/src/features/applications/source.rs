@@ -3,7 +3,7 @@
 //! Applications are matched, ranked and presented through exactly the same pipeline as
 //! actions; the search engine has no application branch. The only thing this source owns
 //! is what an application looks like and how it is matched.
-use crate::core::context::{ContextSource, ResolvedContext};
+use crate::core::context::ContextSource;
 use crate::core::ranking::score::{self, UsageStats};
 use crate::core::search::candidate::Candidate;
 use crate::core::search::candidate_source::{CandidateSource, SearchContext};
@@ -55,7 +55,10 @@ impl CandidateSource for ApplicationSource<'_> {
             return Vec::new();
         }
         let mut candidates = Vec::new();
-        for application in self.applications {
+        for (index, application) in self.applications.iter().enumerate() {
+            if index & 31 == 0 && search.is_cancelled() {
+                return Vec::new();
+            }
             // The bundle id is an identifier, not a name: a two-letter query must not
             // surface every app whose id contains those letters. Reverse-DNS noise is
             // stripped so matching happens on the part that identifies the app.
@@ -153,19 +156,3 @@ pub fn application_candidate_id(bundle_id: &str, path: &str) -> String {
         crate::core::ranking::usage::application_usage_id(bundle_id)
     )
 }
-
-/// Convenience for callers that only need the identifier a query should match.
-pub fn search_fields<'a>(
-    application: &'a IndexedApplication,
-    identifier: &'a str,
-) -> crate::core::search::query::SearchFields {
-    crate::core::search::query::SearchFields::new(
-        &application.name,
-        &application.aliases,
-        &application.keywords,
-    )
-    .with_metadata(&[identifier])
-}
-
-/// Re-exported so a feature can describe its own contexts without importing protocol types.
-pub type FeatureContext = ResolvedContext;

@@ -1,39 +1,46 @@
 'use strict';
 
-const vscode = require('vscode');
 const {EditorBridgePublisher} = require('./bridge.cjs');
 
 const HEARTBEAT_INTERVAL_MS = 25_000;
 
 let activePublisher = null;
 
-function publishCurrentState(publisher) {
+function getVscode() {
+  return require('vscode');
+}
+
+function publishCurrentState(publisher, api = getVscode()) {
   const report = publisher.buildReport({
-    appName: vscode.env.appName,
-    uriScheme: vscode.env.uriScheme,
-    appRoot: vscode.env.appRoot,
-    sessionId: vscode.env.sessionId,
-    remoteName: vscode.env.remoteName,
-    windowFocused: vscode.window.state.focused,
-    workspaceName: vscode.workspace.name,
-    workspaceFile: vscode.workspace.workspaceFile,
-    workspaceFolders: vscode.workspace.workspaceFolders,
-    activeEditorUri: vscode.window.activeTextEditor?.document?.uri,
+    appName: api.env.appName,
+    uriScheme: api.env.uriScheme,
+    appRoot: api.env.appRoot,
+    sessionId: api.env.sessionId,
+    remoteName: api.env.remoteName,
+    windowFocused: api.window.state.focused,
+    workspaceName: api.workspace.name,
+    workspaceFile: api.workspace.workspaceFile,
+    workspaceFolders: api.workspace.workspaceFolders,
+    activeEditorUri: api.window.activeTextEditor?.document?.uri,
   });
   if (report) {
     try {
       publisher.publish(report);
     } catch {
+      publisher.removeSession();
       // Never disrupt editor editing flows if the bridge directory is unavailable.
     }
+  } else {
+    publisher.removeSession();
   }
 }
 
 function activate(context) {
+  const vscode = getVscode();
   const publisher = new EditorBridgePublisher();
   activePublisher = publisher;
 
-  const refresh = () => publishCurrentState(publisher);
+  const refresh = () => publishCurrentState(publisher, vscode);
   refresh();
 
   const timer = setInterval(refresh, HEARTBEAT_INTERVAL_MS);
@@ -71,4 +78,5 @@ function deactivate() {
 module.exports = {
   activate,
   deactivate,
+  publishCurrentState,
 };

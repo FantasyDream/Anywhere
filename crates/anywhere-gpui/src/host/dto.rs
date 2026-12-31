@@ -1,3 +1,7 @@
+pub use anywhere_core::application::native_plugins::{
+    NativePackageStatus as NativePackage, NativeWorkspaceVersion as PluginWorkspaceVersion,
+    SameNativePackageVersion as NativePackageSameVersion,
+};
 pub use anywhere_core::application::ActivationInput;
 pub use anywhere_core::features::application_history::model::SourceInstallation as AppHistoryInstallation;
 pub use anywhere_core::features::browser::model::{
@@ -8,24 +12,28 @@ pub use anywhere_core::features::browser::model::{
     BrowserWorkbenchInput as BrowserWorkbenchRouteInput,
     BrowserWorkbenchSnapshot as BrowserWorkbenchViewSnapshot,
 };
+pub use anywhere_core::features::clipboard::history::HistoryItem as ClipboardItem;
 pub use anywhere_core::features::preview::PreviewResource as PreviewFile;
 use anywhere_core::features::{
     application_history::model::{Notice as HistoryNotice, SourceMode},
     clipboard::service::HistoryNotice as ClipboardNotice,
 };
 pub use anywhere_platform::{BrowserKind, BrowserTabTarget};
+pub use anywhere_protocol::native_bridge::{
+    NativeDiagnostic as PluginWorkspaceDiagnostic,
+    NativeDiagnosticTarget as PluginWorkspaceDiagnosticTarget,
+    NativeHighlightSpan as PluginWorkspaceSpan, NativeSelection as PluginWorkspaceSelection,
+    NativeSelectionDirection as PluginWorkspaceSelectionDirection,
+    NativeTokenKind as PluginWorkspaceTokenKind,
+};
+pub use anywhere_protocol::native_plugin::{
+    NativeAction as PluginWorkspaceAction, NativeActionKind as PluginWorkspaceActionKind,
+    NativeCommandRuntime as NativePackageCommandRuntime, NativeMode as PluginWorkspaceMode,
+    NativePermission as NativePackagePermission, NativeWorkspacePage as PluginWorkspacePage,
+};
 use anywhere_protocol::ExecutionSessionStatus;
 use gpui_kit::SharedString;
-use std::path::PathBuf;
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ClipboardItem {
-    pub id: i64,
-    pub summary: String,
-    pub kind: String,
-    pub copied_at_ms: i64,
-    pub byte_count: usize,
-}
+use std::{collections::BTreeMap, path::PathBuf};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClipboardSnapshot {
@@ -104,6 +112,7 @@ pub struct ExecutionDetail {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WebPackage {
+    pub source_id: String,
     pub id: String,
     pub name: String,
     pub version: String,
@@ -118,38 +127,35 @@ pub struct WebPackage {
     pub open_action_id: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct WebPackageReview {
-    pub token: String,
-    pub id: String,
-    pub name: String,
-    pub version: String,
-    pub digest: String,
-    pub permissions: Vec<String>,
-    pub updating: bool,
-    pub same_version: Option<anywhere_core::application::web_plugins::SameWebPackageVersion>,
-    pub details: WebReviewDetails,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct WebReviewDetails {
-    pub command_count: usize,
-    pub commands: Vec<(String, std::collections::BTreeMap<String, String>)>,
-    pub resolver_count: usize,
-    pub background_actions: usize,
-    pub added: Vec<String>,
-    pub removed: Vec<String>,
-    pub scope_changes: Vec<(String, String)>,
-    pub data_to_url: bool,
-    pub any_origin: bool,
-    pub insecure_http: bool,
-}
+pub use anywhere_core::application::native_plugins::NativePackageReview;
+pub use anywhere_core::application::web_plugins::WebPackageReview;
+pub use anywhere_protocol::native_plugin::NativeCommand as NativePackageCommand;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct WebDocument {
-    pub handle: String,
-    pub origin: String,
-    pub entry: String,
+pub struct PluginWorkspace {
+    pub invocation_id: String,
+    pub session_id: u32,
     pub title: String,
-    pub builtin: bool,
+    pub localized_titles: BTreeMap<String, String>,
+    pub page: PluginWorkspacePage,
+    pub generation: u64,
+    pub content_version: u64,
+    pub input: String,
+    pub output: Option<String>,
+    pub mode: String,
+    pub formula: String,
+    pub formulas: BTreeMap<String, String>,
+    pub indentation: u8,
+    pub selection: PluginWorkspaceSelection,
+    pub spans: Vec<PluginWorkspaceSpan>,
+    pub output_spans: Vec<PluginWorkspaceSpan>,
+    pub count: Option<u32>,
+    pub diagnostics: Vec<PluginWorkspaceDiagnostic>,
+    pub blocks: Vec<anywhere_protocol::native_bridge::NativeBlock>,
+    pub busy_action_id: Option<String>,
+    pub composing: bool,
+    pub edited: bool,
+    pub cleared: bool,
+    pub can_copy_result: bool,
+    pub can_open_standalone: bool,
 }

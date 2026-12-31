@@ -3,13 +3,16 @@
   "apiVersion": "2",
   "id": "dev.example.selected-csv",
   "name": "Selected CSV",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "platforms": ["macos", "windows"],
-  "entry": "dist/index.html",
+  "background": {
+    "entry": "dist/background.js",
+    "resolvers": []
+  },
   "permissions": [
     {"name": "context.read", "types": ["core.file"]},
     {"name": "resources.read"},
-    {"name": "preview.open"}
+    {"name": "clipboard.writeText"}
   ],
   "commands": [{
     "id": "open",
@@ -17,6 +20,7 @@
     "localizedTitles": {"zh": "查看所选 CSV"},
     "accepts": ["core.file"],
     "requireContext": true,
+    "runtime": "list",
     "entrypoint": "csv"
   }]
 }

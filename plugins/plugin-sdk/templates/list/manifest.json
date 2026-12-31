@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "id": "dev.example.phrase-list",
+  "name": "Phrase List",
+  "version": "0.1.0",
+  "apiVersion": "2",
+  "platforms": ["macos", "windows"],
+  "permissions": [
+    {"name": "clipboard.writeText"}
+  ],
+  "background": {
+    "entry": "dist/background.js",
+    "resolvers": []
+  },
+  "commands": [{
+    "id": "phrases",
+    "title": "Phrase List",
+    "keywords": ["phrase", "copy"],
+    "runtime": "list",
+    "entrypoint": "phrases"
+  }]
+}

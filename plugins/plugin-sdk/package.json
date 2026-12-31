@@ -13,33 +13,33 @@
         "types": "./dist/background.d.ts",
         "default": "./dist/background.js"
       },
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
+      "types": "./dist/background.d.ts",
+      "import": "./dist/background.js"
     },
-    "./styles/controls.css": "./styles/controls.css",
+    "./native": {
+      "types": "./dist/native.d.ts",
+      "import": "./dist/native.js"
+    },
+    "./native-builder": "./tools/native.mjs",
     "./styles/fonts.css": "./styles/fonts.css",
     "./styles/tokens.css": "./styles/tokens.css",
-    "./mock": {
-      "types": "./dist/mock.d.ts",
-      "import": "./dist/mock.js"
-    },
-    "./mock/palettes.css": "./tools/mock-palettes.css",
     "./mock/background": {
       "types": "./tools/background-mock.d.mts",
       "import": "./tools/background-mock.mjs"
     }
   },
-  "types": "./dist/index.d.ts",
+  "types": "./dist/background.d.ts",
   "files": [
     "dist",
-    "styles",
+    "styles/fonts.css",
+    "styles/tokens.css",
     "tools",
     "schemas",
     "templates",
     "README.md"
   ],
   "scripts": {
-    "build": "tsc",
+    "build": "node --input-type=module -e \"import {rmSync} from 'node:fs';rmSync('dist',{recursive:true,force:true})\" && tsc",
     "check": "tsc --noEmit",
     "test": "node --test test/*.test.mjs",
     "prepack": "npm run build && node tools/copy-schemas.mjs"

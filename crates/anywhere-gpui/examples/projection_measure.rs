@@ -66,7 +66,7 @@ fn candidate(index: usize) -> CandidatePresentation {
     }
 }
 
-fn state(candidates: Arc<Vec<CandidatePresentation>>, snapshot_seq: u32) -> LauncherState {
+fn state(candidates: anywhere_protocol::CandidateList, snapshot_seq: u32) -> LauncherState {
     LauncherState {
         input: "operation".into(),
         file_search: Some(Default::default()),
@@ -96,7 +96,8 @@ fn timing(mut operation: impl FnMut(usize)) -> serde_json::Value {
 }
 
 fn main() {
-    let candidates = Arc::new((0..CANDIDATES).map(candidate).collect::<Vec<_>>());
+    let candidates =
+        anywhere_protocol::CandidateList::from((0..CANDIDATES).map(candidate).collect::<Vec<_>>());
     let mut metadata_model = LauncherModel::preview(Locale::En);
     let initial = Arc::new(state(candidates.clone(), 0));
     let base = LIVE.load(Ordering::Relaxed);

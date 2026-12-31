@@ -56,22 +56,30 @@ pub(super) fn failure(id: Option<&str>, error: WebError) -> String {
 }
 
 impl RpcState {
-    pub fn begin_text(&mut self, bytes: usize) -> WebResult<Value> {
+    fn begin_transfer(
+        &mut self,
+        build: impl FnOnce(String, Instant) -> Transfer,
+    ) -> WebResult<String> {
         self.prune();
         if self.transfer.is_some() {
             return Err(WebError::new(WebErrorCode::Busy));
         }
+        let id = super::token().map_err(|_| WebError::new(WebErrorCode::HostFailure))?;
+        let expires = Instant::now() + Duration::from_millis(REQUEST_TIMEOUT_MS);
+        self.transfer = Some(build(id.clone(), expires));
+        Ok(id)
+    }
+    pub fn begin_text(&mut self, bytes: usize) -> WebResult<Value> {
         if bytes > MAX_TEXT_BYTES {
             return Err(WebError::new(WebErrorCode::TooLarge));
         }
-        let id = super::token().map_err(|_| WebError::new(WebErrorCode::HostFailure))?;
-        self.transfer = Some(Transfer::Upload {
-            id: id.clone(),
+        let id = self.begin_transfer(|id, expires| Transfer::Upload {
+            id,
             bytes,
             sequence: 0,
             text: String::new(),
-            expires: Instant::now() + Duration::from_millis(REQUEST_TIMEOUT_MS),
-        });
+            expires,
+        })?;
         Ok(json!({"ticket":id}))
     }
     pub fn push_text(&mut self, ticket: &str, index: u32, chunk: &str) -> WebResult<Value> {
@@ -156,19 +164,14 @@ impl RpcState {
                 "{{\"requestId\":\"{request_id}\",\"result\":{{\"value\":{payload}}}}}"
             ));
         }
-        self.prune();
-        if self.transfer.is_some() {
-            return Err(WebError::new(WebErrorCode::Busy));
-        }
-        let id = super::token().map_err(|_| WebError::new(WebErrorCode::HostFailure))?;
         let bytes = payload.len();
-        self.transfer = Some(Transfer::Download {
-            id: id.clone(),
+        let id = self.begin_transfer(|id, expires| Transfer::Download {
+            id,
             sequence: 0,
             offset: 0,
             text: payload,
-            expires: Instant::now() + Duration::from_millis(REQUEST_TIMEOUT_MS),
-        });
+            expires,
+        })?;
         Ok(
             json!({"requestId":request_id,"result":{"transfer":{"ticket":id,"bytes":bytes}}})
                 .to_string(),

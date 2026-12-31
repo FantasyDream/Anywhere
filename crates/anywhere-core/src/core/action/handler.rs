@@ -13,6 +13,7 @@ pub struct ExecutionOutput {
     pub close_window: bool,
     pub process: Option<anywhere_platform::process::ProcessRequest>,
     pub web_command: Option<super::web_command::WebCommandRef>,
+    pub native_command: Option<super::descriptor::NativePluginCommandRef>,
 }
 
 impl ExecutionOutput {
@@ -23,6 +24,7 @@ impl ExecutionOutput {
             close_window: true,
             process: None,
             web_command: None,
+            native_command: None,
         }
     }
 
@@ -33,6 +35,7 @@ impl ExecutionOutput {
             close_window: false,
             process: None,
             web_command: None,
+            native_command: None,
         }
     }
 
@@ -43,6 +46,7 @@ impl ExecutionOutput {
             close_window: false,
             process: None,
             web_command: None,
+            native_command: None,
         }
     }
 
@@ -53,6 +57,7 @@ impl ExecutionOutput {
             close_window: true,
             process: Some(request),
             web_command: None,
+            native_command: None,
         }
     }
 
@@ -63,6 +68,18 @@ impl ExecutionOutput {
             close_window: false,
             process: None,
             web_command: Some(command),
+            native_command: None,
+        }
+    }
+
+    pub fn native(command: super::descriptor::NativePluginCommandRef) -> Self {
+        Self {
+            text: None,
+            view: None,
+            close_window: false,
+            process: None,
+            web_command: None,
+            native_command: Some(command),
         }
     }
 }

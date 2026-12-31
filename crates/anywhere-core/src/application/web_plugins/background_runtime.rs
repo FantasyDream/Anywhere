@@ -1,10 +1,13 @@
 //! One bounded job, one VM. No timers, filesystem, network or dynamic module loader.
+use crate::application::js_sandbox::{
+    record_pause, ExceptionPolicy, RunError::Rejected, SandboxError, SandboxVm,
+};
 use anywhere_protocol::web_bridge::*;
-use rquickjs::{Context, Function, Module, Promise, Runtime};
+use rquickjs::{Function, Module, Promise};
 use serde_json::{json, Value};
 use std::fmt;
 use std::sync::{
-    atomic::{AtomicU64, AtomicU8, Ordering},
+    atomic::{AtomicU64, Ordering},
     Arc,
 };
 use std::time::{Duration, Instant};
@@ -74,85 +77,18 @@ impl fmt::Display for BackgroundError {
 
 impl std::error::Error for BackgroundError {}
 
-fn dev_stack_enabled() -> bool {
-    cfg!(debug_assertions) || std::env::var_os("ANYWHERE_DATA_DIR").is_some()
-}
-
-fn sanitize_stack(raw: &str) -> Option<String> {
-    let mut out = String::new();
-    for line in raw
-        .lines()
-        .map(str::trim)
-        .filter(|line| line.starts_with("at "))
-        .take(8)
-    {
-        let cleaned: String = line.chars().filter(|ch| !ch.is_control()).collect();
-        if cleaned.is_empty() {
-            continue;
-        }
-        if !out.is_empty() {
-            out.push_str("; ");
-        }
-        out.push_str(&cleaned);
-        if out.len() >= 1024 {
-            break;
+impl From<SandboxError> for BackgroundError {
+    fn from(error: SandboxError) -> Self {
+        match error {
+            SandboxError::Cancelled => BackgroundFailure::Cancelled.into(),
+            SandboxError::CpuBudgetExceeded => BackgroundFailure::CpuBudgetExceeded.into(),
+            SandboxError::MemoryLimit => BackgroundFailure::MemoryLimit.into(),
+            SandboxError::ScriptException(stack) => Self {
+                failure: BackgroundFailure::ScriptException,
+                stack,
+            },
         }
     }
-    if out.is_empty() {
-        return None;
-    }
-    if out.len() > 1024 {
-        let mut end = 1024;
-        while !out.is_char_boundary(end) {
-            end -= 1;
-        }
-        out.truncate(end);
-    }
-    Some(out)
-}
-
-enum RunOutcome {
-    Ok(Value),
-    Err(BackgroundError),
-    InspectException,
-}
-
-fn classify_error(error: rquickjs::Error, interrupt: &AtomicU8) -> RunOutcome {
-    match interrupt.load(Ordering::Relaxed) {
-        1 => return RunOutcome::Err(BackgroundFailure::Cancelled.into()),
-        2 => return RunOutcome::Err(BackgroundFailure::CpuBudgetExceeded.into()),
-        _ => {}
-    }
-    if matches!(error, rquickjs::Error::Allocation) {
-        return RunOutcome::Err(BackgroundFailure::MemoryLimit.into());
-    }
-    if matches!(error, rquickjs::Error::Exception) {
-        return RunOutcome::InspectException;
-    }
-    RunOutcome::Err(BackgroundFailure::ScriptException.into())
-}
-
-fn inspect_exception(ctx: &rquickjs::Ctx<'_>) -> BackgroundError {
-    let exception = ctx.catch();
-    // QuickJS throws JS_NULL when heap exhaustion prevents allocating InternalError.
-    if exception.is_null() {
-        return BackgroundFailure::MemoryLimit.into();
-    }
-    if let Some(exc) = exception.as_exception() {
-        if exc.message().as_deref() == Some("out of memory") {
-            return BackgroundFailure::MemoryLimit.into();
-        }
-        // Never inspect or forward exc.message() (which may contain user input).
-        // In debug or isolated dev mode, attach only sanitized call-frame locations.
-        let stack = dev_stack_enabled()
-            .then(|| exc.stack().and_then(|raw| sanitize_stack(&raw)))
-            .flatten();
-        return BackgroundError {
-            failure: BackgroundFailure::ScriptException,
-            stack,
-        };
-    }
-    BackgroundFailure::ScriptException.into()
 }
 
 /// Per-job accounting, separate from VM setup and JavaScript evaluation.
@@ -183,7 +119,7 @@ impl HostAdapter {
         }
         let frame = format!(
             "{{\"protocol\":{PROTOCOL},\"requestId\":\"bg_{sequence}\",\"method\":{},\"params\":{params}}}",
-            serde_json::to_string(method).expect("method string")
+            serde_json::to_string(method).map_err(|_| WebError::new(WebErrorCode::InvalidRequest))?
         );
         let request = anywhere_plugin::web::wire::parse(&frame)?;
         // Text transport has its own total bound, leaving business slots available.
@@ -200,8 +136,7 @@ impl HostAdapter {
         }
         let started = Instant::now();
         let result = (self.invoke)(request.call);
-        let elapsed = started.elapsed().as_nanos().min(u64::MAX as u128) as u64;
-        self.paused.fetch_add(elapsed, Ordering::Relaxed);
+        record_pause(&self.paused, started);
         result
     }
 }
@@ -239,105 +174,41 @@ pub(super) fn run_with_budget(
     if input.len() > MAX_TRANSFER_BYTES {
         return Err(BackgroundFailure::OutputTooLarge.into());
     }
-    let runtime =
-        Runtime::new().map_err(|_| BackgroundError::new(BackgroundFailure::MemoryLimit))?;
-    runtime.set_memory_limit(MEMORY_LIMIT);
-    runtime.set_max_stack_size(STACK_LIMIT);
-    let started = Instant::now();
-    let paused = Arc::new(AtomicU64::new(0));
-    let paused_interrupt = paused.clone();
-    let active = current.clone();
-    let interrupt = Arc::new(AtomicU8::new(0));
-    let interrupted = interrupt.clone();
-    runtime.set_interrupt_handler(Some(Box::new(move || {
-        if !active() {
-            interrupted.store(1, Ordering::Relaxed);
-            return true;
-        }
-        if started.elapsed().saturating_sub(Duration::from_nanos(
-            paused_interrupt.load(Ordering::Relaxed),
-        )) > budget
-        {
-            interrupted.store(2, Ordering::Relaxed);
-            return true;
-        }
-        false
-    })));
-    let context = Context::full(&runtime)
-        .map_err(|_| BackgroundError::new(BackgroundFailure::MemoryLimit))?;
+    let vm = SandboxVm::new(MEMORY_LIMIT, STACK_LIMIT, budget, current.clone())?;
     let adapter = HostAdapter {
         calls: AtomicU64::new(0),
         business_calls: AtomicU64::new(0),
-        paused,
+        paused: vm.paused_counter(),
         invoke,
         current: current.clone(),
     };
-    let outcome = context.with(|ctx| -> RunOutcome {
-        let classify = |error| classify_error(error, &interrupt);
-        let host = match Function::new(ctx.clone(), move |method: String, params: String| {
+    let output = vm.run::<_, BackgroundError>(ExceptionPolicy::Web, |ctx| {
+        let host = Function::new(ctx.clone(), move |method: String, params: String| {
             adapter.dispatch(&method, &params)
-        }) {
-            Ok(host) => host,
-            Err(error) => return classify(error),
-        };
-        if let Err(error) = ctx.globals().set("__anywhereInvoke", host) {
-            return classify(error);
-        }
-        let (module, ready) =
-            match Module::declare(ctx.clone(), "plugin", source).and_then(Module::eval) {
-                Ok(pair) => pair,
-                Err(error) => return classify(error),
-            };
-        if let Err(error) = ready.finish::<()>() {
-            return classify(error);
-        }
-        let export = match module.get::<_, rquickjs::Value<'_>>(entrypoint) {
-            Ok(value) => value,
-            Err(error) => return classify(error),
-        };
-        let Some(handler) = export.into_function() else {
-            return RunOutcome::Err(BackgroundFailure::MissingExport.into());
-        };
-        let call: Function = match ctx.eval(
+        })?;
+        ctx.globals().set("__anywhereInvoke", host)?;
+        let (module, ready) = Module::declare(ctx.clone(), "plugin", source)?.eval()?;
+        ready.finish::<()>()?;
+        let handler = module
+            .get::<_, rquickjs::Value<'_>>(entrypoint)?
+            .into_function()
+            .ok_or(Rejected(BackgroundFailure::MissingExport.into()))?;
+        let call: Function = ctx.eval(
             "(handler, input) => Promise.resolve(handler(JSON.parse(input)))\
              .then(value => JSON.stringify(value ?? null))",
-        ) {
-            Ok(call) => call,
-            Err(error) => return classify(error),
-        };
-        let promise: Promise = match call.call((handler, input)) {
-            Ok(promise) => promise,
-            Err(error) => return classify(error),
-        };
-        let output = match promise.finish::<rquickjs::Value<'_>>() {
-            Ok(value) => value,
-            Err(error) => return classify(error),
-        };
-        let Some(output) = output.into_string() else {
-            return RunOutcome::Err(BackgroundFailure::InvalidReturn.into());
-        };
-        let output = match output.to_cstring() {
-            Ok(text) => text,
-            Err(error) => return classify(error),
-        };
+        )?;
+        let promise: Promise = call.call((handler, input))?;
+        let output = promise
+            .finish::<rquickjs::Value<'_>>()?
+            .into_string()
+            .ok_or(Rejected(BackgroundFailure::InvalidReturn.into()))?
+            .to_cstring()?;
         if output.len() > MAX_OUTPUT {
-            return RunOutcome::Err(BackgroundFailure::OutputTooLarge.into());
+            return Err(Rejected(BackgroundFailure::OutputTooLarge.into()));
         }
-        match serde_json::from_str(output.as_str()) {
-            Ok(value) => RunOutcome::Ok(value),
-            Err(_) => RunOutcome::Err(BackgroundFailure::InvalidReturn.into()),
-        }
-    });
-    let output = match outcome {
-        RunOutcome::Ok(value) => value,
-        RunOutcome::Err(error) => return Err(error),
-        RunOutcome::InspectException => {
-            // Lift the memory limit outside `context.with` so QuickJS can read
-            // the exception message/stack on OOM boundaries without re-borrowing Runtime.
-            runtime.set_memory_limit(usize::MAX);
-            return Err(context.with(|ctx| inspect_exception(&ctx)));
-        }
-    };
+        serde_json::from_str(output.as_str())
+            .map_err(|_| Rejected(BackgroundFailure::InvalidReturn.into()))
+    })?;
     if !current() {
         return Err(BackgroundFailure::Cancelled.into());
     }
@@ -415,6 +286,18 @@ mod tests {
             (
                 "export function parse(){const a=[];for(let i=0;i<2000;i++)a.push('x'.repeat(32768)+i);return a.length}",
                 BackgroundFailure::MemoryLimit,
+            ),
+            (
+                "export function parse(){throw Error('input exceeds memory limit')}",
+                BackgroundFailure::ScriptException,
+            ),
+            (
+                "export function parse(){throw 'out of memory'}",
+                BackgroundFailure::ScriptException,
+            ),
+            (
+                "export function parse(){throw undefined}",
+                BackgroundFailure::ScriptException,
             ),
             ("export function wrong(){}", BackgroundFailure::MissingExport),
             (

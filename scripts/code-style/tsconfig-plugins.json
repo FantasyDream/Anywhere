@@ -9,6 +9,9 @@
     "strict": true,
     "noEmit": true,
     "paths": {
+      "@anywhere/sdk/native": [
+        "../../plugins/plugin-sdk/src/native.ts"
+      ],
       "@anywhere/sdk": [
         "../../plugins/plugin-sdk/src/background.ts"
       ]
@@ -16,6 +19,8 @@
   },
   "include": [
     "../../plugins/examples/background-context/src/**/*.ts",
-    "../../plugins/plugin-sdk/templates/background/src/**/*.ts"
+    "../../plugins/plugin-sdk/templates/background/src/**/*.ts",
+    "../../plugins/plugin-sdk/templates/native/src/**/*.ts",
+    "../../plugins/plugin-sdk/templates/list/src/**/*.ts"
   ]
 }

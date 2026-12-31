@@ -19,7 +19,7 @@ pub fn filter_chip(
         .items_center()
         .justify_center()
         .gap(px(metrics::SPACE_XS))
-        .rounded(px(metrics::FILTER_RADIUS))
+        .rounded(px(metrics::PILL_RADIUS))
         .text_size(px(metrics::FILTER_SIZE))
         .line_height(px(metrics::FILTER_SIZE * metrics::BODY_LINE_HEIGHT))
         .font_weight(if selected {
@@ -32,7 +32,7 @@ pub fn filter_chip(
         } else {
             theme::secondary()
         })
-        .when(selected, |chip| chip.selected_surface())
+        .when(selected, |chip| chip.bg(theme::selected()))
         .when(!selected, |chip| {
             chip.hover(|style| style.bg(theme::hover()))
         })
@@ -55,9 +55,36 @@ pub fn search_field(
                 .size(px(metrics::ICON_SIZE))
                 .text_color(theme::muted()),
         )
-        .bordered(true)
+        .bordered(false)
         .focus_bordered(true)
         .cleanable(true)
         .text_size(px(metrics::BODY_SIZE))
         .w_full()
+}
+
+pub fn segmented_control(
+    id: impl Into<gpui_kit::ElementId>,
+    items: Vec<gpui_kit::base::ObservedElement<Stateful<Div>>>,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .role(gpui_kit::Role::TabList)
+        .h(px(metrics::CONTROL_HEIGHT))
+        .p(px(metrics::SWITCH_INSET))
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(metrics::SWITCH_INSET))
+        .rounded(px(metrics::PILL_RADIUS))
+        .children(items)
+}
+
+pub fn flat_pill_button(id: impl Into<gpui_kit::ElementId>) -> Button {
+    Button::new(id)
+        .secondary()
+        .rounded(px(metrics::PILL_RADIUS))
+}
+
+pub fn flat_primary_pill_button(id: impl Into<gpui_kit::ElementId>) -> Button {
+    Button::new(id).primary().rounded(px(metrics::PILL_RADIUS))
 }

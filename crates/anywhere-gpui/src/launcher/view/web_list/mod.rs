@@ -8,6 +8,7 @@ pub use model::WebListPageModel;
 
 impl SearchTool<WebListPageModel> {
     pub(super) fn close(&mut self, live: Option<&LiveLauncher>) {
+        self.pending.cancel();
         let previous = self.model.invocation_id.take();
         self.model.close();
         if let (Some(live), Some(invocation_id)) = (live, previous) {

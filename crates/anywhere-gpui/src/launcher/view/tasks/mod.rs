@@ -3,8 +3,11 @@ use super::*;
 mod controller;
 mod model;
 mod render;
+#[cfg(test)]
+mod tests;
 
 pub use model::TasksPageModel;
+use model::{StopConfirmationChoice, StopTaskConfirmation};
 
 use gpui_kit::UniformListScrollHandle;
 
@@ -13,6 +16,14 @@ pub(super) struct TasksControls {
     pub(super) show_narrow_detail: bool,
     pub(super) output_scroll: UniformListScrollHandle,
     pub(super) actions_return_focus: Option<FocusHandle>,
+    pub(super) stop_confirm_focus: Option<StopConfirmationFocus>,
+    pub(super) stop_return_focus: Option<FocusHandle>,
+}
+
+#[derive(Clone)]
+pub(super) struct StopConfirmationFocus {
+    pub(super) cancel: FocusHandle,
+    pub(super) confirm: FocusHandle,
 }
 
 impl SearchTool<TasksPageModel, TasksControls> {
@@ -49,6 +60,13 @@ impl SearchTool<TasksPageModel, TasksControls> {
                 cx.notify();
             },
         );
-        Self::new(Some(input), Some(subscription), Default::default())
+        let controls = TasksControls {
+            stop_confirm_focus: Some(StopConfirmationFocus {
+                cancel: cx.focus_handle(),
+                confirm: cx.focus_handle(),
+            }),
+            ..Default::default()
+        };
+        Self::new(Some(input), Some(subscription), controls)
     }
 }

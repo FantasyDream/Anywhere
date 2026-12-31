@@ -1,7 +1,10 @@
 //! Package approval and catalog publication use case; disk mechanics stay in the repository.
 use crate::{
     application::web_plugins::{WebPackageApproval, WebPluginCatalog},
-    persistence::web_packages::{Receipt, WebPackageRepository, WebResourceFile},
+    persistence::{
+        package_storage::{diff_permissions, open_local_package_file, upsert_builtin_receipt},
+        web_packages::{Receipt, WebPackageRepository, WebResourceFile},
+    },
     Application,
 };
 use anyhow::{ensure, Context, Result};
@@ -14,6 +17,7 @@ use std::{
 
 #[derive(Clone)]
 pub struct WebPackageStatus {
+    pub source_id: String,
     pub id: String,
     pub name: String,
     pub version: String,
@@ -86,28 +90,17 @@ impl WebPackageStore {
         }
         let (repository, mut receipts) = WebPackageRepository::open(root, builtin_ids)?;
         let mut changed = false;
+        let native_ids = app.native_plugins.installed_ids().unwrap_or_default();
         for package in packages {
             let id = package.manifest().id.clone();
             let digest = package.digest().to_owned();
             repository.stage(&package)?;
-            if let Some(existing) = receipts.get_mut(&id) {
-                // Keep user's enabled toggle and storage namespace intact when upgrading or migrating.
-                if existing.digest != digest || existing.previous.is_some() {
-                    existing.digest = digest;
-                    existing.previous = None;
-                    changed = true;
-                }
-            } else {
-                receipts.insert(
-                    id.clone(),
-                    Receipt {
-                        id: id.clone(),
-                        digest,
-                        source: format!("builtin:{id}"),
-                        enabled: true,
-                        previous: None,
-                    },
-                );
+            // Keep user's enabled toggle and storage namespace intact when upgrading or migrating.
+            changed |= upsert_builtin_receipt(&mut receipts, &id, digest);
+        }
+        for receipt in receipts.values_mut() {
+            if receipt.enabled && native_ids.contains(&receipt.id) {
+                receipt.enabled = false;
                 changed = true;
             }
         }
@@ -119,7 +112,7 @@ impl WebPackageStore {
             statuses: vec![],
             assets: BTreeMap::new(),
         };
-        let prepared = store.prepare(&store.receipts)?;
+        let prepared = store.prepare(&store.receipts, &native_ids)?;
         store.publish(app, prepared)?;
         if changed {
             store.repository.save(&store.receipts)?;
@@ -130,18 +123,19 @@ impl WebPackageStore {
     pub fn statuses(&self) -> Vec<WebPackageStatus> {
         self.statuses.clone()
     }
+    pub(crate) fn matches_installation(&self, id: &str, source_id: &str, digest: &str) -> bool {
+        self.receipts
+            .get(id)
+            .is_some_and(|receipt| receipt.source == source_id && receipt.digest == digest)
+    }
+
     pub fn inspect(&mut self, path: &Path) -> Result<WebPackageReview> {
         ensure!(
             self.pending.is_none(),
             "finish or cancel the pending Web package review"
         );
         // Capture before presenting review. Replacing/deleting the original is harmless.
-        ensure!(path.is_file(), "choose a local Web package file");
-        let source = std::fs::File::open(path)?;
-        ensure!(
-            source.metadata()?.is_file(),
-            "Web package source is not a regular file"
-        );
+        let source = open_local_package_file(path, "Web package")?;
         let package = VerifiedWebPackage::read(source)?;
         ensure!(
             package.manifest().platforms.contains(&self.platform),
@@ -168,22 +162,12 @@ impl WebPackageStore {
             .iter()
             .find(|status| status.id == m.id && status.available)
             .map_or(&[][..], |status| status.permissions.as_slice());
-        let mut permissions_added = Vec::new();
-        let mut permission_scopes = Vec::new();
-        for new in &m.permissions {
-            match previous.iter().find(|old| old.name() == new.name()) {
-                None => permissions_added.push(new.clone()),
-                Some(old) if !same_permission(old, new) => {
-                    permission_scopes.push((old.clone(), new.clone()))
-                }
-                _ => {}
-            }
-        }
-        let permissions_removed = previous
-            .iter()
-            .filter(|old| m.permissions.iter().all(|new| new.name() != old.name()))
-            .cloned()
-            .collect();
+        let (permissions_added, permissions_removed, permission_scopes) = diff_permissions(
+            previous,
+            &m.permissions,
+            WebPermission::name,
+            same_permission,
+        );
         let review = WebPackageReview {
             token: token.clone(),
             id: m.id.clone(),
@@ -237,6 +221,7 @@ impl WebPackageStore {
         let pending = self.pending.take().context("Web package review expired")?;
         let package = pending.package;
         let id = package.manifest().id.clone();
+        ensure_not_native(app, &id)?;
         let digest = package.digest().to_owned();
         let old = self.receipts.get(&id);
         if let Some(current) = old.filter(|receipt| receipt.digest == digest) {
@@ -267,13 +252,18 @@ impl WebPackageStore {
     }
     pub fn set_enabled(&mut self, app: &Application, id: &str, enabled: bool) -> Result<()> {
         let current = self.receipts.get(id).context("Web package not installed")?;
+        if enabled {
+            ensure_not_native(app, id)?;
+        }
         // A repeated setting is not a catalog mutation: retain document tickets,
         // action generations and the user's draft instead of closing every page.
         if current.enabled == enabled {
             return Ok(());
         }
         let mut next = self.receipts.clone();
-        next.get_mut(id).expect("receipt checked above").enabled = enabled;
+        next.get_mut(id)
+            .context("Web package not installed")?
+            .enabled = enabled;
         self.change(app, next)
     }
     pub fn uninstall(&mut self, app: &Application, id: &str) -> Result<()> {
@@ -306,7 +296,8 @@ impl WebPackageStore {
     }
     fn change(&mut self, app: &Application, next: BTreeMap<String, Receipt>) -> Result<()> {
         // Validation and persistence failures leave the active catalog and document intact.
-        let prepared = self.prepare(&next)?;
+        let native_ids = app.native_plugins.installed_ids()?;
+        let prepared = self.prepare(&next, &native_ids)?;
         for status in &prepared.statuses {
             if status.enabled
                 && !status.available
@@ -337,7 +328,11 @@ impl WebPackageStore {
         self.repository.collect_unused(&self.receipts);
         Ok(())
     }
-    fn prepare(&self, receipts: &BTreeMap<String, Receipt>) -> Result<PreparedCatalog> {
+    fn prepare(
+        &self,
+        receipts: &BTreeMap<String, Receipt>,
+        native_ids: &BTreeSet<String>,
+    ) -> Result<PreparedCatalog> {
         let mut catalog = WebPluginCatalog::default();
         let mut statuses = vec![];
         let mut assets = BTreeMap::new();
@@ -353,51 +348,45 @@ impl WebPackageStore {
                     );
                     Ok(package)
                 });
+            let mut status = WebPackageStatus {
+                source_id: receipt.source.clone(),
+                id: receipt.id.clone(),
+                name: receipt.id.clone(),
+                version: String::new(),
+                entry: String::new(),
+                digest: receipt.digest.clone(),
+                enabled: receipt.enabled,
+                available: false,
+                permissions: vec![],
+                rollback: !builtin && receipt.previous.is_some(),
+                builtin,
+                open_action_id: None,
+            };
             let package = match package {
                 Ok(package) => package,
                 Err(_) => {
                     // Receipts remain manageable even when the optional code is unreadable.
-                    statuses.push(WebPackageStatus {
-                        id: receipt.id.clone(),
-                        name: receipt.id.clone(),
-                        version: String::new(),
-                        entry: String::new(),
-                        digest: receipt.digest.clone(),
-                        enabled: receipt.enabled,
-                        available: false,
-                        permissions: vec![],
-                        rollback: !builtin && receipt.previous.is_some(),
-                        builtin,
-                        open_action_id: None,
-                    });
+                    statuses.push(status);
                     continue;
                 }
             };
             let m = package.manifest();
-            statuses.push(WebPackageStatus {
-                id: m.id.clone(),
-                name: m.name.clone(),
-                version: m.version.clone(),
-                entry: m.entry.clone(),
-                digest: receipt.digest.clone(),
-                enabled: receipt.enabled,
-                available: true,
-                permissions: m.permissions.clone(),
-                rollback: !builtin && receipt.previous.is_some(),
-                builtin,
-                open_action_id: receipt
-                    .enabled
-                    .then(|| {
-                        m.commands
-                            .iter()
-                            .find(|command| {
-                                command.runtime.is_webview() && !command.needs_context()
-                            })
-                            .map(|command| format!("web:{}:{}", m.id, command.id))
-                    })
-                    .flatten(),
-            });
-            if !receipt.enabled {
+            status.name = m.name.clone();
+            status.version = m.version.clone();
+            status.entry = m.entry.clone();
+            status.available = true;
+            status.permissions = m.permissions.clone();
+            status.open_action_id = receipt
+                .enabled
+                .then(|| {
+                    m.commands
+                        .iter()
+                        .find(|command| command.runtime.is_webview() && !command.needs_context())
+                        .map(|command| format!("web:{}:{}", m.id, command.id))
+                })
+                .flatten();
+            statuses.push(status);
+            if !receipt.enabled || native_ids.contains(&receipt.id) {
                 continue;
             }
             catalog.merge(WebPluginCatalog::prepare(
@@ -458,6 +447,14 @@ struct PreparedCatalog {
     catalog: WebPluginCatalog,
     statuses: Vec<WebPackageStatus>,
     assets: BTreeMap<(String, String), WebResourceFile>,
+}
+
+fn ensure_not_native(app: &Application, id: &str) -> Result<()> {
+    ensure!(
+        !app.native_plugins.installed_ids()?.contains(id),
+        "Web package id is provided by an installed native plugin"
+    );
+    Ok(())
 }
 
 fn same_permission(old: &WebPermission, new: &WebPermission) -> bool {

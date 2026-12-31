@@ -7,11 +7,13 @@ import {createRequire} from 'node:module';
 
 const require = createRequire(import.meta.url);
 const {
+  MAX_WORKSPACE_ROOTS,
   EditorBridgePublisher,
   localFsPath,
   resolveCanonicalBundleId,
   resolveSessionsDirectory,
 } = require('../src/bridge.cjs');
+const {publishCurrentState} = require('../src/extension.cjs');
 
 test('canonical bundle identifiers map Code-family editors and reject unknowns', () => {
   assert.equal(
@@ -165,6 +167,212 @@ test('publisher tracks focus transitions, keeps multi-root & remote distinct, an
 
     publisher.removeSession();
     assert.equal(fs.existsSync(publishedPath), false);
+  } finally {
+    fs.rmSync(tempRoot, {recursive: true, force: true});
+  }
+});
+
+test('publisher deduplicates and normalizes all roots before enforcing the 32-root cap', () => {
+  const tempRoot = fs.mkdtempSync(
+    path.join(os.tmpdir(), 'anywhere-companion-cap-'),
+  );
+  const sessionsDir = path.join(tempRoot, 'editor-context', 'sessions');
+  try {
+    const publisher = new EditorBridgePublisher({
+      sessionsDirectory: sessionsDir,
+      ttlMs: 60_000,
+    });
+    const baseFolders = Array.from(
+      {length: MAX_WORKSPACE_ROOTS},
+      (_, index) => ({
+        uri: {scheme: 'file', fsPath: `/repos/root-${index}`},
+      }),
+    );
+    const withDuplicatesAndRemote = [
+      {uri: {scheme: 'file', fsPath: '/repos/root-0/'}},
+      {uri: {scheme: 'vscode-remote', fsPath: '/remote/skip'}},
+      ...baseFolders.slice(0, MAX_WORKSPACE_ROOTS - 1),
+      {uri: {scheme: 'file', fsPath: '/repos/root-0/./'}},
+      baseFolders[MAX_WORKSPACE_ROOTS - 1],
+    ];
+    const valid = publisher.buildReport({
+      appName: 'Visual Studio Code',
+      uriScheme: 'vscode',
+      sessionId: 'cap-test',
+      windowFocused: true,
+      workspaceFolders: withDuplicatesAndRemote,
+      nowMs: 1_000,
+      pid: 3333,
+      ppid: 1111,
+    });
+    assert.ok(valid);
+    assert.equal(valid.workspaceRoots.length, MAX_WORKSPACE_ROOTS);
+    assert.equal(
+      valid.workspaceRoots[MAX_WORKSPACE_ROOTS - 1],
+      `/repos/root-${MAX_WORKSPACE_ROOTS - 1}`,
+    );
+    const publishedPath = publisher.publish(valid);
+    assert.ok(publishedPath && fs.existsSync(publishedPath));
+
+    const overflow = publisher.buildReport({
+      appName: 'Visual Studio Code',
+      uriScheme: 'vscode',
+      sessionId: 'cap-test',
+      windowFocused: true,
+      workspaceFolders: [
+        ...baseFolders,
+        {uri: {scheme: 'file', fsPath: '/repos/root-0/nested'}},
+      ],
+      nowMs: 2_000,
+      pid: 3333,
+      ppid: 1111,
+    });
+    assert.ok(overflow);
+    assert.equal(overflow.unavailableReason, 'too_many_workspace_roots');
+    assert.deepEqual(overflow.workspaceRoots, []);
+    assert.equal(overflow.workspaceFile, null);
+    assert.equal(overflow.activeFilePath, null);
+    const overflowPath = publisher.publish(overflow);
+    assert.equal(overflowPath, publishedPath);
+    const persisted = JSON.parse(fs.readFileSync(publishedPath, 'utf8'));
+    assert.equal(persisted.unavailableReason, 'too_many_workspace_roots');
+
+    // Inject a single unlink failure and verify removeSession retries cleanly.
+    const originalUnlinkSync = fs.unlinkSync;
+    let failOnce = true;
+    fs.unlinkSync = target => {
+      if (failOnce) {
+        failOnce = false;
+        const err = new Error('EBUSY');
+        err.code = 'EBUSY';
+        throw err;
+      }
+      return originalUnlinkSync(target);
+    };
+    try {
+      publisher.removeSession();
+      assert.equal(fs.existsSync(publishedPath), true);
+      assert.equal(publisher.lastSessionPath, publishedPath);
+      publisher.removeSession();
+      assert.equal(fs.existsSync(publishedPath), false);
+      assert.equal(publisher.lastSessionPath, null);
+    } finally {
+      fs.unlinkSync = originalUnlinkSync;
+    }
+  } finally {
+    fs.rmSync(tempRoot, {recursive: true, force: true});
+  }
+});
+
+test('extension publish failure on unavailable report covers delete-success and delete-failure with retry', () => {
+  const tempRoot = fs.mkdtempSync(
+    path.join(os.tmpdir(), 'anywhere-companion-ext-'),
+  );
+  const sessionsDir = path.join(tempRoot, 'editor-context', 'sessions');
+  try {
+    const publisher = new EditorBridgePublisher({
+      sessionsDirectory: sessionsDir,
+      ttlMs: 60_000,
+    });
+    const baseFolders = Array.from(
+      {length: MAX_WORKSPACE_ROOTS},
+      (_, index) => ({
+        uri: {scheme: 'file', fsPath: `/repos/root-${index}`},
+      }),
+    );
+    const makeApi = folders => ({
+      env: {
+        appName: 'Visual Studio Code',
+        uriScheme: 'vscode',
+        appRoot: '',
+        sessionId: 'win-a',
+        remoteName: '',
+      },
+      window: {
+        state: {focused: true},
+        activeTextEditor: null,
+      },
+      workspace: {
+        name: 'alpha',
+        workspaceFile: null,
+        workspaceFolders: folders,
+      },
+    });
+
+    // Publish initial valid state for Window A.
+    publishCurrentState(publisher, makeApi([baseFolders[0]]));
+    const sessionPath = publisher.lastSessionPath;
+    assert.ok(sessionPath && fs.existsSync(sessionPath));
+
+    // Case 1: Overflow (>32 roots) fails to publish and removeSession also fails ->
+    // stale session path is retained for retry on subsequent refresh.
+    const originalRenameSync = fs.renameSync;
+    const originalUnlinkSync = fs.unlinkSync;
+    fs.renameSync = () => {
+      throw Object.assign(new Error('EACCES'), {code: 'EACCES'});
+    };
+    fs.unlinkSync = target => {
+      if (target === sessionPath) {
+        throw Object.assign(new Error('EBUSY'), {code: 'EBUSY'});
+      }
+      return originalUnlinkSync(target);
+    };
+    try {
+      publishCurrentState(
+        publisher,
+        makeApi([
+          ...baseFolders,
+          {uri: {scheme: 'file', fsPath: '/repos/root-overflow'}},
+        ]),
+      );
+      assert.equal(fs.existsSync(sessionPath), true);
+      assert.equal(publisher.lastSessionPath, sessionPath);
+    } finally {
+      fs.renameSync = originalRenameSync;
+      fs.unlinkSync = originalUnlinkSync;
+    }
+
+    // Case 2: Subsequent overflow publish still fails, now removeSession succeeds ->
+    // stale report is removed and no orphaned .tmp file remains.
+    fs.renameSync = () => {
+      throw Object.assign(new Error('EACCES'), {code: 'EACCES'});
+    };
+    try {
+      publishCurrentState(
+        publisher,
+        makeApi([
+          ...baseFolders,
+          {uri: {scheme: 'file', fsPath: '/repos/root-overflow'}},
+        ]),
+      );
+      assert.equal(fs.existsSync(sessionPath), false);
+      assert.equal(publisher.lastSessionPath, null);
+      assert.deepEqual(fs.readdirSync(sessionsDir), []);
+    } finally {
+      fs.renameSync = originalRenameSync;
+    }
+
+    // Case 3: Normal workspace switch (/one/api -> /two/api) fails to publish ->
+    // stale report for /one/api must be removed instead of lingering for TTL.
+    const oneApi = makeApi([{uri: {scheme: 'file', fsPath: '/one/api'}}]);
+    oneApi.workspace.name = 'api';
+    publishCurrentState(publisher, oneApi);
+    const apiSessionPath = publisher.lastSessionPath;
+    assert.ok(apiSessionPath && fs.existsSync(apiSessionPath));
+
+    const twoApi = makeApi([{uri: {scheme: 'file', fsPath: '/two/api'}}]);
+    twoApi.workspace.name = 'api';
+    fs.renameSync = () => {
+      throw Object.assign(new Error('EACCES'), {code: 'EACCES'});
+    };
+    try {
+      publishCurrentState(publisher, twoApi);
+      assert.equal(fs.existsSync(apiSessionPath), false);
+      assert.equal(publisher.lastSessionPath, null);
+      assert.deepEqual(fs.readdirSync(sessionsDir), []);
+    } finally {
+      fs.renameSync = originalRenameSync;
+    }
   } finally {
     fs.rmSync(tempRoot, {recursive: true, force: true});
   }

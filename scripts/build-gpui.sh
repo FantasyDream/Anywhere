@@ -2,7 +2,6 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
-source scripts/env.sh
 
 if [[ "$(uname -s)" != Darwin ]]; then
   echo 'Anywhere builds on macOS only.' >&2
@@ -21,12 +20,17 @@ python3 -m unittest discover -s scripts/tests -p test_gpui_localizations.py
 plutil -lint crates/anywhere-gpui/macos/Info.plist crates/anywhere-gpui/macos/Release.entitlements
 
 cargo build --locked --release -p anywhere-gpui
+python3 scripts/check_fonts.py target/release/anywhere-gpui
 
 rm -rf "$APP"
 mkdir -p \
   "$APP/Contents/MacOS" \
   "$APP/Contents/Resources/Licenses"
 cp target/release/anywhere-gpui "$APP/Contents/MacOS/Anywhere"
+if otool -L "$APP/Contents/MacOS/Anywhere" | grep -qi 'WebKit'; then
+  echo 'Unexpected WebKit linkage in WebView-free build.' >&2
+  exit 1
+fi
 DSYM_SOURCE="target/release/anywhere-gpui.dSYM"
 DSYM_DEST="$APP.dSYM"
 rm -rf "$DSYM_DEST"
@@ -37,8 +41,6 @@ cp crates/anywhere-gpui/macos/Info.plist "$APP/Contents/Info.plist"
 cp resources/icon/Anywhere.icns "$APP/Contents/Resources/Anywhere.icns"
 ditto resources/native-localizations "$APP/Contents/Resources"
 cp LICENSE "$APP/Contents/Resources/Licenses/Anywhere.txt"
-cp resources/licenses/noto-sans-sc.txt resources/licenses/fira-mono.txt \
-  "$APP/Contents/Resources/Licenses/"
 
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" \
   "$APP/Contents/Info.plist"

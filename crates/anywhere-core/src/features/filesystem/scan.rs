@@ -27,7 +27,7 @@ mod traversal;
 
 pub(super) use index::home_provisional_hits;
 pub use query::{normalize, NameQuery, RankedHit};
-pub(super) use record::{read_match_record, write_match_record};
+pub(crate) use record::{read_match_record, write_match_record};
 #[cfg(test)]
 use record::{read_record, write_record};
 pub(super) use scope::{regular_file_allowed_in_scope, validate_target_in_scope};
@@ -39,16 +39,18 @@ static NEXT_QUERY: AtomicU64 = AtomicU64::new(1);
 pub struct ScanPage {
     pub hits: Vec<RankedHit>,
     pub progress: FileSearchProgress,
+    pub seq: u64,
 }
 pub struct ScanStore {
     // Release the lease before deleting the workspace (important on Windows).
     directory: anywhere_platform::search_storage::SearchWorkspace,
     pub query_id: u64,
-    pub(super) query: NameQuery,
+    pub(crate) query: NameQuery,
     scope: ScanScope,
-    progress: Mutex<Progress>,
+    pub(crate) progress: Mutex<Progress>,
     continuous: Mutex<super::result_store::ContinuousResults>,
     storage_bytes: Arc<AtomicU64>,
+    storage_budget: u64,
     pub(super) projections: Mutex<
         std::collections::HashMap<(PathBuf, bool), crate::core::search::candidate::Candidate>,
     >,
@@ -67,12 +69,29 @@ impl ScanStore {
             progress: Mutex::new(Progress::default()),
             continuous: Mutex::new(Default::default()),
             storage_bytes: Arc::new(AtomicU64::new(0)),
+            storage_budget: storage::MAX_STORAGE_BYTES,
             projections: Mutex::new(Default::default()),
             cancelled: AtomicBool::new(false),
         })
     }
-    pub(super) fn writer<W>(&self, writer: W) -> storage::BudgetWriter<W> {
-        storage::BudgetWriter::new(writer, self.storage_bytes.clone())
+    #[cfg(test)]
+    pub(crate) fn set_storage_budget(&mut self, limit: u64) {
+        self.storage_budget = limit;
+    }
+    #[cfg(test)]
+    pub(super) fn storage_used(&self) -> u64 {
+        self.storage_bytes.load(AtomicOrdering::Acquire)
+    }
+    #[cfg(test)]
+    pub(super) fn run_remaining_bytes(&self) -> Vec<u64> {
+        self.continuous.lock().unwrap().run_remaining_bytes()
+    }
+    pub(super) fn remaining_budget(&self) -> u64 {
+        self.storage_budget
+            .saturating_sub(self.storage_bytes.load(AtomicOrdering::Acquire))
+    }
+    pub(crate) fn writer<W>(&self, writer: W) -> storage::BudgetWriter<W> {
+        storage::BudgetWriter::with_limit(writer, self.storage_bytes.clone(), self.storage_budget)
     }
     pub(super) fn remove_run(&self, path: &Path) -> Result<()> {
         let bytes = std::fs::metadata(path)?.len();

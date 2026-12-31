@@ -14,10 +14,7 @@ impl Application {
         let session = self
             .session()
             .map_err(|_| error(WebErrorCode::HostFailure))?;
-        let mut web = self
-            .web_plugins
-            .lock()
-            .map_err(|_| error(WebErrorCode::HostFailure))?;
+        let mut web = self.web_plugins.rpc_service()?;
         let (invocation, entry) = web.authorized(binding, source).map_err(|authorize_error| {
             tracing::debug!(
                 %authorize_error,
@@ -79,8 +76,7 @@ impl Application {
         let mut changes = self.resolver.latest_tx.subscribe();
         let mut closed = self
             .web_plugins
-            .lock()
-            .map_err(|_| error(WebErrorCode::HostFailure))?
+            .rpc_service()?
             .authorize(binding, None)
             .map_err(|_| error(WebErrorCode::Inactive))?
             .closed

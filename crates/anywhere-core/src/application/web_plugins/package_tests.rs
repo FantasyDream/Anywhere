@@ -1,44 +1,71 @@
 use super::{tests::*, *};
-use crate::application::web_plugins::WebPackageStore;
+use crate::{application::web_plugins::WebPackageStore, Application};
 use anywhere_protocol::web_plugin::WebPlatform;
-use std::fs;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+const WEB_TEST_BUILTIN_PACKAGE: &[u8] = include_bytes!("fixtures/json-workspace-v0.7.4.awplugin");
+const WEB_TEST_BUILTINS: &[&[u8]] = &[WEB_TEST_BUILTIN_PACKAGE];
 fn archive(package: &anywhere_plugin::web::VerifiedWebPackage, path: &std::path::Path) {
     package
         .write_archive(fs::File::create(path).unwrap())
         .unwrap();
 }
+fn fixture() -> (tempfile::TempDir, Application) {
+    (tempfile::tempdir().unwrap(), app())
+}
+fn open_store(location: impl Into<PathBuf>, app: &Application) -> WebPackageStore {
+    WebPackageStore::open(location.into(), WebPlatform::Macos, app).unwrap()
+}
+fn open_builtin_store(location: impl Into<PathBuf>, app: &Application) -> WebPackageStore {
+    WebPackageStore::open_with_builtins(location.into(), WebPlatform::Macos, WEB_TEST_BUILTINS, app)
+        .unwrap()
+}
+fn approve_file(store: &mut WebPackageStore, app: &Application, path: &Path) -> WebPackageReview {
+    let review = store.inspect(path).unwrap();
+    store.approve(app, &review.token).unwrap();
+    review
+}
 #[test]
 fn import_approves_exact_snapshot_persists_and_serves_only_verified_assets() {
-    let root = tempfile::tempdir().unwrap();
-    let app = app();
+    let (root, app) = fixture();
     let file = root.path().join("source.awplugin");
     let package = package(serde_json::json!([]), serde_json::json!([]), "<p>old</p>");
     archive(&package, &file);
     let location = root.path().join("managed");
-    let mut store = WebPackageStore::open(location.clone(), WebPlatform::Macos, &app).unwrap();
+    let mut store = open_store(location.clone(), &app);
     let review = store.inspect(&file).unwrap();
     fs::write(&file, b"changed after review").unwrap();
     assert!(store.approve(&app, "wrong token").is_err());
     store.approve(&app, &review.token).unwrap();
     assert!(store.approve(&app, &review.token).is_err());
     assert_eq!(
-        store.resource(package.digest(), "index.html").unwrap(),
+        store
+            .resource(package.digest(), "dist/background.js")
+            .unwrap(),
         b"<p>old</p>"
     );
     assert!(store
         .resource(package.digest(), "../receipts.json")
         .is_err());
     drop(store);
-    let mut store = WebPackageStore::open(location.clone(), WebPlatform::Macos, &app).unwrap();
+    let mut store = open_store(location.clone(), &app);
     assert_eq!(store.statuses().len(), 1);
     fs::write(
-        location.join(package.digest()).join("assets/index.html"),
+        location
+            .join(package.digest())
+            .join("assets/dist/background.js"),
         b"tampered",
     )
     .unwrap();
-    assert!(store.resource(package.digest(), "index.html").is_err());
+    assert!(store
+        .resource(package.digest(), "dist/background.js")
+        .is_err());
     store.set_enabled(&app, &review.id, false).unwrap();
-    assert!(store.resource(package.digest(), "index.html").is_err());
+    assert!(store
+        .resource(package.digest(), "dist/background.js")
+        .is_err());
     store.uninstall(&app, &review.id).unwrap();
     assert!(store.statuses().is_empty());
     assert!(!location.join(package.digest()).exists());
@@ -46,15 +73,13 @@ fn import_approves_exact_snapshot_persists_and_serves_only_verified_assets() {
 
 #[test]
 fn review_cancellation_only_retires_the_matching_token() {
-    let root = tempfile::tempdir().unwrap();
-    let app = app();
+    let (root, app) = fixture();
     let path = root.path().join("import.awplugin");
     archive(
         &package(serde_json::json!([]), serde_json::json!([]), "body"),
         &path,
     );
-    let mut store =
-        WebPackageStore::open(root.path().join("store"), WebPlatform::Macos, &app).unwrap();
+    let mut store = open_store(root.path().join("store"), &app);
     let old = store.inspect(&path).unwrap();
     assert!(store.inspect(&path).is_err());
     store.cancel_review(&old.token);
@@ -77,10 +102,8 @@ fn review_cancellation_only_retires_the_matching_token() {
 
 #[test]
 fn another_inspection_requires_the_previous_review_to_be_cancelled() {
-    let root = tempfile::tempdir().unwrap();
-    let app = app();
-    let mut store =
-        WebPackageStore::open(root.path().join("store"), WebPlatform::Macos, &app).unwrap();
+    let (root, app) = fixture();
+    let mut store = open_store(root.path().join("store"), &app);
     let path = root.path().join("import.awplugin");
     archive(
         &package(serde_json::json!([]), serde_json::json!([]), "body"),
@@ -96,15 +119,12 @@ fn another_inspection_requires_the_previous_review_to_be_cancelled() {
 }
 #[test]
 fn repeated_import_preserves_the_rollback_point_after_restart() {
-    let root = tempfile::tempdir().unwrap();
-    let app = app();
+    let (root, app) = fixture();
     let path = root.path().join("import.awplugin");
-    let mut store =
-        WebPackageStore::open(root.path().join("store"), WebPlatform::Macos, &app).unwrap();
+    let mut store = open_store(root.path().join("store"), &app);
     let old = package(serde_json::json!([]), serde_json::json!([]), "old");
     archive(&old, &path);
-    let review = store.inspect(&path).unwrap();
-    store.approve(&app, &review.token).unwrap();
+    approve_file(&mut store, &app, &path);
     let next = package(
         serde_json::json!([{"name":"clipboard.writeText"}]),
         serde_json::json!([]),
@@ -113,74 +133,81 @@ fn repeated_import_preserves_the_rollback_point_after_restart() {
     archive(&next, &path);
     let review = store.inspect(&path).unwrap();
     assert!(review.updating);
-    assert_eq!(store.resource(old.digest(), "index.html").unwrap(), b"old");
+    assert_eq!(
+        store.resource(old.digest(), "dist/background.js").unwrap(),
+        b"old"
+    );
     store.approve(&app, &review.token).unwrap();
-    assert!(store.resource(old.digest(), "index.html").is_err());
-    assert_eq!(store.resource(next.digest(), "index.html").unwrap(), b"new");
+    assert!(store.resource(old.digest(), "dist/background.js").is_err());
+    assert_eq!(
+        store.resource(next.digest(), "dist/background.js").unwrap(),
+        b"new"
+    );
     let repeated = store.inspect(&path).unwrap();
     store.approve(&app, &repeated.token).unwrap();
     drop(store);
-    let mut store =
-        WebPackageStore::open(root.path().join("store"), WebPlatform::Macos, &app).unwrap();
+    let mut store = open_store(root.path().join("store"), &app);
     store.rollback(&app, &review.id).unwrap();
-    assert_eq!(store.resource(old.digest(), "index.html").unwrap(), b"old");
-    assert!(store.resource(next.digest(), "index.html").is_err());
+    assert_eq!(
+        store.resource(old.digest(), "dist/background.js").unwrap(),
+        b"old"
+    );
+    assert!(store.resource(next.digest(), "dist/background.js").is_err());
 }
 
 #[test]
 fn same_digest_review_can_reenable_a_disabled_package_and_keep_rollback() {
-    let root = tempfile::tempdir().unwrap();
-    let app = app();
+    let (root, app) = fixture();
     let location = root.path().join("store");
     let path = root.path().join("import.awplugin");
-    let mut store = WebPackageStore::open(location.clone(), WebPlatform::Macos, &app).unwrap();
+    let mut store = open_store(location.clone(), &app);
     let old = package(serde_json::json!([]), serde_json::json!([]), "old");
     let updated = package(serde_json::json!([]), serde_json::json!([]), "updated");
     for package in [&old, &updated] {
         archive(package, &path);
-        let review = store.inspect(&path).unwrap();
-        store.approve(&app, &review.token).unwrap();
+        approve_file(&mut store, &app, &path);
     }
     let id = &updated.manifest().id;
     store.set_enabled(&app, id, false).unwrap();
     let review = store.inspect(&path).unwrap();
     store.cancel_review(&review.token);
     assert!(!store.statuses()[0].enabled);
-    let review = store.inspect(&path).unwrap();
-    store.approve(&app, &review.token).unwrap();
+    approve_file(&mut store, &app, &path);
     drop(store);
-    let mut store = WebPackageStore::open(location, WebPlatform::Macos, &app).unwrap();
+    let mut store = open_store(location, &app);
     assert!(store.statuses()[0].enabled);
     store.rollback(&app, id).unwrap();
-    assert_eq!(store.resource(old.digest(), "index.html").unwrap(), b"old");
+    assert_eq!(
+        store.resource(old.digest(), "dist/background.js").unwrap(),
+        b"old"
+    );
 }
 #[test]
 fn persistence_failure_restores_existing_catalog_and_permissions() {
-    let root = tempfile::tempdir().unwrap();
-    let app = app();
+    let (root, app) = fixture();
     let location = root.path().join("store");
-    let mut store = WebPackageStore::open(location.clone(), WebPlatform::Macos, &app).unwrap();
+    let mut store = open_store(location.clone(), &app);
     let path = root.path().join("import.awplugin");
     let package = package(serde_json::json!([]), serde_json::json!([]), "old");
     archive(&package, &path);
-    let review = store.inspect(&path).unwrap();
-    store.approve(&app, &review.token).unwrap();
+    let review = approve_file(&mut store, &app, &path);
     fs::remove_file(location.join("receipts.json")).unwrap();
     fs::create_dir(location.join("receipts.json")).unwrap();
     assert!(store.set_enabled(&app, &review.id, false).is_err());
     assert!(store.statuses()[0].enabled);
     assert_eq!(
-        store.resource(package.digest(), "index.html").unwrap(),
+        store
+            .resource(package.digest(), "dist/background.js")
+            .unwrap(),
         b"old"
     );
 }
 
 #[tokio::test]
 async fn failed_package_save_does_not_revoke_an_open_document() {
-    let root = tempfile::tempdir().unwrap();
-    let app = app();
+    let (root, app) = fixture();
     let location = root.path().join("store");
-    let mut store = WebPackageStore::open(location.clone(), WebPlatform::Macos, &app).unwrap();
+    let mut store = open_store(location.clone(), &app);
     let path = root.path().join("import.awplugin");
     let package = package(
         serde_json::json!([]),
@@ -188,8 +215,7 @@ async fn failed_package_save_does_not_revoke_an_open_document() {
         "body",
     );
     archive(&package, &path);
-    let review = store.inspect(&path).unwrap();
-    store.approve(&app, &review.token).unwrap();
+    let review = approve_file(&mut store, &app, &path);
     app.begin_activation().unwrap();
     let invocation = {
         let mut web = app.web_plugins.lock().unwrap();
@@ -207,7 +233,9 @@ async fn failed_package_save_does_not_revoke_an_open_document() {
     app.validate_web_document(&binding, source(&binding))
         .unwrap();
     assert_eq!(
-        store.resource(package.digest(), "index.html").unwrap(),
+        store
+            .resource(package.digest(), "dist/background.js")
+            .unwrap(),
         b"body"
     );
     app.close_web_document(&binding).unwrap();
@@ -220,21 +248,23 @@ async fn failed_package_save_does_not_revoke_an_open_document() {
 #[test]
 fn substituted_resource_symlinks_are_rejected() {
     use std::os::unix::fs::symlink;
-    let root = tempfile::tempdir().unwrap();
-    let app = app();
+    let (root, app) = fixture();
     let location = root.path().join("store");
     let path = root.path().join("import.awplugin");
     let package = package(serde_json::json!([]), serde_json::json!([]), "same bytes");
     archive(&package, &path);
-    let mut store = WebPackageStore::open(location.clone(), WebPlatform::Macos, &app).unwrap();
-    let review = store.inspect(&path).unwrap();
-    store.approve(&app, &review.token).unwrap();
-    let resource = location.join(package.digest()).join("assets/index.html");
+    let mut store = open_store(location.clone(), &app);
+    approve_file(&mut store, &app, &path);
+    let resource = location
+        .join(package.digest())
+        .join("assets/dist/background.js");
     let outside = root.path().join("outside");
     fs::write(&outside, b"same bytes").unwrap();
     fs::remove_file(&resource).unwrap();
     symlink(&outside, &resource).unwrap();
-    assert!(store.resource(package.digest(), "index.html").is_err());
+    assert!(store
+        .resource(package.digest(), "dist/background.js")
+        .is_err());
 }
 #[tokio::test(start_paused = true)]
 async fn retained_document_preserves_origin_but_invalidates_old_epoch() {
@@ -262,10 +292,8 @@ async fn retained_document_preserves_origin_but_invalidates_old_epoch() {
 
 #[tokio::test]
 async fn unchanged_enable_preserves_document_and_execution_catalog() {
-    let root = tempfile::tempdir().unwrap();
-    let app = app();
-    let mut store =
-        WebPackageStore::open(root.path().join("store"), WebPlatform::Macos, &app).unwrap();
+    let (root, app) = fixture();
+    let mut store = open_store(root.path().join("store"), &app);
     let path = root.path().join("import.awplugin");
     let package = package(
         serde_json::json!([]),
@@ -273,8 +301,7 @@ async fn unchanged_enable_preserves_document_and_execution_catalog() {
         "body",
     );
     archive(&package, &path);
-    let review = store.inspect(&path).unwrap();
-    store.approve(&app, &review.token).unwrap();
+    let review = approve_file(&mut store, &app, &path);
     app.begin_activation().unwrap();
     let invocation = {
         let mut web = app.web_plugins.lock().unwrap();
@@ -294,23 +321,25 @@ async fn unchanged_enable_preserves_document_and_execution_catalog() {
 
 #[test]
 fn reinstall_cannot_silently_reuse_damaged_extracted_assets() {
-    let root = tempfile::tempdir().unwrap();
-    let app = app();
+    let (root, app) = fixture();
     let location = root.path().join("store");
-    let mut store = WebPackageStore::open(location.clone(), WebPlatform::Macos, &app).unwrap();
+    let mut store = open_store(location.clone(), &app);
     let path = root.path().join("import.awplugin");
     let package = package(serde_json::json!([]), serde_json::json!([]), "body");
     archive(&package, &path);
-    let review = store.inspect(&path).unwrap();
-    store.approve(&app, &review.token).unwrap();
+    approve_file(&mut store, &app, &path);
     fs::write(
-        location.join(package.digest()).join("assets/index.html"),
+        location
+            .join(package.digest())
+            .join("assets/dist/background.js"),
         b"broken",
     )
     .unwrap();
     let review = store.inspect(&path).unwrap();
     assert!(store.approve(&app, &review.token).is_err());
-    assert!(store.resource(package.digest(), "index.html").is_err());
+    assert!(store
+        .resource(package.digest(), "dist/background.js")
+        .is_err());
     let staged = location.join(package.digest());
     fs::remove_dir_all(&staged).unwrap();
     let review = store.inspect(&path).unwrap();
@@ -321,21 +350,21 @@ fn reinstall_cannot_silently_reuse_damaged_extracted_assets() {
     );
     // Normal uninstall/reinstall removes the damaged cache and restores verified bytes.
     store.uninstall(&app, &review.id).unwrap();
-    let review = store.inspect(&path).unwrap();
-    store.approve(&app, &review.token).unwrap();
+    approve_file(&mut store, &app, &path);
     assert_eq!(
-        store.resource(package.digest(), "index.html").unwrap(),
+        store
+            .resource(package.digest(), "dist/background.js")
+            .unwrap(),
         b"body"
     );
 }
 
 #[test]
 fn corrupt_disabled_package_is_isolated_and_can_be_removed_after_restart() {
-    let root = tempfile::tempdir().unwrap();
-    let app = app();
+    let (root, app) = fixture();
     let location = root.path().join("store");
     let file = root.path().join("import.awplugin");
-    let mut store = WebPackageStore::open(location.clone(), WebPlatform::Macos, &app).unwrap();
+    let mut store = open_store(location.clone(), &app);
     let bad = package_named(
         "dev.example.bad",
         serde_json::json!([]),
@@ -350,8 +379,7 @@ fn corrupt_disabled_package_is_isolated_and_can_be_removed_after_restart() {
     );
     for package in [&bad, &good] {
         archive(package, &file);
-        let review = store.inspect(&file).unwrap();
-        store.approve(&app, &review.token).unwrap();
+        approve_file(&mut store, &app, &file);
     }
     store.set_enabled(&app, "dev.example.bad", false).unwrap();
     fs::write(
@@ -360,9 +388,9 @@ fn corrupt_disabled_package_is_isolated_and_can_be_removed_after_restart() {
     )
     .unwrap();
     drop(store);
-    let mut store = WebPackageStore::open(location, WebPlatform::Macos, &app).unwrap();
+    let mut store = open_store(location, &app);
     assert_eq!(store.statuses().iter().filter(|s| s.available).count(), 1);
-    assert!(store.resource(good.digest(), "index.html").is_ok());
+    assert!(store.resource(good.digest(), "dist/background.js").is_ok());
     assert!(store.set_enabled(&app, "dev.example.bad", true).is_err());
     store.set_enabled(&app, "dev.example.good", false).unwrap();
     store.uninstall(&app, "dev.example.bad").unwrap();
@@ -371,17 +399,15 @@ fn corrupt_disabled_package_is_isolated_and_can_be_removed_after_restart() {
 
 #[test]
 fn corrupt_enabled_package_can_be_disabled_or_rolled_back() {
-    let root = tempfile::tempdir().unwrap();
-    let app = app();
+    let (root, app) = fixture();
     let location = root.path().join("store");
     let file = root.path().join("import.awplugin");
-    let mut store = WebPackageStore::open(location.clone(), WebPlatform::Macos, &app).unwrap();
+    let mut store = open_store(location.clone(), &app);
     let old = package(serde_json::json!([]), serde_json::json!([]), "old");
     let new = package(serde_json::json!([]), serde_json::json!([]), "new");
     for package in [&old, &new] {
         archive(package, &file);
-        let review = store.inspect(&file).unwrap();
-        store.approve(&app, &review.token).unwrap();
+        approve_file(&mut store, &app, &file);
     }
     fs::write(
         location.join(new.digest()).join("package.awplugin"),
@@ -389,27 +415,23 @@ fn corrupt_enabled_package_can_be_disabled_or_rolled_back() {
     )
     .unwrap();
     drop(store);
-    let mut store = WebPackageStore::open(location, WebPlatform::Macos, &app).unwrap();
+    let mut store = open_store(location, &app);
     assert!(!store.statuses()[0].available);
-    assert!(store.resource(new.digest(), "index.html").is_err());
+    assert!(store.resource(new.digest(), "dist/background.js").is_err());
     store.set_enabled(&app, "dev.example.tool", false).unwrap();
     store.rollback(&app, "dev.example.tool").unwrap();
     store.set_enabled(&app, "dev.example.tool", true).unwrap();
-    assert_eq!(store.resource(old.digest(), "index.html").unwrap(), b"old");
+    assert_eq!(
+        store.resource(old.digest(), "dist/background.js").unwrap(),
+        b"old"
+    );
 }
 
 #[test]
-fn builtin_json_workspace_reopens_same_bytes_and_rejects_changed_bytes() {
-    let root = tempfile::tempdir().unwrap();
-    let app = app();
+fn builtin_web_package_reopens_same_bytes_and_rejects_changed_bytes() {
+    let (root, app) = fixture();
     let location = root.path().join("store");
-    let mut store = WebPackageStore::open_with_builtins(
-        location.clone(),
-        WebPlatform::Macos,
-        BUILTIN_WEB_PACKAGES,
-        &app,
-    )
-    .unwrap();
+    let mut store = open_builtin_store(location.clone(), &app);
     let statuses = store.statuses();
     let json = statuses
         .iter()
@@ -426,7 +448,7 @@ fn builtin_json_workspace_reopens_same_bytes_and_rejects_changed_bytes() {
         .is_some());
 
     let file = root.path().join("installed-json-workspace.awplugin");
-    fs::write(&file, builtin::JSON_WORKSPACE_PACKAGE).unwrap();
+    fs::write(&file, WEB_TEST_BUILTIN_PACKAGE).unwrap();
     let review = store.inspect(&file).unwrap();
     assert_eq!(review.same_version, Some(SameWebPackageVersion::Enabled));
     store.approve(&app, &review.token).unwrap();
@@ -441,13 +463,7 @@ fn builtin_json_workspace_reopens_same_bytes_and_rejects_changed_bytes() {
         .is_none());
     drop(store);
 
-    let mut store = WebPackageStore::open_with_builtins(
-        location.clone(),
-        WebPlatform::Macos,
-        BUILTIN_WEB_PACKAGES,
-        &app,
-    )
-    .unwrap();
+    let mut store = open_builtin_store(location.clone(), &app);
     let reloaded = store
         .statuses()
         .into_iter()
@@ -484,7 +500,114 @@ fn builtin_json_workspace_reopens_same_bytes_and_rejects_changed_bytes() {
 }
 
 #[test]
-fn builtin_migration_keeps_a_full_third_party_ledger_readable() {
+fn installed_native_package_supersedes_legacy_web_json_regardless_of_open_order() {
+    use crate::application::native_plugins::{NativePackageStore, BUILTIN_NATIVE_PACKAGES};
+    use anywhere_protocol::native_plugin::NativePlatform;
+
+    let native_id = "dev.anywhere.json-workspace";
+    let web_open = format!("web:{native_id}:open");
+    let native_open = format!("native:{native_id}:open");
+    let web_provider = format!("web.{native_id}.");
+    let native_provider = format!("native.{native_id}.");
+    let legacy_file = |root: &std::path::Path| {
+        let path = root.join("legacy-json-workspace.awplugin");
+        fs::write(&path, WEB_TEST_BUILTIN_PACKAGE).unwrap();
+        path
+    };
+
+    // Web catalog first, then native builtin publication.
+    {
+        let (root, app) = fixture();
+        let web_location = root.path().join("web");
+        let web = open_builtin_store(web_location.clone(), &app);
+        assert!(app.resolver.base_registry().get(&web_open).is_some());
+        drop(web);
+
+        let native = NativePackageStore::open_with_builtins(
+            root.path().join("native"),
+            NativePlatform::Macos,
+            BUILTIN_NATIVE_PACKAGES,
+            &app,
+        )
+        .unwrap();
+        assert!(native
+            .statuses()
+            .iter()
+            .any(|status| status.id == native_id && status.enabled));
+        let registry = app.resolver.base_registry();
+        assert!(registry.get(&native_open).is_some());
+        assert!(registry.get(&web_open).is_none());
+        let providers = app.resolver.catalog.providers().unwrap();
+        assert!(providers
+            .ids()
+            .iter()
+            .any(|id| id.starts_with(&native_provider)));
+        assert!(!providers
+            .ids()
+            .iter()
+            .any(|id| id.starts_with(&web_provider)));
+        drop(providers);
+
+        let mut web = open_builtin_store(web_location, &app);
+        let status = web
+            .statuses()
+            .into_iter()
+            .find(|status| status.id == native_id)
+            .unwrap();
+        assert!(!status.enabled);
+        assert!(app.resolver.base_registry().get(&web_open).is_none());
+        assert!(app.resolver.base_registry().get(&native_open).is_some());
+        assert!(web.set_enabled(&app, native_id, true).is_err());
+        let file = legacy_file(root.path());
+        let review = web.inspect(&file).unwrap();
+        let error = web.approve(&app, &review.token).unwrap_err().to_string();
+        assert!(error.contains("native plugin"), "{error}");
+    }
+
+    // Native builtin first, then the legacy Web receipt is opened.
+    {
+        let (root, app) = fixture();
+        let native = NativePackageStore::open_with_builtins(
+            root.path().join("native"),
+            NativePlatform::Macos,
+            BUILTIN_NATIVE_PACKAGES,
+            &app,
+        )
+        .unwrap();
+        assert!(native
+            .statuses()
+            .iter()
+            .any(|status| status.id == native_id));
+        drop(native);
+
+        let web_location = root.path().join("web");
+        let mut web = open_builtin_store(web_location.clone(), &app);
+        let status = web
+            .statuses()
+            .into_iter()
+            .find(|status| status.id == native_id)
+            .unwrap();
+        assert!(!status.enabled);
+        assert!(app.resolver.base_registry().get(&web_open).is_none());
+        assert!(app.resolver.base_registry().get(&native_open).is_some());
+        let file = legacy_file(root.path());
+        let review = web.inspect(&file).unwrap();
+        assert!(web.approve(&app, &review.token).is_err());
+        drop(web);
+
+        let reopened = open_builtin_store(web_location, &app);
+        assert!(reopened
+            .statuses()
+            .iter()
+            .find(|status| status.id == native_id)
+            .is_some_and(|status| !status.enabled));
+        assert!(app.resolver.base_registry().get(&web_open).is_none());
+        assert!(app.resolver.base_registry().get(&native_open).is_some());
+    }
+}
+
+#[test]
+fn builtin_web_migration_keeps_a_full_third_party_ledger_readable() {
     let root = tempfile::tempdir().unwrap();
     let location = root.path().join("store");
     fs::create_dir(&location).unwrap();
@@ -503,13 +626,7 @@ fn builtin_migration_keeps_a_full_third_party_ledger_readable() {
     let ledger = location.join("receipts.json");
     fs::write(&ledger, serde_json::to_vec(&receipts).unwrap()).unwrap();
     for _ in 0..2 {
-        let store = WebPackageStore::open_with_builtins(
-            location.clone(),
-            WebPlatform::Macos,
-            BUILTIN_WEB_PACKAGES,
-            &app,
-        )
-        .unwrap();
+        let store = open_builtin_store(location.clone(), &app);
         let statuses = store.statuses();
         assert_eq!(statuses.iter().filter(|status| !status.builtin).count(), 64);
         assert!(statuses
@@ -521,13 +638,7 @@ fn builtin_migration_keeps_a_full_third_party_ledger_readable() {
         &package(serde_json::json!([]), serde_json::json!([]), "extra"),
         &extra,
     );
-    let mut store = WebPackageStore::open_with_builtins(
-        location.clone(),
-        WebPlatform::Macos,
-        BUILTIN_WEB_PACKAGES,
-        &app,
-    )
-    .unwrap();
+    let mut store = open_builtin_store(location.clone(), &app);
     assert_eq!(
         store.inspect(&extra).err().unwrap().to_string(),
         "too many Web packages"
@@ -536,13 +647,7 @@ fn builtin_migration_keeps_a_full_third_party_ledger_readable() {
     let review = store.inspect(&extra).unwrap();
     store.approve(&app, &review.token).unwrap();
     drop(store);
-    let reopened = WebPackageStore::open_with_builtins(
-        location,
-        WebPlatform::Macos,
-        BUILTIN_WEB_PACKAGES,
-        &app,
-    )
-    .unwrap();
+    let reopened = open_builtin_store(location, &app);
     assert!(reopened
         .statuses()
         .iter()
@@ -550,9 +655,8 @@ fn builtin_migration_keeps_a_full_third_party_ledger_readable() {
 }
 
 #[test]
-fn builtin_migration_preserves_prior_manual_source_and_enabled_state() {
-    let root = tempfile::tempdir().unwrap();
-    let app = app();
+fn builtin_web_migration_preserves_prior_manual_source_and_enabled_state() {
+    let (root, app) = fixture();
     let location = root.path().join("store");
     let file = root.path().join("manual-json.awplugin");
     let manual = package_named(
@@ -563,9 +667,8 @@ fn builtin_migration_preserves_prior_manual_source_and_enabled_state() {
     );
     archive(&manual, &file);
 
-    let mut store = WebPackageStore::open(location.clone(), WebPlatform::Macos, &app).unwrap();
-    let review = store.inspect(&file).unwrap();
-    store.approve(&app, &review.token).unwrap();
+    let mut store = open_store(location.clone(), &app);
+    approve_file(&mut store, &app, &file);
     store
         .set_enabled(&app, "dev.anywhere.json-workspace", false)
         .unwrap();
@@ -578,13 +681,7 @@ fn builtin_migration_preserves_prior_manual_source_and_enabled_state() {
         .unwrap()
         .to_owned();
 
-    let store = WebPackageStore::open_with_builtins(
-        location.clone(),
-        WebPlatform::Macos,
-        BUILTIN_WEB_PACKAGES,
-        &app,
-    )
-    .unwrap();
+    let store = open_builtin_store(location.clone(), &app);
     let status = store
         .statuses()
         .into_iter()
@@ -609,16 +706,9 @@ fn builtin_migration_preserves_prior_manual_source_and_enabled_state() {
 
 #[tokio::test]
 async fn standalone_tool_window_allows_builtin_and_third_party_web_plugins() {
-    let root = tempfile::tempdir().unwrap();
-    let app = app();
+    let (root, app) = fixture();
     let location = root.path().join("store");
-    let mut store = WebPackageStore::open_with_builtins(
-        location,
-        WebPlatform::Macos,
-        BUILTIN_WEB_PACKAGES,
-        &app,
-    )
-    .unwrap();
+    let mut store = open_builtin_store(location, &app);
     let third_party = package_named(
         "dev.example.third-party-pad",
         serde_json::json!([]),
@@ -627,8 +717,7 @@ async fn standalone_tool_window_allows_builtin_and_third_party_web_plugins() {
     );
     let file = root.path().join("third-party.awplugin");
     archive(&third_party, &file);
-    let review = store.inspect(&file).unwrap();
-    store.approve(&app, &review.token).unwrap();
+    approve_file(&mut store, &app, &file);
 
     let session_id = app.begin_activation().unwrap();
     let mut ctx = crate::core::context::ResolvedContext::new(
@@ -648,19 +737,11 @@ async fn standalone_tool_window_allows_builtin_and_third_party_web_plugins() {
     else {
         panic!("expected built-in Web command");
     };
-    let builtin_invocation = start(&mut app.web_plugins.lock().unwrap(), builtin_cmd, &ctx);
-    let builtin_binding = app
-        .bind_web_document(&builtin_invocation, WebPlatform::Macos)
-        .unwrap();
-    let (builtin_tool, builtin_state, builtin_child_invocation) =
-        app.tool_window(&builtin_binding).unwrap();
-    let builtin_child_binding = builtin_tool
-        .bind_web_document(&builtin_child_invocation, WebPlatform::Macos)
-        .unwrap();
-    assert!(builtin_tool.is_session_active(builtin_state.session_id));
-    assert!(builtin_tool
-        .web_invocation(&builtin_child_binding, source(&builtin_child_binding))
-        .is_ok());
+    let err = app
+        .web_plugins
+        .start(builtin_cmd, &ctx, session_id, 0, None, "test")
+        .expect_err("legacy webview builtin must be rejected");
+    assert!(err.to_string().contains("WebView-free"));
 
     let third_action = registry
         .get("web:dev.example.third-party-pad:open")
@@ -674,12 +755,9 @@ async fn standalone_tool_window_allows_builtin_and_third_party_web_plugins() {
     let third_binding = app
         .bind_web_document(&third_invocation, WebPlatform::Macos)
         .unwrap();
-    let (tool, state, child_invocation) = app.tool_window(&third_binding).unwrap();
-    let child_binding = tool
-        .bind_web_document(&child_invocation, WebPlatform::Macos)
-        .unwrap();
-    assert!(tool.is_session_active(state.session_id));
-    assert!(tool
-        .web_invocation(&child_binding, source(&child_binding))
-        .is_ok());
+    let err = app
+        .tool_window(&third_binding)
+        .err()
+        .expect("standalone web tool windows are disabled");
+    assert!(err.to_string().contains("WebView-free"));
 }

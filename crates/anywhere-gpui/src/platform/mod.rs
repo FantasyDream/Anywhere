@@ -5,6 +5,44 @@ mod preview;
 #[cfg(windows)]
 mod windows;
 
+macro_rules! platform_fn {
+    (
+        $vis:vis fn $name:ident($($arg:ident: $ty:ty),* $(,)?) -> $ret:ty {
+            macos: $mac:expr,
+            windows: $win:expr,
+            other: $other:expr $(,)?
+        }
+    ) => {
+        $vis fn $name($($arg: $ty),*) -> $ret {
+            #[cfg(target_os = "macos")]
+            { $mac }
+            #[cfg(windows)]
+            { $win }
+            #[cfg(not(any(target_os = "macos", windows)))]
+            {
+                let _ = ($($arg,)*);
+                $other
+            }
+        }
+    };
+    (
+        $vis:vis fn $name:ident($($arg:ident: $ty:ty),* $(,)?) -> $ret:ty {
+            macos: $mac:expr,
+            other: $other:expr $(,)?
+        }
+    ) => {
+        $vis fn $name($($arg: $ty),*) -> $ret {
+            #[cfg(target_os = "macos")]
+            { $mac }
+            #[cfg(not(target_os = "macos"))]
+            {
+                let _ = ($($arg,)*);
+                $other
+            }
+        }
+    };
+}
+
 pub struct ApplicationInstance {
     #[cfg(windows)]
     _guard: windows::InstanceGuard,
@@ -75,12 +113,44 @@ pub(crate) fn configure_launcher_window_options(options: &mut gpui_kit::WindowOp
     }
 }
 
+/// Resolve the actual renderer mode per window. AppKit supplies the blur
+/// when a glass view is present, so Metal only needs alpha transparency.
+pub(crate) fn sync_product_backdrop(
+    window: &gpui_kit::Window,
+    previous: Option<gpui_kit::WindowBackgroundAppearance>,
+) -> gpui_kit::WindowBackgroundAppearance {
+    let desired = product_window_background();
+    #[cfg(target_os = "macos")]
+    let desired = material::renderer_background(desired, |enabled| {
+        native_ns_window(window).is_some_and(|native| macos::glass::sync_glass(&native, enabled))
+    });
+    if previous != Some(desired) {
+        window.set_background_appearance(desired);
+    }
+    desired
+}
+
 pub(crate) fn product_window_background() -> gpui_kit::WindowBackgroundAppearance {
-    if cfg!(windows) {
-        // Keep the GPUI swapchain alpha while DWM supplies the actual material.
-        gpui_kit::WindowBackgroundAppearance::MicaBackdrop
+    material::window_background_appearance(uses_opaque_fallback())
+}
+
+pub(crate) fn ui_font_family() -> &'static str {
+    if cfg!(target_os = "macos") {
+        ".SystemUIFont"
+    } else if cfg!(windows) {
+        "Segoe UI Variable Text"
     } else {
-        gpui_kit::WindowBackgroundAppearance::Transparent
+        crate::ui::design_tokens::fonts::FONT_UI
+    }
+}
+
+pub(crate) fn mono_font_family() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "Menlo"
+    } else if cfg!(windows) {
+        "Consolas"
+    } else {
+        crate::ui::design_tokens::fonts::FONT_MONO
     }
 }
 
@@ -104,14 +174,14 @@ pub(crate) fn window_origin_from_top(
 pub(crate) use capabilities::{
     auxiliary_window_traffic_light_position, WindowControlsStyle, WINDOW_CONTROLS,
 };
-pub(crate) use keyboard::{
-    primary_key_binding, primary_modifier_only, primary_shortcut_label, settings_save_shortcut,
-};
+pub(crate) use keyboard::{primary_key_binding, primary_modifier_only, primary_shortcut_label};
 pub use material::{
     current_appearance as current_window_appearance, current_mode as current_window_material,
     uses_increase_contrast, uses_opaque_fallback, uses_reduce_motion, WindowAppearance,
 };
 pub(crate) use material::{native_surfaces, set_application_appearance, NativeSurfaces};
+#[cfg(test)]
+pub(crate) use material::{set_material_environment_for_test, test_material_lock};
 #[cfg(windows)]
 pub(crate) use preview::WindowsPreviewError;
 pub use preview::{PreviewHost, PreviewPoll};
@@ -215,31 +285,17 @@ impl PrivacySettingsPane {
     }
 }
 
-pub fn open_privacy_settings(pane: PrivacySettingsPane) -> bool {
-    #[cfg(target_os = "macos")]
-    {
-        macos::open_privacy_settings(pane)
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = pane;
-        false
+platform_fn! {
+    pub fn open_privacy_settings(pane: PrivacySettingsPane) -> bool {
+        macos: macos::open_privacy_settings(pane),
+        other: false,
     }
 }
-
-pub fn install_platform_observers() -> tokio::sync::mpsc::Receiver<PlatformEvent> {
-    #[cfg(target_os = "macos")]
-    {
-        macos::install_platform_observers()
-    }
-    #[cfg(windows)]
-    {
-        windows::install_observers()
-    }
-    #[cfg(not(any(target_os = "macos", windows)))]
-    {
-        let (_sender, receiver) = tokio::sync::mpsc::channel(64);
-        receiver
+platform_fn! {
+    pub fn install_platform_observers() -> tokio::sync::mpsc::Receiver<PlatformEvent> {
+        macos: macos::install_platform_observers(),
+        windows: windows::install_observers(),
+        other: tokio::sync::mpsc::channel(64).1,
     }
 }
 
@@ -263,19 +319,11 @@ pub fn require_supported_host() {
     }
 }
 
-pub(crate) fn apply_login_item(desired: bool) -> anyhow::Result<crate::host::LoginItemState> {
-    #[cfg(target_os = "macos")]
-    {
-        macos::login_item::apply(desired)
-    }
-    #[cfg(windows)]
-    {
-        windows::login_item::apply(desired)
-    }
-    #[cfg(not(any(target_os = "macos", windows)))]
-    {
-        let _ = desired;
-        anyhow::bail!("Open at login is unavailable on this platform")
+platform_fn! {
+    pub(crate) fn apply_login_item(desired: bool) -> anyhow::Result<crate::host::LoginItemState> {
+        macos: macos::login_item::apply(desired),
+        windows: windows::login_item::apply(desired),
+        other: anyhow::bail!("Open at login is unavailable on this platform"),
     }
 }
 
@@ -283,13 +331,9 @@ pub(crate) fn default_product_paths(
     executable: &std::path::Path,
 ) -> anyhow::Result<(std::path::PathBuf, std::path::PathBuf)> {
     #[cfg(target_os = "macos")]
-    {
-        macos::default_product_paths(executable)
-    }
+    return macos::default_product_paths(executable);
     #[cfg(windows)]
-    {
-        windows::default_product_paths(executable)
-    }
+    return windows::default_product_paths(executable);
     #[cfg(not(any(target_os = "macos", windows)))]
     {
         use anyhow::Context as _;
@@ -299,30 +343,6 @@ pub(crate) fn default_product_paths(
         let data_directory = home.join(".local").join("share").join("Anywhere");
         let bundled_plugin_directory = executable.with_file_name("plugins");
         Ok((data_directory, bundled_plugin_directory))
-    }
-}
-
-pub(crate) fn configure_webview_builder<'a>(
-    builder: wry::WebViewBuilder<'a>,
-) -> wry::WebViewBuilder<'a> {
-    #[cfg(windows)]
-    {
-        windows::configure_webview_builder(builder)
-    }
-    #[cfg(not(windows))]
-    {
-        builder
-    }
-}
-
-pub(crate) fn web_document_origin(canonical_origin: &str) -> String {
-    #[cfg(windows)]
-    {
-        windows::web_document_origin(canonical_origin)
-    }
-    #[cfg(not(windows))]
-    {
-        canonical_origin.to_owned()
     }
 }
 
@@ -337,33 +357,18 @@ pub fn show_main_window() {
     windows::activate(crate::PRODUCT_NAME);
 }
 
-pub fn remember_clipboard_shelf_destination() -> bool {
-    #[cfg(target_os = "macos")]
-    {
-        macos::remember_clipboard_shelf_destination()
-    }
-    #[cfg(windows)]
-    {
-        windows::remember_destination()
-    }
-    #[cfg(not(any(target_os = "macos", windows)))]
-    {
-        false
+platform_fn! {
+    pub fn remember_clipboard_shelf_destination() -> bool {
+        macos: macos::remember_clipboard_shelf_destination(),
+        windows: windows::remember_destination(),
+        other: false,
     }
 }
-
-pub fn return_to_previous_application() -> ApplicationReturnResult {
-    #[cfg(target_os = "macos")]
-    {
-        macos::return_to_previous_application()
-    }
-    #[cfg(windows)]
-    {
-        windows::return_to_previous_application()
-    }
-    #[cfg(not(any(target_os = "macos", windows)))]
-    {
-        ApplicationReturnResult::Unavailable
+platform_fn! {
+    pub fn return_to_previous_application() -> ApplicationReturnResult {
+        macos: macos::return_to_previous_application(),
+        windows: windows::return_to_previous_application(),
+        other: ApplicationReturnResult::Unavailable,
     }
 }
 
@@ -391,19 +396,21 @@ pub fn hide_main_window() {
     windows::hide_main_window();
 }
 
-pub fn configure_main_window(title: &str) -> bool {
-    #[cfg(target_os = "macos")]
-    {
-        macos::configure_main_window(title)
-    }
-    #[cfg(windows)]
-    {
-        windows::configure_main_window(title)
-    }
-    #[cfg(not(any(target_os = "macos", windows)))]
-    {
-        let _ = title;
-        false
+#[cfg(target_os = "macos")]
+fn dispatch_macos_window_config(title: &str, configure: fn(&str) -> bool, warning: &'static str) {
+    let title = title.to_owned();
+    dispatch2::DispatchQueue::main().exec_async(move || {
+        if !configure(&title) {
+            tracing::warn!("{warning}");
+        }
+    });
+}
+
+platform_fn! {
+    pub fn configure_main_window(title: &str) -> bool {
+        macos: macos::configure_main_window(title),
+        windows: windows::configure_main_window(title),
+        other: false,
     }
 }
 
@@ -440,85 +447,45 @@ pub fn configure_main_window_after_update_then(
     }
 }
 
-pub fn configure_settings_window(title: &str) -> bool {
-    #[cfg(target_os = "macos")]
-    {
-        macos::configure_settings_window(title)
-    }
-    #[cfg(windows)]
-    {
-        windows::configure_settings_window(title)
-    }
-    #[cfg(not(any(target_os = "macos", windows)))]
-    {
-        let _ = title;
-        false
+platform_fn! {
+    pub fn configure_settings_window(title: &str) -> bool {
+        macos: macos::configure_settings_window(title),
+        windows: windows::configure_settings_window(title),
+        other: false,
     }
 }
-
-/// Applies the Settings style after the current GPUI update returns.
-pub fn configure_settings_window_after_update(title: &str) {
-    #[cfg(target_os = "macos")]
-    {
-        let title = title.to_owned();
-        dispatch2::DispatchQueue::main().exec_async(move || {
-            if !configure_settings_window(&title) {
-                tracing::warn!("settings_window_configuration_failed");
-            }
-        });
-    }
-    #[cfg(windows)]
-    {
-        let _ = windows::configure_settings_window(title);
-    }
-    #[cfg(not(any(target_os = "macos", windows)))]
-    {
-        let _ = title;
+platform_fn! {
+    pub fn configure_settings_window_after_update(title: &str) -> () {
+        macos: dispatch_macos_window_config(
+            title,
+            configure_settings_window,
+            "settings_window_configuration_failed",
+        ),
+        windows: { let _ = windows::configure_settings_window(title); },
+        other: (),
     }
 }
-
-pub fn configure_tasks_window(title: &str) -> bool {
-    #[cfg(target_os = "macos")]
-    {
-        macos::configure_tasks_window(title)
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = title;
-        false
+platform_fn! {
+    pub fn configure_tasks_window(title: &str) -> bool {
+        macos: macos::configure_tasks_window(title),
+        other: false,
     }
 }
-
-/// Applies the Tasks style after the current GPUI update returns.
-pub fn configure_tasks_window_after_update(title: &str) {
-    #[cfg(target_os = "macos")]
-    {
-        let title = title.to_owned();
-        dispatch2::DispatchQueue::main().exec_async(move || {
-            if !configure_tasks_window(&title) {
-                tracing::warn!("tasks_window_configuration_failed");
-            }
-        });
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = title;
+platform_fn! {
+    pub fn configure_tasks_window_after_update(title: &str) -> () {
+        macos: dispatch_macos_window_config(
+            title,
+            configure_tasks_window,
+            "tasks_window_configuration_failed",
+        ),
+        other: (),
     }
 }
-
-pub fn activate_window(title: &str) -> bool {
-    #[cfg(target_os = "macos")]
-    {
-        macos::activate_window(title)
-    }
-    #[cfg(windows)]
-    {
-        windows::activate(title)
-    }
-    #[cfg(not(any(target_os = "macos", windows)))]
-    {
-        let _ = title;
-        false
+platform_fn! {
+    pub fn activate_window(title: &str) -> bool {
+        macos: macos::activate_window(title),
+        windows: windows::activate(title),
+        other: false,
     }
 }
 
@@ -552,22 +519,29 @@ pub fn activate_window_after_update(title: &str) -> bool {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn native_ns_window(
+    window: &gpui_kit::Window,
+) -> Option<objc2::rc::Retained<objc2_app_kit::NSWindow>> {
+    use raw_window_handle::RawWindowHandle;
+    let Ok(handle) = raw_window_handle::HasWindowHandle::window_handle(window) else {
+        return None;
+    };
+    let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
+        return None;
+    };
+    // SAFETY: GPUI owns this live AppKit view for the borrowed window.
+    let view = unsafe { &*handle.ns_view.as_ptr().cast::<objc2_app_kit::NSView>() };
+    view.window()
+}
+
 /// Assign identity from the actual native view once, before deferred configuration.
 /// Returns whether binding changed the launcher material used by the shared theme.
 pub fn bind_window_identity(window: &gpui_kit::Window, title: &str) -> bool {
     #[cfg(target_os = "macos")]
     {
         use objc2_app_kit::NSUserInterfaceItemIdentification as _;
-        use raw_window_handle::RawWindowHandle;
-        let Ok(handle) = raw_window_handle::HasWindowHandle::window_handle(window) else {
-            return false;
-        };
-        let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
-            return false;
-        };
-        // SAFETY: GPUI owns this live AppKit view for the borrowed window.
-        let view = unsafe { &*handle.ns_view.as_ptr().cast::<objc2_app_kit::NSView>() };
-        if let (Some(native), Some(identity)) = (view.window(), window_identity(title)) {
+        if let (Some(native), Some(identity)) = (native_ns_window(window), window_identity(title)) {
             native.setIdentifier(Some(&objc2_foundation::NSString::from_str(identity)));
         }
     }
@@ -607,17 +581,8 @@ pub fn configure_tool_window(window: &gpui_kit::Window) {
     #[cfg(target_os = "macos")]
     {
         use objc2_app_kit::NSUserInterfaceItemIdentification as _;
-        use raw_window_handle::RawWindowHandle;
-        let Ok(handle) = raw_window_handle::HasWindowHandle::window_handle(window) else {
-            return;
-        };
-        let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
-            return;
-        };
         let owner_key = tool_window_owner_key(window.window_handle());
-        // SAFETY: GPUI owns this live AppKit view for the borrowed window.
-        let view = unsafe { &*handle.ns_view.as_ptr().cast::<objc2_app_kit::NSView>() };
-        if let Some(native) = view.window() {
+        if let Some(native) = native_ns_window(window) {
             native.setIdentifier(Some(&objc2_foundation::NSString::from_str(&owner_key)));
             let number = native.windowNumber();
             dispatch2::DispatchQueue::main().exec_async(move || {
@@ -669,62 +634,36 @@ pub fn remember_clipboard_shelf_position() {
     windows::remember_shelf_position();
 }
 
-pub fn window_exists(title: &str) -> bool {
-    #[cfg(target_os = "macos")]
-    {
-        macos::window_exists(title)
-    }
-    #[cfg(windows)]
-    {
-        windows::window_exists(title)
-    }
-    #[cfg(not(any(target_os = "macos", windows)))]
-    {
-        let _ = title;
-        false
+platform_fn! {
+    pub fn window_exists(title: &str) -> bool {
+        macos: macos::window_exists(title),
+        windows: windows::window_exists(title),
+        other: false,
     }
 }
-
-pub fn refresh_window_material(title: &str) -> bool {
-    #[cfg(target_os = "macos")]
-    {
-        macos::refresh_window_material(title)
-    }
-    #[cfg(windows)]
-    {
-        material::prepare_window_material();
-        windows::refresh_window_appearance(title)
-    }
-    #[cfg(not(any(target_os = "macos", windows)))]
-    {
-        let _ = title;
-        false
+platform_fn! {
+    pub fn refresh_window_material(title: &str) -> bool {
+        macos: macos::refresh_window_material(title),
+        windows: {
+            material::prepare_window_material();
+            windows::refresh_window_appearance(title)
+        },
+        other: false,
     }
 }
 
 #[cfg(windows)]
 pub(crate) use material::{apply_contrast_colors, system_text_scale};
 
-pub(crate) fn window_uses_opaque_background(window: &gpui_kit::Window) -> bool {
-    #[cfg(windows)]
-    if !windows::has_window_backdrop(window) {
-        return true;
-    }
-    #[cfg(not(windows))]
-    let _ = window;
-
+pub(crate) fn window_uses_opaque_background(_window: &gpui_kit::Window) -> bool {
     uses_opaque_fallback()
 }
 
 pub(crate) fn is_window_maximized(window: &gpui_kit::Window) -> bool {
     #[cfg(windows)]
-    {
-        windows::is_window_maximized(window)
-    }
+    return windows::is_window_maximized(window);
     #[cfg(not(windows))]
-    {
-        window.is_maximized()
-    }
+    window.is_maximized()
 }
 
 pub(crate) fn toggle_window_size(window: &gpui_kit::Window) {
@@ -734,18 +673,11 @@ pub(crate) fn toggle_window_size(window: &gpui_kit::Window) {
     window.zoom_window();
 }
 
-pub fn refresh_tool_window_materials() -> bool {
-    #[cfg(target_os = "macos")]
-    {
-        macos::refresh_tool_window_materials()
-    }
-    #[cfg(windows)]
-    {
-        windows::refresh_tool_window_materials()
-    }
-    #[cfg(not(any(target_os = "macos", windows)))]
-    {
-        false
+platform_fn! {
+    pub fn refresh_tool_window_materials() -> bool {
+        macos: macos::refresh_tool_window_materials(),
+        windows: windows::refresh_tool_window_materials(),
+        other: false,
     }
 }
 
@@ -758,14 +690,10 @@ pub fn refresh_all_window_materials() -> bool {
     main || shelf || tasks || tools
 }
 
-pub fn position_main_window() -> bool {
-    #[cfg(target_os = "macos")]
-    {
-        macos::position_main_window()
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        false
+platform_fn! {
+    pub fn position_main_window() -> bool {
+        macos: macos::position_main_window(),
+        other: false,
     }
 }
 
@@ -838,52 +766,29 @@ pub(crate) fn constrained_window_extent(
     )
 }
 
-pub fn launcher_should_dismiss_for_focus_loss() -> bool {
-    #[cfg(target_os = "macos")]
-    {
-        macos::launcher_should_dismiss_for_focus_loss()
-    }
-    #[cfg(windows)]
-    {
-        windows::should_dismiss()
-    }
-    #[cfg(not(any(target_os = "macos", windows)))]
-    {
-        false
+platform_fn! {
+    pub fn launcher_should_dismiss_for_focus_loss() -> bool {
+        macos: macos::launcher_should_dismiss_for_focus_loss(),
+        windows: windows::should_dismiss(),
+        other: false,
     }
 }
-
-pub fn configure_clipboard_shelf_window(title: &str) -> bool {
-    #[cfg(target_os = "macos")]
-    {
-        macos::configure_clipboard_shelf_window(title)
-    }
-    #[cfg(windows)]
-    {
-        windows::configure_shelf(title)
-    }
-    #[cfg(not(any(target_os = "macos", windows)))]
-    {
-        let _ = title;
-        false
+platform_fn! {
+    pub fn configure_clipboard_shelf_window(title: &str) -> bool {
+        macos: macos::configure_clipboard_shelf_window(title),
+        windows: windows::configure_shelf(title),
+        other: false,
     }
 }
-
-pub fn configure_clipboard_shelf_window_after_update(title: &str) {
-    #[cfg(target_os = "macos")]
-    {
-        let title = title.to_owned();
-        dispatch2::DispatchQueue::main().exec_async(move || {
-            if !configure_clipboard_shelf_window(&title) {
-                tracing::warn!("clipboard_shelf_window_configuration_failed");
-            }
-        });
-    }
-    #[cfg(windows)]
-    windows::configure_shelf(title);
-    #[cfg(not(any(target_os = "macos", windows)))]
-    {
-        let _ = title;
+platform_fn! {
+    pub fn configure_clipboard_shelf_window_after_update(title: &str) -> () {
+        macos: dispatch_macos_window_config(
+            title,
+            configure_clipboard_shelf_window,
+            "clipboard_shelf_window_configuration_failed",
+        ),
+        windows: { let _ = windows::configure_shelf(title); },
+        other: (),
     }
 }
 
@@ -960,17 +865,12 @@ pub fn install_status_item(
     labels: &StatusMenuLabels,
 ) -> Option<StatusItemHost> {
     #[cfg(target_os = "macos")]
-    {
-        macos::install_status_item(actions, labels)
-    }
+    return macos::install_status_item(actions, labels);
     #[cfg(windows)]
-    {
-        windows::Tray::install(actions, labels).map(|tray| StatusItemHost { tray })
-    }
+    return windows::Tray::install(actions, labels).map(|tray| StatusItemHost { tray });
     #[cfg(not(any(target_os = "macos", windows)))]
     {
-        let _ = actions;
-        let _ = labels;
+        let _ = (actions, labels);
         None
     }
 }
@@ -993,45 +893,47 @@ pub(crate) fn shortcut_label(shortcut: &str) -> Option<String> {
     }
 }
 
-#[cfg(windows)]
-fn windows_shortcut_label(shortcut: &str) -> Option<String> {
-    use global_hotkey::hotkey::Modifiers;
+fn format_shortcut_with_modifiers(
+    shortcut: &str,
+    tokens: &[(global_hotkey::hotkey::Modifiers, &str)],
+) -> Option<String> {
     let hotkey = shortcut.parse::<global_hotkey::hotkey::HotKey>().ok()?;
     let mut label = String::new();
-    for (modifier, name) in [
-        (Modifiers::CONTROL, "Ctrl+"),
-        (Modifiers::ALT, "Alt+"),
-        (Modifiers::SHIFT, "Shift+"),
-        (Modifiers::META, "Win+"),
-    ] {
+    for &(modifier, token) in tokens {
         if hotkey.mods.contains(modifier) {
-            label.push_str(name);
+            label.push_str(token);
         }
     }
     label.push_str(&status_key_label(hotkey.key));
     Some(label)
 }
 
+#[cfg(windows)]
+fn windows_shortcut_label(shortcut: &str) -> Option<String> {
+    use global_hotkey::hotkey::Modifiers;
+    format_shortcut_with_modifiers(
+        shortcut,
+        &[
+            (Modifiers::CONTROL, "Ctrl+"),
+            (Modifiers::ALT, "Alt+"),
+            (Modifiers::SHIFT, "Shift+"),
+            (Modifiers::META, "Win+"),
+        ],
+    )
+}
+
 #[cfg(any(not(windows), test))]
 fn macos_shortcut_label(shortcut: &str) -> Option<String> {
     use global_hotkey::hotkey::Modifiers;
-
-    let hotkey = shortcut.parse::<global_hotkey::hotkey::HotKey>().ok()?;
-    let mut label = String::new();
-    if hotkey.mods.contains(Modifiers::CONTROL) {
-        label.push('⌃');
-    }
-    if hotkey.mods.contains(Modifiers::ALT) {
-        label.push('⌥');
-    }
-    if hotkey.mods.contains(Modifiers::SHIFT) {
-        label.push('⇧');
-    }
-    if hotkey.mods.contains(Modifiers::META) {
-        label.push('⌘');
-    }
-    label.push_str(&status_key_label(hotkey.key));
-    Some(label)
+    format_shortcut_with_modifiers(
+        shortcut,
+        &[
+            (Modifiers::CONTROL, "⌃"),
+            (Modifiers::ALT, "⌥"),
+            (Modifiers::SHIFT, "⇧"),
+            (Modifiers::META, "⌘"),
+        ],
+    )
 }
 
 fn status_key_label(code: global_hotkey::hotkey::Code) -> String {
@@ -1091,33 +993,18 @@ fn bottom_trailing_origin(
     )
 }
 
-pub fn position_clipboard_shelf_window() -> bool {
-    #[cfg(target_os = "macos")]
-    {
-        macos::position_clipboard_shelf_window()
-    }
-    #[cfg(windows)]
-    {
-        windows::configure_shelf(crate::CLIPBOARD_SHELF_TITLE)
-    }
-    #[cfg(not(any(target_os = "macos", windows)))]
-    {
-        false
+platform_fn! {
+    pub fn position_clipboard_shelf_window() -> bool {
+        macos: macos::position_clipboard_shelf_window(),
+        windows: windows::configure_shelf(crate::CLIPBOARD_SHELF_TITLE),
+        other: false,
     }
 }
-
-pub fn clipboard_shelf_is_key_window() -> bool {
-    #[cfg(target_os = "macos")]
-    {
-        macos::clipboard_shelf_is_key_window()
-    }
-    #[cfg(windows)]
-    {
-        windows::shelf_is_active()
-    }
-    #[cfg(not(any(target_os = "macos", windows)))]
-    {
-        false
+platform_fn! {
+    pub fn clipboard_shelf_is_key_window() -> bool {
+        macos: macos::clipboard_shelf_is_key_window(),
+        windows: windows::shelf_is_active(),
+        other: false,
     }
 }
 
@@ -1274,7 +1161,7 @@ mod tests {
     }
 
     #[test]
-    fn clipboard_shelf_uses_the_flutter_bottom_trailing_origin() {
+    fn clipboard_shelf_uses_the_bottom_trailing_origin() {
         assert_eq!(
             bottom_trailing_origin(0.0, 25.0, 1_440.0, 875.0, 480.0, 520.),
             (944.0, 41.0)

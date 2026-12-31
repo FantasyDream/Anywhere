@@ -7,13 +7,13 @@ use crate::core::search::query::{MatchLevel, Query, SearchFields};
 use anyhow::{bail, ensure, Context, Result};
 use anywhere_platform::{
     browser::{
-        discover_profiles_at, read_browser_user_data, sanitize_tab_display_url,
-        valid_profile_dir_name, valid_target_id, validate_browser_url,
+        discover_profiles_at, sanitize_tab_display_url, valid_profile_dir_name, valid_target_id,
+        validate_browser_url,
     },
-    BrowserKind, BrowserTabTarget, BrowserTabsAvailability, Platform,
+    BrowserKind, BrowserProfile, BrowserTabTarget, BrowserTabsAvailability, Platform,
 };
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BinaryHeap},
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -104,12 +104,6 @@ impl BrowserWorkbenchService {
     pub fn set_user_data_roots(&self, roots: Option<BTreeMap<BrowserKind, Vec<PathBuf>>>) {
         if let Ok(mut guard) = self.roots_override.lock() {
             *guard = roots;
-        }
-    }
-
-    pub fn set_installed_applications(&self, chrome_installed: bool, edge_installed: bool) {
-        if let Ok(mut guard) = self.installed.lock() {
-            *guard = (chrome_installed, edge_installed);
         }
     }
 
@@ -205,11 +199,11 @@ impl BrowserWorkbenchService {
         }
 
         let snapshot = match request.mode {
-            BrowserMode::Tabs => self.query_tabs(&request),
-            BrowserMode::Bookmarks => self.query_bookmarks(&request, &token),
-            BrowserMode::History => self.query_history(&request, &token),
-        }?;
+            BrowserMode::Tabs => self.query_tabs(&request)?,
+            BrowserMode::Bookmarks | BrowserMode::History => self.query_profiles(&request, &token),
+        };
 
+        // Profile readers may return early with partial results on cancellation.
         if token.load(Ordering::Acquire) {
             return Ok(empty_snapshot(&request, BrowserAvailabilityState::Stale));
         }
@@ -309,205 +303,208 @@ impl BrowserWorkbenchService {
         })
     }
 
-    fn query_bookmarks(
+    fn query_profiles(
         &self,
         request: &BrowserQueryRequest,
         cancelled: &Arc<AtomicBool>,
-    ) -> Result<BrowserWorkbenchSnapshot> {
+    ) -> BrowserWorkbenchSnapshot {
         let mut profiles = Vec::new();
-        let mut warnings = Vec::new();
-        let mut all_bookmarks = Vec::new();
         for root in self.roots_for(request.browser) {
             if cancelled.load(Ordering::Relaxed) {
-                return Ok(empty_snapshot(request, BrowserAvailabilityState::Stale));
+                return empty_snapshot(request, BrowserAvailabilityState::Stale);
             }
-            let data = read_browser_user_data(&root, request.browser);
-            profiles.extend(data.profiles);
-            warnings.extend(data.warnings);
-            all_bookmarks.extend(data.bookmarks);
+            profiles.extend(discover_profiles_at(&root, request.browser));
         }
-
-        let profile_summaries: Vec<BrowserProfileSummary> = profiles
+        let bookmarks = request.mode == BrowserMode::Bookmarks;
+        profiles.retain(|profile| {
+            if bookmarks {
+                profile.bookmarks_path.is_some()
+            } else {
+                profile.history_path.is_some()
+            }
+        });
+        if profiles.is_empty() {
+            return empty_snapshot(request, BrowserAvailabilityState::NoProfiles);
+        }
+        let mut snapshot = empty_snapshot(request, BrowserAvailabilityState::Ready);
+        snapshot.profiles = profiles
             .iter()
-            .filter(|profile| profile.bookmarks_path.is_some())
             .map(|profile| BrowserProfileSummary {
                 id: profile.id.clone(),
                 display_name: profile.display_name.clone(),
             })
             .collect();
-
-        if profile_summaries.is_empty() && all_bookmarks.is_empty() {
-            return Ok(BrowserWorkbenchSnapshot {
-                availability: BrowserAvailabilityState::NoProfiles,
-                warnings,
-                ..empty_snapshot(request, BrowserAvailabilityState::NoProfiles)
-            });
-        }
-
-        let selected_profile = request
-            .profile_id
-            .as_deref()
-            .filter(|id| profile_summaries.iter().any(|profile| profile.id == *id));
-        let parsed = Query::parse(&request.query);
-        let mut ranked: Vec<(i32, usize, BrowserItem)> = Vec::new();
-
-        for (index, bookmark) in all_bookmarks.into_iter().enumerate() {
-            if cancelled.load(Ordering::Relaxed) {
-                return Ok(empty_snapshot(request, BrowserAvailabilityState::Stale));
-            }
-            if selected_profile.is_some_and(|id| bookmark.profile_id != id) {
-                continue;
-            }
-            let score = if parsed.is_empty() {
-                MatchLevel::Exact.score(true)
-            } else {
-                let fields = SearchFields::new(
-                    &bookmark.title,
-                    &[
-                        bookmark.url.clone(),
-                        bookmark.folder_path.clone(),
-                        bookmark.profile_name.clone(),
-                    ],
-                    &[],
-                );
-                let Some(level) = fields.matched(&parsed) else {
-                    continue;
+        if let Some(id) = &request.profile_id {
+            profiles.retain(|profile| &profile.id == id);
+            if profiles.is_empty() {
+                snapshot.availability = BrowserAvailabilityState::Unavailable {
+                    reason: format!("Selected profile \"{id}\" is unavailable."),
                 };
-                level.score(true)
-            };
-            let subtitle = if bookmark.folder_path.is_empty() {
-                format!("{} · {}", bookmark.profile_name, bookmark.url)
-            } else {
-                format!(
-                    "{} · {} · {}",
-                    bookmark.profile_name, bookmark.folder_path, bookmark.url
-                )
-            };
-            let location_label = if bookmark.folder_path.is_empty() {
-                bookmark.profile_name.clone()
-            } else {
-                format!("{} · {}", bookmark.profile_name, bookmark.folder_path)
-            };
-            ranked.push((
-                score,
-                index,
-                BrowserItem {
-                    id: format!(
-                        "bm:{}:{}:{}",
-                        bookmark.profile_id, bookmark.bookmark_id, index
-                    ),
-                    kind: BrowserEntryKind::Bookmark,
-                    browser: bookmark.browser,
-                    title: bookmark.title,
-                    url: bookmark.url,
-                    subtitle,
-                    location_label,
-                    profile_id: Some(bookmark.profile_id),
-                    profile_name: Some(bookmark.profile_name),
-                    active: false,
-                    incognito: false,
-                    visit_count: 0,
-                    timestamp_ms: 0,
-                    tab_target: None,
-                },
-            ));
+                return snapshot;
+            }
+        }
+        if bookmarks {
+            Self::query_bookmarks(&profiles, &mut snapshot, cancelled);
+        } else {
+            self.query_history(&profiles, &mut snapshot, cancelled);
+        }
+        snapshot
+    }
+
+    fn query_bookmarks(
+        profiles: &[BrowserProfile],
+        snapshot: &mut BrowserWorkbenchSnapshot,
+        cancelled: &AtomicBool,
+    ) {
+        struct RankedBookmark {
+            score: i32,
+            index: usize,
+            bookmark: anywhere_platform::BrowserBookmark,
+        }
+        impl PartialEq for RankedBookmark {
+            fn eq(&self, other: &Self) -> bool {
+                self.score == other.score && self.index == other.index
+            }
+        }
+        impl Eq for RankedBookmark {}
+        impl PartialOrd for RankedBookmark {
+            fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+                Some(self.cmp(other))
+            }
+        }
+        impl Ord for RankedBookmark {
+            fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+                // Worst match sorts Greater so BinaryHeap keeps the best top-K.
+                other
+                    .score
+                    .cmp(&self.score)
+                    .then_with(|| self.index.cmp(&other.index))
+            }
         }
 
-        ranked.sort_by(|left, right| right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1)));
+        let parsed = Query::parse(&snapshot.query);
+        let empty_query = parsed.is_empty();
+        let mut top: BinaryHeap<RankedBookmark> = BinaryHeap::with_capacity(MAX_BOOKMARK_ITEMS + 1);
 
-        let truncated = ranked.len() > MAX_BOOKMARK_ITEMS;
-        let items = ranked
+        let mut global_index = 0usize;
+
+        for profile in profiles {
+            if cancelled.load(Ordering::Relaxed) {
+                return;
+            }
+            if empty_query && top.len() >= MAX_BOOKMARK_ITEMS {
+                snapshot.truncated = true;
+                break;
+            }
+            let Some(bookmarks_path) = &profile.bookmarks_path else {
+                continue;
+            };
+            let visit_result = anywhere_platform::browser::visit_profile_bookmarks(
+                profile,
+                bookmarks_path,
+                &mut |bookmark| {
+                    if cancelled.load(Ordering::Relaxed) {
+                        return false;
+                    }
+                    if empty_query && top.len() >= MAX_BOOKMARK_ITEMS {
+                        snapshot.truncated = true;
+                        return false;
+                    }
+                    let index = global_index;
+                    global_index += 1;
+                    let score = if empty_query {
+                        MatchLevel::Exact.score(true)
+                    } else {
+                        let fields = SearchFields::new(
+                            &bookmark.title,
+                            &[
+                                bookmark.url.clone(),
+                                bookmark.folder_path.clone(),
+                                bookmark.profile_name.clone(),
+                            ],
+                            &[],
+                        );
+                        let Some(level) = fields.matched(&parsed) else {
+                            return true;
+                        };
+                        level.score(true)
+                    };
+                    let entry = RankedBookmark {
+                        score,
+                        index,
+                        bookmark,
+                    };
+                    if top.len() < MAX_BOOKMARK_ITEMS {
+                        top.push(entry);
+                    } else {
+                        snapshot.truncated = true;
+                        if let Some(worst) = top.peek() {
+                            if entry < *worst {
+                                top.pop();
+                                top.push(entry);
+                            }
+                        }
+                    }
+                    true
+                },
+            );
+            if cancelled.load(Ordering::Relaxed) {
+                return;
+            }
+            match visit_result {
+                Ok(report) => {
+                    if report.truncated {
+                        snapshot.truncated = true;
+                        if !empty_query {
+                            snapshot.warnings.push(format!(
+                                "{} bookmarks ({}): scan limit ({}) reached; results may be incomplete",
+                                snapshot.browser.display_name(),
+                                profile.id,
+                                anywhere_platform::browser::MAX_BOOKMARKS_PER_PROFILE,
+                            ));
+                        }
+                    }
+                }
+                Err(error) => {
+                    snapshot.warnings.push(format!(
+                        "{} bookmarks ({}): {error}",
+                        snapshot.browser.display_name(),
+                        profile.id
+                    ));
+                }
+            }
+        }
+
+        snapshot.items = top
+            .into_sorted_vec()
             .into_iter()
-            .take(MAX_BOOKMARK_ITEMS)
-            .map(|row| row.2)
+            .map(|entry| bookmark_to_item(entry.index, entry.bookmark))
             .collect();
-
-        Ok(BrowserWorkbenchSnapshot {
-            revision: request.revision,
-            browser: request.browser,
-            mode: request.mode,
-            query: request.query.clone(),
-            availability: BrowserAvailabilityState::Ready,
-            truncated,
-            warnings,
-            profiles: profile_summaries,
-            selected_profile_id: selected_profile.map(str::to_owned),
-            items,
-        })
     }
 
     fn query_history(
         &self,
-        request: &BrowserQueryRequest,
+        profiles: &[BrowserProfile],
+        snapshot: &mut BrowserWorkbenchSnapshot,
         cancelled: &Arc<AtomicBool>,
-    ) -> Result<BrowserWorkbenchSnapshot> {
-        let mut profiles = Vec::new();
-        for root in self.roots_for(request.browser) {
-            if cancelled.load(Ordering::Relaxed) {
-                return Ok(empty_snapshot(request, BrowserAvailabilityState::Stale));
-            }
-            profiles.extend(discover_profiles_at(&root, request.browser));
-        }
-        let history_profiles: Vec<_> = profiles
-            .into_iter()
-            .filter(|profile| profile.history_path.is_some())
-            .collect();
-        let profile_summaries: Vec<BrowserProfileSummary> = history_profiles
-            .iter()
-            .map(|profile| BrowserProfileSummary {
-                id: profile.id.clone(),
-                display_name: profile.display_name.clone(),
-            })
-            .collect();
-
-        if history_profiles.is_empty() {
-            return Ok(empty_snapshot(
-                request,
-                BrowserAvailabilityState::NoProfiles,
-            ));
-        }
-
-        let selected_profile = request
-            .profile_id
-            .as_deref()
-            .filter(|id| profile_summaries.iter().any(|profile| profile.id == *id));
-        let filtered_profiles: Vec<_> = if let Some(id) = selected_profile {
-            history_profiles
-                .into_iter()
-                .filter(|profile| profile.id == id)
-                .collect()
-        } else {
-            history_profiles
-        };
-
+    ) {
         let result = match self.history_reader.query_history(
-            &filtered_profiles,
-            &request.query,
+            profiles,
+            &snapshot.query,
             MAX_HISTORY_ITEMS,
             cancelled.clone(),
         ) {
-            Ok(res) => res,
-            Err(_) if cancelled.load(Ordering::Relaxed) => {
-                return Ok(empty_snapshot(request, BrowserAvailabilityState::Stale));
-            }
+            Ok(result) => result,
             Err(error) => {
-                return Ok(BrowserWorkbenchSnapshot {
-                    availability: BrowserAvailabilityState::Unavailable {
-                        reason: error.to_string(),
-                    },
-                    profiles: profile_summaries,
-                    selected_profile_id: selected_profile.map(str::to_owned),
-                    ..empty_snapshot(
-                        request,
-                        BrowserAvailabilityState::Unavailable {
-                            reason: String::new(),
-                        },
-                    )
-                });
+                snapshot.availability = BrowserAvailabilityState::Unavailable {
+                    reason: error.to_string(),
+                };
+                return;
             }
         };
-
-        let items = result
+        snapshot.truncated = result.truncated;
+        snapshot.warnings = result.warnings;
+        snapshot.items = result
             .hits
             .into_iter()
             .enumerate()
@@ -535,19 +532,6 @@ impl BrowserWorkbenchService {
                 }
             })
             .collect();
-
-        Ok(BrowserWorkbenchSnapshot {
-            revision: request.revision,
-            browser: request.browser,
-            mode: request.mode,
-            query: request.query.clone(),
-            availability: BrowserAvailabilityState::Ready,
-            truncated: result.truncated,
-            warnings: result.warnings,
-            profiles: profile_summaries,
-            selected_profile_id: selected_profile.map(str::to_owned),
-            items,
-        })
     }
 
     pub fn activate_tab(&self, target: &BrowserTabTarget) -> Result<()> {
@@ -612,6 +596,41 @@ fn validate_tab_target(target: &BrowserTabTarget) -> Result<()> {
         bail!("invalid live browser tab identity");
     }
     Ok(())
+}
+
+fn bookmark_to_item(index: usize, bookmark: anywhere_platform::BrowserBookmark) -> BrowserItem {
+    let subtitle = if bookmark.folder_path.is_empty() {
+        format!("{} · {}", bookmark.profile_name, bookmark.url)
+    } else {
+        format!(
+            "{} · {} · {}",
+            bookmark.profile_name, bookmark.folder_path, bookmark.url
+        )
+    };
+    let location_label = if bookmark.folder_path.is_empty() {
+        bookmark.profile_name.clone()
+    } else {
+        format!("{} · {}", bookmark.profile_name, bookmark.folder_path)
+    };
+    BrowserItem {
+        id: format!(
+            "bm:{}:{}:{}",
+            bookmark.profile_id, bookmark.bookmark_id, index
+        ),
+        kind: BrowserEntryKind::Bookmark,
+        browser: bookmark.browser,
+        title: bookmark.title,
+        url: bookmark.url,
+        subtitle,
+        location_label,
+        profile_id: Some(bookmark.profile_id),
+        profile_name: Some(bookmark.profile_name),
+        active: false,
+        incognito: false,
+        visit_count: 0,
+        timestamp_ms: 0,
+        tab_target: None,
+    }
 }
 
 fn empty_snapshot(
@@ -849,5 +868,230 @@ mod tests {
             .unwrap());
         assert!(service.is_browser_enabled(BrowserKind::Chrome));
         assert!(!service.is_browser_enabled(BrowserKind::Edge));
+    }
+
+    #[test]
+    fn missing_selected_profile_never_falls_back_in_bookmarks_or_history() {
+        struct FixedHistoryReader;
+        impl BrowserHistoryReader for FixedHistoryReader {
+            fn query_history(
+                &self,
+                profiles: &[anywhere_platform::BrowserProfile],
+                _: &str,
+                _: usize,
+                _: Arc<AtomicBool>,
+            ) -> Result<BrowserHistoryQueryResult> {
+                Ok(BrowserHistoryQueryResult {
+                    hits: profiles
+                        .iter()
+                        .map(
+                            |profile| crate::features::browser::model::BrowserHistoryHit {
+                                browser: profile.browser,
+                                profile_id: profile.id.clone(),
+                                profile_name: profile.display_name.clone(),
+                                title: format!("History {}", profile.id),
+                                url: "https://example.org/hist".into(),
+                                visit_count: 1,
+                                last_visit_unix_ms: 1000,
+                            },
+                        )
+                        .collect(),
+                    truncated: false,
+                    warnings: Vec::new(),
+                })
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let default = dir.path().join("Default");
+        std::fs::create_dir_all(&default).unwrap();
+        std::fs::write(
+            default.join("Bookmarks"),
+            r#"{"roots":{"bookmark_bar":{"type":"folder","name":"Bar","children":[{"type":"url","id":"1","name":"Default Bookmark","url":"https://example.org/default"}]}}}"#,
+        )
+        .unwrap();
+        std::fs::write(default.join("History"), b"sqlite-placeholder").unwrap();
+
+        let service = BrowserWorkbenchService::new(Arc::new(BrowserMockPlatform::default()))
+            .with_history_reader(Arc::new(FixedHistoryReader))
+            .with_user_data_roots(BTreeMap::from([(
+                BrowserKind::Chrome,
+                vec![dir.path().to_owned()],
+            )]))
+            .with_installed_applications(true, false);
+
+        for mode in [BrowserMode::Bookmarks, BrowserMode::History] {
+            let missing = service
+                .query(BrowserQueryRequest {
+                    session: service.open_session().unwrap(),
+                    revision: 1,
+                    browser: BrowserKind::Chrome,
+                    mode,
+                    profile_id: Some("Profile 1".into()),
+                    query: String::new(),
+                })
+                .unwrap();
+            assert!(
+                matches!(
+                    missing.availability,
+                    BrowserAvailabilityState::Unavailable { .. }
+                ),
+                "{mode:?}: {:?}",
+                missing.availability
+            );
+            assert_eq!(missing.selected_profile_id.as_deref(), Some("Profile 1"));
+            assert!(missing.items.is_empty(), "{mode:?}");
+            assert_eq!(missing.profiles.len(), 1);
+            assert_eq!(missing.profiles[0].id, "Default");
+
+            let all = service
+                .query(BrowserQueryRequest {
+                    session: service.open_session().unwrap(),
+                    revision: 2,
+                    browser: BrowserKind::Chrome,
+                    mode,
+                    profile_id: None,
+                    query: String::new(),
+                })
+                .unwrap();
+            assert_eq!(all.availability, BrowserAvailabilityState::Ready);
+            assert_eq!(all.selected_profile_id, None);
+            assert_eq!(all.items.len(), 1);
+        }
+    }
+
+    #[test]
+    fn bookmark_top_k_preserves_order_and_truncation_flag() {
+        let dir = tempfile::tempdir().unwrap();
+        let default = dir.path().join("Default");
+        std::fs::create_dir_all(&default).unwrap();
+        let children: Vec<String> = (0..320)
+            .map(|i| {
+                let title = if i >= 300 {
+                    "alpha".to_owned()
+                } else {
+                    format!("item alpha {i}")
+                };
+                format!(
+                    r#"{{"type":"url","id":"{i}","name":"{title}","url":"https://example.org/{i}"}}"#
+                )
+            })
+            .collect();
+        std::fs::write(
+            default.join("Bookmarks"),
+            format!(
+                r#"{{"roots":{{"bookmark_bar":{{"type":"folder","name":"Bar","children":[{}]}}}}}}"#,
+                children.join(",")
+            ),
+        )
+        .unwrap();
+
+        let service = BrowserWorkbenchService::new(Arc::new(BrowserMockPlatform::default()))
+            .with_user_data_roots(BTreeMap::from([(
+                BrowserKind::Chrome,
+                vec![dir.path().to_owned()],
+            )]))
+            .with_installed_applications(true, false);
+
+        let empty = service
+            .query(BrowserQueryRequest {
+                session: service.open_session().unwrap(),
+                revision: 1,
+                browser: BrowserKind::Chrome,
+                mode: BrowserMode::Bookmarks,
+                profile_id: None,
+                query: String::new(),
+            })
+            .unwrap();
+        assert!(empty.truncated);
+        assert_eq!(empty.items.len(), MAX_BOOKMARK_ITEMS);
+        assert_eq!(empty.items[0].url, "https://example.org/0");
+        assert_eq!(
+            empty.items[MAX_BOOKMARK_ITEMS - 1].url,
+            format!("https://example.org/{}", MAX_BOOKMARK_ITEMS - 1)
+        );
+
+        let ranked = service
+            .query(BrowserQueryRequest {
+                session: service.open_session().unwrap(),
+                revision: 2,
+                browser: BrowserKind::Chrome,
+                mode: BrowserMode::Bookmarks,
+                profile_id: None,
+                query: "alpha".into(),
+            })
+            .unwrap();
+        assert!(ranked.truncated);
+        assert_eq!(ranked.items.len(), MAX_BOOKMARK_ITEMS);
+        assert_eq!(ranked.items[0].title, "alpha");
+        assert_eq!(ranked.items[0].url, "https://example.org/300");
+        assert_eq!(ranked.items[19].url, "https://example.org/319");
+        assert_eq!(ranked.items[20].url, "https://example.org/0");
+    }
+
+    #[test]
+    fn bookmark_profile_limit_reports_truncation_and_warning() {
+        let dir = tempfile::tempdir().unwrap();
+        let default = dir.path().join("Default");
+        let second = dir.path().join("Profile 1");
+        std::fs::create_dir_all(&default).unwrap();
+        std::fs::create_dir_all(&second).unwrap();
+        let limit = anywhere_platform::browser::MAX_BOOKMARKS_PER_PROFILE;
+        let mut children = String::with_capacity(limit * 84);
+        for i in 0..=limit {
+            if i > 0 {
+                children.push(',');
+            }
+            use std::fmt::Write;
+            let _ = write!(
+                children,
+                r#"{{"type":"url","id":"{i}","name":"Item {i}","url":"https://example.org/{i}"}}"#
+            );
+        }
+        std::fs::write(
+            default.join("Bookmarks"),
+            format!(
+                r#"{{"roots":{{"bookmark_bar":{{"type":"folder","name":"Bar","children":[{children}]}}}}}}"#
+            ),
+        )
+        .unwrap();
+        // Corrupt second profile must not be parsed during empty query once top-K is already full.
+        std::fs::write(second.join("Bookmarks"), "{not valid json").unwrap();
+
+        let service = BrowserWorkbenchService::new(Arc::new(BrowserMockPlatform::default()))
+            .with_user_data_roots(BTreeMap::from([(
+                BrowserKind::Chrome,
+                vec![dir.path().to_owned()],
+            )]))
+            .with_installed_applications(true, false);
+
+        let keyword = service
+            .query(BrowserQueryRequest {
+                session: service.open_session().unwrap(),
+                revision: 1,
+                browser: BrowserKind::Chrome,
+                mode: BrowserMode::Bookmarks,
+                profile_id: Some("Default".into()),
+                query: limit.to_string(),
+            })
+            .unwrap();
+        assert!(keyword.truncated);
+        assert!(keyword.items.is_empty());
+        assert_eq!(keyword.warnings.len(), 1);
+        assert!(keyword.warnings[0].contains("scan limit"));
+
+        let empty = service
+            .query(BrowserQueryRequest {
+                session: service.open_session().unwrap(),
+                revision: 2,
+                browser: BrowserKind::Chrome,
+                mode: BrowserMode::Bookmarks,
+                profile_id: None,
+                query: String::new(),
+            })
+            .unwrap();
+        assert!(empty.truncated);
+        assert_eq!(empty.items.len(), MAX_BOOKMARK_ITEMS);
+        assert!(empty.warnings.is_empty());
     }
 }

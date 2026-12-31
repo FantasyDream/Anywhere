@@ -1,6 +1,25 @@
 //! Shared row rendering and pointer actions for History and Shelf.
 use super::*;
 
+pub(super) fn clipboard_display_summary(
+    locale: Locale,
+    item: &crate::host::ClipboardItem,
+) -> String {
+    if item.kind == "image" && item.summary.trim().eq_ignore_ascii_case("image") {
+        components::clipboard_kind_label(locale, &item.kind)
+    } else {
+        item.summary.clone()
+    }
+}
+
+fn clipboard_action_toggle_closes(
+    item_id: i64,
+    actions_open: bool,
+    action_target: Option<i64>,
+) -> bool {
+    actions_open && action_target == Some(item_id)
+}
+
 impl LauncherView {
     pub(super) fn render_clipboard_row(
         &self,
@@ -15,19 +34,20 @@ impl LauncherView {
         let item_id = item.id;
         let selected = self.clipboard.model.browsing && self.clipboard.model.selected == index;
         let copied = selected && self.clipboard.model.copied_item == Some(item_id);
-        let summary = SharedString::from(item.summary.clone());
+        let display_summary = clipboard_display_summary(self.locale, item);
+        let summary = SharedString::from(display_summary);
         let (row_id, title_prefix, button_prefix, density) = if shelf {
             (
                 "clipboard-shelf-item",
                 "shelf-title",
-                "shelf-copy",
+                "shelf-actions",
                 components::RowDensity::Compact,
             )
         } else {
             (
                 "clipboard-item",
                 "clipboard-title",
-                "clipboard-copy",
+                "clipboard-actions",
                 components::RowDensity::Comfortable,
             )
         };
@@ -53,19 +73,59 @@ impl LauncherView {
                 theme::muted()
             });
         if selected {
+            // Summaries can be truncated. Use the prefix only for prominence,
+            // keeping the full text handoff available through the actions menu.
+            let show_json = !shelf
+                && item_supports_json_workspace(item)
+                && item.summary.trim_start().starts_with(['{', '[']);
             row = row.trailing(
                 div()
                     .pl(px(metrics::SPACE_XS))
-                    .flex()
-                    .items_center()
-                    .when(shelf, |actions| {
-                        actions.child(self.shelf_more_button(item_id, cx))
+                    .row_centered(metrics::SPACE_XS)
+                    .when(show_json, |actions| {
+                        actions.child(self.render_row_shortcut_action(
+                            format!("clipboard-open-json-{item_id}"),
+                            l10n::open_in_json_workspace(self.locale),
+                            None,
+                            move |this, _, _, cx| {
+                                if this.screen == screen && this.select_clipboard_item(item_id) {
+                                    this.open_clipboard_item_in_json_workspace(item_id, cx);
+                                }
+                            },
+                            cx,
+                        ))
                     })
-                    .child(self.clipboard_copy_button(
+                    .child(self.render_row_shortcut_action(
                         format!("{button_prefix}-{item_id}"),
-                        screen,
-                        item_id,
+                        l10n::actions(self.locale),
+                        Some(SharedString::from(crate::platform::primary_shortcut_label(
+                            "K",
+                        ))),
+                        move |this, _, _, cx| {
+                            if this.screen == screen && this.select_clipboard_item(item_id) {
+                                if clipboard_action_toggle_closes(
+                                    item_id,
+                                    this.clipboard.model.actions_open,
+                                    this.clipboard.model.action_target,
+                                ) {
+                                    this.close_clipboard_actions(cx);
+                                } else {
+                                    this.open_clipboard_actions(item_id, cx);
+                                }
+                            }
+                        },
                         cx,
+                    )),
+            );
+        } else if shelf && self.show_quick_indices && index < 9 {
+            row = row.trailing(
+                div()
+                    .flex_none()
+                    .pl(px(metrics::SPACE_XS))
+                    .text_size(px(metrics::CAPTION_SIZE * self.reading_scale()))
+                    .text_color(theme::muted())
+                    .child(crate::platform::primary_shortcut_label(
+                        &(index + 1).to_string(),
                     )),
             );
         }
@@ -93,72 +153,18 @@ impl LauncherView {
             .into_any_element()
     }
 
-    fn shelf_more_button(&self, item_id: i64, cx: &Context<Self>) -> impl IntoElement {
-        let scale = self.reading_scale();
-        let label = l10n::actions(self.locale);
-        components::row_action_button_scaled(format!("shelf-more-{item_id}"), label.clone(), scale)
-            .test_support()
-            .tooltip(components::text_tooltip(l10n::shortcut_hint(
-                self.locale,
-                &label,
-                &crate::platform::primary_shortcut_label("K"),
-            )))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                cx.stop_propagation();
-                if this.screen == Screen::ClipboardShelf {
-                    this.open_clipboard_actions(item_id, cx);
-                }
-            }))
-            .child(
-                Icon::new(IconName::Ellipsis)
-                    .size(px(metrics::ICON_SIZE * scale))
-                    .text_color(theme::result_ink(true)),
-            )
-    }
-
-    fn clipboard_copy_button(
-        &self,
-        id: String,
-        screen: Screen,
-        item_id: i64,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let label = l10n::copy(self.locale);
-        components::primary_row_action_at(id, label.clone(), self.reading_scale())
-            .test_support()
-            .tooltip(components::text_tooltip(l10n::shortcut_hint(
-                self.locale,
-                &label,
-                "↵",
-            )))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                cx.stop_propagation();
-                if this.screen == screen && this.select_clipboard_item(item_id) {
-                    this.copy_selected_clipboard(cx);
-                }
-            }))
-    }
-
     fn clipboard_leading_visual(item: &crate::host::ClipboardItem, selected: bool) -> AnyElement {
         if let Some(swatch) = detect_color_swatch(&item.summary) {
-            return div()
-                .size(px(metrics::ROW_ICON_SLOT))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(metrics::ICON_PLATE_RADIUS))
-                .border(px(metrics::DIVIDER_WIDTH))
-                .border_color(theme::control_border())
-                .child(
-                    div()
-                        .size(px(metrics::COLOR_SWATCH_SIZE))
-                        .rounded(px(metrics::SPACE_XS))
-                        .bg(swatch)
-                        .border(px(metrics::DIVIDER_WIDTH))
-                        .border_color(theme::control_border()),
-                )
-                .into_any_element();
+            return components::row_leading_tile(
+                selected,
+                div()
+                    .size(px(metrics::COLOR_SWATCH_SIZE))
+                    .rounded(px(metrics::SPACE_XS))
+                    .bg(swatch)
+                    .border(px(metrics::DIVIDER_WIDTH))
+                    .border_color(theme::control_border()),
+            )
+            .into_any_element();
         }
         components::row_leading_icon(components::clipboard_kind_icon(&item.kind), selected)
             .into_any_element()
@@ -190,5 +196,17 @@ impl LauncherView {
             parts.push(format_byte_count(item.byte_count));
         }
         parts.join(" · ")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clipboard_action_toggle_closes;
+
+    #[test]
+    fn row_actions_toggle_only_the_open_target() {
+        assert!(clipboard_action_toggle_closes(7, true, Some(7)));
+        assert!(!clipboard_action_toggle_closes(8, true, Some(7)));
+        assert!(!clipboard_action_toggle_closes(7, false, Some(7)));
     }
 }

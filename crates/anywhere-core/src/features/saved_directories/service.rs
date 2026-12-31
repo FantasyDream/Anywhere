@@ -85,23 +85,17 @@ impl SavedDirectoriesService {
     }
 
     fn change(&self, path: &Path, save: bool) -> Result<()> {
-        let _write = self
-            .writes
-            .lock()
-            .map_err(|_| anyhow::anyhow!("saved directory writes unavailable"))?;
-        let repository = self
-            .repository
-            .lock()
-            .map_err(|_| anyhow::anyhow!("saved directories unavailable"))?;
-        self.publish(
-            repository
-                .as_ref()
-                .map_err(|e| anyhow::anyhow!(e.clone()))?
-                .change(path, save)?,
-        )
+        self.with_repository(|repository| repository.change(path, save))
     }
 
     pub fn refresh(&self) -> Result<()> {
+        self.with_repository(SavedDirectoryRepository::load)
+    }
+
+    fn with_repository(
+        &self,
+        run: impl FnOnce(&SavedDirectoryRepository) -> Result<Vec<PathBuf>>,
+    ) -> Result<()> {
         let _write = self
             .writes
             .lock()
@@ -110,12 +104,9 @@ impl SavedDirectoriesService {
             .repository
             .lock()
             .map_err(|_| anyhow::anyhow!("saved directories unavailable"))?;
-        self.publish(
-            repository
-                .as_ref()
-                .map_err(|e| anyhow::anyhow!(e.clone()))?
-                .load()?,
-        )
+        self.publish(run(repository
+            .as_ref()
+            .map_err(|e| anyhow::anyhow!(e.clone()))?)?)
     }
 
     pub fn resolve_for_open(&self, path: &Path) -> Result<PathBuf> {

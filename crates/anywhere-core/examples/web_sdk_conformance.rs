@@ -72,11 +72,14 @@ fn source(binding: &WebDocumentBinding) -> WebMessageSource<'_> {
     }
 }
 fn package() -> Result<anywhere_plugin::web::VerifiedWebPackage> {
-    let manifest = json!({"schemaVersion":1,"id":"dev.example.conformance","name":"Conformance","version":"1.0.0","apiVersion":"2","platforms":["macos"],"entry":"index.html","permissions":[{"name":"clipboard.readText"},{"name":"clipboard.writeText"},{"name":"storage.local"},{"name":"context.currentApp"}],"commands":[{"id":"open","title":"Conformance","entrypoint":"workspace"}]});
+    let manifest = json!({"schemaVersion":1,"id":"dev.example.conformance","name":"Conformance","version":"1.0.0","apiVersion":"2","platforms":["macos"],"background":{"entry":"dist/background.js","resolvers":[]},"permissions":[{"name":"clipboard.readText"},{"name":"clipboard.writeText"},{"name":"storage.local"},{"name":"context.currentApp"}],"commands":[{"id":"open","title":"Conformance","runtime":"background","entrypoint":"workspace"}]});
     let mut zip = zip::ZipWriter::new(Cursor::new(vec![]));
     for (name, bytes) in [
         ("manifest.json", serde_json::to_vec(&manifest)?),
-        ("index.html", b"<!doctype html>fixture".to_vec()),
+        (
+            "dist/background.js",
+            b"export function workspace() {}".to_vec(),
+        ),
     ] {
         zip.start_file(
             name,
@@ -94,13 +97,14 @@ async fn main() -> Result<()> {
         return match mode.as_str() {
             "--import" => check_runtime_import(Path::new(path)),
             "--background" => check_background(Path::new(path)).await,
+            "--list" => check_list(Path::new(path)).await,
             "--json" => json_workspace::check(Path::new(path)).await,
             _ => anyhow::bail!("unknown harness mode"),
         };
     }
     anyhow::ensure!(
         args.is_empty(),
-        "expected --import PACKAGE, --background PACKAGE, --json PACKAGE or no arguments"
+        "expected --import PACKAGE, --background PACKAGE, --list PACKAGE, --json PACKAGE or no arguments"
     );
     let app = Application::new(
         Arc::new(SyntheticPlatform(Mutex::new("synthetic clipboard".into()))),
@@ -240,5 +244,74 @@ async fn check_background(path: &Path) -> Result<()> {
         "SDK result did not survive the complete pipeline"
     );
     println!("TypeScript background SDK conformance passed (synthetic clipboard only)");
+    Ok(())
+}
+
+/// Exercise a list starter through the same approval and QuickJS dispatch as the desktop.
+async fn check_list(path: &Path) -> Result<()> {
+    let platform = Arc::new(SyntheticPlatform(Mutex::new(String::new())));
+    let app = Application::new(
+        platform.clone(),
+        ActionRegistry::default(),
+        Box::<MemoryUsage>::default(),
+        vec![],
+    );
+    app.configure_web_storage(ModuleStorageHost::memory()?)?;
+    let root = tempfile::tempdir()?;
+    let mut store = WebPackageStore::open(root.path().join("plugins"), WebPlatform::Macos, &app)?;
+    let review = store.inspect(path)?;
+    let command = review
+        .commands
+        .iter()
+        .find(|command| command.runtime == anywhere_protocol::web_plugin::PluginRuntime::List)
+        .context("missing list command")?;
+    let command_id = format!("web:{}:{}", review.id, command.id);
+    store.approve(&app, &review.token)?;
+    let session = app
+        .activate()
+        .await?
+        .context("activation failed")?
+        .session_id;
+    app.update_context_input(
+        session,
+        command.title.clone(),
+        1,
+        None,
+        anywhere_protocol::InputMode::Search,
+    )
+    .await?;
+    let state = app
+        .latest_state(session)
+        .context("missing launcher snapshot")?;
+    let candidate = state
+        .candidates
+        .iter()
+        .find(|item| item.command_id.as_deref() == Some(command_id.as_str()))
+        .context("list command not found")?;
+    let output = app.execute(session, 1, candidate.id.clone()).await?;
+    let Some(HostView::WebList { invocation_id }) = output.view else {
+        anyhow::bail!("expected a native list");
+    };
+    anyhow::ensure!(app
+        .bind_web_document(&invocation_id, WebPlatform::Macos)
+        .is_err());
+    let first = app.query_web_list(&invocation_id, "", 1).await?;
+    let item = first.items.first().context("empty list starter")?;
+    let action = item.actions.first().context("missing list action")?;
+    let next = app.query_web_list(&invocation_id, &item.title, 2).await?;
+    anyhow::ensure!(next.items.len() == 1 && next.items[0].id == item.id);
+    anyhow::ensure!(app
+        .execute_web_list_action(&invocation_id, 1, &item.id, &action.id)
+        .await
+        .is_err());
+    anyhow::ensure!(platform
+        .clipboard_text()?
+        .is_some_and(|text| text.is_empty()));
+    app.execute_web_list_action(&invocation_id, 2, &item.id, &action.id)
+        .await?;
+    anyhow::ensure!(platform.clipboard_text()?.as_ref() == Some(&item.title));
+    println!(
+        "List SDK conformance passed (native view, stale action rejected, synthetic clipboard)"
+    );
     Ok(())
 }

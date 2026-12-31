@@ -34,6 +34,7 @@ pub struct Application {
     pub(super) previews: Arc<Mutex<crate::features::preview::PreviewStore>>,
     pub(super) web_rpc_workers: Arc<tokio::sync::Semaphore>,
     pub(super) web_plugins: super::web_plugins::WebPluginBroker,
+    pub(super) native_plugins: super::native_plugins::NativePluginBroker,
     pub(super) executions: Arc<crate::core::execution::ExecutionSessionManager>,
     pub(super) platform: Arc<dyn Platform>,
     /// The engine, shared with the background tasks that publish late results.
@@ -47,6 +48,7 @@ pub struct Application {
     pub(super) isolated_file_search: bool,
     pub(super) preview_worker: Arc<tokio::sync::Semaphore>,
     pub(super) context_capture: crate::application::session::capture::ContextCaptureService,
+    pub(super) frontmost_ready: tokio::sync::watch::Sender<SessionId>,
 }
 
 impl Application {
@@ -101,6 +103,7 @@ impl Application {
                 anywhere_protocol::web_bridge::MAX_RUNNING,
             )),
             web_plugins: Default::default(),
+            native_plugins: super::native_plugins::NativePluginBroker::new(platform.clone()),
             executions: Arc::new(Default::default()),
             platform,
             resolver,
@@ -113,6 +116,7 @@ impl Application {
             content_grace: DEFAULT_FIRST_CONTENT_GRACE,
             app_actions: crate::features::app_actions::AppActionCatalog::default(),
             context_capture,
+            frontmost_ready: tokio::sync::watch::channel(0).0,
         }
     }
 
@@ -178,6 +182,7 @@ impl Application {
                 return Ok(());
             }
             self.web_plugins.suspend()?;
+            self.native_plugins.suspend_session(session_id);
             self.resolver.session.advance_execution();
             let deadline = tokio::time::Instant::now()
                 + Duration::from_millis(anywhere_protocol::policy::LAUNCHER_RETENTION_MS);
@@ -187,12 +192,14 @@ impl Application {
         let resolver = self.resolver.clone();
         let files = self.file_search_source.clone();
         let web_plugins = self.web_plugins.clone();
+        let native_plugins = self.native_plugins.clone();
         tokio::spawn(async move {
             tokio::time::sleep_until(deadline).await;
             let mut session = resolver.session.access_for_revoke();
             if session.state.session_id == session_id && session.suspended_until == Some(deadline) {
                 session.invalidate_execution();
                 web_plugins.revoke();
+                native_plugins.expire_session(session_id);
                 resolver.abandon_session();
                 files.clear();
             }
@@ -214,6 +221,7 @@ impl Application {
             session.suspended_until = None;
             self.resolver.session.advance_execution();
         }
+        self.native_plugins.resume_session(session_id)?;
         self.resolver.recompute_current(session_id);
         if let Some(state) = self.latest_state(session_id) {
             return Ok(Some(state));
@@ -228,7 +236,7 @@ impl Application {
             return Ok(None);
         }
         Ok(Some(Arc::new(LauncherState {
-            candidates: Arc::default(),
+            candidates: CandidateList::default(),
             result_actions: Arc::default(),
             context_candidates: Arc::default(),
             ..(*session.state).clone()
@@ -299,6 +307,7 @@ impl Application {
                 let mut session = self.resolver.session.access_for_revoke();
                 self.resolver.session.advance_execution();
                 session.execution = Default::default();
+                self.native_plugins.revoke_all();
                 self.revoke_web_and_tool_windows();
             });
     }
@@ -657,6 +666,7 @@ impl Application {
             return Ok(());
         }
         self.web_plugins.revoke();
+        self.native_plugins.expire_session(session_id);
         self.resolver.session.advance_execution();
         session.invalidate_execution();
         self.resolver.abandon_session();

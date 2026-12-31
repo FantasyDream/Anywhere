@@ -6,6 +6,37 @@ fn display_path_string(path: &std::path::Path) -> String {
 }
 
 impl LauncherView {
+    fn run_settings_dialog<T: Send + 'static>(
+        &mut self,
+        cx: &mut Context<Self>,
+        task: impl std::future::Future<Output = T> + 'static,
+        on_complete: impl FnOnce(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        if self.settings_editor.model.saving {
+            return;
+        }
+        let operation = self.begin_settings_operation();
+        let window_handle = self.window_handle;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = cx.update_window(window_handle, |_, window, cx| {
+                let _ = this.update(cx, |this, cx| {
+                    if operation != this.settings_editor.save_generation {
+                        return;
+                    }
+                    this.settings_editor.model.saving = false;
+                    if this.screen == Screen::Settings {
+                        on_complete(this, result, window, cx);
+                    }
+                    this.resume_queued_draft_save(cx);
+                    cx.notify();
+                });
+            });
+        })
+        .detach();
+    }
+
     fn choose_application_search_paths(
         &mut self,
         folders: bool,
@@ -23,50 +54,39 @@ impl LauncherView {
         let dialog = rfd::AsyncFileDialog::new()
             .set_title(title.clone())
             .set_parent(window);
-        let operation = self.begin_settings_operation();
-        let window_handle = self.window_handle;
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            let selected = if folders {
-                dialog.pick_folders().await
-            } else {
-                dialog
-                    .add_filter(
-                        title,
-                        crate::platform::capabilities::APPLICATION_SEARCH_FILE_EXTENSIONS,
-                    )
-                    .pick_files()
-                    .await
-            };
-            let _ = cx.update_window(window_handle, |_, _, cx| {
-                let _ = this.update(cx, |this, cx| {
-                    if operation != this.settings_editor.save_generation {
-                        return;
-                    }
-                    this.settings_editor.model.saving = false;
-                    if this.screen == Screen::Settings {
-                        if let Some(selected) = selected {
-                            let selected_paths = selected
-                                .iter()
-                                .map(|item| display_path_string(item.path()))
-                                .collect::<Vec<_>>();
-                            let paths = &mut this.settings_editor.draft.application_search_paths;
-                            *paths = unique_trimmed(
-                                paths
-                                    .iter()
-                                    .map(String::as_str)
-                                    .chain(selected_paths.iter().map(String::as_str)),
-                            );
-                        } else if this.settings_editor.close_pending && !this.settings_dirty(cx) {
-                            this.finish_settings_exit_after_save(cx);
-                        }
-                    }
-                    this.resume_queued_draft_save(cx);
-                    cx.notify();
-                });
-            });
-        })
-        .detach();
+        self.run_settings_dialog(
+            cx,
+            async move {
+                if folders {
+                    dialog.pick_folders().await
+                } else {
+                    dialog
+                        .add_filter(
+                            title,
+                            crate::platform::capabilities::APPLICATION_SEARCH_FILE_EXTENSIONS,
+                        )
+                        .pick_files()
+                        .await
+                }
+            },
+            |this, selected, _, cx| {
+                if let Some(selected) = selected {
+                    let selected_paths = selected
+                        .iter()
+                        .map(|item| display_path_string(item.path()))
+                        .collect::<Vec<_>>();
+                    let paths = &mut this.settings_editor.draft.application_search_paths;
+                    *paths = unique_trimmed(
+                        paths
+                            .iter()
+                            .map(String::as_str)
+                            .chain(selected_paths.iter().map(String::as_str)),
+                    );
+                } else if this.settings_editor.close_pending && !this.settings_dirty(cx) {
+                    this.finish_settings_exit_after_save(cx);
+                }
+            },
+        );
     }
 
     fn choose_search_directories(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -87,47 +107,37 @@ impl LauncherView {
         if let Some(first) = existing.first() {
             dialog = dialog.set_directory(first);
         }
-        let operation = self.begin_settings_operation();
-        let window_handle = self.window_handle;
         let live = self.live.clone();
         let locale = self.locale;
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            let result = match dialog.pick_folders().await {
-                Some(selected) => {
-                    let selected = selected
-                        .into_iter()
-                        .map(|folder| display_path_string(folder.path()))
-                        .collect::<Vec<_>>();
-                    let roots =
-                        unique_trimmed(existing.iter().chain(&selected).map(String::as_str));
-                    if let Some(live) = live {
-                        match live.authorize_search_directories(selected, roots).await {
-                            Ok(Ok(roots)) => Ok(Some(roots)),
-                            Ok(Err(error)) => Err(error),
-                            Err(_) => Err(l10n::search_directory_authorization_failed(locale)),
+        let previous = existing.clone();
+        self.run_settings_dialog(
+            cx,
+            async move {
+                match dialog.pick_folders().await {
+                    Some(selected) => {
+                        let selected = selected
+                            .into_iter()
+                            .map(|folder| display_path_string(folder.path()))
+                            .collect::<Vec<_>>();
+                        let roots =
+                            unique_trimmed(existing.iter().chain(&selected).map(String::as_str));
+                        if let Some(live) = live {
+                            match live.authorize_search_directories(selected, roots).await {
+                                Ok(Ok(roots)) => Ok(Some(roots)),
+                                Ok(Err(error)) => Err(error),
+                                Err(_) => Err(l10n::search_directory_authorization_failed(locale)),
+                            }
+                        } else {
+                            Ok(Some(roots))
                         }
-                    } else {
-                        Ok(Some(roots))
                     }
+                    None => Ok(None),
                 }
-                None => Ok(None),
-            };
-            let _ = cx.update_window(window_handle, |_, window, cx| {
-                let _ = this.update(cx, |this, cx| {
-                    if operation != this.settings_editor.save_generation {
-                        return;
-                    }
-                    this.settings_editor.model.saving = false;
-                    if this.screen == Screen::Settings {
-                        this.finish_search_directory_selection(&existing, result, window, cx);
-                    }
-                    this.resume_queued_draft_save(cx);
-                    cx.notify();
-                });
-            });
-        })
-        .detach();
+            },
+            move |this, result, window, cx| {
+                this.finish_search_directory_selection(&previous, result, window, cx);
+            },
+        );
     }
 
     pub(in crate::launcher::view) fn finish_search_directory_selection(
@@ -188,104 +198,66 @@ impl LauncherView {
         let selected = self.settings_editor.draft.file_search_engine;
         let label =
             move |engine| crate::platform::capabilities::file_search_engine_label(engine, locale);
-        let view = cx.weak_entity();
-        self.settings_row_bare(
+        self.settings_dropdown_row(
+            "cycle-file-engine",
             l10n::search_engine(locale),
             l10n::search_engine_description(locale),
-            Button::new("cycle-file-engine")
-                .disabled(self.settings_editor.model.saving)
-                .secondary()
-                .label(label(selected))
-                .dropdown_caret(true)
-                .dropdown_menu(move |mut menu, _, _| {
-                    for &engine in engines {
-                        let view = view.clone();
-                        menu = menu.item(
-                            PopupMenuItem::new(label(engine))
-                                .checked(engine == selected)
-                                .on_click(move |_, _, cx| {
-                                    let _ = view.update(cx, |this, cx| {
-                                        this.save_instant_preferences(
-                                            |preferences| preferences.file_search_engine = engine,
-                                            cx,
-                                        );
-                                    });
-                                }),
-                        );
-                    }
-                    menu
-                }),
+            label(selected),
+            engines.iter().map(|&engine| (engine, label(engine))),
+            selected,
+            |preferences, engine| preferences.file_search_engine = engine,
+            cx,
         )
     }
 
     pub(in crate::launcher::view) fn search_settings(&mut self, cx: &mut Context<Self>) -> Div {
+        use super::layout::PreferenceToggleSpec;
         use crate::platform::capabilities;
+
+        const FILE_SEARCH_ENABLED: PreferenceToggleSpec = PreferenceToggleSpec {
+            id: "file-search-enabled",
+            title: l10n::file_search,
+            subtitle: l10n::search_file_names_in_the_file_search,
+            get: |preferences| preferences.file_search_enabled,
+            set: |preferences, checked| preferences.file_search_enabled = checked,
+            enabled_when: |_| true,
+        };
+        const HOME_SEARCH_FILES: PreferenceToggleSpec = PreferenceToggleSpec {
+            id: "home-search-files",
+            title: l10n::home_search_files,
+            subtitle: l10n::home_search_files_description,
+            get: |preferences| preferences.home_search_files,
+            set: |preferences, checked| preferences.home_search_files = checked,
+            enabled_when: |preferences| preferences.file_search_enabled,
+        };
+        const FILE_SEARCH_HIDDEN: PreferenceToggleSpec = PreferenceToggleSpec {
+            id: "file-search-hidden",
+            title: l10n::include_hidden_files,
+            subtitle: l10n::include_dotfiles_and_files_in_hidden_directories,
+            get: |preferences| preferences.file_search_include_hidden,
+            set: |preferences, checked| preferences.file_search_include_hidden = checked,
+            enabled_when: |_| true,
+        };
+
         let engines = capabilities::file_search_engines();
         div()
-            .flex()
-            .flex_col()
-            .gap(px(metrics::SPACE_LG))
+            .stack_vertical(metrics::SPACE_LG)
             .when(
                 !capabilities::APPLICATION_SEARCH_FILE_EXTENSIONS.is_empty(),
                 |page| page.child(self.application_search_paths_settings(cx)),
             )
             .child(
-                self.settings_rows_card(
-                    std::iter::once(
-                        self.settings_row_bare(
-                            l10n::file_search(self.locale),
-                            l10n::search_file_names_in_the_file_search(self.locale),
-                            Switch::new("file-search-enabled")
-                                .disabled(self.settings_editor.model.saving)
-                                .checked(self.settings_editor.draft.file_search_enabled)
-                                .accessibility_label(l10n::file_search(self.locale))
-                                .on_change(cx.listener(|this, checked, _, cx| {
-                                    this.save_instant_preferences(
-                                        |preferences| preferences.file_search_enabled = *checked,
-                                        cx,
-                                    );
-                                })),
-                        ),
-                    )
-                    .chain(std::iter::once(
-                        self.settings_row_bare(
-                            l10n::home_search_files(self.locale),
-                            l10n::home_search_files_description(self.locale),
-                            Switch::new("home-search-files")
-                                .disabled(
-                                    self.settings_editor.model.saving
-                                        || !self.settings_editor.draft.file_search_enabled,
-                                )
-                                .checked(self.settings_editor.draft.home_search_files)
-                                .accessibility_label(l10n::home_search_files(self.locale))
-                                .on_change(cx.listener(|this, checked, _, cx| {
-                                    this.save_instant_preferences(
-                                        |preferences| preferences.home_search_files = *checked,
-                                        cx,
-                                    );
-                                })),
-                        ),
-                    ))
+                self.settings_rows(
+                    [
+                        self.settings_preference_toggle_row(&FILE_SEARCH_ENABLED, cx),
+                        self.settings_preference_toggle_row(&HOME_SEARCH_FILES, cx),
+                    ]
+                    .into_iter()
                     .chain(
                         (engines.len() > 1).then(|| self.file_search_engine_settings(engines, cx)),
                     )
                     .chain([
-                        self.settings_row_bare(
-                            l10n::include_hidden_files(self.locale),
-                            l10n::include_dotfiles_and_files_in_hidden_directories(self.locale),
-                            Switch::new("file-search-hidden")
-                                .disabled(self.settings_editor.model.saving)
-                                .checked(self.settings_editor.draft.file_search_include_hidden)
-                                .accessibility_label(l10n::include_hidden_files(self.locale))
-                                .on_change(cx.listener(|this, checked, _, cx| {
-                                    this.save_instant_preferences(
-                                        |preferences| {
-                                            preferences.file_search_include_hidden = *checked
-                                        },
-                                        cx,
-                                    );
-                                })),
-                        ),
+                        self.settings_preference_toggle_row(&FILE_SEARCH_HIDDEN, cx),
                         self.settings_stack_row(
                             l10n::directory_access(self.locale),
                             capabilities::file_search_access_description(self.locale),
@@ -295,20 +267,25 @@ impl LauncherView {
                                 .flex_wrap()
                                 .gap(px(metrics::SPACE_SM))
                                 .child(
-                                    Button::new("authorize-search-directories")
-                                        .secondary()
-                                        .label(l10n::authorize_search_directories(self.locale))
-                                        .disabled(self.settings_editor.model.saving)
-                                        .on_click(cx.listener(|this, _, window, cx| {
+                                    settings_secondary_button(
+                                        "authorize-search-directories",
+                                        l10n::authorize_search_directories(self.locale),
+                                    )
+                                    .disabled(self.settings_editor.model.saving)
+                                    .on_click(cx.listener(
+                                        |this, _, window, cx| {
                                             this.choose_search_directories(window, cx);
-                                        })),
+                                        },
+                                    )),
                                 )
                                 .when(capabilities::FILE_SEARCH_PRIVACY_SETTINGS, |row| {
                                     row.child(
-                                        Button::new("open-full-disk-access")
-                                            .ghost()
-                                            .label(l10n::full_disk_access(self.locale))
-                                            .on_click(cx.listener(|this, _, _, cx| {
+                                        settings_secondary_button(
+                                            "open-full-disk-access",
+                                            l10n::full_disk_access(self.locale),
+                                        )
+                                        .on_click(
+                                            cx.listener(|this, _, _, cx| {
                                                 if !open_privacy_settings(
                                                     PrivacySettingsPane::FullDiskAccess,
                                                 ) {
@@ -320,47 +297,48 @@ impl LauncherView {
                                                     );
                                                     cx.notify();
                                                 }
-                                            })),
+                                            }),
+                                        ),
                                     )
                                 }),
                         ),
                     ]),
                 ),
             )
-            .child(self.settings_list_editor_card(
-                l10n::authorized_directories(self.locale),
-                l10n::authorized_directories_help(self.locale),
-                &self.settings_editor.controls().file_roots_input,
-                "file-search-roots",
-                capabilities::FILE_SEARCH_PATH_EXAMPLES,
-                false,
-                cx,
-            ))
-            .child(self.settings_list_editor_card(
-                l10n::excluded_directory_names(self.locale),
-                l10n::one_directory_name_per_line(self.locale),
-                &self.settings_editor.controls().file_exclusions_input,
-                "file-search-exclusions",
-                "node_modules, target, .git",
-                false,
-                cx,
-            ))
-            .child(self.settings_list_editor_card(
-                l10n::excluded_applications(self.locale),
-                l10n::excluded_applications_help(self.locale),
-                &self.settings_editor.controls().excluded_apps_input,
-                "excluded-apps",
-                "com.example.Editor, com.example.Terminal",
-                true,
-                cx,
-            ))
+            .child(self.settings_rows([
+                self.settings_list_editor(
+                    l10n::authorized_directories(self.locale),
+                    l10n::authorized_directories_help(self.locale),
+                    &self.settings_editor.controls().file_roots_input,
+                    "file-search-roots",
+                    capabilities::FILE_SEARCH_PATH_EXAMPLES,
+                    false,
+                    cx,
+                ),
+                self.settings_list_editor(
+                    l10n::excluded_directory_names(self.locale),
+                    l10n::one_directory_name_per_line(self.locale),
+                    &self.settings_editor.controls().file_exclusions_input,
+                    "file-search-exclusions",
+                    "node_modules, target, .git",
+                    false,
+                    cx,
+                ),
+                self.settings_list_editor(
+                    l10n::excluded_applications(self.locale),
+                    l10n::excluded_applications_help(self.locale),
+                    &self.settings_editor.controls().excluded_apps_input,
+                    "excluded-apps",
+                    "com.example.Editor, com.example.Terminal",
+                    true,
+                    cx,
+                ),
+            ]))
     }
 
     fn application_search_paths_settings(&self, cx: &Context<Self>) -> Div {
         let controls = div()
-            .flex()
-            .flex_col()
-            .gap(px(metrics::SPACE_SM))
+            .stack_vertical(metrics::SPACE_SM)
             .child(
                 div()
                     .flex()
@@ -381,9 +359,7 @@ impl LauncherView {
                         ]
                         .into_iter()
                         .map(|(id, label, folders)| {
-                            Button::new(id)
-                                .secondary()
-                                .label(label)
+                            settings_secondary_button(id, label)
                                 .disabled(self.settings_editor.model.saving)
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.choose_application_search_paths(folders, window, cx);
@@ -426,7 +402,7 @@ impl LauncherView {
                             }),
                     ),
             );
-        self.settings_rows_card([self.settings_stack_row(
+        self.settings_rows([self.settings_stack_row(
             l10n::windows_application_search_paths(self.locale),
             l10n::windows_application_search_paths_help(self.locale),
             controls,
@@ -448,9 +424,7 @@ impl LauncherView {
             .bg(theme::selected())
             .border(px(metrics::DIVIDER_WIDTH))
             .border_color(theme::control_border())
-            .flex()
-            .items_center()
-            .gap(px(metrics::SPACE_XS))
+            .row_centered(metrics::SPACE_XS)
             .tooltip(components::text_tooltip(full_value))
             .child(
                 div()
@@ -464,7 +438,7 @@ impl LauncherView {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn settings_list_editor_card(
+    fn settings_list_editor(
         &self,
         title: String,
         description: String,
@@ -488,7 +462,7 @@ impl LauncherView {
         let quick_input = self.settings_editor.controls().quick_add_inputs[input_index].clone();
         let list_input = input.clone();
         let expanded = self.settings_editor.bulk_editor == Some(id);
-        let mut controls = div().flex().flex_col().gap(px(metrics::SPACE_SM));
+        let mut controls = div().stack_vertical(metrics::SPACE_SM);
         if !items.is_empty() {
             let input_entity = input.clone();
             let chips = div()
@@ -528,9 +502,7 @@ impl LauncherView {
         controls = controls
             .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .gap(px(metrics::SPACE_SM))
+                    .row_centered(metrics::SPACE_SM)
                     .child(
                         div().flex_1().min_w_0().child(
                             Input::new(&quick_input)
@@ -541,50 +513,53 @@ impl LauncherView {
                         ),
                     )
                     .child(
-                        Button::new(SharedString::from(format!("{id}-add")))
-                            .ghost()
-                            .icon(IconName::Plus)
-                            .accessibility_label(l10n::quick_add(self.locale))
-                            .tooltip(l10n::quick_add(self.locale))
-                            .on_click(cx.listener(move |_, _, window, cx| {
-                                let addition = quick_input.read(cx).value();
-                                if addition.trim().is_empty() {
-                                    return;
-                                }
-                                let current = list_input.read(cx).value();
-                                let combined = format!("{current}\n{addition}");
-                                let entries = if use_app_ids {
-                                    excluded_app_ids(&combined)
-                                } else {
-                                    lines(&combined)
-                                };
-                                set_textarea_value(&list_input, entries.join("\n"), window, cx);
-                                set_input_value(&quick_input, "", window, cx);
-                                cx.notify();
-                            })),
+                        settings_icon_button(
+                            SharedString::from(format!("{id}-add")),
+                            IconName::Plus,
+                            l10n::quick_add(self.locale),
+                        )
+                        .on_click(cx.listener(move |_, _, window, cx| {
+                            let addition = quick_input.read(cx).value();
+                            if addition.trim().is_empty() {
+                                return;
+                            }
+                            let current = list_input.read(cx).value();
+                            let combined = format!("{current}\n{addition}");
+                            let entries = if use_app_ids {
+                                excluded_app_ids(&combined)
+                            } else {
+                                lines(&combined)
+                            };
+                            set_textarea_value(&list_input, entries.join("\n"), window, cx);
+                            set_input_value(&quick_input, "", window, cx);
+                            cx.notify();
+                        })),
                     ),
             )
             .child(
-                Button::new(SharedString::from(format!("{id}-toggle-bulk")))
-                    .ghost()
-                    .icon(if expanded {
-                        IconName::ChevronDown
-                    } else {
-                        IconName::ChevronRight
-                    })
-                    .label(l10n::bulk_text_editing(self.locale))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.settings_editor.bulk_editor = (!expanded).then_some(id);
-                        if this.settings_editor.bulk_editor.is_some() {
-                            let input = match input_index {
-                                0 => &this.settings_editor.controls().file_roots_input,
-                                1 => &this.settings_editor.controls().file_exclusions_input,
-                                _ => &this.settings_editor.controls().excluded_apps_input,
-                            };
-                            input.update(cx, |input, cx| input.focus(window, cx));
-                        }
-                        cx.notify();
-                    })),
+                div().flex().items_center().child(
+                    Button::new(SharedString::from(format!("{id}-toggle-bulk")))
+                        .ghost()
+                        .rounded(px(metrics::PILL_RADIUS))
+                        .icon(if expanded {
+                            IconName::ChevronDown
+                        } else {
+                            IconName::ChevronRight
+                        })
+                        .label(l10n::bulk_text_editing(self.locale))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.settings_editor.bulk_editor = (!expanded).then_some(id);
+                            if this.settings_editor.bulk_editor.is_some() {
+                                let input = match input_index {
+                                    0 => &this.settings_editor.controls().file_roots_input,
+                                    1 => &this.settings_editor.controls().file_exclusions_input,
+                                    _ => &this.settings_editor.controls().excluded_apps_input,
+                                };
+                                input.update(cx, |input, cx| input.focus(window, cx));
+                            }
+                            cx.notify();
+                        })),
+                ),
             )
             .when(expanded, |controls| {
                 controls.child(
@@ -597,6 +572,6 @@ impl LauncherView {
                     ),
                 )
             });
-        self.settings_rows_card([self.settings_stack_row(title, description, controls)])
+        self.settings_rows([self.settings_stack_row(title, description, controls)])
     }
 }

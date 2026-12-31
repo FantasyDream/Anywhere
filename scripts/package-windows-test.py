@@ -67,8 +67,8 @@ def package(executable: Path, tools_dir: Path) -> tuple[Path, Path]:
         'commit': commit,
         'source_dirty': dirty,
         'executable_sha256': sha256(executable),
+        'webview_free': True,
         'features': [
-            'desktop-acceptance-inventory',
             'deterministic-fixtures',
             'measurement-tools',
             'isolated-data-launcher',
@@ -91,12 +91,8 @@ def package(executable: Path, tools_dir: Path) -> tuple[Path, Path]:
             bundle.write(executable, 'Anywhere/Anywhere.exe')
             bundle.write(ROOT / 'LICENSE', 'Anywhere/LICENSE')
             bundle.write(ROOT / 'docs/windows.md', 'Anywhere/README.md')
-            bundle.write(ROOT / 'docs/test-acceptance-windows.md',
-                         'Anywhere/QA/docs/test-acceptance-windows.md')
             bundle.write(ROOT / 'scripts/test-package/WINDOWS.md',
                          'Anywhere/QA/README.md')
-            bundle.write(ROOT / 'scripts/desktop-acceptance/run.py',
-                         'Anywhere/QA/desktop-acceptance/run.py')
             bundle.write(ROOT / 'scripts/test-package/fixtures.py',
                          'Anywhere/QA/fixtures.py')
             for name in ('self_test.py', 'run-app.py'):

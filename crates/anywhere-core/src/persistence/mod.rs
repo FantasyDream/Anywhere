@@ -5,6 +5,8 @@ pub mod clipboard;
 pub(crate) mod config_file;
 pub mod features;
 pub mod module_storage;
+pub mod native_packages;
+pub(crate) mod package_storage;
 pub mod usage;
 
 pub mod web_packages;

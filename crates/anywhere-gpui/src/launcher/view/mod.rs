@@ -24,15 +24,7 @@ use crate::{
     l10n::{self, Locale},
     platform::{open_privacy_settings, PreviewHost, PreviewPoll, PrivacySettingsPane},
     settings::{SettingsCategory, SettingsModel},
-    ui::{
-        design_tokens::{fonts, metrics},
-        styles::AppStyle as _,
-        theme, LAUNCHER_WIDTH, SETTINGS_HEIGHT,
-    },
-    web_tool::{
-        bootstrap_script, canvas_script, plain_response, reply_script, state_script,
-        visibility_script, web_theme_script, WebDocumentPolicy,
-    },
+    ui::{design_tokens::metrics, styles::AppStyle as _, theme, LAUNCHER_WIDTH},
     PRODUCT_NAME,
 };
 
@@ -51,7 +43,8 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use tokio::sync::{mpsc::Receiver, oneshot};
+
+use tokio::sync::oneshot;
 
 mod actions;
 mod activation_prefill;
@@ -63,11 +56,14 @@ mod dispatch;
 mod editor;
 mod file_search;
 mod home;
+mod home_tools;
+mod key_router;
 mod keyboard;
 mod render;
 mod snapshot;
 mod startup;
 mod tasks;
+mod text_pad;
 mod web;
 mod web_list;
 mod window;
@@ -85,8 +81,11 @@ mod input;
 mod live_state;
 mod navigation;
 mod object_panel;
+mod observability;
 mod page_shell;
 mod page_state;
+mod plugin_workspace;
+use plugin_workspace::PluginWorkspacePane;
 mod preview;
 mod screen_routes;
 mod settings;
@@ -120,8 +119,6 @@ impl ViewKind {
     }
 }
 
-const WEB_FRAME_BYTES: usize = 64 * 1024;
-const WEB_IPC_QUEUE_CAPACITY: usize = 32;
 const MAX_APPLICATION_ICON_REQUESTS: usize = 4;
 
 #[derive(Clone)]
@@ -143,6 +140,16 @@ enum SettingsExitIntent {
     Close,
     Dismiss,
     Wake(InputMode),
+    Quit,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum TextPadLeaveIntent {
+    GoBack,
+    DismissMainWindow,
+    CloseToolWindow,
+    OpenSettings(bool),
+    WakeLauncher(InputMode),
     Quit,
 }
 
@@ -253,21 +260,6 @@ fn is_scope_tab_shortcut(key: &str, modifiers: KeyModifiers) -> bool {
     key.eq_ignore_ascii_case("tab") && !modifiers.command && !modifiers.alt
 }
 
-fn is_tool_page_tab_shortcut(screen: Screen, key: &str, modifiers: KeyModifiers) -> bool {
-    matches!(
-        screen,
-        Screen::Clipboard
-            | Screen::ClipboardShelf
-            | Screen::ApplicationHistory
-            | Screen::BrowserWorkbench
-            | Screen::WebList
-            | Screen::UnsupportedTool
-    ) && key.eq_ignore_ascii_case("tab")
-        && !modifiers.command
-        && !modifiers.control
-        && !modifiers.alt
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Screen {
     #[default]
@@ -279,8 +271,9 @@ enum Screen {
     BrowserWorkbench,
     Tasks,
     WebPackages,
-    WebTool,
     WebList,
+    PluginWorkspace,
+    TextPad,
     UnsupportedTool,
     Settings,
 }
@@ -298,7 +291,6 @@ pub enum LauncherEvent {
     RestoreLauncher,
     OpenClipboardShelf,
     OpenTasks(String),
-    WebViewEscapeRequested,
     QuitRequested,
     PreferencesApplied {
         locale: Locale,
@@ -322,10 +314,13 @@ pub struct LauncherView {
     web: WebPageModel,
     web_list: SearchTool<WebListPageModel>,
     web_surface: WebSurfaceState,
+    plugin_workspace: plugin_workspace::PluginWorkspacePage,
+    text_pad: text_pad::TextPadPage,
     icons: IconLoader,
     object_action_generation: u64,
     object_panel: Option<object_panel::ObjectPanel>,
     preferences: HostPreferences,
+    home_state: crate::launcher::home_tools::HomeState,
     shortcuts: ShortcutState,
     pending_shortcut_execution: Option<ActionShortcutBinding>,
     parent_workspace: Option<ParentWorkspace>,
@@ -337,22 +332,26 @@ pub struct LauncherView {
     scrolls: ScrollHandles,
     settings_editor: SettingsPage,
     screen: Screen,
+    tool_return_origin: Option<clipboard::WorkspaceReturnOrigin>,
     locale: Locale,
     notice: Option<String>,
     notice_kind: components::NoticeKind,
     measured_notice_height: f32,
     search_header_layout: SearchHeaderLayout,
+    show_quick_indices: bool,
     hud_toast: HudToastState,
     preview: PreviewState,
     live: Option<Arc<LiveLauncher>>,
     hotkeys: Option<HotKeyController>,
     hotkey_error: Option<String>,
     kind: ViewKind,
-    tool_windows: Vec<tool_window::OpenToolWindow>,
+    tool_windows: tool_window::ToolWindowState,
     runtime_state: RuntimeState,
     live_state: LiveState,
     activation_prefill: ActivationPrefill,
     presence: WindowPresence,
+    focus_transitions: Cell<u64>,
+    suppress_composing_keydown: Cell<bool>,
     window_handle: AnyWindowHandle,
     surface_focus_handle: FocusHandle,
     _editor_sync_guard: Rc<Cell<bool>>,
@@ -375,6 +374,15 @@ impl LauncherView {
     pub fn live_launcher(&self) -> Option<Arc<LiveLauncher>> {
         self.live.clone()
     }
+
+    pub(crate) fn is_presented(&self) -> bool {
+        self.presence.presented
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_presented_for_test(&mut self, presented: bool) {
+        self.presence.presented = presented;
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -394,13 +402,6 @@ pub fn launcher_window_size() -> gpui_kit::Size<gpui_kit::Pixels> {
     gpui_kit::size(px(LAUNCHER_WIDTH), px(metrics::PAGE_HEADER_HEIGHT))
 }
 
-fn event_handle_matches(view: &LauncherView, handle: &str) -> bool {
-    view.web_surface
-        .document
-        .as_ref()
-        .is_some_and(|document| document.handle == handle)
-}
-
 fn action_result_notice_kind(result: &anywhere_protocol::ActionResult) -> components::NoticeKind {
     if result.error.is_some() {
         components::NoticeKind::Error
@@ -418,39 +419,10 @@ fn action_result_notice_kind(result: &anywhere_protocol::ActionResult) -> compon
     }
 }
 
-fn accepted_web_acknowledgement_values(
-    request: &serde_json::Value,
-    response: &serde_json::Value,
-) -> Option<String> {
-    let method = request.get("method")?.as_str()?;
-    if !matches!(method, "lifecycle.ready" | "state.subscribe")
-        || request.get("requestId")? != response.get("requestId")?
-        || response.get("error").is_some()
-        || !response.get("result")?.is_object()
-    {
-        return None;
-    }
-    if method == "lifecycle.ready" {
-        let result = response.get("result")?.as_object()?;
-        if result.len() != 1 || !result.contains_key("value") || !result.get("value")?.is_null() {
-            return None;
-        }
-    }
-    Some(method.to_owned())
-}
-
-fn web_state_version(frame: &str) -> Option<u64> {
-    serde_json::from_str::<serde_json::Value>(frame)
-        .ok()?
-        .get("version")?
-        .as_u64()
-}
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum PreviewTarget {
     File { candidate_id: String, revision: u32 },
     Clipboard(i64),
-    WebDocument(String),
 }
 
 #[derive(Clone, Debug)]

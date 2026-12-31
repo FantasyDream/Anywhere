@@ -546,4 +546,44 @@ mod tests {
                 .to_string_lossy()
                 .ends_with(".tmp")));
     }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn replacing_authorized_root_preserves_previous_leases_and_fails_reconcile() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root_a = temporary.path().join("root-a");
+        let root_b = temporary.path().join("root-b");
+        std::fs::create_dir(&root_a).unwrap();
+        std::fs::create_dir(&root_b).unwrap();
+        let root_a_canon = root_a.canonicalize().unwrap();
+        let root_b_canon = root_b.canonicalize().unwrap();
+        let root_a_str = root_a_canon.to_string_lossy().into_owned();
+        let root_b_str = root_b_canon.to_string_lossy().into_owned();
+
+        let access = DirectoryAccess::new(temporary.path().join("access.json"));
+        let authorized = access
+            .authorize(
+                &[root_a_canon.clone(), root_b_canon.clone()],
+                &[root_a_str.clone(), root_b_str.clone()],
+                &[],
+            )
+            .unwrap();
+        assert_eq!(authorized.len(), 2);
+        assert_eq!(
+            access
+                .reconcile(std::slice::from_ref(&root_a_str))
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(access.leases.lock().unwrap().len(), 1);
+
+        // Replace root_b with a moved/swapped directory; reconciling [root_a, root_b]
+        // must fail and keep the existing lease for root_a intact.
+        let moved = temporary.path().join("root-b-moved");
+        std::fs::rename(&root_b_canon, &moved).unwrap();
+        std::fs::create_dir(&root_b_canon).unwrap();
+        assert!(access.reconcile(&[root_a_str, root_b_str]).is_err());
+        assert_eq!(access.leases.lock().unwrap().len(), 1);
+    }
 }

@@ -1,11 +1,9 @@
 //! Bounded scheduling and cancellation around the capability planner.
 use super::{
     broker::{error, Plan, Source},
-    interaction::PendingPreview,
-    resources::MAX_PREVIEW_BYTES,
     rpc_state::{RequestControl, RequestTicket, RpcState},
     transfer::{check_reply_budget, failure},
-    WebDispatchOutcome, WebDocumentBinding, WebHostAction, WebHostActionKind, WebMessageSource,
+    WebDispatchOutcome, WebDocumentBinding, WebHostAction, WebMessageSource,
 };
 use crate::{application::Application, persistence::module_storage::ModuleStorageHost};
 use anywhere_protocol::web_bridge::*;
@@ -39,12 +37,7 @@ fn update_web_storage(
 
 impl Application {
     pub fn clear_web_storage_namespace(&self, namespace: &str) -> anyhow::Result<()> {
-        let storage = self
-            .web_plugins
-            .lock()
-            .map_err(|_| anyhow::anyhow!("Web service unavailable"))?
-            .storage
-            .clone();
+        let storage = self.web_plugins.service()?.storage.clone();
         // SQLite can wait for another connection. Never hold document lifecycle
         // coordination while doing disk I/O.
         if let Some(storage) = storage {
@@ -54,10 +47,7 @@ impl Application {
     }
     /// Host composition attaches the persistent database. JS never receives a factory.
     pub fn configure_web_storage(&self, storage: ModuleStorageHost) -> anyhow::Result<()> {
-        let mut web = self
-            .web_plugins
-            .lock()
-            .map_err(|_| anyhow::anyhow!("Web service unavailable"))?;
+        let mut web = self.web_plugins.service()?;
         web.invalidate();
         web.storage = Some(storage);
         Ok(())
@@ -124,41 +114,23 @@ impl Application {
     ) -> (WebResult<Reply>, Option<WebHostAction>) {
         let admitted = self
             .web_plugins
-            .lock()
-            .map_err(|_| error(WebErrorCode::HostFailure))
+            .rpc_service()
             .and_then(|mut web| web.admit_request(binding, &source, call));
         let (request, call) = match admitted {
             Ok(admitted) => admitted,
             Err(error) => return (Err(error), None),
         };
-        let window_action = match call {
-            WebCall::WindowBack {} => Some(WebHostActionKind::Back),
-            WebCall::WindowClose {} => Some(WebHostActionKind::Close),
-            _ => None,
-        };
-        if window_action.is_some() || matches!(call, WebCall::Cancel { .. }) {
+        if matches!(call, WebCall::Cancel { .. }) {
             let result = self.dispatch_immediate(binding, &source, &request, call, reply);
-            let action = window_action
-                .filter(|_| result.is_ok())
-                .map(|kind| WebHostAction {
-                    kind,
-                    request_id: request.id,
-                    handle: binding.runtime_id().into(),
-                    document_epoch: binding.document_epoch(),
-                });
-            return (result, action);
+            return (result, None);
         }
         let (result, committed) = self
             .execute_queued_web_request(binding, &source, &request, call)
             .await;
-        let result = self
-            .web_plugins
-            .lock()
-            .map_err(|_| error(WebErrorCode::HostFailure))
-            .and_then(|mut web| {
-                web.clear_handoff_request(binding, &request.id);
-                web.finish_call(binding, &source, &request, result, committed, reply)
-            });
+        let result = self.web_plugins.rpc_service().and_then(|mut web| {
+            web.clear_handoff_request(binding, &request.id);
+            web.finish_call(binding, &source, &request, result, committed, reply)
+        });
         (result, None)
     }
 
@@ -187,18 +159,18 @@ impl Application {
             .running
             .store(true, std::sync::atomic::Ordering::Release);
         let web = self.web_plugins.clone();
-        let resolver = self.resolver.clone();
         let platform = self.platform.clone();
-        let previews = self.previews.clone();
         let worker_binding = binding.clone();
         let worker_source = source.clone();
         let worker_request = request.clone();
         let worker = tokio::task::spawn_blocking(move || {
             let _permit = permit; // Retained until actual I/O ends, including after a timeout.
-            let plan = web
-                .lock()
-                .map_err(|_| error(WebErrorCode::HostFailure))?
-                .prepare_call(&worker_binding, &worker_source, &worker_request, call)?;
+            let plan = web.rpc_service()?.prepare_call(
+                &worker_binding,
+                &worker_source,
+                &worker_request,
+                call,
+            )?;
             worker_request.control.check()?;
             let value = match plan {
                 Plan::Value(value) => value,
@@ -211,20 +183,6 @@ impl Application {
                     .map_err(|_| error(WebErrorCode::HostFailure))?,
                 Plan::ReadText(file, limit) => {
                     Value::String(file.text(limit, &worker_request.control)?)
-                }
-                Plan::Preview(file) => {
-                    let bytes = file.bytes(MAX_PREVIEW_BYTES, &worker_request.control)?;
-                    worker_request.control.check()?;
-                    let snapshot = crate::core::sync::lock_or_deny(&previews, "previews")
-                        .and_then(|mut store| store.web_snapshot(&file.name, &bytes))
-                        .map_err(|err| {
-                            if err.to_string().contains("too many active previews") {
-                                error(WebErrorCode::Busy)
-                            } else {
-                                error(WebErrorCode::HostFailure)
-                            }
-                        })?;
-                    return Ok(Work::Preview(PendingPreview::new(previews, snapshot)));
                 }
                 Plan::FrontmostApp => {
                     let app = platform
@@ -251,19 +209,6 @@ impl Application {
                     platform
                         .copy_text(&text)
                         .map_err(|_| error(WebErrorCode::HostFailure))?;
-                    Value::Null
-                }
-                Plan::Ready => {
-                    let usage = web
-                        .lock()
-                        .map_err(|_| error(WebErrorCode::HostFailure))?
-                        .ready(&worker_binding, worker_source.get())
-                        .map_err(|_| error(WebErrorCode::Expired))?;
-                    if let Some(usage) = usage {
-                        resolver
-                            .record_usage(&usage.action_id, &usage.context_type, &usage.source_app)
-                            .map_err(|_| error(WebErrorCode::HostFailure))?;
-                    }
                     Value::Null
                 }
                 Plan::Get(store, key) => match store
@@ -309,13 +254,6 @@ impl Application {
                 };
                 (result, committed_handoff)
             }
-            Ok(Ok(Ok(Work::Preview(preview)))) => {
-                let result = self
-                    .show_web_preview(binding, source, request, preview)
-                    .await;
-                let committed = result.is_ok();
-                (result, committed)
-            }
             Ok(Ok(Ok(Work::Value(value)))) => (Ok(value), false),
             Ok(Ok(Err(error))) => (Err(error), false),
             Ok(Err(_)) => (Err(error(WebErrorCode::HostFailure)), false),
@@ -333,14 +271,12 @@ impl Application {
         reply: impl FnOnce(&mut RpcState, &str, Value) -> WebResult<Reply>,
     ) -> WebResult<Reply> {
         self.web_plugins
-            .lock()
-            .map_err(|_| error(WebErrorCode::HostFailure))?
+            .rpc_service()?
             .dispatch_immediate_call(binding, source, request, call, reply)
     }
 }
 enum Work {
     Host(Plan),
-    Preview(PendingPreview),
     Value(Value),
 }
 

@@ -4,6 +4,7 @@
 //! without implementing unused methods; macOS implements the ones the product uses.
 pub mod browser;
 pub mod clipboard;
+pub mod lightfind_backend;
 pub mod paths;
 pub mod private_storage;
 pub mod search_exclusions;
@@ -16,6 +17,7 @@ pub use browser::{
     BrowserTabsAvailability, BrowserTabsSnapshot, BrowserUserDataSnapshot, RunningBrowserInstance,
 };
 pub use file_search::{FileSearchBackend, FileSearchQuery};
+pub use lightfind_backend::LightfindBackend;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 pub use traits::{
@@ -26,8 +28,6 @@ pub use traits::{
 pub(crate) mod editor_bridge;
 #[cfg(any(target_os = "macos", windows, test))]
 pub(crate) mod editor_context;
-#[cfg(any(windows, test))]
-mod everything_wire;
 pub mod file_search;
 pub mod process;
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -261,52 +261,36 @@ pub struct FileSearchOptions {
     pub excluded_directory_names: Vec<String>,
     pub engine: FileSearchEngine,
     pub include_hidden: bool,
+    /// Reserved for optional content-indexing backends; filename search is the default.
+    pub search_contents: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FileSearchEngine {
     #[default]
-    #[serde(alias = "systemIndex")]
-    SystemIndex,
-    Everything,
+    #[serde(
+        alias = "anything",
+        alias = "system_index",
+        alias = "systemIndex",
+        alias = "everything",
+        alias = "combined",
+        alias = "auto",
+        alias = "direct_scan",
+        alias = "direct"
+    )]
+    Lightfind,
     Ripgrep,
-    #[serde(alias = "auto")]
-    Combined,
-    #[serde(alias = "direct")]
-    DirectScan,
 }
 
 /// Supported file search engines for the current host OS in recommended display order.
 pub fn supported_file_search_engines() -> &'static [FileSearchEngine] {
-    #[cfg(target_os = "macos")]
-    {
-        macos::SUPPORTED_FILE_SEARCH_ENGINES
-    }
-    #[cfg(windows)]
-    {
-        windows::SUPPORTED_FILE_SEARCH_ENGINES
-    }
-    #[cfg(not(any(target_os = "macos", windows)))]
-    {
-        &[FileSearchEngine::Ripgrep, FileSearchEngine::DirectScan]
-    }
+    &[FileSearchEngine::Lightfind, FileSearchEngine::Ripgrep]
 }
 
 /// Default file search engine for the current host OS.
 pub fn default_file_search_engine() -> FileSearchEngine {
-    #[cfg(target_os = "macos")]
-    {
-        macos::DEFAULT_FILE_SEARCH_ENGINE
-    }
-    #[cfg(windows)]
-    {
-        windows::DEFAULT_FILE_SEARCH_ENGINE
-    }
-    #[cfg(not(any(target_os = "macos", windows)))]
-    {
-        FileSearchEngine::DirectScan
-    }
+    FileSearchEngine::Lightfind
 }
 
 #[cfg(target_os = "macos")]
@@ -394,7 +378,7 @@ mod tests {
             instance_id: None,
         };
         assert!(platform.selected_text(&app).unwrap().is_none());
-        assert!(platform.finder_selected_paths(&app).unwrap().is_empty());
+        assert!(platform.selected_file_paths(&app).unwrap().is_empty());
         assert!(platform.browser_current_url(&app).unwrap().is_none());
         assert_eq!(platform.git_available(), git::available());
         assert!(platform.launch_application("/x.app").is_err());
@@ -480,7 +464,7 @@ mod tests {
                 Ok(Some(PathBuf::from("/captured-directory")))
             }
 
-            fn finder_selected_paths(&self, _: &ApplicationInfo) -> Result<Vec<PathBuf>> {
+            fn selected_file_paths(&self, _: &ApplicationInfo) -> Result<Vec<PathBuf>> {
                 Ok(vec![PathBuf::from("/selected")])
             }
         }

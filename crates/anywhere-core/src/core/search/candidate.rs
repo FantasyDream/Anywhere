@@ -67,13 +67,6 @@ impl CandidateTarget {
             context: Arc::new(context),
         }
     }
-
-    pub fn from_action(action: ActionDescriptor, context: ResolvedContext) -> Self {
-        Self::Action {
-            action: Arc::new(action),
-            context: Arc::new(context),
-        }
-    }
 }
 
 impl Candidate {
@@ -102,19 +95,19 @@ pub struct CandidateSet {
 
 /// Stable business identity: survives re-ranking, renumbering and late enrichment.
 pub fn action_candidate_id(command: &str, context: &ResolvedContext) -> String {
-    format!(
-        "action:{command}:{}:{:016x}",
-        context.type_id,
-        context.value.identity_fingerprint()
+    candidate_id(
+        command,
+        &context.type_id,
+        context.value.identity_fingerprint(),
     )
 }
 
-/// Stable for re-ranking this target; a new discovery cannot reuse an old capability.
-pub fn action_execution_candidate_id(
-    action: &ActionDescriptor,
-    context: &ResolvedContext,
-) -> String {
-    let id = action_candidate_id(&action.id, context);
+fn candidate_id(command: &str, type_id: &str, fingerprint: u64) -> String {
+    format!("action:{command}:{type_id}:{fingerprint:016x}")
+}
+
+pub(crate) fn execution_id(action: &ActionDescriptor, type_id: &str, fingerprint: u64) -> String {
+    let id = candidate_id(&action.id, type_id, fingerprint);
     match action.executor.execution_token() {
         Some(token) => format!("{id}:discovery:{token}"),
         None => id,
@@ -165,56 +158,66 @@ pub fn compare_empty_query_candidates(a: &Candidate, b: &Candidate) -> std::cmp:
 /// Keep one row per action and canonical object, preferring the highest-ranked occurrence.
 /// Context root membership is unioned so ownership survives deduplication.
 pub fn deduplicate_actions(candidates: &mut Vec<Candidate>) {
-    // A tool's object offer is more specific than opening its empty workspace.
-    let with_objects: std::collections::BTreeSet<_> = candidates
+    // Equal scores are already ordered by command. Strict ordering proves
+    // uniqueness even with application rows interleaved.
+    if candidates
         .iter()
-        .filter_map(|candidate| {
-            (candidate
-                .context()
-                .is_some_and(|c| c.type_id != LAUNCHER_ENTRY_CONTEXT))
-            .then(|| candidate.presentation.command_id.clone())
-            .flatten()
-        })
+        .filter_map(|row| row.presentation.command_id.as_deref())
+        .is_sorted_by(|a, b| a < b)
+    {
+        return;
+    }
+    // Group lightweight indices, keeping rank as the tie-breaker. Only repeated
+    // commands need canonical object text (which can serialize a file selection).
+    let command = |i: usize| candidates[i].presentation.command_id.as_deref();
+    let mut indices: Vec<_> = (0..candidates.len())
+        .filter(|&i| command(i).is_some())
         .collect();
-    candidates.retain(|candidate| {
-        !(candidate
-            .context()
-            .is_some_and(|c| c.type_id == LAUNCHER_ENTRY_CONTEXT)
-            && candidate
-                .presentation
-                .command_id
-                .as_ref()
-                .is_some_and(|id| with_objects.contains(id)))
-    });
-    let mut merged: Vec<Candidate> = Vec::with_capacity(candidates.len());
-    let mut index: BTreeMap<(ActionId, ContextTypeId, Arc<str>), usize> = BTreeMap::new();
-    for candidate in candidates.drain(..) {
-        let Some(command) = candidate.presentation.command_id.clone() else {
-            merged.push(candidate);
+    indices.sort_unstable_by_key(|&i| (command(i), i));
+    let mut keep = Vec::new();
+    let mut merges = Vec::new();
+    for group in indices.chunk_by(|&a, &b| command(a) == command(b)) {
+        if group.len() == 1 {
             continue;
-        };
-        let context = candidate
-            .context()
-            .map(|context| (context.type_id.clone(), context.value.shared_text()))
-            .unwrap_or_else(|| (String::new(), Arc::<str>::from("")));
-        let key = (command, context.0, context.1);
-        match index.get(&key) {
-            Some(position) => {
-                let existing = &mut merged[*position];
-                for key in &candidate.presentation.context_keys {
-                    if !existing.presentation.context_keys.contains(key) {
-                        existing.presentation.context_keys.push(key.clone());
-                    }
-                }
-                if existing.presentation.owning_app.is_none() {
-                    existing.presentation.owning_app = candidate.presentation.owning_app;
-                }
+        }
+        keep.resize(candidates.len(), true);
+        let has_object = group.iter().any(|&i| {
+            candidates[i]
+                .context()
+                .is_some_and(|c| c.type_id != LAUNCHER_ENTRY_CONTEXT)
+        });
+        let mut first = BTreeMap::new();
+        for &i in group {
+            let context = candidates[i].context();
+            if has_object && context.is_some_and(|c| c.type_id == LAUNCHER_ENTRY_CONTEXT) {
+                keep[i] = false;
+                continue;
             }
-            None => {
-                index.insert(key, merged.len());
-                merged.push(candidate);
+            let identity = context
+                .map(|c| (c.type_id.as_str(), c.value.shared_text()))
+                .unwrap_or_default();
+            let winner = *first.entry(identity).or_insert(i);
+            if winner != i {
+                keep[i] = false;
+                merges.push((winner, i));
             }
         }
     }
-    *candidates = merged;
+    for (winner, duplicate) in merges {
+        let (before, after) = candidates.split_at_mut(duplicate);
+        let row = &mut before[winner].presentation;
+        let other = &mut after[0].presentation;
+        for key in other.context_keys.drain(..) {
+            if !row.context_keys.contains(&key) {
+                row.context_keys.push(key);
+            }
+        }
+        if row.owning_app.is_none() {
+            row.owning_app = other.owning_app.take();
+        }
+    }
+    if !keep.is_empty() {
+        let mut keep = keep.into_iter();
+        candidates.retain(|_| keep.next().unwrap());
+    }
 }

@@ -4,17 +4,75 @@ use super::{
     argb,
     design_tokens::{
         colors::{self, FixedColors},
+        desktop::{self, DesktopPalette},
         Palette,
     },
 };
 use crate::platform::{current_window_appearance, uses_increase_contrast, WindowAppearance};
 
-fn token(value: u32) -> Hsla {
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ThemeInput {
+    pub appearance: WindowAppearance,
+    pub increase_contrast: bool,
+    pub reduce_transparency: bool,
+    pub reading_scale: f32,
+}
+
+impl Default for ThemeInput {
+    fn default() -> Self {
+        Self {
+            appearance: WindowAppearance::Light,
+            increase_contrast: false,
+            reduce_transparency: false,
+            reading_scale: 1.0,
+        }
+    }
+}
+
+pub(crate) fn token(value: u32) -> Hsla {
     rgba(argb(value)).into()
 }
 
 pub fn surface_is_light() -> bool {
     current_window_appearance() == WindowAppearance::Light
+}
+
+pub fn desktop_for(input: ThemeInput) -> DesktopPalette {
+    let mut palette = match input.appearance {
+        WindowAppearance::Light => desktop::LIGHT,
+        WindowAppearance::Dark => desktop::DARK,
+    };
+    if input.increase_contrast {
+        match input.appearance {
+            WindowAppearance::Light => {
+                palette.border = 0x5200_0000;
+                palette.divider = 0x3800_0000;
+                palette.control_border = 0x6600_0000;
+                palette.secondary = palette.primary;
+                palette.muted = palette.primary;
+            }
+            WindowAppearance::Dark => {
+                palette.border = 0x66ff_ffff;
+                palette.divider = 0x42ff_ffff;
+                palette.control_border = 0x66ff_ffff;
+                palette.secondary = palette.primary;
+                palette.muted = palette.primary;
+            }
+        }
+        palette.placeholder = palette.primary;
+        #[cfg(windows)]
+        crate::platform::apply_contrast_desktop_colors(&mut palette);
+    }
+    palette
+}
+
+pub fn desktop_palette() -> DesktopPalette {
+    desktop_for(ThemeInput {
+        appearance: current_window_appearance(),
+        increase_contrast: uses_increase_contrast(),
+        reduce_transparency: crate::platform::uses_opaque_fallback(),
+        reading_scale: 1.0,
+    })
 }
 
 pub fn palette_for(
@@ -36,18 +94,49 @@ pub(crate) fn window_palette(opaque: bool) -> Palette {
     let appearance = current_window_appearance();
     let contrast = uses_increase_contrast();
     let mut palette = *palette_for(appearance, opaque, contrast);
+    let desktop = desktop_for(ThemeInput {
+        appearance,
+        increase_contrast: contrast,
+        reduce_transparency: opaque,
+        reading_scale: 1.0,
+    });
     let fixed = fixed_for(contrast);
-    let fallback = if appearance == WindowAppearance::Light {
-        fixed.light_fallback_surface
-    } else {
-        fixed.fallback_surface
-    };
+    let fallback = desktop.window;
     apply_native_surfaces(
         &mut palette,
         opaque,
         fallback,
-        crate::platform::native_surfaces(),
+        contrast.then(crate::platform::native_surfaces).flatten(),
     );
+    if !contrast {
+        // Keep shared desktop V4 foregrounds, selection, and accent semantics unified across platforms.
+        palette.primary = desktop.primary;
+        palette.secondary = desktop.secondary;
+        palette.muted = desktop.muted;
+        palette.accent = desktop.accent;
+        palette.warning = desktop.warning;
+        palette.danger = desktop.danger;
+        palette.success = desktop.success;
+        palette.text_selection = desktop.text_selection;
+        palette.icon_blue = desktop.icon_blue;
+        palette.icon_green = desktop.icon_green;
+        palette.icon_coral = desktop.icon_coral;
+        palette.icon_purple = desktop.icon_purple;
+        palette.icon_amber = desktop.icon_amber;
+        palette.icon_pink = desktop.icon_pink;
+        palette.icon_neutral = desktop.icon_neutral;
+        palette.commit_surface = desktop.accent_fill;
+        palette.commit_ink = desktop.accent_ink;
+        palette.selected_border = desktop.focus_ring;
+        palette.action_menu_surface = desktop.elevated;
+        palette.action_menu_selection = desktop.selection_fill;
+        palette.action_menu_selection_ink = desktop.selection_ink;
+        palette.result_surface_selected = desktop.selection_fill;
+        palette.result_selected_primary = desktop.selection_ink;
+        palette.result_selected_secondary = desktop.selection_secondary;
+        palette.result_selected_indicator = desktop.accent;
+    }
+    let _ = fixed;
     #[cfg(windows)]
     if contrast {
         crate::platform::apply_contrast_colors(&mut palette);
@@ -82,12 +171,84 @@ pub fn palette() -> Palette {
     window_palette(crate::platform::uses_opaque_fallback())
 }
 
+pub fn window_base() -> Hsla {
+    token(desktop_palette().window)
+}
+
+pub fn sidebar_surface() -> Hsla {
+    token(desktop_palette().sidebar)
+}
+
+pub fn content_surface() -> Hsla {
+    token(desktop_palette().surface)
+}
+
+pub fn elevated_surface() -> Hsla {
+    token(desktop_palette().elevated)
+}
+
+pub fn settings_canvas_surface() -> Hsla {
+    token(desktop_palette().window)
+}
+
+pub fn settings_card_surface() -> Hsla {
+    token(desktop_palette().elevated)
+}
+
+pub fn inset_surface() -> Hsla {
+    token(desktop_palette().field)
+}
+
+pub fn selection_fill() -> Hsla {
+    token(desktop_palette().selection_fill)
+}
+
+pub fn selection_ink() -> Hsla {
+    token(desktop_palette().selection_ink)
+}
+
+pub fn selection_secondary() -> Hsla {
+    token(desktop_palette().selection_secondary)
+}
+
+pub fn accent_fill() -> Hsla {
+    token(desktop_palette().accent_fill)
+}
+
+pub fn accent_ink() -> Hsla {
+    token(desktop_palette().accent_ink)
+}
+
+pub fn control_surface() -> Hsla {
+    token(desktop_palette().control_surface)
+}
+
+pub fn placeholder() -> Hsla {
+    token(desktop_palette().placeholder)
+}
+
+pub fn interactive_hover() -> Hsla {
+    token(desktop_palette().hover)
+}
+
+pub fn interactive_pressed() -> Hsla {
+    token(desktop_palette().pressed)
+}
+
+pub fn focus_ring() -> Hsla {
+    token(desktop_palette().focus_ring)
+}
+
 pub fn commit_surface() -> Hsla {
-    token(palette().commit_surface)
+    accent_fill()
 }
 
 pub fn commit_ink() -> Hsla {
-    token(palette().commit_ink)
+    accent_ink()
+}
+
+pub(crate) fn modal_scrim() -> Hsla {
+    token(fixed().modal_scrim)
 }
 
 pub(crate) fn fixed() -> &'static FixedColors {
@@ -104,44 +265,43 @@ pub(crate) fn fixed_for(increase_contrast: bool) -> &'static FixedColors {
 
 pub fn window_background(opaque: bool) -> Hsla {
     if opaque {
-        token(window_palette(true).window)
+        window_base()
+    } else {
+        token(desktop_palette().window_tint)
+    }
+}
+
+pub fn action_menu_surface() -> Hsla {
+    elevated_surface()
+}
+
+pub fn action_menu_selection() -> Hsla {
+    selection_fill()
+}
+
+pub fn action_menu_selection_ink() -> Hsla {
+    selection_ink()
+}
+
+pub fn selected_border() -> Hsla {
+    focus_ring()
+}
+
+pub fn selected() -> Hsla {
+    interactive_pressed()
+}
+
+pub fn result_surface(selected: bool) -> Hsla {
+    if selected {
+        selection_fill()
     } else {
         transparent()
     }
 }
 
-pub fn action_menu_surface() -> Hsla {
-    token(palette().action_menu_surface)
-}
-
-pub fn action_menu_selection() -> Hsla {
-    token(palette().action_menu_selection)
-}
-
-pub fn action_menu_selection_ink() -> Hsla {
-    token(palette().action_menu_selection_ink)
-}
-
-pub fn selected_border() -> Hsla {
-    token(palette().selected_border)
-}
-
-pub fn selected() -> Hsla {
-    token(palette().selected_surface)
-}
-
-pub fn result_surface(selected: bool) -> Hsla {
-    let p = palette();
-    token(if selected {
-        p.result_surface_selected
-    } else {
-        p.result_surface
-    })
-}
-
 pub fn result_ink(selected: bool) -> Hsla {
     if selected {
-        token(palette().result_selected_primary)
+        selection_ink()
     } else {
         primary()
     }
@@ -149,30 +309,30 @@ pub fn result_ink(selected: bool) -> Hsla {
 
 pub fn result_detail_ink(selected: bool) -> Hsla {
     if selected {
-        token(palette().result_selected_secondary)
+        selection_secondary()
     } else {
         secondary()
     }
 }
 
 pub fn result_indicator() -> Hsla {
-    token(palette().result_selected_indicator)
+    accent()
 }
 
 pub fn result_pressed() -> Hsla {
-    token(palette().result_selected_hover)
+    interactive_pressed()
 }
 
 pub fn hover() -> Hsla {
-    token(palette().hover)
+    interactive_hover()
 }
 
 pub fn editor_surface() -> Hsla {
-    token(palette().editor_surface)
+    inset_surface()
 }
 
 pub fn switch_track() -> Hsla {
-    secondary()
+    token(desktop_palette().switch_track)
 }
 
 pub fn control_selection() -> Hsla {
@@ -180,7 +340,7 @@ pub fn control_selection() -> Hsla {
 }
 
 pub fn control_border() -> Hsla {
-    token(palette().control_border)
+    token(desktop_palette().control_border)
 }
 
 pub fn on_dark_control_border() -> Hsla {
@@ -192,11 +352,11 @@ pub fn primary_button_surface() -> Hsla {
 }
 
 pub fn button_selection() -> Hsla {
-    token(palette().button_selection)
+    interactive_pressed()
 }
 
 pub fn text_selection() -> Hsla {
-    token(palette().text_selection)
+    token(desktop_palette().text_selection)
 }
 
 pub fn transparent() -> Hsla {
@@ -204,19 +364,19 @@ pub fn transparent() -> Hsla {
 }
 
 pub fn border() -> Hsla {
-    token(palette().border)
+    token(desktop_palette().border)
 }
 
 pub fn selection_outline() -> Hsla {
-    token(palette().selection_outline)
+    focus_ring()
 }
 
 pub fn on_dark_selection_outline() -> Hsla {
     token(fixed().on_dark_selection_outline)
 }
 
-/// Result rows rely on their fill for selection; the focus-ring outline is
-/// kept only when Increase Contrast asks for a stronger boundary.
+/// Result rows rely on their neutral fill for selection; the focus-ring
+/// outline is kept only when Increase Contrast asks for a stronger boundary.
 pub fn result_selection_outline() -> Hsla {
     if uses_increase_contrast() {
         result_indicator()
@@ -230,43 +390,43 @@ pub fn on_dark_divider() -> Hsla {
 }
 
 pub fn divider() -> Hsla {
-    token(palette().divider)
+    token(desktop_palette().divider)
 }
 
 pub fn keycap_surface() -> Hsla {
-    token(palette().keycap_surface)
+    token(desktop_palette().keycap_surface)
 }
 
 pub fn keycap_border() -> Hsla {
-    token(palette().keycap_border)
+    token(desktop_palette().keycap_border)
 }
 
 pub fn primary() -> Hsla {
-    token(palette().primary)
+    token(desktop_palette().primary)
 }
 
 pub fn secondary() -> Hsla {
-    token(palette().secondary)
+    token(desktop_palette().secondary)
 }
 
 pub fn muted() -> Hsla {
-    token(palette().muted)
+    token(desktop_palette().muted)
 }
 
 pub fn accent() -> Hsla {
-    token(palette().accent)
+    token(desktop_palette().accent)
 }
 
 pub fn warning() -> Hsla {
-    token(palette().warning)
+    token(desktop_palette().warning)
 }
 
 pub fn danger() -> Hsla {
-    token(palette().danger)
+    token(desktop_palette().danger)
 }
 
 pub fn success() -> Hsla {
-    token(palette().success)
+    token(desktop_palette().success)
 }
 
 pub fn on_dark_primary() -> Hsla {
@@ -301,36 +461,32 @@ pub fn on_dark_hover() -> Hsla {
     token(fixed().on_dark_hover)
 }
 
-pub fn on_dark_selected() -> Hsla {
-    token(fixed().on_dark_selected_surface)
-}
-
 pub fn icon_blue() -> Hsla {
-    token(palette().icon_blue)
+    token(desktop_palette().icon_blue)
 }
 
 pub fn icon_green() -> Hsla {
-    token(palette().icon_green)
+    token(desktop_palette().icon_green)
 }
 
 pub fn icon_coral() -> Hsla {
-    token(palette().icon_coral)
+    token(desktop_palette().icon_coral)
 }
 
 pub fn icon_purple() -> Hsla {
-    token(palette().icon_purple)
+    token(desktop_palette().icon_purple)
 }
 
 pub fn icon_amber() -> Hsla {
-    token(palette().icon_amber)
+    token(desktop_palette().icon_amber)
 }
 
 pub fn icon_pink() -> Hsla {
-    token(palette().icon_pink)
+    token(desktop_palette().icon_pink)
 }
 
 pub fn icon_neutral() -> Hsla {
-    token(palette().icon_neutral)
+    token(desktop_palette().icon_neutral)
 }
 
 #[cfg(test)]
@@ -364,7 +520,52 @@ mod tests {
                 assert_eq!(palette.window, 0xff20_2020);
             }
         }
-        assert_eq!(window_background(false), transparent());
+        let tint = window_background(false);
+        assert!(tint.a > 0.0 && tint.a < 1.0);
+        assert_eq!(window_background(true).a, 1.0);
+    }
+
+    #[test]
+    fn desktop_v3_light_and_dark_palettes_resolve_identically_without_os_branches() {
+        let light = desktop_for(ThemeInput {
+            appearance: WindowAppearance::Light,
+            increase_contrast: false,
+            reduce_transparency: false,
+            reading_scale: 1.0,
+        });
+        assert_eq!(light.window, 0xfff6_f6f6);
+        assert_eq!(light.sidebar, 0xffed_eded);
+        assert_eq!(light.field, 0xffef_efef);
+        assert_eq!(light.primary, 0xff08_0808);
+        assert_eq!(light.secondary, 0xff42_4242);
+        assert_eq!(light.accent, 0xff00_0000);
+        assert_eq!(light.accent_fill, 0xff12_1212);
+        assert_eq!(light.selection_fill, 0x1b00_0000);
+        assert_eq!(light.selection_ink, 0xff00_0000);
+
+        let dark = desktop_for(ThemeInput {
+            appearance: WindowAppearance::Dark,
+            increase_contrast: false,
+            reduce_transparency: false,
+            reading_scale: 1.0,
+        });
+        assert_eq!(dark.window, 0xff16_1616);
+        assert_eq!(dark.sidebar, 0xff12_1212);
+        assert_eq!(dark.field, 0xff10_1010);
+        assert_eq!(dark.primary, 0xffff_ffff);
+        assert_eq!(dark.secondary, 0xffd2_d2d2);
+        assert_eq!(dark.accent, 0xffff_ffff);
+        assert_eq!(dark.accent_fill, 0xfff7_f7f7);
+        assert_eq!(dark.selection_fill, 0x1bff_ffff);
+        assert_eq!(dark.selection_ink, 0xffff_ffff);
+
+        let contrast_light = desktop_for(ThemeInput {
+            appearance: WindowAppearance::Light,
+            increase_contrast: true,
+            reduce_transparency: true,
+            reading_scale: 1.25,
+        });
+        assert_eq!(contrast_light.secondary, contrast_light.primary);
     }
 
     #[test]
@@ -378,6 +579,7 @@ mod tests {
         assert_eq!(token(colors::FIXED.menu_surface), rgba(0x2b2e35ff).into());
         assert_eq!(token(colors::FIXED.content_scrim), rgba(0x30343800).into());
         assert_eq!(token(colors::FIXED.page_scrim), rgba(0x30343800).into());
+        assert_eq!(modal_scrim(), rgba(0x000000a8).into());
         assert_eq!(token(colors::GLASS_DARK.result_surface), transparent());
         assert_eq!(
             token(colors::GLASS_DARK.result_surface_selected),
@@ -442,21 +644,19 @@ mod tests {
 
     #[test]
     fn unchecked_switch_track_remains_distinct_from_checked_surface() {
-        assert_eq!(switch_track(), secondary());
+        let _guard = crate::platform::test_material_lock();
+        assert_ne!(switch_track(), commit_surface());
+        assert_ne!(switch_track(), commit_ink());
+        assert_ne!(switch_track(), secondary());
         for appearance in [WindowAppearance::Light, WindowAppearance::Dark] {
-            for opaque in [false, true] {
-                for contrast in [false, true] {
-                    let palette = palette_for(appearance, opaque, contrast);
-                    assert_ne!(
-                        palette.secondary, palette.commit_surface,
-                        "switch track must stay distinct from checked surface ({appearance:?}, opaque={opaque}, contrast={contrast})"
-                    );
-                    assert_ne!(
-                        palette.commit_ink, palette.secondary,
-                        "switch thumb must contrast against track ({appearance:?}, opaque={opaque}, contrast={contrast})"
-                    );
-                }
-            }
+            let desktop = desktop_for(ThemeInput {
+                appearance,
+                increase_contrast: false,
+                reduce_transparency: false,
+                reading_scale: 1.0,
+            });
+            assert_ne!(desktop.switch_track, desktop.accent_fill);
+            assert_ne!(desktop.switch_track, desktop.accent_ink);
         }
     }
 }

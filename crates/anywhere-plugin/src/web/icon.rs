@@ -1,12 +1,12 @@
 use anyhow::{ensure, Context, Result};
 use std::io::Cursor;
 
-pub(super) const MAX_BYTES: u64 = 256 * 1024;
+pub(crate) const MAX_BYTES: u64 = 256 * 1024;
 const MAX_DIMENSION: u32 = 512;
 const DECODE_BUDGET: usize = 2 * 1024 * 1024;
 
 /// Decode only the declared launcher icon, with bounds checked before allocating pixels.
-pub(super) fn validate(bytes: &[u8]) -> Result<()> {
+pub(crate) fn validate(bytes: &[u8]) -> Result<()> {
     let mut decoder = png::Decoder::new(Cursor::new(bytes));
     decoder.set_limits(png::Limits {
         bytes: DECODE_BUDGET,

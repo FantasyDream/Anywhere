@@ -37,10 +37,7 @@ impl Application {
         revision: u64,
     ) -> Result<WebListSnapshot> {
         let turn = {
-            let mut web = self
-                .web_plugins
-                .lock()
-                .map_err(|_| anyhow::anyhow!("plugin service unavailable"))?;
+            let mut web = self.web_plugins.plugin_service()?;
             let invocation = web
                 .invocations
                 .get_mut(invocation_id)
@@ -90,10 +87,7 @@ impl Application {
             revision,
             items,
         };
-        let mut web = self
-            .web_plugins
-            .lock()
-            .map_err(|_| anyhow::anyhow!("plugin service unavailable"))?;
+        let mut web = self.web_plugins.plugin_service()?;
         let invocation = web.authorize(&guard.binding, None)?;
         ensure!(
             invocation.list_revision == Some(revision),
@@ -111,10 +105,7 @@ impl Application {
         action_id: &str,
     ) -> Result<WebListActionOutcome> {
         let (turn, query) = {
-            let mut web = self
-                .web_plugins
-                .lock()
-                .map_err(|_| anyhow::anyhow!("plugin service unavailable"))?;
+            let mut web = self.web_plugins.plugin_service()?;
             let snapshot = web
                 .invocations
                 .get(invocation_id)
@@ -161,36 +152,28 @@ impl Application {
             &turn.usage.context_type,
             &turn.usage.source_app,
         )?;
-        let message = feedback
-            .message
-            .filter(|message| !message.trim().is_empty());
+        let (message, close_window) = feedback.finish();
         Ok(WebListActionOutcome {
-            close_window: feedback.close_window.unwrap_or(message.is_none()),
+            close_window,
             message,
         })
     }
 
     pub fn close_web_list(&self, invocation_id: &str) -> Result<()> {
-        let mut web = self
-            .web_plugins
-            .lock()
-            .map_err(|_| anyhow::anyhow!("plugin service unavailable"))?;
+        let mut web = self.web_plugins.plugin_service()?;
         web.close_invocation(invocation_id);
         Ok(())
     }
 }
 
-fn label(value: &str, max: usize) -> bool {
+fn bounded_text(value: &str, max: usize) -> bool {
     !value.trim().is_empty() && value.len() <= max && !value.chars().any(char::is_control)
 }
 
 fn validate_optional_text(value: Option<&str>, max: usize) -> Result<(), BackgroundFailure> {
-    if let Some(text) = value {
-        if text.trim().is_empty() || text.len() > max || text.chars().any(char::is_control) {
-            return Err(BackgroundFailure::InvalidReturn);
-        }
-    }
-    Ok(())
+    value
+        .filter(|text| !bounded_text(text, max))
+        .map_or(Ok(()), |_| Err(BackgroundFailure::InvalidReturn))
 }
 
 fn parse_list_response(value: Value) -> Result<PluginListResponse, BackgroundFailure> {
@@ -216,9 +199,9 @@ fn validate_item(
     item: &PluginListItem,
     item_ids: &mut BTreeSet<String>,
 ) -> Result<(), BackgroundFailure> {
-    if !label(&item.id, 160)
+    if !bounded_text(&item.id, 160)
         || !item_ids.insert(item.id.clone())
-        || !label(&item.title, 200)
+        || !bounded_text(&item.title, 200)
         || item.keywords.len() > 8
         || item.actions.len() > MAX_LIST_ACTIONS
     {
@@ -232,7 +215,7 @@ fn validate_item(
         }
     }
     for keyword in &item.keywords {
-        if !label(keyword, 80) {
+        if !bounded_text(keyword, 80) {
             return Err(BackgroundFailure::InvalidReturn);
         }
     }
@@ -247,7 +230,9 @@ fn validate_action(
     action: &PluginListAction,
     action_ids: &mut BTreeSet<String>,
 ) -> Result<(), BackgroundFailure> {
-    if !label(&action.id, 64) || !action_ids.insert(action.id.clone()) || !label(&action.title, 100)
+    if !bounded_text(&action.id, 64)
+        || !action_ids.insert(action.id.clone())
+        || !bounded_text(&action.title, 100)
     {
         return Err(BackgroundFailure::InvalidReturn);
     }
@@ -324,7 +309,7 @@ mod tests {
 
         // Ordering prioritizes exact/prefix matches while keeping unmatched items returned by JS.
         let parsed = Query::parse("amend");
-        assert!(parsed.tokens.len() == 1);
+        assert!(parsed.tokens().count() == 1);
         let ordered = order_list_items(
             vec![
                 PluginListItem {
@@ -357,8 +342,6 @@ mod tests {
         use crate::core::action::descriptor::ActionRegistry;
         use crate::core::ranking::usage::MemoryUsage;
         use anywhere_protocol::{web_plugin::WebPlatform, HostView, InputMode};
-        use std::io::{Cursor, Write};
-        use zip::{write::SimpleFileOptions, ZipWriter};
 
         let dir = tempfile::tempdir().unwrap();
         let js = r#"
@@ -405,22 +388,10 @@ export async function snippets(ctx) {
                 "entrypoint": "snippets"
             }]
         });
-        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
-        for (name, bytes) in [
-            ("manifest.json", serde_json::to_vec(&manifest).unwrap()),
-            ("dist/background.js", js.as_bytes().to_vec()),
-        ] {
-            zip.start_file(
-                name,
-                SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored),
-            )
-            .unwrap();
-            zip.write_all(&bytes).unwrap();
-        }
-        let pkg = anywhere_plugin::web::VerifiedWebPackage::read(Cursor::new(
-            zip.finish().unwrap().into_inner(),
-        ))
-        .unwrap();
+        let pkg = super::super::tests::verified_package(
+            manifest,
+            &[("dist/background.js", js.as_bytes())],
+        );
 
         let platform =
             Arc::new(crate::application::web_plugins::broker_tests::ClipboardPort::default());

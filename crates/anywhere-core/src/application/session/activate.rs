@@ -14,14 +14,37 @@ use std::{sync::Arc, time::Instant};
 use tracing::Instrument;
 
 impl Application {
+    fn mark_frontmost_ready(sender: &tokio::sync::watch::Sender<SessionId>, session_id: SessionId) {
+        sender.send_if_modified(|current| {
+            if session_id > *current {
+                *current = session_id;
+                true
+            } else {
+                false
+            }
+        });
+    }
+
+    /// Wait until `frontmost_application()` finishes for `session_id` (or a newer
+    /// session supersedes it). Returns immediately when already completed.
+    pub async fn wait_for_frontmost(&self, session_id: SessionId) {
+        if session_id == 0 {
+            return;
+        }
+        let mut receiver = self.frontmost_ready.subscribe();
+        while *receiver.borrow_and_update() < session_id {
+            if receiver.changed().await.is_err() {
+                break;
+            }
+        }
+    }
+
     /// Reserve a session before any asynchronous work. Hosts can cancel it immediately.
     pub fn begin_activation(&self) -> Result<SessionId> {
         let mut session = self.session()?;
-        let session_id = session
-            .state
-            .session_id
-            .checked_add(1)
-            .context("session id exhausted; restart launcher")?;
+        let session_id = self
+            .native_plugins
+            .begin_activation(session.state.session_id)?;
         self.file_search_source.clear();
         self.web_plugins.reset()?;
         *session = crate::application::session::model::LauncherSession::reserved(
@@ -59,6 +82,23 @@ impl Application {
         prompt_accessibility: bool,
         input_mode: InputMode,
     ) -> Result<Option<Arc<LauncherState>>> {
+        struct FrontmostReadyGuard<'a> {
+            sender: &'a tokio::sync::watch::Sender<SessionId>,
+            session_id: SessionId,
+            done: bool,
+        }
+        impl Drop for FrontmostReadyGuard<'_> {
+            fn drop(&mut self) {
+                if !self.done {
+                    Application::mark_frontmost_ready(self.sender, self.session_id);
+                }
+            }
+        }
+        let mut frontmost_guard = FrontmostReadyGuard {
+            sender: &self.frontmost_ready,
+            session_id,
+            done: false,
+        };
         if !self.resolver.is_current(session_id, 0) {
             return Ok(None);
         }
@@ -72,10 +112,20 @@ impl Application {
         }
         let start = Instant::now();
         let platform = self.platform.clone();
-        let frontmost = tokio::task::spawn_blocking(move || platform.frontmost_application())
-            .await
-            .context("foreground capture task failed")?
-            .unwrap_or(None);
+        let (frontmost, frontmost_capture_status) =
+            match tokio::task::spawn_blocking(move || platform.frontmost_application())
+                .await
+                .context("foreground capture task failed")?
+            {
+                Ok(frontmost) => (frontmost, None),
+                Err(error) => {
+                    tracing::warn!(session_id, %error, "frontmost_application_capture_failed");
+                    (
+                        None,
+                        Some(crate::application::session::capture::failure_status(&error)),
+                    )
+                }
+            };
         if !self.resolver.is_current(session_id, 0) {
             return Ok(None);
         }
@@ -86,9 +136,12 @@ impl Application {
                 return Ok(None);
             }
             session.identity.frontmost = frontmost.clone();
+            session.identity.frontmost_capture_status = frontmost_capture_status;
             session.identity.source_app = source_app.clone();
             session.supplemental_pending = true;
         }
+        Self::mark_frontmost_ready(&self.frontmost_ready, session_id);
+        frontmost_guard.done = true;
         self.resolver.set_directory(
             frontmost
                 .as_ref()
@@ -164,7 +217,7 @@ impl Application {
                 let history = history
                     .lock()
                     .map_err(|_| anyhow::anyhow!("history lock poisoned"))?;
-                Ok::<_, anyhow::Error>((history.load(&source_app), history.load_global()))
+                Ok::<_, anyhow::Error>((history.load(&source_app), history.load_global_shared()))
             });
             // Each probe publishes when it finishes. A clipboard permission prompt can remain
             // open indefinitely; it must not keep usage/frecency or Git availability stale.
@@ -172,9 +225,7 @@ impl Application {
                 let mut diagnostics = Vec::new();
                 let (usage_map, app_usage) = match usage.await {
                     Ok(Ok((scoped, global))) => {
-                        let mut recover = |result: anyhow::Result<
-                            crate::core::ranking::usage::UsageSnapshot,
-                        >| match result {
+                        let scoped = match scoped {
                             Ok(value) => value,
                             Err(error) => {
                                 diagnostics
@@ -182,7 +233,15 @@ impl Application {
                                 Default::default()
                             }
                         };
-                        (recover(scoped), recover(global))
+                        let global = match global {
+                            Ok(value) => value,
+                            Err(error) => {
+                                diagnostics
+                                    .push(format!("Usage history could not be loaded: {error:#}"));
+                                Default::default()
+                            }
+                        };
+                        (std::sync::Arc::new(scoped), global)
                     }
                     failure => {
                         diagnostics.push(format!("Usage history task failed: {failure:?}"));
@@ -190,10 +249,7 @@ impl Application {
                     }
                 };
                 publish_supplemental(&resolver, session_id, diagnostics, move |session, _| {
-                    session.replace_usage(
-                        std::sync::Arc::new(usage_map),
-                        std::sync::Arc::new(app_usage),
-                    );
+                    session.replace_usage(usage_map, app_usage);
                     true
                 });
             };
@@ -635,5 +691,31 @@ mod tests {
         assert!(session.identity.captures.is_empty());
         drop(session);
         assert_eq!(app.begin_activation().unwrap(), id + 1);
+    }
+
+    #[tokio::test]
+    async fn wait_for_frontmost_returns_when_session_is_marked_ready() {
+        let (sender, _) = tokio::sync::watch::channel(0_u32);
+        let waiter = {
+            let sender = sender.clone();
+            tokio::spawn(async move {
+                let mut rx = sender.subscribe();
+                while *rx.borrow_and_update() < 3 {
+                    if rx.changed().await.is_err() {
+                        break;
+                    }
+                }
+            })
+        };
+        tokio::task::yield_now().await;
+        assert!(!waiter.is_finished());
+        Application::mark_frontmost_ready(&sender, 2);
+        tokio::task::yield_now().await;
+        assert!(!waiter.is_finished());
+        Application::mark_frontmost_ready(&sender, 3);
+        tokio::time::timeout(Duration::from_secs(1), waiter)
+            .await
+            .unwrap()
+            .unwrap();
     }
 }

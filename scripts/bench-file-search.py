@@ -2,7 +2,7 @@
 """Bounded synthetic filename traversal probe; never opens the GUI or clears OS caches.
 
 Build: cargo build --release -p anywhere-core --example file_search_measure --locked
-Run on macOS: python3 scripts/bench-file-search.py --output docs/benchmarks/file-search-v2.json
+Run on macOS: python3 scripts/bench-file-search.py --output build/file-search-v2.json
 RSS covers the standalone Rust process, not Spotlight or GPUI.
 """
 import argparse

@@ -41,7 +41,13 @@ impl LauncherView {
         self.notice = None;
         self.try_start_pending_action_shortcut(cx);
         self.maybe_request_activation_prefill(cx);
-        self.resume_web_surface_if_needed(cx);
+        if self.screen == Screen::PluginWorkspace && self.presence.presented {
+            if self.plugin_workspace.resume_pending {
+                self.request_plugin_workspace_resume_snapshot(cx);
+            } else {
+                self.sync_plugin_workspace_context(cx);
+            }
+        }
         applied
     }
 
@@ -144,6 +150,7 @@ impl LauncherView {
     }
 
     pub(super) fn mark_scope_user_controlled(&mut self) {
+        self.cancel_pending_shortcut_execution();
         self.scope_selection_intent = ScopeSelectionIntent::UserControlled;
         self.cancel_activation_prefill();
     }

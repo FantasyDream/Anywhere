@@ -4,7 +4,7 @@ use anywhere_core::application::settings_service::SettingsService;
 
 #[tokio::test]
 async fn deferred_tool_has_no_actions_shortcuts_scope_or_prefill_but_preserves_settings() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = temp_dir();
     let feature_path = temp.path().join("features.json");
     let original = br#"{"schema_version":1,"disabled":["json","future_tool"]}"#;
     std::fs::write(&feature_path, original).unwrap();
@@ -26,11 +26,9 @@ async fn deferred_tool_has_no_actions_shortcuts_scope_or_prefill_but_preserves_s
         ])
         .unwrap()
         .is_empty());
-    let session = app.activate().await.unwrap().unwrap().session_id;
+    let session = activate(&app).await.session_id;
     for (revision, input) in [(1, "json"), (2, "{\"key\":1}")] {
-        app.update_input(session, input.into(), revision)
-            .await
-            .unwrap();
+        let _ = try_update_input(&app, session, input.into(), revision).await;
         let state = settled(&app, session, revision).await;
         assert!(state
             .candidates

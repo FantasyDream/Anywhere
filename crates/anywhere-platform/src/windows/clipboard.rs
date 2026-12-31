@@ -187,26 +187,12 @@ fn set_open_clipboard_bytes(format_id: u32, bytes: &[u8]) -> Result<()> {
 }
 
 fn read_open_bytes(format_id: u32, capacity: usize) -> Result<Option<Vec<u8>>> {
-    if unsafe { IsClipboardFormatAvailable(format_id) } == 0 {
+    let Some(mut bytes) = read_open_raw(format_id, capacity)? else {
         return Ok(None);
-    }
-    let handle = unsafe { GetClipboardData(format_id) };
-    if handle.is_null() {
-        return Ok(None);
-    }
-    let size = unsafe { GlobalSize(handle) };
-    if size == 0 {
-        return Ok(None);
-    }
-    ensure!(size <= capacity, ContextReadError::TooLarge);
-    let pointer = unsafe { GlobalLock(handle) }.cast::<u8>();
-    if pointer.is_null() {
-        return Ok(None);
-    }
-    let _locked = LockedClipboard(handle);
-    let slice = unsafe { std::slice::from_raw_parts(pointer, size) };
-    let trimmed_len = slice.iter().rposition(|&b| b != 0).map_or(0, |i| i + 1);
-    Ok((trimmed_len > 0).then(|| slice[..trimmed_len].to_vec()))
+    };
+    let trimmed_len = bytes.iter().rposition(|&b| b != 0).map_or(0, |i| i + 1);
+    bytes.truncate(trimmed_len);
+    Ok((!bytes.is_empty()).then_some(bytes))
 }
 
 fn read_open_image(capacity: usize) -> Result<Option<ClipboardFormat>> {

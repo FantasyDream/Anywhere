@@ -8,16 +8,20 @@ use std::{
 
 const MAX_APPLICATION_ICON_CACHE: usize = 96;
 const IDLE_RETAINED_ICON_CACHE: usize = 32;
+const VISIBLE_ICON_CACHE_BYTES: usize = 16 * 1024 * 1024;
+const HIDDEN_ICON_CACHE_BYTES: usize = 4 * 1024 * 1024;
 const MISSING_ICON_RETRY_DELAY: Duration = Duration::from_secs(30);
 
 struct CachedApplicationIcon {
     image: Option<Arc<RenderImage>>,
+    bytes: usize,
     retry_after: Option<Instant>,
 }
 
 #[derive(Default)]
 pub(super) struct ApplicationIconCache {
     entries: LinkedHashMap<String, CachedApplicationIcon>,
+    total_bytes: usize,
 }
 
 /// Convert native premultiplied BGRA8 into the straight-alpha BGRA8 that GPUI blends.
@@ -44,6 +48,10 @@ pub(super) fn raw_icon_to_render_image(mut raw: RawIconImage) -> Option<Arc<Rend
 }
 
 impl ApplicationIconCache {
+    pub(super) fn len(&self) -> usize {
+        self.entries.len()
+    }
+
     pub(super) fn contains(&self, key: &str) -> bool {
         self.contains_at(key, Instant::now())
     }
@@ -74,7 +82,11 @@ impl ApplicationIconCache {
     /// so the caller can explicitly release them via `Window::drop_image`.
     pub(super) fn trim_for_idle(&mut self) -> Vec<Arc<RenderImage>> {
         let mut evicted = Vec::new();
-        self.evict_down_to(IDLE_RETAINED_ICON_CACHE, &mut evicted);
+        self.evict_down_to(
+            IDLE_RETAINED_ICON_CACHE,
+            HIDDEN_ICON_CACHE_BYTES,
+            &mut evicted,
+        );
         evicted
     }
 
@@ -84,24 +96,52 @@ impl ApplicationIconCache {
         image: Option<Arc<RenderImage>>,
         retry_after: Option<Instant>,
     ) -> Vec<Arc<RenderImage>> {
-        let previous = self
-            .entries
-            .insert(key, CachedApplicationIcon { image, retry_after });
-        let mut evicted: Vec<_> = previous.and_then(|entry| entry.image).into_iter().collect();
-        self.evict_down_to(MAX_APPLICATION_ICON_CACHE, &mut evicted);
+        let bytes = image
+            .as_ref()
+            .and_then(|render| render.as_bytes(0))
+            .map_or(0, <[u8]>::len);
+        self.total_bytes = self.total_bytes.saturating_add(bytes);
+        let previous = self.entries.insert(
+            key,
+            CachedApplicationIcon {
+                image,
+                bytes,
+                retry_after,
+            },
+        );
+        let mut evicted = Vec::new();
+        if let Some(old) = previous {
+            self.total_bytes = self.total_bytes.saturating_sub(old.bytes);
+            if let Some(img) = old.image {
+                evicted.push(img);
+            }
+        }
+        self.evict_down_to(
+            MAX_APPLICATION_ICON_CACHE,
+            VISIBLE_ICON_CACHE_BYTES,
+            &mut evicted,
+        );
         evicted
     }
 
-    fn evict_down_to(&mut self, limit: usize, evicted: &mut Vec<Arc<RenderImage>>) {
-        for _ in limit..self.entries.len() {
-            if let Some((_, entry)) = self.entries.pop_front() {
-                evicted.extend(entry.image);
-            }
+    fn evict_down_to(
+        &mut self,
+        max_entries: usize,
+        max_bytes: usize,
+        evicted: &mut Vec<Arc<RenderImage>>,
+    ) {
+        while self.entries.len() > max_entries || self.total_bytes > max_bytes {
+            let Some((_, entry)) = self.entries.pop_front() else {
+                break;
+            };
+            self.total_bytes = self.total_bytes.saturating_sub(entry.bytes);
+            evicted.extend(entry.image);
         }
     }
 
     #[cfg(test)]
     pub(super) fn clear(&mut self) -> Vec<Arc<RenderImage>> {
+        self.total_bytes = 0;
         self.entries
             .drain()
             .filter_map(|(_, entry)| entry.image)
@@ -213,5 +253,35 @@ mod tests {
         assert!(!cache.contains_at("0", now));
         let _ = cache.clear();
         assert!(cache.entries.is_empty());
+    }
+
+    #[test]
+    fn icon_cache_enforces_visible_16mib_and_hidden_4mib_byte_budgets() {
+        let mut cache = ApplicationIconCache::default();
+        // 512x512 RGBA image = 1 MiB per icon
+        let one_mib = raw_icon_to_render_image(RawIconImage {
+            width: 512,
+            height: 512,
+            bgra: vec![255; 512 * 512 * 4],
+        })
+        .unwrap();
+        for index in 0..20 {
+            cache.insert(format!("icon-{index}"), one_mib.clone());
+        }
+        assert!(
+            cache.total_bytes <= VISIBLE_ICON_CACHE_BYTES,
+            "visible bytes {} exceeded 16 MiB limit",
+            cache.total_bytes
+        );
+        assert_eq!(cache.entries.len(), 16);
+
+        let trimmed = cache.trim_for_idle();
+        assert_eq!(trimmed.len(), 12);
+        assert!(
+            cache.total_bytes <= HIDDEN_ICON_CACHE_BYTES,
+            "hidden bytes {} exceeded 4 MiB limit",
+            cache.total_bytes
+        );
+        assert_eq!(cache.entries.len(), 4);
     }
 }

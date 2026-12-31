@@ -134,10 +134,6 @@ impl FeaturePreferences {
         file.persist(path).context("could not save preferences")?;
         Ok(())
     }
-
-    pub fn save_checked(&self, path: &Path, expected: &Self) -> Result<()> {
-        self.commit_prepared(path, expected, self.prepare_save(path)?)
-    }
 }
 
 #[cfg(test)]

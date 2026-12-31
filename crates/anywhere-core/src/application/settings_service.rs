@@ -219,10 +219,6 @@ impl SettingsService {
         }
         Ok(())
     }
-    pub fn application_history_directory(&self) -> PathBuf {
-        self.storage_path
-            .with_file_name("application-history-sources")
-    }
     /// A successful configuration change includes publication and revokes old targets.
     pub fn configure_application_history(
         &mut self,
@@ -373,10 +369,14 @@ impl SettingsService {
         registry.retain_actions(|action| {
             !hidden.contains(&action.id) && !hidden_browser.contains(&action.id)
         });
+        let registry = app.native_plugins.restore_actions(&registry)?;
+        let providers = app
+            .native_plugins
+            .restore_providers(&self.catalog.providers, app.resolver.session.clone())?;
         app.publish_selected_catalog(
             crate::application::catalog::features::CatalogSelection {
                 registry,
-                providers: self.catalog.providers.clone(),
+                providers,
                 sources: self.catalog.sources.clone(),
                 policy,
                 excluded,

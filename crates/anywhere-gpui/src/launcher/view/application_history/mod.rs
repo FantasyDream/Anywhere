@@ -8,6 +8,7 @@ pub use model::AppHistoryPageModel;
 
 impl SearchTool<AppHistoryPageModel> {
     pub(super) fn close(&mut self, live: Option<&LiveLauncher>) {
+        self.pending.cancel();
         self.model.session_generation = self.model.session_generation.wrapping_add(1);
         self.model.query_generation = self.model.query_generation.wrapping_add(1);
         self.model.close_object_actions();

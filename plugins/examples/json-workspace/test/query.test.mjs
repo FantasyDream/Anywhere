@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {QueryEngine, autoFormat, MAX_QUERY_LENGTH} from '../src/query.mjs';
+import {MAX_BYTES} from '../src/json.mjs';
 
 test('JSONPath selects fields, indices, quoted names, wildcards, slices and descendants', () => {
   const engine = new QueryEngine();
@@ -44,6 +45,24 @@ test('results preserve large numbers, exponents, escapes and duplicate-key fragm
   );
 });
 
+test('simple path extraction follows duplicate-key and shadowed ancestor semantics', () => {
+  const engine = new QueryEngine();
+  assert.equal(engine.evaluate('{"a":{"b":1},"a":{"c":2}}', '$.a.b').count, 0);
+  assert.equal(
+    engine.evaluate('{"a":{"b":1},"a":{"b":2}}', '$.a.b').output,
+    '2',
+  );
+  assert.equal(engine.evaluate('{"a":{"b":1},"a":5}', '$.a.b').count, 0);
+  assert.equal(
+    engine.evaluate('{"a":{"b":1,"b":2},"a":{"b":3}}', '$.a.b').output,
+    '3',
+  );
+  assert.equal(engine.evaluate('[1,2,3]', '$[-1]').output, '3');
+  assert.equal(engine.evaluate('{"0":1}', '$["0"]').output, '1');
+  assert.equal(engine.evaluate('{"0":1}', '$[0]').count, 0);
+  assert.equal(engine.evaluate('[1]', '$["0"]').count, 0);
+});
+
 test('missing values, null, false, zero and empty arrays remain distinct', () => {
   const engine = new QueryEngine();
   const text = '{"nil":null,"no":false,"zero":0,"empty":[],"str":""}';
@@ -77,6 +96,16 @@ test('numeric filters reject precision loss instead of silently matching rounded
   assert.equal(
     engine.evaluate('[{"n":0.1}]', '$[?@.n == 0.1].n').output,
     '0.1',
+  );
+});
+test('non-numeric paths skip precision work without weakening later numeric or JS checks', () => {
+  const engine = new QueryEngine();
+  const text = '[{"id":9007199254740993,"name":"Ada"}]';
+  assert.equal(engine.evaluate(text, '$[0].id').output, '9007199254740993');
+  assert.throws(() => engine.evaluate(text, '$[?@.id > 0].name'), /precision/);
+  assert.throws(
+    () => engine.evaluate(text, '.id', 2, 'javascript'),
+    /precision/,
   );
 });
 
@@ -125,6 +154,40 @@ test('query and result budgets fail without truncation and a simpler query can r
   engine.clear();
   assert.equal(engine.evaluate('[1,2]', '$[1]').output, '2');
 });
+test('maximum-size queries and 128-level documents stay inside their budgets', () => {
+  const engine = new QueryEngine();
+  const dense = '[' + Array(49999).fill('0').join(',') + ']';
+  const formatted = engine.format(dense, 2);
+  const result = engine.evaluate(formatted.text, '$[0]', 2, 'jsonpath');
+  assert.deepEqual(result, {output: '0', count: 1});
+  const root = engine.evaluate(dense, '$', 2, 'jsonpath');
+  assert.equal(root.count, 1);
+  assert.equal(root.output, formatted.text);
+
+  const nested = '['.repeat(128) + '0' + ']'.repeat(128);
+  assert.equal(
+    new QueryEngine().evaluate(nested, '$[0]').output.startsWith('[\n'),
+    true,
+  );
+  assert.equal(
+    new QueryEngine().evaluate(nested, '.length', 2, 'javascript').output,
+    '1',
+  );
+  assert.throws(
+    () =>
+      new QueryEngine().evaluate(
+        '['.repeat(129) + '0' + ']'.repeat(129),
+        '$[0]',
+      ),
+    /Nesting exceeds 128 levels/,
+  );
+});
+test('a full 1 MiB string root query remains valid', () => {
+  const text = '"' + 'a'.repeat(MAX_BYTES - 2) + '"';
+  assert.equal(text.length, MAX_BYTES);
+  const result = new QueryEngine().evaluate(text, '$');
+  assert.deepEqual(result, {output: text, count: 1});
+});
 
 test('automatic formatting keeps caret and selection on the same JSON token', () => {
   const source = '{"name":"中文","count":123}';
@@ -148,6 +211,19 @@ test('automatic formatting keeps caret and selection on the same JSON token', ()
   );
   assert.throws(() => autoFormat('{"typing":'), /line 1/);
   assert.equal(source, '{"name":"中文","count":123}');
+});
+test('zero-caret selection skips token remapping and preserves its input object', () => {
+  const source = '{"name":"中文","count":123}';
+  const selection = {
+    start: 0,
+    end: 0,
+    direction: 'backward',
+    top: 12,
+    left: 0,
+  };
+  const formatted = autoFormat(source, 2, selection);
+  assert.equal(formatted.selection, selection);
+  assert.notEqual(formatted.text, source);
 });
 
 test('formula-only edits preserve the current caret; content and indent still reformat', () => {

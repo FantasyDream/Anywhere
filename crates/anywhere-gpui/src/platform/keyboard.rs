@@ -33,19 +33,12 @@ pub(crate) fn primary_shortcut_label(key: &str) -> String {
     if cfg!(target_os = "macos") {
         let key = match key {
             "Enter" => "↵",
+            "Shift+R" => "⇧R",
             "Shift+Backspace" => "⇧⌫",
             _ => key,
         };
         format!("⌘{key}")
     } else {
         format!("Ctrl+{key}")
-    }
-}
-
-pub(crate) fn settings_save_shortcut() -> &'static str {
-    if cfg!(target_os = "macos") {
-        "meta+KeyS"
-    } else {
-        "control+KeyS"
     }
 }

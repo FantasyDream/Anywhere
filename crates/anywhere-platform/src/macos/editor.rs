@@ -1,17 +1,11 @@
 //! Reads bounded project-window metadata and local editor companion reports.
-use super::native::{
-    launcher_application_identity_status, launcher_editor_project_window, launcher_free_string,
-    launcher_process_belongs_to,
-};
+use super::{ax::query_editor_project_window, identity};
 use crate::{
     editor_bridge::{self, EditorBridgeReport},
     editor_context, ApplicationInfo, ContextReadError,
 };
-use anyhow::{Context, Result};
-use std::{
-    ffi::{CStr, CString},
-    path::PathBuf,
-};
+use anyhow::Result;
+use std::path::PathBuf;
 
 pub(super) fn application_directory(application: &ApplicationInfo) -> Result<Option<PathBuf>> {
     if editor_context::supports_window_project(&application.bundle_id) {
@@ -28,21 +22,6 @@ fn require_bound_identity(application: &ApplicationInfo) -> Result<()> {
         return Err(ContextReadError::ApplicationChanged.into());
     }
     Ok(())
-}
-
-fn query_editor_project_window(application: &ApplicationInfo) -> Result<serde_json::Value> {
-    let identity = CString::new(serde_json::to_string(application)?)?;
-    // SAFETY: identity outlives the call; returned malloc-owned JSON is copied and freed once.
-    unsafe {
-        let raw = launcher_editor_project_window(identity.as_ptr());
-        if raw.is_null() {
-            return Err(ContextReadError::Unavailable.into());
-        }
-        let decoded = serde_json::from_slice(CStr::from_ptr(raw).to_bytes());
-        launcher_free_string(raw);
-        decoded
-    }
-    .context("decode editor project window")
 }
 
 fn idea_window_directory(application: &ApplicationInfo) -> Result<Option<PathBuf>> {
@@ -65,26 +44,9 @@ fn idea_window_directory(application: &ApplicationInfo) -> Result<Option<PathBuf
     }
 }
 
-fn identity_matches(application: &ApplicationInfo) -> bool {
-    let Some(instance) = application.instance_id.as_deref() else {
-        return false;
-    };
-    let (Ok(bundle), Ok(instance)) = (
-        CString::new(application.bundle_id.as_str()),
-        CString::new(instance),
-    ) else {
-        return false;
-    };
-    // SAFETY: NUL-terminated CStrings outlive the synchronous identity lookup.
-    unsafe {
-        launcher_application_identity_status(application.pid, bundle.as_ptr(), instance.as_ptr())
-            == 1
-    }
-}
-
 fn bridge_directory(application: &ApplicationInfo) -> Result<Option<PathBuf>> {
     require_bound_identity(application)?;
-    if !identity_matches(application) {
+    if identity::status(application) != 1 {
         return Err(ContextReadError::ApplicationChanged.into());
     }
     let focused_title = query_editor_project_window(application)
@@ -101,15 +63,14 @@ fn bridge_directory(application: &ApplicationInfo) -> Result<Option<PathBuf>> {
         focused_title.as_deref(),
         macos_process_belongs_to,
     );
-    if !identity_matches(application) {
+    if identity::status(application) != 1 {
         return Err(ContextReadError::ApplicationChanged.into());
     }
     Ok(resolved)
 }
 
 fn macos_process_belongs_to(report: &EditorBridgeReport, application: &ApplicationInfo) -> bool {
-    // SAFETY: plain integer PIDs; libproc validates existence and start times.
-    unsafe { launcher_process_belongs_to(report.extension_pid, application.pid) == 1 }
+    identity::belongs_to(report.extension_pid, application.pid)
 }
 
 #[cfg(test)]
@@ -143,12 +104,9 @@ mod tests {
     #[test]
     fn process_ancestry_matches_self_and_rejects_unrelated_or_missing_pids() {
         let self_pid = i32::try_from(std::process::id()).unwrap();
-        // SAFETY: plain integer PIDs queried read-only via libproc.
-        unsafe {
-            assert_eq!(launcher_process_belongs_to(self_pid, self_pid), 1);
-            assert_eq!(launcher_process_belongs_to(0, self_pid), 0);
-            assert_eq!(launcher_process_belongs_to(self_pid, 0), 0);
-            assert_eq!(launcher_process_belongs_to(i32::MAX, self_pid), 0);
-        }
+        assert!(identity::belongs_to(self_pid, self_pid));
+        assert!(!identity::belongs_to(0, self_pid));
+        assert!(!identity::belongs_to(self_pid, 0));
+        assert!(!identity::belongs_to(i32::MAX, self_pid));
     }
 }

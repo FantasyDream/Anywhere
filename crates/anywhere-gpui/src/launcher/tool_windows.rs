@@ -9,7 +9,14 @@ fn register_tool_window_close<V: 'static>(
 ) {
     let launcher = launcher.downgrade();
     window.on_window_should_close(cx, move |window, cx| {
-        let _ = launcher.update(cx, |launcher, cx| launcher.prepare_hide(cx));
+        let should_close = launcher
+            .update(cx, |launcher, cx| {
+                launcher.request_tool_window_close(window, cx)
+            })
+            .unwrap_or(true);
+        if !should_close {
+            return false;
+        }
         let handle = window.window_handle();
         cx.spawn(async move |cx| {
             cx.background_executor()
@@ -68,9 +75,8 @@ impl ToolWindowView {
         register_tool_window_close(&launcher, window, cx);
         let launcher_observation = cx.observe(&launcher, |_, _, cx| cx.notify());
         let events = cx.subscribe(&launcher, move |_, tool, event: &LauncherEvent, cx| {
-            if matches!(event, LauncherEvent::WebViewEscapeRequested) {
-                tool.update(cx, |view, cx| view.defer_tool_escape(cx));
-            } else if matches!(
+            let _ = tool;
+            if matches!(
                 event,
                 LauncherEvent::OpenTasks(_)
                     | LauncherEvent::OpenClipboardShelf

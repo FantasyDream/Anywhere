@@ -14,13 +14,22 @@ impl ScanStore {
         &self,
         read_boundary: u64,
         more: bool,
-    ) -> FileSearchProgress {
-        let (mut progress, committed_boundary) = self.progress_with_boundary();
+    ) -> (FileSearchProgress, u64) {
+        self.page_progress_with_seq(read_boundary, more, false)
+    }
+
+    pub(in crate::features::filesystem) fn page_progress_with_seq(
+        &self,
+        read_boundary: u64,
+        more: bool,
+        advance_seq: bool,
+    ) -> (FileSearchProgress, u64) {
+        let (mut progress, committed_boundary, seq) = self.progress_with_boundary(advance_seq);
         progress.needs_refresh = read_boundary != committed_boundary;
         // A newer committed boundary may contain unread rows even if this read
         // exhausted its own boundary. The cursor is a query-local UI marker.
         progress.next_cursor = (more || progress.needs_refresh).then(|| self.query_id.to_string());
-        progress
+        (progress, seq)
     }
 
     pub fn first_page(&self, cancelled: &(dyn Fn() -> bool + Sync)) -> Result<ScanPage> {
@@ -36,11 +45,33 @@ impl ScanStore {
             eligible += 1;
             insert_top(&mut top, hit);
         }
-        let progress = self.page_progress(boundary, eligible > PAGE_SIZE);
+        let (progress, seq) = self.page_progress(boundary, eligible > PAGE_SIZE);
         Ok(ScanPage {
             hits: top,
             progress,
+            seq,
         })
+    }
+    pub fn needs_displayed_seed(&self) -> bool {
+        crate::core::sync::lock_state(&self.continuous, "file_search_pagination")
+            .is_ok_and(|continuous| continuous.needs_displayed_seed())
+    }
+    pub fn more_incremental(
+        &self,
+        seed: Option<&std::collections::HashSet<PathBuf>>,
+        cancelled: &(dyn Fn() -> bool + Sync),
+    ) -> Result<ScanPage> {
+        let mut continuous =
+            crate::core::sync::lock_state(&self.continuous, "file_search_pagination")?;
+        let is_cancelled = || self.cancelled.load(AtomicOrdering::Acquire) || cancelled();
+        let result = continuous.more_incremental(self, seed, &is_cancelled);
+        if let Err(ref error) = result {
+            continuous.invalidate(self);
+            if !is_cancelled() {
+                self.issue(format!("File search pagination failed: {error:#}"));
+            }
+        }
+        result
     }
     pub fn more(
         &self,
@@ -49,11 +80,13 @@ impl ScanStore {
     ) -> Result<ScanPage> {
         let mut continuous =
             crate::core::sync::lock_state(&self.continuous, "file_search_pagination")?;
-        let result = continuous.more(self, displayed, &|| {
-            self.cancelled.load(AtomicOrdering::Acquire) || cancelled()
-        });
-        if result.is_err() {
+        let is_cancelled = || self.cancelled.load(AtomicOrdering::Acquire) || cancelled();
+        let result = continuous.more(self, displayed, &is_cancelled);
+        if let Err(ref error) = result {
             continuous.invalidate(self);
+            if !is_cancelled() {
+                self.issue(format!("File search pagination failed: {error:#}"));
+            }
         }
         result
     }

@@ -3,9 +3,8 @@ use crate::support::*;
 /// A clipboard permission prompt must not hold back frecency.
 #[tokio::test]
 async fn history_publishes_before_blocked_clipboard() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
-    let platform = Arc::new(TestPlatform::new(root.clone(), true));
+    let (_dir, root) = canonical_temp_dir();
+    let platform = test_platform(root.clone(), true);
     let gate = CaptureGate::new();
     *platform.clipboard_gate.lock().unwrap() = Some(gate.clone());
     *platform.clipboard.lock().unwrap() = Some(root.to_string_lossy().into_owned());
@@ -30,7 +29,7 @@ async fn history_publishes_before_blocked_clipboard() {
         vec![],
     );
 
-    let first = app.activate().await.unwrap().unwrap();
+    let first = activate(&app).await;
     let started = tokio::time::timeout(
         Duration::from_secs(2),
         platform.clipboard_started.notified(),

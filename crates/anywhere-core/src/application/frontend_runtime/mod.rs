@@ -10,6 +10,7 @@ mod packages;
 mod settings;
 
 use crate::application::{
+    native_plugins::NativePackageStore,
     settings_service::SettingsService,
     web_plugins::{WebDocumentBinding, WebPackageStore},
     Application,
@@ -18,13 +19,12 @@ use crate::features::{
     application_history::service::HistoryService, browser::service::BrowserWorkbenchService,
     clipboard::service::HistoryService as ClipboardService,
 };
-use anyhow::{Context, Result};
-use anywhere_protocol::web_plugin::WebPlatform;
+use anyhow::Result;
 pub use documents::WebDocumentView;
 pub use error::{RuntimeError, RuntimeErrorKind, RuntimeResult};
-pub use packages::WebPackageOperation;
+pub use packages::{NativePackageOperation, WebPackageOperation};
 use std::{
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{Arc, Mutex},
 };
 
@@ -54,18 +54,15 @@ struct SharedServices {
     history: Arc<HistoryService>,
     browser: Arc<BrowserWorkbenchService>,
     web_packages: Mutex<Option<WebPackageStore>>,
-    web_platform: Option<WebPlatform>,
+    native_packages: Mutex<Option<NativePackageStore>>,
     paths: RuntimePaths,
 }
 
 /// One window's application session and active Web document.
-/// Opening and resuming are serialized per window. Dispatch copies the binding
-/// before awaiting application work.
 pub struct ApplicationRuntime {
     application: Arc<Application>,
     shared: Arc<SharedServices>,
     document: Mutex<Option<WebDocumentBinding>>,
-    opening: tokio::sync::Mutex<()>,
 }
 
 impl ApplicationRuntime {
@@ -74,7 +71,6 @@ impl ApplicationRuntime {
             application,
             shared,
             document: Default::default(),
-            opening: Default::default(),
         }
     }
 
@@ -110,12 +106,6 @@ impl ApplicationRuntime {
     pub fn application(&self) -> &Arc<Application> {
         &self.application
     }
-}
-
-pub fn canonical_existing(path: impl AsRef<Path>) -> Result<PathBuf> {
-    let path = path.as_ref();
-    path.canonicalize()
-        .with_context(|| format!("path does not exist: {}", path.display()))
 }
 
 #[cfg(test)]

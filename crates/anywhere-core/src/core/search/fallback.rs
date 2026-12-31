@@ -10,12 +10,13 @@ use crate::core::action::group::GroupMeta;
 use crate::core::context::{ContextSource, ContextValue, ResolvedContext};
 use crate::core::ranking::score;
 use crate::core::search::candidate::{
-    action_execution_candidate_id, compare_candidates, Candidate,
+    compare_candidates, execution_id, Candidate, CandidateTarget,
 };
 use crate::core::search::candidate_source::{CandidateSource, SearchContext, SourceStage};
 use crate::core::search::query::Query;
 use crate::core::session::facts::SessionFacts;
 use anywhere_protocol::*;
+use std::{cell::OnceCell, collections::HashSet, sync::Arc};
 
 pub struct TextFallbackSource<'a> {
     pub registry: &'a ActionRegistry,
@@ -51,15 +52,11 @@ impl TextFallbackSource<'_> {
         scope_id: Option<&str>,
     ) -> Vec<Candidate> {
         let group_filter = super::scope::group_filter(scope_id, self.facts.frontmost.as_ref());
-        let context = ResolvedContext::new(
-            TEXT,
-            ContextValue::Text(query.raw_input.clone().into()),
-            ContextSource::UserInput,
-            "core.text_fallback",
-        );
+        let projection = OnceCell::new();
+        let ranked = OnceCell::new();
         let mut fallbacks = self
             .registry
-            .matching(&context)
+            .matching_type(TEXT)
             // Web input matchers run in the ranked ActionMatcher. Never send arbitrary
             // unmatched query text to a Web workspace through the fallback path.
             .filter(|action| {
@@ -69,9 +66,36 @@ impl TextFallbackSource<'_> {
                 )
             })
             .filter(|action| group_filter.is_none_or(|group| group == action.group_id))
+            .filter(|action| {
+                // Avoid allocating an index when no native fallback applies or
+                // there are only a handful of ranked rows.
+                let ids = || {
+                    existing
+                        .iter()
+                        .filter_map(|row| row.presentation.command_id.as_deref())
+                };
+                if existing.len() <= 16 {
+                    !ids().any(|id| id == action.id)
+                } else {
+                    !ranked
+                        .get_or_init(|| ids().collect::<HashSet<_>>())
+                        .contains(action.id.as_str())
+                }
+            })
             .filter_map(|action| {
+                let (context, fingerprint, detail) = projection.get_or_init(|| {
+                    let context = Arc::new(ResolvedContext::new(
+                        TEXT,
+                        ContextValue::Text(query.raw_input.as_str().into()),
+                        ContextSource::UserInput,
+                        "core.text_fallback",
+                    ));
+                    let fingerprint = context.value.identity_fingerprint();
+                    let detail = context.display_detail();
+                    (context, fingerprint, detail)
+                });
                 let availability =
-                    availability::evaluate(&action.availability, &context, self.facts);
+                    availability::evaluate(&action.availability, context, self.facts);
                 if !availability.is_visible() {
                     return None;
                 }
@@ -82,12 +106,12 @@ impl TextFallbackSource<'_> {
                     presentation: CandidatePresentation {
                         localized_titles: action.localized_titles.clone(),
                         shortcut: None,
-                        id: action_execution_candidate_id(action, &context),
+                        id: execution_id(action, TEXT, *fingerprint),
                         kind: CandidateKind::Action,
                         is_menu: false,
                         file_kind: None,
                         title: action.title.clone(),
-                        subtitle: Some(context.display_detail()),
+                        subtitle: Some(detail.clone()),
                         icon: IconDescriptor {
                             key: action.icon.clone(),
                         },
@@ -104,15 +128,10 @@ impl TextFallbackSource<'_> {
                         primary_action: action.primary_action,
                         section_label: Some(self.registry.label(&action.group_id)),
                     },
-                    target: crate::core::search::candidate::CandidateTarget::from_shared_action(
-                        action.clone(),
-                        context.clone(),
-                    ),
-                })
-            })
-            .filter(|candidate| {
-                !existing.iter().any(|existing| {
-                    existing.presentation.command_id == candidate.presentation.command_id
+                    target: CandidateTarget::Action {
+                        action: action.clone(),
+                        context: Arc::clone(context),
+                    },
                 })
             })
             .collect::<Vec<_>>();

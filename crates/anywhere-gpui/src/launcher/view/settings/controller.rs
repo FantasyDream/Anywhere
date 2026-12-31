@@ -1,7 +1,8 @@
 use super::{
-    excluded_app_ids, l10n, lines, locale_for_language, set_input_value, set_textarea_value,
-    shortcut_action_title, ActionShortcutBinding, ActionShortcutRoute, ContextShortcutDraft,
-    HostPreferences, LauncherEvent, LauncherView, SettingsExitIntent, ShortcutCatalogAction,
+    excluded_app_ids, l10n, lines, locale_for_language, readable_search_roots, set_input_value,
+    set_textarea_value, shortcut_action_title, ActionShortcutBinding, ActionShortcutRoute,
+    ContextShortcutDraft, HostPreferences, LauncherEvent, LauncherView, SettingsExitIntent,
+    ShortcutCatalogAction,
 };
 use gpui_kit::{assets::IconName, Context, FocusHandle, Focusable as _, Window};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -9,47 +10,139 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use crate::host::HotKeyController;
 use crate::launcher::components;
 
+fn append_unique_entries(target: &mut Vec<String>, extra: Vec<String>) {
+    for entry in extra {
+        if !target.contains(&entry) {
+            target.push(entry);
+        }
+    }
+}
+
 impl LauncherView {
+    pub(in crate::launcher::view) fn settings_has_pending_quick_add(
+        &self,
+        cx: &Context<Self>,
+    ) -> bool {
+        self.settings_editor
+            .controls
+            .as_deref()
+            .is_some_and(|controls| {
+                controls
+                    .quick_add_inputs
+                    .iter()
+                    .any(|input| !input.read(cx).value().trim().is_empty())
+            })
+    }
+
+    pub(in crate::launcher::view) fn sync_settings_editor_inputs(
+        &self,
+        preferences: &HostPreferences,
+        clear_quick_add: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(controls) = &self.settings_editor.controls {
+            if clear_quick_add {
+                for input in &controls.quick_add_inputs {
+                    set_input_value(input, "", window, cx);
+                }
+            }
+            set_textarea_value(
+                &controls.excluded_apps_input,
+                preferences.excluded_apps.join("\n"),
+                window,
+                cx,
+            );
+            set_textarea_value(
+                &controls.file_roots_input,
+                readable_search_roots(&preferences.file_search_roots).join("\n"),
+                window,
+                cx,
+            );
+            set_textarea_value(
+                &controls.file_exclusions_input,
+                preferences.file_search_excluded_names.join("\n"),
+                window,
+                cx,
+            );
+        }
+        if let Some(controls) = &self.shortcuts.controls {
+            set_input_value(
+                &controls.current_input,
+                preferences.current_app_shortcut.clone(),
+                window,
+                cx,
+            );
+            set_input_value(
+                &controls.universal_input,
+                preferences.universal_shortcut.clone(),
+                window,
+                cx,
+            );
+        }
+    }
+
     pub(in crate::launcher::view) fn preferences_from_editors(
         &self,
         cx: &Context<Self>,
     ) -> HostPreferences {
+        let (Some(settings_controls), Some(shortcut_controls)) = (
+            self.settings_editor.controls.as_deref(),
+            self.shortcuts.controls.as_deref(),
+        ) else {
+            return self.settings_editor.draft.clone();
+        };
         let mut preferences = self.settings_editor.draft.clone();
         preferences.excluded_apps = excluded_app_ids(
-            self.settings_editor
-                .controls()
+            settings_controls
                 .excluded_apps_input
                 .read(cx)
                 .value()
                 .as_ref(),
         );
-        preferences.file_search_roots = lines(
-            self.settings_editor
-                .controls()
-                .file_roots_input
-                .read(cx)
-                .value()
-                .as_ref(),
-        );
+        preferences.file_search_roots =
+            lines(settings_controls.file_roots_input.read(cx).value().as_ref());
         preferences.file_search_excluded_names = lines(
-            self.settings_editor
-                .controls()
+            settings_controls
                 .file_exclusions_input
                 .read(cx)
                 .value()
                 .as_ref(),
         );
-        preferences.current_app_shortcut = self
-            .shortcuts
-            .controls()
+        append_unique_entries(
+            &mut preferences.file_search_roots,
+            lines(
+                settings_controls.quick_add_inputs[0]
+                    .read(cx)
+                    .value()
+                    .as_ref(),
+            ),
+        );
+        append_unique_entries(
+            &mut preferences.file_search_excluded_names,
+            lines(
+                settings_controls.quick_add_inputs[1]
+                    .read(cx)
+                    .value()
+                    .as_ref(),
+            ),
+        );
+        append_unique_entries(
+            &mut preferences.excluded_apps,
+            excluded_app_ids(
+                settings_controls.quick_add_inputs[2]
+                    .read(cx)
+                    .value()
+                    .as_ref(),
+            ),
+        );
+        preferences.current_app_shortcut = shortcut_controls
             .current_input
             .read(cx)
             .value()
             .trim()
             .to_owned();
-        preferences.universal_shortcut = self
-            .shortcuts
-            .controls()
+        preferences.universal_shortcut = shortcut_controls
             .universal_input
             .read(cx)
             .value()
@@ -58,16 +151,22 @@ impl LauncherView {
         preferences
     }
 
+    pub(in crate::launcher::view) fn reset_shortcut_editing_state(&mut self) {
+        self.shortcuts.recording = None;
+        self.settings_editor.action_picker_open = false;
+        self.shortcuts.pending_action = None;
+        self.shortcuts.pending_value = None;
+        self.shortcuts.pending_global = false;
+        self.shortcuts.context_draft = None;
+    }
+
     pub(in crate::launcher::view) fn open_context_shortcut_draft(
         &mut self,
         existing: Option<&ActionShortcutBinding>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.shortcuts.recording = None;
-        self.settings_editor.action_picker_open = false;
-        self.shortcuts.pending_action = None;
-        self.shortcuts.pending_value = None;
+        self.reset_shortcut_editing_state();
         let draft = if let Some(existing) = existing {
             ContextShortcutDraft {
                 action_id: existing.action_id.clone(),
@@ -183,22 +282,20 @@ impl LauncherView {
         next.action_shortcuts.push(binding);
         next.validate().map_err(|error| format!("{error:#}"))?;
         self.settings_editor.draft = next;
-        self.shortcuts.context_draft = None;
-        self.shortcuts.recording = None;
-        self.settings_editor.action_picker_open = false;
-        self.shortcuts.pending_action = None;
-        self.shortcuts.pending_value = None;
+        self.reset_shortcut_editing_state();
         Ok(())
     }
 
     pub(in crate::launcher::view) fn settings_dirty(&self, cx: &Context<Self>) -> bool {
-        self.shortcuts.context_draft.is_some()
-            || self.preferences_from_editors(cx) != self.preferences
+        self.settings_editor.initialized
+            && (self.shortcuts.context_draft.is_some()
+                || self.settings_has_pending_quick_add(cx)
+                || self.preferences_from_editors(cx) != self.preferences)
     }
 
     pub(in crate::launcher::view) fn save_instant_preferences(
         &mut self,
-        change: impl FnOnce(&mut HostPreferences),
+        change: impl FnOnce(&mut HostPreferences) + Copy,
         cx: &mut Context<Self>,
     ) {
         if self.settings_editor.model.saving {
@@ -217,6 +314,7 @@ impl LauncherView {
             cx.notify();
             return;
         }
+        change(&mut self.settings_editor.draft);
         self.begin_settings_operation();
         self.settings_editor.saving_instant_preferences = true;
         self.save_preferences(preferences, cx);
@@ -227,12 +325,14 @@ impl LauncherView {
         &self,
         category: crate::settings::SettingsCategory,
         draft: &HostPreferences,
+        cx: &Context<Self>,
     ) -> bool {
         use crate::settings::SettingsCategory;
         let saved = &self.preferences;
         match category {
             SettingsCategory::Search => {
-                draft.excluded_apps != saved.excluded_apps
+                self.settings_has_pending_quick_add(cx)
+                    || draft.excluded_apps != saved.excluded_apps
                     || draft.application_search_paths != saved.application_search_paths
                     || draft.file_search_roots != saved.file_search_roots
                     || draft.file_search_excluded_names != saved.file_search_excluded_names
@@ -321,6 +421,14 @@ impl LauncherView {
         cx.notify();
     }
 
+    fn schedule_quick_add_sync(&self, committed: HostPreferences, cx: &mut Context<Self>) {
+        self.defer_on_window(cx, move |this, window, cx| {
+            if this.preferences == committed {
+                this.sync_settings_editor_inputs(&committed, true, window, cx);
+            }
+        });
+    }
+
     fn save_preferences(&mut self, preferences: HostPreferences, cx: &mut Context<Self>) {
         if let Some(live) = self.live.clone() {
             let receiver = live.set_preferences(preferences);
@@ -337,7 +445,10 @@ impl LauncherView {
                 self.apply_preferences_result(preferences, None, cx);
                 return;
             }
-            self.preferences = preferences;
+            self.preferences = preferences.clone();
+            if self.settings_has_pending_quick_add(cx) {
+                self.schedule_quick_add_sync(preferences, cx);
+            }
             self.settings_editor.model.saving = false;
             self.settings_editor.model.error = None;
             self.clear_notice();
@@ -412,7 +523,10 @@ impl LauncherView {
         );
     }
 
-    fn poll_settings_save<Reply: 'static, Failure: Into<crate::host::SettingsFailure> + 'static>(
+    pub(in crate::launcher::view) fn poll_settings_save<
+        Reply: 'static,
+        Failure: Into<crate::host::SettingsFailure> + 'static,
+    >(
         &mut self,
         request: crate::host::HostRequest<Reply, Failure>,
         operation_id: u64,
@@ -436,11 +550,23 @@ impl LauncherView {
                         if let Some(snapshot) = failure.snapshot {
                             this.settings_editor.model.apply_snapshot(snapshot);
                         }
+                        if this.settings_editor.saving_instant_preferences {
+                            sync_instant_preference_fields(
+                                &mut this.settings_editor.draft,
+                                &this.preferences,
+                            );
+                        }
                         this.settings_editor.model.error = Some(failure.message.clone());
                         this.set_notice(failure.message, components::NoticeKind::Error);
                         tracing::warn!(operation_id, "settings_save_failed");
                     }
                     Err(_) => {
+                        if this.settings_editor.saving_instant_preferences {
+                            sync_instant_preference_fields(
+                                &mut this.settings_editor.draft,
+                                &this.preferences,
+                            );
+                        }
                         let error = l10n::settings_save_failed(this.locale);
                         this.settings_editor.model.error = Some(error.clone());
                         this.set_notice(error, components::NoticeKind::Error);
@@ -449,6 +575,7 @@ impl LauncherView {
                 }
                 this.settings_editor.saving_instant_preferences = false;
                 this.resume_queued_draft_save(cx);
+                this.unload_settings_if_idle();
                 cx.notify();
             });
         })
@@ -524,13 +651,16 @@ impl LauncherView {
         if self.settings_editor.modal_return_focus.is_none() {
             self.settings_editor.modal_return_focus = window.focused(cx);
         }
-        let focus = self.settings_editor.controls().keep_editing_focus.clone();
-        cx.defer_in(window, move |this, window, cx| {
-            if this.settings_editor.close_pending && this.clipboard.controls.confirmation.is_none()
-            {
-                focus.focus(window, cx);
-            }
-        });
+        if let Some(controls) = &self.settings_editor.controls {
+            let focus = controls.keep_editing_focus.clone();
+            cx.defer_in(window, move |this, window, cx| {
+                if this.settings_editor.close_pending
+                    && this.clipboard.controls.confirmation.is_none()
+                {
+                    focus.focus(window, cx);
+                }
+            });
+        }
     }
 
     pub(in crate::launcher::view) fn cancel_settings_close_prompt(
@@ -555,7 +685,12 @@ impl LauncherView {
             .settings_editor
             .modal_return_focus
             .take()
-            .unwrap_or_else(|| self.settings_editor.controls().focus_handle.clone());
+            .unwrap_or_else(|| {
+                self.settings_editor.controls.as_deref().map_or_else(
+                    || self.surface_focus_handle.clone(),
+                    |c| c.focus_handle.clone(),
+                )
+            });
         // The scrim is still present in the current frame. Restore only after
         // the modal has been removed from the render tree so the target is
         // focusable and cannot be masked by the tab trap.
@@ -610,11 +745,12 @@ impl LauncherView {
                 let current = original
                     .as_ref()
                     .and_then(|original| handles.iter().position(|handle| handle == original));
-                let next = match (current, backwards) {
-                    (Some(index), true) => (index + handles.len() - 1) % handles.len(),
-                    (Some(index), false) => (index + 1) % handles.len(),
-                    (None, true) => handles.len() - 1,
-                    (None, false) => 0,
+                let next = match current {
+                    Some(index) => {
+                        super::super::page_state::step_wrapped(index, handles.len(), !backwards)
+                    }
+                    None if backwards => handles.len() - 1,
+                    None => 0,
                 };
                 handles[next].focus(window, cx);
             }
@@ -629,11 +765,7 @@ impl LauncherView {
             .as_ref()
             .and_then(|current| handles.iter().position(|handle| handle == current))
             .unwrap_or(if backwards { 0 } else { handles.len() - 1 });
-        let next = if backwards {
-            (index + handles.len() - 1) % handles.len()
-        } else {
-            (index + 1) % handles.len()
-        };
+        let next = super::super::page_state::step_wrapped(index, handles.len(), !backwards);
         handles[next].focus(window, cx);
     }
 
@@ -737,11 +869,7 @@ impl LauncherView {
         cx: &mut Context<Self>,
     ) -> bool {
         self.retire_package_review();
-        self.shortcuts.recording = None;
-        self.settings_editor.action_picker_open = false;
-        self.shortcuts.pending_action = None;
-        self.shortcuts.pending_value = None;
-        self.shortcuts.context_draft = None;
+        self.reset_shortcut_editing_state();
         self.clipboard.controls.confirmation = None;
         self.settings_editor.modal_return_focus = None;
         match intent {
@@ -772,53 +900,14 @@ impl LauncherView {
         self.settings_editor.draft_save_queued = false;
         self.settings_editor.bulk_editor = None;
         self.settings_editor.history_path_editing = None;
-        for input in &self.settings_editor.controls().quick_add_inputs {
-            set_input_value(input, "", window, cx);
-        }
         self.settings_editor.draft = self.preferences.clone();
-        set_textarea_value(
-            &self.settings_editor.controls().excluded_apps_input,
-            self.settings_editor.draft.excluded_apps.join("\n"),
-            window,
-            cx,
-        );
-        set_textarea_value(
-            &self.settings_editor.controls().file_roots_input,
-            self.settings_editor.draft.file_search_roots.join("\n"),
-            window,
-            cx,
-        );
-        set_textarea_value(
-            &self.settings_editor.controls().file_exclusions_input,
-            self.settings_editor
-                .draft
-                .file_search_excluded_names
-                .join("\n"),
-            window,
-            cx,
-        );
-        set_input_value(
-            &self.shortcuts.controls().current_input,
-            self.settings_editor.draft.current_app_shortcut.clone(),
-            window,
-            cx,
-        );
-        set_input_value(
-            &self.shortcuts.controls().universal_input,
-            self.settings_editor.draft.universal_shortcut.clone(),
-            window,
-            cx,
-        );
+        self.sync_settings_editor_inputs(&self.settings_editor.draft, true, window, cx);
         self.settings_editor.close_pending = false;
         self.settings_editor.modal_return_focus = None;
         self.clipboard.controls.confirmation = None;
         self.settings_editor.model.error = None;
         self.notice = None;
-        self.shortcuts.recording = None;
-        self.settings_editor.action_picker_open = false;
-        self.shortcuts.pending_action = None;
-        self.shortcuts.pending_value = None;
-        self.shortcuts.context_draft = None;
+        self.reset_shortcut_editing_state();
         let saved_locale = locale_for_language(self.preferences.ui_language);
         if self.locale != saved_locale {
             self.locale = saved_locale;
@@ -829,10 +918,9 @@ impl LauncherView {
             });
         }
         self.sync_search_placeholder(window, cx);
-        self.settings_editor
-            .controls()
-            .focus_handle
-            .focus(window, cx);
+        if let Some(controls) = &self.settings_editor.controls {
+            controls.focus_handle.focus(window, cx);
+        }
         cx.notify();
     }
 
@@ -842,24 +930,16 @@ impl LauncherView {
         cx: &mut Context<Self>,
     ) {
         self.retire_package_review();
-        let intent = self.settings_editor.exit_intent.take();
+        let intent = self
+            .settings_editor
+            .exit_intent
+            .take()
+            .unwrap_or(SettingsExitIntent::Close);
         self.revert_settings_draft(window, cx);
-        match intent {
-            Some(SettingsExitIntent::Dismiss) => {
-                self.close_settings_to_background(window, cx);
-            }
-            Some(SettingsExitIntent::Wake(mode)) => {
-                self.toggle_screen(window, cx);
-                let _ = self.activate_from_entry(mode, false, window, cx);
-            }
-            Some(SettingsExitIntent::Quit) => {
-                self.toggle_screen(window, cx);
-                cx.emit(LauncherEvent::QuitRequested);
-            }
-            Some(SettingsExitIntent::Close) | None => {
-                self.toggle_screen(window, cx);
-            }
+        if matches!(intent, SettingsExitIntent::Quit) {
+            self.toggle_screen(window, cx);
         }
+        let _ = self.execute_settings_exit(intent, window, cx);
     }
 
     pub(in crate::launcher::view) fn apply_preferences_result(
@@ -872,14 +952,8 @@ impl LauncherView {
         if self.locale != next_locale {
             self.locale = next_locale;
             self.model.set_locale(self.locale);
-            let window_handle = self.window_handle;
-            let weak = cx.weak_entity();
-            cx.defer(move |cx| {
-                let _ = window_handle.update(cx, |_, window, cx| {
-                    let _ = weak.update(cx, |this, cx| {
-                        this.refresh_editor_placeholders(window, cx);
-                    });
-                });
+            self.defer_on_window(cx, |this, window, cx| {
+                this.refresh_editor_placeholders(window, cx);
             });
         }
         // Keep a failed startup controller for retries. Manager creation itself
@@ -903,26 +977,18 @@ impl LauncherView {
         };
         let instant = std::mem::take(&mut self.settings_editor.saving_instant_preferences);
         if instant {
-            let draft = &mut self.settings_editor.draft;
-            draft.ui_theme = preferences.ui_theme;
-            draft.ui_text_scale = preferences.ui_text_scale;
-            draft.ui_language = preferences.ui_language;
-            draft.launch_at_login = preferences.launch_at_login;
-            draft.capture_finder_selection = preferences.capture_finder_selection;
-            draft.capture_selected_text = preferences.capture_selected_text;
-            draft.capture_browser_current_page = preferences.capture_browser_current_page;
-            draft.capture_clipboard = preferences.capture_clipboard;
-            draft.file_search_enabled = preferences.file_search_enabled;
-            draft.home_search_files = preferences.home_search_files;
-            draft.file_search_engine = preferences.file_search_engine;
-            draft.file_search_include_hidden = preferences.file_search_include_hidden;
+            sync_instant_preference_fields(&mut self.settings_editor.draft, &preferences);
         }
         let current_draft = self.preferences_from_editors(cx);
         let draft_matches_saved = current_draft == preferences;
         let login_item_changed = self.preferences.launch_at_login != preferences.launch_at_login;
+        let committed = preferences.clone();
         self.preferences = preferences.clone();
         if draft_matches_saved {
             self.settings_editor.draft = preferences;
+            if !instant && self.settings_has_pending_quick_add(cx) {
+                self.schedule_quick_add_sync(committed, cx);
+            }
         }
         self.settings_editor.model.saving = false;
 
@@ -958,6 +1024,22 @@ impl LauncherView {
             self.finish_settings_exit_after_save(cx);
         }
     }
+}
+
+fn sync_instant_preference_fields(target: &mut HostPreferences, source: &HostPreferences) {
+    target.ui_theme = source.ui_theme;
+    target.ui_text_scale = source.ui_text_scale;
+    target.ui_language = source.ui_language;
+    target.launch_at_login = source.launch_at_login;
+    target.capture_finder_selection = source.capture_finder_selection;
+    target.capture_selected_text = source.capture_selected_text;
+    target.capture_browser_current_page = source.capture_browser_current_page;
+    target.capture_clipboard = source.capture_clipboard;
+    target.file_search_enabled = source.file_search_enabled;
+    target.home_search_files = source.home_search_files;
+    target.file_search_engine = source.file_search_engine;
+    target.file_search_include_hidden = source.file_search_include_hidden;
+    target.file_search_content_enabled = source.file_search_content_enabled;
 }
 
 impl LauncherView {

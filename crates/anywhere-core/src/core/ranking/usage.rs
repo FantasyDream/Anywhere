@@ -97,6 +97,10 @@ pub trait UsageRepository: Send {
     fn load(&self, source_app: &str) -> anyhow::Result<UsageSnapshot>;
     /// Usage aggregated across every source application, for application candidates.
     fn load_global(&self) -> anyhow::Result<UsageSnapshot>;
+    /// Shared global usage snapshot; repositories may reuse an unchanged `Arc`.
+    fn load_global_shared(&self) -> anyhow::Result<std::sync::Arc<UsageSnapshot>> {
+        Ok(std::sync::Arc::new(self.load_global()?))
+    }
     fn record(
         &mut self,
         action_id: &str,

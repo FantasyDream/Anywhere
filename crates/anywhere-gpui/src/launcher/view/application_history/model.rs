@@ -180,6 +180,9 @@ impl AppHistoryPageModel {
     }
 
     pub fn begin_object_actions_request(&mut self, item_id: String, revision: u32) -> u64 {
+        self.page_actions_open = false;
+        self.fallback_actions_open = false;
+        self.fallback_action_selected = 0;
         self.object_actions_request = self.object_actions_request.wrapping_add(1);
         self.object_actions_item_id = Some(item_id);
         self.object_actions_revision = Some(revision);
@@ -222,11 +225,12 @@ impl AppHistoryPageModel {
         true
     }
 
-    pub fn select_object_action_next(&mut self) {
+    fn step_object_action(&mut self, forward: bool) {
         let count =
             self.object_actions.len() + 1 + usize::from(self.object_actions_fallback_copy());
         for _ in 0..count {
-            self.object_action_selected = (self.object_action_selected + 1) % count;
+            self.object_action_selected =
+                super::super::page_state::step_wrapped(self.object_action_selected, count, forward);
             if self.object_action_selected >= self.object_actions.len()
                 || self.object_actions[self.object_action_selected].enabled
             {
@@ -235,21 +239,12 @@ impl AppHistoryPageModel {
         }
     }
 
+    pub fn select_object_action_next(&mut self) {
+        self.step_object_action(true);
+    }
+
     pub fn select_object_action_previous(&mut self) {
-        let count =
-            self.object_actions.len() + 1 + usize::from(self.object_actions_fallback_copy());
-        for _ in 0..count {
-            self.object_action_selected = if self.object_action_selected == 0 {
-                count - 1
-            } else {
-                self.object_action_selected - 1
-            };
-            if self.object_action_selected >= self.object_actions.len()
-                || self.object_actions[self.object_action_selected].enabled
-            {
-                return;
-            }
-        }
+        self.step_object_action(false);
     }
 
     pub fn object_actions_fallback_copy(&self) -> bool {
@@ -347,5 +342,29 @@ fn add_distinct_history_locations(
             item.id.clone(),
             format!("{leading}{}{trailing}", distinct.join(" › ")),
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opening_object_actions_dismisses_competing_menus() {
+        let mut model = AppHistoryPageModel {
+            page_actions_open: true,
+            fallback_actions_open: true,
+            fallback_action_selected: 1,
+            ..Default::default()
+        };
+
+        let request = model.begin_object_actions_request("history-item".into(), 7);
+
+        assert_eq!(request, 1);
+        assert!(model.object_actions_active);
+        assert!(model.object_actions_loading);
+        assert!(!model.page_actions_open);
+        assert!(!model.fallback_actions_open);
+        assert_eq!(model.fallback_action_selected, 0);
     }
 }

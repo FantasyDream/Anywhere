@@ -1,7 +1,7 @@
 //! Isolated retained-cost probe for the file-result execution map.
 //!
-//! Counts requested Rust heap bytes only. SQLite/C, allocator overhead, Bridge,
-//! Flutter, OS page state and GPU resources are excluded; this is not RSS.
+//! Counts requested Rust heap bytes only. SQLite/C, allocator overhead,
+//! GPUI, OS page state and GPU resources are excluded; this is not RSS.
 use anyhow::{ensure, Result};
 use anywhere_core::{
     application::builtin_registry, core::search::candidate::Candidate,
@@ -9,65 +9,10 @@ use anywhere_core::{
 };
 use anywhere_platform::FileSearchHit;
 use serde_json::json;
-use std::{
-    alloc::{GlobalAlloc, Layout, System},
-    collections::HashMap,
-    path::PathBuf,
-    sync::{
-        atomic::{AtomicUsize, Ordering},
-        Arc,
-    },
-};
-
-struct CountingAllocator;
-static LIVE: AtomicUsize = AtomicUsize::new(0);
-static PEAK: AtomicUsize = AtomicUsize::new(0);
-
-fn added(bytes: usize) {
-    let live = LIVE.fetch_add(bytes, Ordering::Relaxed) + bytes;
-    PEAK.fetch_max(live, Ordering::Relaxed);
-}
-
-unsafe impl GlobalAlloc for CountingAllocator {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        let pointer = unsafe { System.alloc(layout) };
-        if !pointer.is_null() {
-            added(layout.size());
-        }
-        pointer
-    }
-
-    unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
-        LIVE.fetch_sub(layout.size(), Ordering::Relaxed);
-        unsafe { System.dealloc(pointer, layout) }
-    }
-
-    unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, size: usize) -> *mut u8 {
-        let next = unsafe { System.realloc(pointer, layout, size) };
-        if !next.is_null() {
-            LIVE.fetch_sub(layout.size(), Ordering::Relaxed);
-            added(size);
-        }
-        next
-    }
-}
-
-#[global_allocator]
-static ALLOCATOR: CountingAllocator = CountingAllocator;
-
-fn start() -> usize {
-    let live = LIVE.load(Ordering::Relaxed);
-    PEAK.store(live, Ordering::Relaxed);
-    live
-}
-
-fn peak(base: usize) -> usize {
-    PEAK.load(Ordering::Relaxed).saturating_sub(base)
-}
-
-fn live(base: usize) -> usize {
-    LIVE.load(Ordering::Relaxed).saturating_sub(base)
-}
+use std::{collections::HashMap, path::PathBuf, sync::Arc};
+#[path = "support/heap.rs"]
+mod heap;
+use heap::{live, peak, start};
 
 fn rows(count: usize) -> Vec<Candidate> {
     let registry = builtin_registry();
@@ -169,7 +114,7 @@ fn main() -> Result<()> {
     println!(
         "{}",
         serde_json::to_string_pretty(&json!({
-            "scope": "Requested Rust heap bytes; excludes allocator overhead, C/SQLite, Bridge, Flutter, OS and GPU. Not RSS or footprint.",
+            "scope": "Requested Rust heap bytes; excludes allocator overhead, C/SQLite, GPUI, OS and GPU. Not RSS or footprint.",
             "file_rows": count,
             "presentation_rows": presentations.len(),
             "candidate_rows_peak_bytes": rows_peak,

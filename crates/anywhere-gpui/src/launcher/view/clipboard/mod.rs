@@ -7,13 +7,17 @@ mod requests;
 mod rows;
 mod shelf;
 
-pub use model::{ClipboardKindFilter, ClipboardPageModel};
+pub use model::{
+    clipboard_actions_for, item_supports_json_workspace, ClipboardActionKind, ClipboardKindFilter,
+    ClipboardPageModel, WorkspaceReturnOrigin,
+};
 
 use gpui_kit::UniformListScrollHandle;
 
 #[derive(Default)]
 pub(super) struct ClipboardControls {
     pub(super) shelf_scroll: UniformListScrollHandle,
+    rendered_thumbnail: Option<Arc<gpui_kit::RenderImage>>,
     pub(super) inspector_scroll: ScrollHandle,
     pub(super) inspector: Option<state::ClipboardInspector>,
     pub(super) confirmation: Option<ClipboardConfirmation>,
@@ -22,15 +26,35 @@ pub(super) struct ClipboardControls {
     pub(super) delete_cancel_focus: Option<FocusHandle>,
     pub(super) delete_confirm_focus: Option<FocusHandle>,
     pub(super) delete_return_focus: Option<FocusHandle>,
-    pub(super) search_task: Option<gpui_kit::Task<()>>,
+    pub(super) suppress_next_input_change: bool,
+    pub(super) pending_return_restore: Option<WorkspaceReturnOrigin>,
     _input_edits: Option<Subscription>,
+}
+
+impl ClipboardControls {
+    pub(super) fn sync_thumbnail_atlas(&mut self, window: &mut Window) {
+        let current = self
+            .inspector
+            .as_ref()
+            .and_then(|state| state.thumbnail.as_ref())
+            .map(|thumb| &thumb.image);
+        if let Some(previous) = self.rendered_thumbnail.as_ref() {
+            if current.is_some_and(|image| Arc::ptr_eq(image, previous)) {
+                return;
+            }
+            let _ = window.drop_image(previous.clone());
+        }
+        self.rendered_thumbnail = current.cloned();
+    }
 }
 
 impl SearchTool<ClipboardPageModel, ClipboardControls> {
     pub(super) fn release_workspace(&mut self) {
-        self.controls.search_task = None;
+        self.pending.cancel();
         self.controls.inspector = None;
         self.controls.confirmation = None;
+        self.controls.suppress_next_input_change = false;
+        self.controls.pending_return_restore = None;
         self.model = ClipboardPageModel {
             query_generation: self.model.query_generation,
             operation_generation: self.model.operation_generation,
@@ -61,6 +85,10 @@ impl SearchTool<ClipboardPageModel, ClipboardControls> {
                     return;
                 }
                 if matches!(event, InputEvent::Change) {
+                    if this.clipboard.controls.suppress_next_input_change {
+                        this.clipboard.controls.suppress_next_input_change = false;
+                        return;
+                    }
                     if let Some((restored_value, cursor)) = this.clipboard.model.space_edit.take() {
                         let input = input.clone();
                         let window_handle = this.window_handle;
@@ -75,6 +103,7 @@ impl SearchTool<ClipboardPageModel, ClipboardControls> {
                         cx.notify();
                         return;
                     }
+                    this.clipboard.controls.pending_return_restore = None;
                     this.reset_clipboard_browsing(cx);
                     this.clipboard.model.query = input.read(cx).value().to_string();
                     this.schedule_clipboard_search(cx);

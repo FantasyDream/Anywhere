@@ -3,6 +3,13 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::{io::Read as _, path::Path};
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct PresentationPreferences {
+    pub ui_language: UiLanguage,
+    pub ui_theme: UiTheme,
+    pub ui_text_scale: UiTextScale,
+}
+
 const MAX_PREFERENCES_BYTES: usize = 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -128,6 +135,85 @@ const DEFAULT_UNIVERSAL_SHORTCUT: &str = crate::platform::capabilities::DEFAULT_
 const LEGACY_CURRENT_APP_SHORTCUT: &str = "meta+alt+Space";
 const LEGACY_UNIVERSAL_SHORTCUT: &str = "meta+Space";
 
+pub const MAX_PINNED_HOME_TOOLS: usize = 5;
+pub const DEFAULT_HOME_TOOL_IDS: [&str; MAX_PINNED_HOME_TOOLS] =
+    ["files", "clip", "browser", "json", "history"];
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HomePreferences {
+    pub tool_ids: Vec<String>,
+    pub compact: bool,
+}
+
+impl Default for HomePreferences {
+    fn default() -> Self {
+        Self {
+            tool_ids: DEFAULT_HOME_TOOL_IDS
+                .iter()
+                .map(|id| (*id).to_owned())
+                .collect(),
+            compact: true,
+        }
+    }
+}
+
+impl HomePreferences {
+    pub fn sanitized(mut self) -> Self {
+        let mut seen = std::collections::HashSet::new();
+        self.tool_ids.retain(|id| {
+            let trimmed = id.trim();
+            !trimmed.is_empty() && seen.insert(trimmed.to_owned())
+        });
+        for id in &mut self.tool_ids {
+            let trimmed = id.trim();
+            if trimmed.len() != id.len() {
+                *id = trimmed.to_owned();
+            }
+        }
+        self.tool_ids.truncate(MAX_PINNED_HOME_TOOLS);
+        self
+    }
+}
+
+impl<'de> Deserialize<'de> for HomePreferences {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let Ok(value) = serde_json::Value::deserialize(deserializer) else {
+            return Ok(Self::default());
+        };
+        let Some(map) = value.as_object() else {
+            return Ok(Self::default());
+        };
+        let compact = map
+            .get("compact")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(true);
+        let tool_ids = match map.get("toolIds") {
+            Some(serde_json::Value::Array(items)) => items
+                .iter()
+                .filter_map(|item| item.as_str().map(str::to_owned))
+                .collect(),
+            _ => DEFAULT_HOME_TOOL_IDS
+                .iter()
+                .map(|id| (*id).to_owned())
+                .collect(),
+        };
+        Ok(Self { tool_ids, compact }.sanitized())
+    }
+}
+
+fn deserialize_home_preferences<'de, D>(
+    deserializer: D,
+) -> std::result::Result<HomePreferences, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Ok(HomePreferences::deserialize(deserializer).unwrap_or_default())
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct HostPreferences {
@@ -151,10 +237,33 @@ pub struct HostPreferences {
     pub browser_edge_enabled: Option<bool>,
     pub file_search_engine: anywhere_platform::FileSearchEngine,
     pub file_search_include_hidden: bool,
+    #[serde(default)]
+    pub file_search_content_enabled: bool,
     pub file_search_roots: Vec<String>,
     pub file_search_excluded_names: Vec<String>,
     #[serde(deserialize_with = "deserialize_action_shortcuts")]
     pub action_shortcuts: Vec<ActionShortcutBinding>,
+    #[serde(default, deserialize_with = "deserialize_home_preferences")]
+    pub home: HomePreferences,
+}
+
+impl HostPreferences {
+    pub fn presentation(&self) -> PresentationPreferences {
+        PresentationPreferences {
+            ui_language: self.ui_language,
+            ui_theme: self.ui_theme,
+            ui_text_scale: self.ui_text_scale,
+        }
+    }
+
+    pub fn from_presentation(presentation: PresentationPreferences) -> Self {
+        Self {
+            ui_language: presentation.ui_language,
+            ui_theme: presentation.ui_theme,
+            ui_text_scale: presentation.ui_text_scale,
+            ..Self::default()
+        }
+    }
 }
 
 impl Default for HostPreferences {
@@ -178,9 +287,11 @@ impl Default for HostPreferences {
             browser_edge_enabled: None,
             file_search_engine: crate::platform::capabilities::default_file_search_engine(),
             file_search_include_hidden: false,
+            file_search_content_enabled: false,
             file_search_roots: Vec::new(),
             file_search_excluded_names: Vec::new(),
             action_shortcuts: Vec::new(),
+            home: HomePreferences::default(),
         }
     }
 }
@@ -803,5 +914,30 @@ mod tests {
             serde_json::from_value::<HostPreferences>(encoded).unwrap(),
             opted_in
         );
+    }
+
+    #[test]
+    fn home_preferences_migrate_sanitize_and_preserve_explicit_empty_pins() {
+        let legacy: HostPreferences = serde_json::from_str("{}").unwrap();
+        assert_eq!(
+            legacy.home.tool_ids,
+            vec!["files", "clip", "browser", "json", "history"]
+        );
+        assert!(legacy.home.compact);
+
+        let empty: HostPreferences =
+            serde_json::from_str(r#"{"home":{"toolIds":[],"compact":true}}"#).unwrap();
+        assert!(empty.home.tool_ids.is_empty());
+        assert!(empty.home.compact);
+
+        let noisy: HostPreferences = serde_json::from_str(
+            r#"{"home":{"toolIds":["files",123,"","files","clip","browser","json","history","text"],"compact":"bad"}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            noisy.home.tool_ids,
+            vec!["files", "clip", "browser", "json", "history"]
+        );
+        assert!(noisy.home.compact);
     }
 }

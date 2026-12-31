@@ -1,4 +1,5 @@
 use super::*;
+use crate::host::HomePreferences;
 
 #[derive(Debug)]
 pub struct SettingsFailure {
@@ -17,8 +18,25 @@ impl From<String> for SettingsFailure {
 
 impl LiveLauncher {
     pub fn settings_snapshot(&self) -> Result<SettingsSnapshot> {
+        #[cfg(test)]
+        self.settings_diagnostics
+            .snapshot_reads
+            .fetch_add(1, Ordering::Relaxed);
         anywhere_core::core::sync::lock_state(&self.settings_cache, "settings_cache")
             .map(|snapshot| snapshot.clone())
+    }
+
+    pub fn is_feature_enabled(&self, key: &str) -> bool {
+        anywhere_core::core::sync::lock_state(&self.settings_cache, "settings_cache")
+            .ok()
+            .and_then(|snapshot| {
+                snapshot
+                    .features
+                    .iter()
+                    .find(|feature| feature.key == key)
+                    .map(|feature| feature.enabled)
+            })
+            .unwrap_or(true)
     }
 
     pub fn set_clipboard_recording(
@@ -72,7 +90,7 @@ impl LiveLauncher {
 
     pub fn set_preferences(
         &self,
-        preferences: HostPreferences,
+        mut preferences: HostPreferences,
     ) -> HostRequest<(HostPreferences, Option<String>)> {
         let locale = preferences.ui_language.locale();
         let application = self.application.clone();
@@ -83,10 +101,13 @@ impl LiveLauncher {
         let preferences_write = self.preferences_write.clone();
         let preferences_cache = self.preferences_cache.clone();
         let settings_cache = self.settings_cache.clone();
+        #[cfg(test)]
+        let settings_diagnostics = self.settings_diagnostics.clone();
         self.request(async move {
             let _guard = preferences_write.lock().await;
             let event = tokio::task::spawn_blocking(move || {
                 let previous = HostPreferences::load(&path)?;
+                preferences.home = previous.home.clone();
                 let roots = if preferences.file_search_enabled {
                     directory_access.reconcile(&preferences.file_search_roots)?
                 } else {
@@ -128,6 +149,10 @@ impl LiveLauncher {
                     None
                 };
                 let snapshot = settings_snapshot_from(&application)?;
+                #[cfg(test)]
+                settings_diagnostics
+                    .snapshot_builds
+                    .fetch_add(1, Ordering::Relaxed);
                 *anywhere_core::core::sync::lock_state(&preferences_cache, "preferences_cache")? =
                     preferences.clone();
                 *anywhere_core::core::sync::lock_state(&settings_cache, "settings_cache")? =
@@ -142,6 +167,29 @@ impl LiveLauncher {
                     ))
                 }),
                 Err(error) => anyhow::bail!("preferences worker could not finish: {error}"),
+            }
+        })
+    }
+
+    pub fn set_home_preferences(&self, home: HomePreferences) -> HostRequest<HomePreferences> {
+        let path = self.preferences_path.clone();
+        let preferences_write = self.preferences_write.clone();
+        let preferences_cache = self.preferences_cache.clone();
+        self.request(async move {
+            let _guard = preferences_write.lock().await;
+            let result = tokio::task::spawn_blocking(move || {
+                let mut current = HostPreferences::load(&path)?;
+                let sanitized = home.sanitized();
+                current.home = sanitized.clone();
+                current.save(&path)?;
+                *anywhere_core::core::sync::lock_state(&preferences_cache, "preferences_cache")? =
+                    current;
+                Ok::<_, anyhow::Error>(sanitized)
+            })
+            .await;
+            match result {
+                Ok(inner) => inner,
+                Err(error) => anyhow::bail!("home preferences worker could not finish: {error}"),
             }
         })
     }
@@ -186,10 +234,16 @@ impl LiveLauncher {
         let (sender, receiver) = tokio::sync::oneshot::channel();
         let application = self.application.clone();
         let settings_cache = self.settings_cache.clone();
+        #[cfg(test)]
+        let settings_diagnostics = self.settings_diagnostics.clone();
         self.runtime().spawn_blocking(move || {
             let result = match operation() {
                 Ok(()) => settings_snapshot_from(&application)
                     .inspect(|snapshot| {
+                        #[cfg(test)]
+                        settings_diagnostics
+                            .snapshot_builds
+                            .fetch_add(1, Ordering::Relaxed);
                         if let Ok(mut cached) =
                             anywhere_core::core::sync::lock_state(&settings_cache, "settings_cache")
                         {
@@ -197,10 +251,19 @@ impl LiveLauncher {
                         }
                     })
                     .map_err(|error| SettingsFailure::from(format!("{error:#}"))),
-                Err(error) => Err(SettingsFailure {
-                    message: format!("{error:#}"),
-                    snapshot: settings_snapshot_from(&application).ok(),
-                }),
+                Err(error) => {
+                    let snapshot = settings_snapshot_from(&application).ok();
+                    #[cfg(test)]
+                    if snapshot.is_some() {
+                        settings_diagnostics
+                            .snapshot_builds
+                            .fetch_add(1, Ordering::Relaxed);
+                    }
+                    Err(SettingsFailure {
+                        message: format!("{error:#}"),
+                        snapshot,
+                    })
+                }
             };
             let _ = sender.send(result);
         });

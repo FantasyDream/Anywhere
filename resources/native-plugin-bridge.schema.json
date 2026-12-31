@@ -1,0 +1,1123 @@
+{
+  "NativeEvent": {
+    "$defs": {
+      "NativeComputeRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "formula": {
+            "type": "string"
+          },
+          "indentation": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "selection": {
+            "$ref": "#/$defs/NativeSelection"
+          },
+          "source": {
+            "$ref": "#/$defs/TextHandle"
+          },
+          "sourceFormatted": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "source",
+          "mode",
+          "formula",
+          "indentation",
+          "selection"
+        ],
+        "type": "object"
+      },
+      "NativeContext": {
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/TextHandle"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "typeId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "value": true
+        },
+        "type": "object"
+      },
+      "NativeSelection": {
+        "properties": {
+          "direction": {
+            "$ref": "#/$defs/NativeSelectionDirection"
+          },
+          "end": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "start": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "direction"
+        ],
+        "type": "object"
+      },
+      "NativeSelectionDirection": {
+        "enum": [
+          "forward",
+          "backward",
+          "none"
+        ],
+        "type": "string"
+      },
+      "TextHandle": {
+        "properties": {
+          "bytes": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "generation": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "generation",
+          "bytes"
+        ],
+        "type": "object"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "oneOf": [
+      {
+        "additionalProperties": false,
+        "properties": {
+          "event": {
+            "const": "resolve",
+            "type": "string"
+          },
+          "input": {
+            "$ref": "#/$defs/NativeContext"
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "resolverId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "event",
+          "requestId",
+          "resolverId",
+          "input"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "context": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/NativeContext"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "event": {
+            "const": "open",
+            "type": "string"
+          },
+          "formula": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "indentation": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "mode": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "selection": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/NativeSelection"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "event",
+          "requestId"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "context": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/NativeContext"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "event": {
+            "const": "contextChanged",
+            "type": "string"
+          },
+          "formula": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "indentation": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "mode": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "selection": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/NativeSelection"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "event",
+          "requestId"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "event": {
+            "const": "paste",
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "selection": {
+            "$ref": "#/$defs/NativeSelection"
+          },
+          "source": {
+            "$ref": "#/$defs/TextHandle"
+          },
+          "wholeDocument": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "event",
+          "requestId",
+          "source",
+          "selection",
+          "wholeDocument"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "event": {
+            "const": "compute",
+            "type": "string"
+          },
+          "request": {
+            "$ref": "#/$defs/NativeComputeRequest"
+          },
+          "requestId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "event",
+          "requestId",
+          "request"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "actionId": {
+            "type": "string"
+          },
+          "contentVersion": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "event": {
+            "const": "action",
+            "type": "string"
+          },
+          "formatted": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/TextHandle"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "formula": {
+            "type": "string"
+          },
+          "indentation": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "output": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/TextHandle"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "selection": {
+            "$ref": "#/$defs/NativeSelection"
+          },
+          "source": {
+            "$ref": "#/$defs/TextHandle"
+          }
+        },
+        "required": [
+          "event",
+          "requestId",
+          "actionId",
+          "contentVersion",
+          "source",
+          "mode",
+          "formula",
+          "indentation",
+          "selection"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "commandId": {
+            "type": "string"
+          },
+          "event": {
+            "const": "command",
+            "type": "string"
+          },
+          "input": {
+            "$ref": "#/$defs/NativeContext"
+          },
+          "requestId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "event",
+          "requestId",
+          "commandId",
+          "input"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "event": {
+            "const": "dispose",
+            "type": "string"
+          }
+        },
+        "required": [
+          "event"
+        ],
+        "type": "object"
+      }
+    ],
+    "title": "NativeEvent"
+  },
+  "NativeResponse": {
+    "$defs": {
+      "NativeActionResult": {
+        "additionalProperties": false,
+        "properties": {
+          "copied": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/TextHandle"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "NativeBlock": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "items": {
+                "items": {
+                  "$ref": "#/$defs/NativeMetricItem"
+                },
+                "type": "array"
+              },
+              "title": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "type": {
+                "const": "metrics",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "items"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "items": {
+                "items": {
+                  "$ref": "#/$defs/NativeKeyValueItem"
+                },
+                "type": "array"
+              },
+              "title": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "type": {
+                "const": "key_value",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "items"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "columns": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "rows": {
+                "items": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "type": "array"
+              },
+              "title": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "type": {
+                "const": "table",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "columns",
+              "rows"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "message": {
+                "type": "string"
+              },
+              "title": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "tone": {
+                "$ref": "#/$defs/NativeCalloutTone"
+              },
+              "type": {
+                "const": "callout",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "tone",
+              "message"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "items": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "title": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "type": {
+                "const": "badges",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "items"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "content": {
+                "type": "string"
+              },
+              "monospace": {
+                "type": "boolean"
+              },
+              "title": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "type": {
+                "const": "text",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "content"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "NativeCalloutTone": {
+        "enum": [
+          "info",
+          "success",
+          "warning",
+          "error"
+        ],
+        "type": "string"
+      },
+      "NativeCommandResult": {
+        "additionalProperties": false,
+        "properties": {
+          "copied": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/TextHandle"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "NativeComputeReply": {
+        "additionalProperties": false,
+        "properties": {
+          "blocks": {
+            "items": {
+              "$ref": "#/$defs/NativeBlock"
+            },
+            "type": "array"
+          },
+          "count": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "diagnostics": {
+            "items": {
+              "$ref": "#/$defs/NativeDiagnostic"
+            },
+            "type": "array"
+          },
+          "formatted": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/TextHandle"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "output": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/TextHandle"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "outputSpans": {
+            "items": {
+              "$ref": "#/$defs/NativeHighlightSpan"
+            },
+            "type": "array"
+          },
+          "selection": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/NativeSelection"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "spans": {
+            "items": {
+              "$ref": "#/$defs/NativeHighlightSpan"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "NativeDerivedContext": {
+        "additionalProperties": false,
+        "properties": {
+          "typeId": {
+            "type": "string"
+          },
+          "value": true
+        },
+        "required": [
+          "typeId",
+          "value"
+        ],
+        "type": "object"
+      },
+      "NativeDiagnostic": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "column": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "line": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "message": {
+            "type": "string"
+          },
+          "target": {
+            "$ref": "#/$defs/NativeDiagnosticTarget"
+          }
+        },
+        "required": [
+          "target",
+          "code",
+          "message"
+        ],
+        "type": "object"
+      },
+      "NativeDiagnosticTarget": {
+        "enum": [
+          "input",
+          "formula",
+          "general"
+        ],
+        "type": "string"
+      },
+      "NativeDocument": {
+        "additionalProperties": false,
+        "properties": {
+          "formula": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "indentation": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "mode": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/TextHandle"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "NativeHighlightSpan": {
+        "properties": {
+          "end": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "kind": {
+            "$ref": "#/$defs/NativeTokenKind"
+          },
+          "start": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "kind"
+        ],
+        "type": "object"
+      },
+      "NativeKeyValueItem": {
+        "additionalProperties": false,
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "value"
+        ],
+        "type": "object"
+      },
+      "NativeMetricItem": {
+        "additionalProperties": false,
+        "properties": {
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "label": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "value"
+        ],
+        "type": "object"
+      },
+      "NativePasteReply": {
+        "additionalProperties": false,
+        "properties": {
+          "consumed": {
+            "type": "boolean"
+          },
+          "replacement": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/TextHandle"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "consumed"
+        ],
+        "type": "object"
+      },
+      "NativeSelection": {
+        "properties": {
+          "direction": {
+            "$ref": "#/$defs/NativeSelectionDirection"
+          },
+          "end": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "start": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "direction"
+        ],
+        "type": "object"
+      },
+      "NativeSelectionDirection": {
+        "enum": [
+          "forward",
+          "backward",
+          "none"
+        ],
+        "type": "string"
+      },
+      "NativeTokenKind": {
+        "enum": [
+          "key",
+          "string",
+          "number",
+          "boolean",
+          "null"
+        ],
+        "type": "string"
+      },
+      "TextHandle": {
+        "properties": {
+          "bytes": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "generation": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "generation",
+          "bytes"
+        ],
+        "type": "object"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "oneOf": [
+      {
+        "additionalProperties": false,
+        "properties": {
+          "requestId": {
+            "type": "string"
+          },
+          "response": {
+            "const": "resolve",
+            "type": "string"
+          },
+          "result": {
+            "items": {
+              "$ref": "#/$defs/NativeDerivedContext"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "response",
+          "requestId",
+          "result"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "requestId": {
+            "type": "string"
+          },
+          "response": {
+            "const": "open",
+            "type": "string"
+          },
+          "result": {
+            "$ref": "#/$defs/NativeDocument"
+          }
+        },
+        "required": [
+          "response",
+          "requestId",
+          "result"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "requestId": {
+            "type": "string"
+          },
+          "response": {
+            "const": "contextChanged",
+            "type": "string"
+          },
+          "result": {
+            "$ref": "#/$defs/NativeDocument"
+          }
+        },
+        "required": [
+          "response",
+          "requestId",
+          "result"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "requestId": {
+            "type": "string"
+          },
+          "response": {
+            "const": "paste",
+            "type": "string"
+          },
+          "result": {
+            "$ref": "#/$defs/NativePasteReply"
+          }
+        },
+        "required": [
+          "response",
+          "requestId",
+          "result"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "requestId": {
+            "type": "string"
+          },
+          "response": {
+            "const": "compute",
+            "type": "string"
+          },
+          "result": {
+            "$ref": "#/$defs/NativeComputeReply"
+          }
+        },
+        "required": [
+          "response",
+          "requestId",
+          "result"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "requestId": {
+            "type": "string"
+          },
+          "response": {
+            "const": "action",
+            "type": "string"
+          },
+          "result": {
+            "$ref": "#/$defs/NativeActionResult"
+          }
+        },
+        "required": [
+          "response",
+          "requestId",
+          "result"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "requestId": {
+            "type": "string"
+          },
+          "response": {
+            "const": "command",
+            "type": "string"
+          },
+          "result": {
+            "$ref": "#/$defs/NativeCommandResult"
+          }
+        },
+        "required": [
+          "response",
+          "requestId",
+          "result"
+        ],
+        "type": "object"
+      }
+    ],
+    "title": "NativeResponse"
+  },
+  "limits": {
+    "MAX_CONTROL_BYTES": 65536,
+    "MAX_FORMULA_UTF16": 1024,
+    "MAX_HIGHLIGHT_SPANS": 4096,
+    "MAX_HIGHLIGHT_UTF16": 65536,
+    "MAX_RECOGNITION_BYTES": 16384,
+    "MAX_RESOLVER_RESULTS": 16,
+    "MAX_RESULT_COUNT": 50000,
+    "MAX_TEXT_BYTES": 1048576
+  },
+  "protocol": "native/1"
+}

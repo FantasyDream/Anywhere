@@ -1,173 +1,75 @@
 # Working on Anywhere
 
-Read [README.md](README.md) for product status and
-[docs/README.md](docs/README.md) for current contracts. This file is a code map,
-not a second product specification. Prefer current code and topic guides over
-old plans; dated records under `docs/archive/` describe earlier implementations.
+Read [docs/README.md](docs/README.md) for the documentation index, [docs/architecture.md](docs/architecture.md) for runtime ownership and [docs/code-style.md](docs/code-style.md) for language and generated-file rules. This file is the compact code map. Current source and the linked documents are the working references.
 
 ## Workspace layout
 
-Product Cargo packages live in `crates/<package-name>/`. Patched upstream crates
-live in `crates/vendor/`. Plugin sources, SDK and editor companion live under
-`plugins/`. Shared resource sources and repo tooling live in `resources/`
-and `scripts/`.
+Product Cargo packages live in `crates/<package-name>/`. Patched dependencies live in `crates/vendor/`. Plugin SDK, examples and editor companion live in `plugins/`. Shared inputs live in `resources/`. Build, generation, architecture gates and packaging live in `scripts/`.
 
 ## Boundaries
 
 | Area | Owns | Entry points |
-|---|---|---|
-| Search | Text matching, transliteration and numeric scoring | `crates/anywhere-search/src/` |
-| Rust Core | Context, Action, candidate ordering and execution contracts | `crates/anywhere-core/src/core/` |
-| Application | Session orchestration, cancellation, snapshots and service wiring | `crates/anywhere-core/src/application/` |
-| Shared frontend runtime | GPUI-facing Application, settings, usage and Web document ownership | `crates/anywhere-core/src/application/frontend_runtime/` |
-| Features | Domain behavior and statically registered first-party capabilities | `crates/anywhere-core/src/features/` |
-| Persistence | SQLite, bounded source reads and stored preferences | `crates/anywhere-core/src/persistence/` |
-| Platform | OS capabilities, application identity, paths and native operations | `crates/anywhere-platform/src/` |
-| GPUI | Pages, input, selection, focus, settings, tool surfaces and window presentation | `crates/anywhere-gpui/src/` |
-| macOS bridge | Thin AppKit boundaries for floating windows, status item, Quick Look, login item and WebKit | `crates/anywhere-gpui/src/platform/` (`platform/macos/`, `platform/material/`), `crates/anywhere-gpui/src/host/` |
-| Web plugins | Plugin business logic through the shared SDK and theme | `plugins/plugin-sdk/`, `plugins/examples/` |
+| --- | --- | --- |
+| Protocol | Serializable Context, Candidate, Launcher, execution and plugin boundary types | `crates/anywhere-protocol/src/` |
+| Search | Query normalization, pinyin, matching and numeric scoring | `crates/anywhere-search/src/` |
+| Package validation | Web and native manifests, archives, paths and resource checks | `crates/anywhere-plugin/src/` |
+| Rust Core | Context graph, Actions, candidate composition, ranking, session facts and execution sessions | `crates/anywhere-core/src/core/` |
+| Application | Activation, queries, snapshots, execution, catalogs, packages and service wiring | `crates/anywhere-core/src/application/` |
+| Shared runtime | Process services, settings, package stores, per-window Application and plugin runtime services | `crates/anywhere-core/src/application/frontend_runtime/` |
+| Features | Static first-party domains, registrations, providers and actions | `crates/anywhere-core/src/features/` |
+| Persistence | SQLite repositories, bounded config reads and package or module storage | `crates/anywhere-core/src/persistence/` |
+| Platform | Capability traits and macOS or Windows implementations | `crates/anywhere-platform/src/` |
+| GPUI | Product shell, pages, input, focus, settings, windows and native plugin workspaces | `crates/anywhere-gpui/src/` |
+| Plugin SDK | TypeScript Web and native APIs, schemas, build tools and examples | `plugins/plugin-sdk/`, `plugins/examples/` |
 
-First-party features are compiled modules with registration contributions, not
-hot-loaded plugins. Third-party plugins use the existing package/grant/SDK
-boundary: WebView for UI, on-demand QuickJS for finite background jobs, and the
-same Rust capability broker. Third-party Context types must stay in
-`plugin.<package-id>.*`; use the existing Context registry and never convert
-script data into native file authority. Legacy declarative TOML plugins have been retired.
+First-party features are compiled modules assembled through `features/catalog.rs`, `features/module.rs` and `features/contribution.rs`. They are registered before process publication and are not hot-loaded.
 
-## Find the behavior before editing
+Third-party packages have two current paths. Native packages use API 1 with host-owned GPUI workspace pages (including declarative blocks, `storage.local` and `network.https`) and bounded one-event QuickJS dispatch. API 2 packages run finite QuickJS background jobs, Context resolvers and host-rendered `WebList` commands without WebView. Both paths use Rust package approval, manifest validation, grants, namespaced Context types and explicit capability handlers. Scripts never receive native file authority. Third-party Context types stay in `plugin.<package-id>.*`.
 
-- Product entry: `crates/anywhere-gpui/src/app.rs` assembles the desktop shell.
-  `app/startup.rs` connects the runtime, `app/events.rs` routes hotkeys and
-  status-item events, and `app/windows.rs` owns window options and the Clipboard
-  Shelf and Running Tasks window pairs. Rendering lives in `launcher/tool_windows.rs`
-  and the associated Launcher views.
-- Launcher navigation, retention and selection:
-  `crates/anywhere-gpui/src/launcher/model.rs`, the feature directories in `launcher/view/`,
-  `launcher/snapshot_gate.rs`, `application/session/` and
-  [launcher-interaction.md](docs/launcher-interaction.md).
-- Action ranking: `crates/anywhere-search/src/` (query and scoring), `core/action/matcher.rs`, `core/ranking/usage.rs` and
-  `core/search/`. Empty action lists compare usage count, last use, relevance
-  and stable IDs. GPUI only filters the chosen scope and limits visible rows.
-  Keyword search, file results and source history lists have separate contracts.
-- File search scanning: `features/filesystem/scan.rs` owns query lifetime; its
-  `query`, `scope`, `record`, `traversal`, `storage`, `progress` and `pagination` modules
-  own matching, scope checks, record format, enumeration, byte budgets and result delivery.
-  `result_store.rs` keeps continuous external sorting; see
-  [file-search.md](docs/file-search.md).
-- Installed application index: `application/catalog/applications.rs` owns scan
-  generations, full/filtered catalogs, exclusions and completion
-  notifications; `application/session/resolver.rs` revalidates its immutable snapshot
-  before publication.
-- Activation Context reads: `application/session/capture.rs` owns source
-  policy, frozen application reads and late capture publication; its
-  `clipboard.rs` owns clipboard requests, age and fact publication.
-  `activate.rs` joins these with Git and Usage refreshes without sharing the
-  capture policy lock.
-- Committed execution requests: `application/execution/request.rs` freezes the
-  target, source and authorization before queueing; its `worker.rs` runs
-  blocking dispatch, Web/process handoff and Usage recording. `execute.rs` maps
-  results and menu recovery.
-- Feature catalog publication: `application/catalog/features.rs` owns
-  definitions, providers, candidate sources, policy, catalog versions and
-  startup binding claims; Application revokes Session / Web execution under
-  the same publication locks.
-- Application history: source packages in
-  `crates/anywhere-core/resources/application-history/`; catalog and transforms
-  in `application/application_history/`; state and authority in
-  `features/application_history/`; object actions in
-  `application/execution/history_objects.rs`; UI in
-  `crates/anywhere-gpui/src/launcher/view/` and `host/runtime/`. See
-  [the source guide](docs/application-history-sources.md).
-- Settings close decisions, drafts, authorization and native effects live in
-  `crates/anywhere-gpui/src/launcher/view/settings/mod.rs`, `launcher/view/settings/` (`controller.rs` and per-category modules),
-  `host/native_window.rs`, `host/preferences.rs` and
-  `host/runtime/`; domain-to-GPUI snapshot projection belongs in
-  `host/runtime_support.rs`. Hotkey parsing belongs in `host/hotkeys.rs`;
-  login-item reconciliation in `host/login_item.rs`; directory bookmarks in
-  `host/directory_access.rs`.
-- Browser workbench UI: `crates/anywhere-gpui/src/launcher/view/browser/` owns the page model, query lifecycle, keyboard actions and rendering. Its service and OS adapters remain under Core features and Platform.
-- Native Quick Look ownership lives in `crates/anywhere-gpui/src/platform/preview.rs`.
-  Web document policy and IPC framing live in `crates/anywhere-gpui/src/web_tool.rs`;
-  GPUI WebView mounting and lifecycle live in `launcher/view/web/`.
-- A new first-party capability should contribute through its registration,
-  registry and `HostView::NativeTool` interfaces instead of adding an
-  application-specific branch to the Launcher.
+## Change map
 
-Three kinds of history are intentionally separate: Launcher **Usage** stores
-action counts; **application history** reads one selected external source;
-**clipboard history** persists explicitly enabled local clipboard content.
-Do not merge them into a global activity log.
+| Change | Start here |
+| --- | --- |
+| Desktop shell or startup | `anywhere-gpui/src/main.rs`, `app.rs`, `app/startup.rs`, `app/events.rs`, `app/windows.rs`. Runtime requests enter `host/runtime/mod.rs` through `LiveLauncher`. |
+| Window sessions or navigation | `launcher/view/live_state.rs`, `launcher/snapshot_gate.rs`, `launcher/view/navigation.rs` and `tool_window.rs`. |
+| Activation or Context capture | `application/session/activate.rs`, `capture.rs`, `capture/clipboard.rs` and `source_runtime.rs`. Late results publish through `resolver.rs` and `resolver/publication.rs`. |
+| Matching, ranking or scopes | `anywhere-search`, `core/action/matcher.rs`, `core/ranking/usage.rs` and `core/search/`. Empty action lists rank by Usage, recency, relevance and stable ID. Keyword, file and history lists keep separate contracts. GPUI filters the chosen scope and limits visible rows. |
+| Catalogs, applications or shortcuts | `features/catalog.rs`, `features/module.rs`, `features/contribution.rs`, `application/catalog/features.rs`, `applications.rs`, `shortcuts.rs` and `app_actions.rs`. `features/app_actions/` owns Current App menu construction. |
+| Action execution | `application/execution/request.rs` freezes candidate, target, source and authorization before queueing. `request/worker.rs` runs blocking work, Web or process handoff and Usage recording. `execute.rs`, `objects.rs` and `history_objects.rs` map results. |
+| File search or preview | `features/filesystem/scan.rs` and `scan/` own query lifetime, scope, records, traversal, budgets, progress and pagination. `result_store.rs` performs external sorting. `application/files/workspace.rs` and `preview.rs` gate enrichment and preview. Preview bridges live in `anywhere-gpui/src/platform/`. |
+| History, clipboard or browser | Domain code is in `features/clipboard/`, `features/application_history/` and `features/browser/`. Matching `application/` directories coordinate them. `persistence/` owns their stores. Launcher Usage, application history and clipboard history remain separate. |
+| Settings or native effects | `launcher/view/settings/` and `settings/` own drafts and decisions. `host/runtime/settings.rs`, `host/preferences.rs`, `native_window.rs`, `hotkeys.rs`, `login_item.rs` and `directory_access.rs` apply saved values. `host/runtime_support.rs` projects domain values into GPUI state. |
+| Native plugins | `anywhere-protocol/src/native_plugin.rs` and `native_bridge.rs`, `anywhere-plugin/src/native/`, `application/native_plugins/` and `persistence/native_packages.rs`. Use `launcher/view/plugin_workspace/` for pages, `launcher/view/web/native_*.rs` for package management and `host/runtime/native.rs` or `plugin_workspace.rs` for requests. |
+| API 2 background/list plugins | `anywhere-protocol/src/web_plugin.rs` and `web_bridge.rs`, `application/web_plugins/`, `launcher/view/web/`, `web_list/` and `host/runtime/web.rs`. |
+| Platform behavior | Add narrow capabilities to `anywhere-platform/src/traits.rs` and implement them under `src/macos/` or `src/windows/`. GPUI-only window, tray, material, identity and preview bridges stay under `crates/anywhere-gpui/src/platform/`. |
+
+New first-party tools register a compiled feature and route a typed `HostView::NativeTool` through the existing catalog and GPUI interfaces. Unknown or ambiguous tool IDs are rejected. Shared lock poisoning policy lives in `core/sync.rs`. Production code must not call `.lock().unwrap()` or `.expect()`.
 
 ## Preserve these contracts
 
-- Scope filters actions; Context determines applicability. Current App
-  aggregates available domains and includes menus without a separate menu
-  Scope.
-- Unavailable menus are hidden. Missing Accessibility permission removes menus
-  without blocking other actions. Menu identity and legacy usage remain
-  quarantined as described in
-  [current-app-actions.md](docs/current-app-actions.md).
-- Version checks belong immediately before async publication and execution.
-  A stable action ID alone never authorizes an old candidate or changed target.
-- Keep files, directories, workspace files and remote URIs distinct. Do not
-  infer a workspace's first directory or choose an ambiguous application.
-- `ActionResult.close_window` hides the GPUI window only after preview and Web
-  document cleanup. A hidden session keeps input for 15 seconds; side effects
-  are revoked immediately.
-- Clipboard History is a normal in-window tool. Clipboard Shelf is a separate
-  always-on-top GPUI window with its own search, copy, preview, delete and
-  refresh controls.
-- Web documents are reachable only through their Rust-owned handle. A late
-  IPC reply, state event or close callback from a replaced document must not
-  affect the current surface.
+- Scope filters actions. Context determines applicability. Current App aggregates available domains and includes menus. Missing Accessibility permission removes menus and leaves other actions available.
+- Version checks belong immediately before async publication and execution. A stable action ID alone never authorizes an old candidate or a changed target.
+- Keep files, directories, workspace files and remote URIs distinct. Never infer the first workspace directory or silently choose among ambiguous applications.
+- Window-close actions clean previews, plugin workspaces and host lists before hiding GPUI windows. A hidden launcher session keeps input for up to 15 seconds and revokes execution immediately.
+- Launcher Usage records action counts. Application history reads one selected external source. Clipboard history stores explicitly enabled clipboard data. Do not merge them.
+- Native `TextHandle` values are valid only in the exact session, page and generation scope that issued them. Package, catalog, window or session changes invalidate pending compute, paste, copy and command tokens.
+- Web and native packages cross trust boundaries through validated manifests, grants and broker calls. Do not expose graph internals, arbitrary paths or raw OS authority to scripts.
 
-## Shared UI defaults
+## Shared UI and generated sources
 
-The GPUI app owns product pages. Shared values come from
-`resources/design-tokens.json`; Rust projections are generated into
-`crates/anywhere-gpui/src/ui/design_tokens.rs`. File-type icons and filters come from
-`resources/file-types.json` (`crates/anywhere-gpui/src/launcher/file_icons.rs`). User-facing strings come from
-`resources/localization/`; the typed Rust projection is
-`crates/anywhere-gpui/src/l10n/generated.rs`. Web documents receive
-`resources/web-bootstrap.js` and `resources/web-controls.css` automatically.
+Product UI uses GPUI through `gpui-kit`. Use ordinary components first and localize customizations to real layout or semantic exceptions. Shared values come from `resources/design-tokens.json`, file icons and filters from `resources/file-types.json` and strings from `resources/localization/`. Rust projections live in `crates/anywhere-gpui/src/ui/design_tokens.rs` and `src/l10n/generated.rs`.
 
-Use ordinary GPUI components first and customize only actual layout or semantic
-exceptions. Keep colors, spacing, typography and control shapes in shared
-tokens instead of one-use literals. Do not introduce nested app shells or a
-second UI framework.
+Do not hand-edit generated localization, token, policy, file-type, schema, SDK contract or feature-catalog outputs. Change the source configuration and run its generator in `scripts/`. Python and Node tools are development dependencies. The installed app does not require Node.
 
-## Verify and document
+## Verify
 
-Use `rg` to locate actual callers before deleting an API. Start with the
-affected Core, MVP or GPUI tests, then run:
+Use `rg` to locate callers before deleting or changing an API. Apply [docs/code-style.md](docs/code-style.md) and run the checks relevant to the change.
 
 ```sh
+python3 scripts/check-code-style.py
 scripts/check-gpui.sh
 scripts/check.sh
+git diff --check
 ```
 
-For desktop acceptance, follow the [macOS runbook](docs/test-acceptance-macos.md)
-or [Windows runbook](docs/test-acceptance-windows.md) for the build under test.
-
-Use controllable ordering tests for stale asynchronous results; a passing build
-does not establish native focus, physical IME, process memory or GUI behavior.
-
-Follow [code-style.md](docs/code-style.md) and
-[development.md](docs/development.md). Do not hand-edit generated localization,
-token, runtime-policy, file-type or feature-catalog outputs; update their
-sources and run the documented generator. Generated Rust must stay in sync.
-
-Build with `scripts/build-macos.sh`; it writes `build/Anywhere.app` through
-`scripts/build-gpui.sh`. Test packages use `scripts/package-macos-test.sh` and
-retain the QA-enabled ZIP. Formal releases use
-`scripts/package-macos-release.sh` and produce signed PKG / DMG installers.
-Windows mirrors that split with `scripts/package-windows-test.py` for the QA ZIP
-and `scripts/package-windows-release.py` for the formal MSI.
-Physical IME, material, Quick Look, status-item, hotkey, login-item and WebView
-evidence stays separate from build and unit-test success.
-
-Maintain one current explanation in the relevant topic guide. Keep
-implementation maps in [architecture.md](docs/architecture.md), release
-scope/evidence in the current MVP page, and dated observations in the archive.
-State unimplemented or unverified behavior explicitly instead of copying old
-build results forward.
+Automated checks do not establish physical focus, IME, material, permission or Quick Look behavior. Record native manual verification separately from automated results.

@@ -4,11 +4,12 @@ use anywhere_protocol::FileSearchProgress;
 use std::path::Path;
 
 #[derive(Default)]
-pub(super) struct Progress {
-    pub(super) scanned: u64,
-    pub(super) matches: u64,
-    pub(super) boundary: u64,
-    pub(super) finished: bool,
+pub(crate) struct Progress {
+    pub(crate) scanned: u64,
+    pub(crate) matches: u64,
+    pub(crate) boundary: u64,
+    pub(crate) finished: bool,
+    pub(crate) seq: u64,
     pub(super) issues: u64,
     pub(super) inaccessible: u64,
     pub(super) examples: Vec<String>,
@@ -25,6 +26,7 @@ impl ScanStore {
     pub(super) fn issue(&self, message: impl Into<String>) {
         let mut p = self.progress.lock().unwrap_or_else(|e| e.into_inner());
         p.issues += 1;
+        p.seq = p.seq.saturating_add(1);
         if p.examples.len() < 8 {
             let message = message.into();
             // Keep diagnostics bounded just like the UI examples. Record the
@@ -36,10 +38,9 @@ impl ScanStore {
     pub(super) fn io_issue(&self, path: &Path, error: &std::io::Error) {
         match error.kind() {
             std::io::ErrorKind::PermissionDenied => {
-                self.progress
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .inaccessible += 1;
+                let mut p = self.progress.lock().unwrap_or_else(|e| e.into_inner());
+                p.inaccessible += 1;
+                p.seq = p.seq.saturating_add(1);
             }
             // A mutable tree is not a filesystem snapshot. Entries removed
             // between listing and reading have no remaining result to return.
@@ -56,17 +57,27 @@ impl ScanStore {
     }
     pub fn fail(&self, error: &anyhow::Error) {
         self.issue(error.to_string());
-        self.progress
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .finished = true;
+        let mut p = self.progress.lock().unwrap_or_else(|e| e.into_inner());
+        p.finished = true;
+        p.seq = p.seq.saturating_add(1);
     }
     pub fn progress(&self) -> FileSearchProgress {
-        self.progress_with_boundary().0
+        self.progress_with_boundary(false).0
     }
 
-    pub(super) fn progress_with_boundary(&self) -> (FileSearchProgress, u64) {
-        let p = self.progress.lock().unwrap_or_else(|e| e.into_inner());
+    pub(crate) fn progress_with_seq(&self) -> (FileSearchProgress, u64) {
+        let (progress, _, seq) = self.progress_with_boundary(false);
+        (progress, seq)
+    }
+
+    pub(super) fn progress_with_boundary(
+        &self,
+        advance_seq: bool,
+    ) -> (FileSearchProgress, u64, u64) {
+        let mut p = self.progress.lock().unwrap_or_else(|e| e.into_inner());
+        if advance_seq {
+            p.seq = p.seq.saturating_add(1);
+        }
         let progress = FileSearchProgress {
             query_id: self.query_id,
             roots: if self.scope.options.roots.is_empty() {
@@ -87,6 +98,6 @@ impl ScanStore {
             issue_examples: p.examples.clone(),
             ..Default::default()
         };
-        (progress, p.boundary)
+        (progress, p.boundary, p.seq)
     }
 }

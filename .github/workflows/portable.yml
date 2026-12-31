@@ -89,7 +89,15 @@ jobs:
           npm --prefix plugins/plugin-sdk run build
           npm --prefix plugins/plugin-sdk test
       - name: Check Windows GPUI and platform targets
-        run: cargo clippy -p anywhere-gpui -p anywhere-platform --all-targets --locked -- -D warnings
+        run: |
+          cargo clippy -p anywhere-gpui -p anywhere-platform --all-targets --locked -- -D warnings
+      - name: Verify Windows default build is WebView-free
+        shell: pwsh
+        run: |
+          $tree = cargo tree --locked -p anywhere-gpui --target x86_64-pc-windows-msvc -e normal | Out-String
+          if ($tree -match 'gpui-webview|wry|webview2-com') {
+            throw "Unexpected WebView dependency in default Windows build: $tree"
+          }
 
       - name: Run shared Core and GPUI regressions
         run: cargo test -p anywhere-core -p anywhere-search -p anywhere-gpui --lib --locked -- --test-threads=1

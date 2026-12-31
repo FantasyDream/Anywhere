@@ -26,8 +26,7 @@ const maxAsset = 16 * MiB;
 const maxArchive = 20 * MiB;
 const maxExpanded = 80 * MiB;
 const maxEntries = 2000;
-const extensions =
-  /\.(html?|m?js|css|json|txt|md|png|jpe?g|gif|webp|ico|svg|woff2?|ttf|otf|map)$/;
+const extensions = /\.(m?js|json|txt|md|png|jpe?g|gif|webp|ico|svg|map)$/;
 const caseFold = JSON.parse(
   await readFile(new URL('./unicode-case-fold.json', import.meta.url), 'utf8'),
 );
@@ -111,6 +110,18 @@ async function collect(project, manifest) {
       file => file.name === manifest.background.entry,
     ).bytes;
     check(bundle.length <= 256 * 1024, 'Background bundle exceeds 256 KiB');
+  }
+  if (
+    manifest.apiVersion === '1' &&
+    manifest.schemaVersion === 1 &&
+    !manifest.background &&
+    Array.isArray(manifest.resolvers)
+  ) {
+    const bundle = files.find(file => file.name === manifest.entry)?.bytes;
+    check(
+      bundle && bundle.length <= 512 * 1024,
+      'Native plugin bundle exceeds 512 KiB',
+    );
   }
   if (manifest.icon) {
     const icon = files.find(file => file.name === manifest.icon).bytes;

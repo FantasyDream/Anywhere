@@ -1,7 +1,9 @@
 //! Opening things: URLs, files, directories, a terminal, and Finder reveal.
+mod workspace;
+
 use anyhow::{bail, Context, Result};
 use std::{
-    ffi::{CString, OsStr, OsString},
+    ffi::{OsStr, OsString},
     path::Path,
 };
 
@@ -11,26 +13,18 @@ fn workspace_open(
     application: Option<&Path>,
     operation: i32,
 ) -> Result<()> {
-    let target = CString::new(target.to_str().context("target is not UTF-8")?)?;
+    let target = target.to_str().context("target is not UTF-8")?;
+    anyhow::ensure!(!target.contains('\0'), "target contains NUL");
     let application = application
-        .map(|path| {
-            CString::new(path.to_str().context("application path is not UTF-8")?)
-                .map_err(anyhow::Error::from)
-        })
+        .map(|path| path.to_str().context("application path is not UTF-8"))
         .transpose()?;
-    // SAFETY: C strings live for this bounded synchronous call; Cocoa copies
-    // target/application URLs before scheduling its completion handler.
-    let status = unsafe {
-        super::native::launcher_open_resource(
-            target.as_ptr(),
-            i32::from(file),
-            application
-                .as_ref()
-                .map_or(std::ptr::null(), |path| path.as_ptr()),
-            operation,
-        )
-    };
-    anyhow::ensure!(status == 1, "native resource open failed");
+    if let Some(application) = application {
+        anyhow::ensure!(!application.contains('\0'), "application path contains NUL");
+    }
+    anyhow::ensure!(
+        workspace::open_resource(target, file, application, operation),
+        "native resource open failed"
+    );
     Ok(())
 }
 
@@ -120,22 +114,16 @@ pub(super) fn open_url_in_browser_profile(
             crate::browser::valid_profile_dir_name(profile),
             "invalid browser profile directory"
         );
-        let app_c = CString::new(
-            application
-                .to_str()
-                .context("application path is not UTF-8")?,
-        )?;
-        let profile_c = CString::new(profile)?;
-        let url_c = CString::new(url.as_str())?;
-        // SAFETY: CStrings remain valid during synchronous LaunchServices / NSTask dispatch.
-        let ok = unsafe {
-            super::native::launcher_open_browser_profile_url(
-                app_c.as_ptr(),
-                profile_c.as_ptr(),
-                url_c.as_ptr(),
-            )
-        };
-        anyhow::ensure!(ok == 1, "native browser profile URL open failed");
+        let application = application
+            .to_str()
+            .context("application path is not UTF-8")?;
+        anyhow::ensure!(!application.contains('\0'), "application path contains NUL");
+        anyhow::ensure!(!profile.contains('\0'), "profile contains NUL");
+        anyhow::ensure!(!url.contains('\0'), "URL contains NUL");
+        anyhow::ensure!(
+            workspace::open_browser_profile_url(application, profile, url.as_str()),
+            "native browser profile URL open failed"
+        );
         return Ok(());
     }
     open_in_application(&application, OsStr::new(url.as_str()))

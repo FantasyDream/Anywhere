@@ -62,7 +62,11 @@ pub(crate) fn format_path_middle_truncated(path: &str) -> String {
     if segments.len() <= 2 {
         return contracted;
     }
-    if segments.len() <= 4 && contracted.chars().count() <= 48 {
+    // Keep the prefix and the final two components without implying a hidden directory.
+    let prefix_count = if segments[0] == "~" { 2 } else { 1 };
+    if segments.len() <= prefix_count + 2
+        || (segments.len() <= 4 && contracted.chars().count() <= 48)
+    {
         return if cfg!(windows) && segments[0] == "~" {
             segments.join(" › ")
         } else {
@@ -84,9 +88,40 @@ pub(crate) fn format_path_middle_truncated(path: &str) -> String {
     } else {
         segments[0].to_owned()
     };
-    let tail_count = segments.len().min(2);
-    let tail = segments[segments.len() - tail_count..].join(" › ");
+    let tail = segments[segments.len() - 2..].join(" › ");
     format!("{leading} › … › {tail}")
+}
+
+/// Keep the native separators and the closest directories for similarly named hits.
+pub(crate) fn file_result_path(path: &str) -> String {
+    const LIMIT: usize = 64;
+    if path.chars().count() <= LIMIT {
+        return path.to_owned();
+    }
+    let Some(first) = path
+        .char_indices()
+        .find(|(i, c)| *i > 0 && std::path::is_separator(*c))
+    else {
+        return path.to_owned();
+    };
+    let prefix = &path[..first.0];
+    let mut tail = path;
+    for (index, _) in path.match_indices(std::path::is_separator).rev() {
+        if index <= first.0 {
+            break;
+        }
+        let candidate = &path[index..];
+        if tail.len() != path.len()
+            && prefix.chars().count() + 2 + candidate.chars().count() > LIMIT
+        {
+            break;
+        }
+        tail = candidate;
+    }
+    if tail.len() == path.len() {
+        return path.to_owned();
+    }
+    format!("{prefix}{}…{tail}", first.1)
 }
 
 fn abbreviate_home(path: &str, home: &std::path::Path) -> Option<String> {
@@ -499,24 +534,43 @@ pub(crate) fn shortcut_action_title(action: &ShortcutCatalogAction, locale: Loca
         .unwrap_or_else(|| action.title.clone())
 }
 
-pub(crate) fn web_permission_label(permission: &str, locale: Locale) -> String {
-    if let Some(types) = permission.strip_prefix("context.read:") {
-        return l10n::permission_context_read(locale, types);
-    }
-    if let Some(origins) = permission.strip_prefix("url.open:") {
-        return l10n::permission_open_url(locale, origins);
-    }
+pub(crate) fn web_permission_label(
+    permission: &anywhere_protocol::web_plugin::WebPermission,
+    locale: Locale,
+) -> String {
+    use anywhere_protocol::web_plugin::WebPermission::*;
     match permission {
-        "current-app" => l10n::permission_current_app(locale),
-        "clipboard.read-text" => l10n::permission_read_clipboard(locale),
-        "clipboard.write-text" => l10n::permission_write_clipboard(locale),
-        "local-storage" => l10n::permission_local_storage(locale),
-        "input.read" => l10n::permission_input_read(locale),
-        "input.write" => l10n::permission_input_write(locale),
-        "frontmost-app" => l10n::permission_frontmost_app(locale),
-        "resources.read" => l10n::permission_read_selection(locale),
-        "preview.open" => l10n::permission_preview_selection(locale),
-        _ => permission.to_owned(),
+        ContextRead { types } => l10n::permission_context_read(locale, &types.join(",")),
+        UrlOpen { origins } => l10n::permission_open_url(locale, &origins.join(", ")),
+        CurrentApp {} => l10n::permission_current_app(locale),
+        ClipboardReadText {} => l10n::permission_read_clipboard(locale),
+        ClipboardWriteText {} => l10n::permission_write_clipboard(locale),
+        LocalStorage {} => l10n::permission_local_storage(locale),
+        InputRead {} => l10n::permission_input_read(locale),
+        InputWrite {} => l10n::permission_input_write(locale),
+        FrontmostApp {} => l10n::permission_frontmost_app(locale),
+        ResourcesRead {} => l10n::permission_read_selection(locale),
+        PreviewOpen {} => l10n::permission_preview_selection(locale),
+    }
+}
+
+pub(crate) fn native_permission_label(
+    permission: &crate::host::NativePackagePermission,
+    locale: Locale,
+) -> String {
+    use crate::host::NativePackagePermission as Permission;
+    match permission {
+        Permission::ContextRead { types } => {
+            l10n::permission_context_read(locale, &types.join(", "))
+        }
+        Permission::ClipboardWriteText {} => l10n::permission_write_clipboard(locale),
+        Permission::Https { domains } => l10n::native_permission_https(locale, &domains.join(", ")),
+        Permission::LocalStorage { keys } if keys.is_empty() => {
+            l10n::permission_local_storage(locale)
+        }
+        Permission::LocalStorage { keys } => {
+            l10n::native_permission_storage(locale, &keys.join(", "))
+        }
     }
 }
 
@@ -580,6 +634,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn file_results_preserve_short_paths_and_nearby_folders() {
+        let short = "/Applications/QQMusic.app";
+        assert_eq!(file_result_path(short), short);
+        let long = format!("/Users/{}/项目/工作/日志.txt", "deep/".repeat(18));
+        let display = file_result_path(&long);
+        assert!(display.starts_with("/Users/…/"));
+        assert!(display.ends_with("/项目/工作/日志.txt"));
+        assert!(display.chars().count() <= 64);
+    }
+
+    #[test]
     fn extended_path_projection_leaves_ordinary_copy_untouched() {
         assert_eq!(
             readable_extended_path(r"\\?\C:\Users\me\project\package.json").as_deref(),
@@ -597,6 +662,8 @@ mod tests {
     fn middle_truncation_keeps_prefix_and_tail_segments() {
         let short = "/Users/me/notes.txt";
         assert_eq!(format_path_middle_truncated(short), short);
+        let shallow = "/Projects/long-directory-name-with-no-hidden-components/notes.txt";
+        assert_eq!(format_path_middle_truncated(shallow), shallow);
         let deep = "/Users/alice/Documents/Projects/Anywhere/crates/anywhere-core/src/lib.rs";
         let truncated = format_path_middle_truncated(deep);
         assert!(truncated.contains('…'));

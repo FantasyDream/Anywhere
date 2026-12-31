@@ -11,7 +11,7 @@ async fn home_path_inputs_offer_file_and_directory_actions_for_the_expanded_targ
     std::fs::write(&file, "contents").unwrap();
     let platform = Arc::new(ContextPlatform::new("test.editor"));
     let app = application(platform.clone());
-    let initial = app.activate().await.unwrap().unwrap();
+    let initial = activate(&app).await;
     let mut revision = 0;
     for mode in [
         InputMode::Content,
@@ -28,22 +28,22 @@ async fn home_path_inputs_offer_file_and_directory_actions_for_the_expanded_targ
                     "{prefix}/{}",
                     target.strip_prefix(&home).unwrap().to_str().unwrap()
                 );
-                let state = app
-                    .update_context_input(initial.session_id, input.clone(), revision, None, mode)
-                    .await
-                    .unwrap()
-                    .unwrap();
+                let state = update_context(
+                    &app,
+                    initial.session_id,
+                    input.clone(),
+                    revision,
+                    None,
+                    mode,
+                )
+                .await;
                 let state = settled(&app, state.session_id, state.revision).await;
                 assert_eq!(state.input, input, "keep the user's input spelling");
                 assert!(state
                     .context_summary
                     .iter()
                     .any(|context| context.type_id == kind));
-                assert!(app
-                    .execute(state.session_id, state.revision, candidate(&state, command))
-                    .await
-                    .unwrap()
-                    .succeeded());
+                assert!(execute(&app, &state, command).await.succeeded());
                 let canonical_target = target.canonicalize().unwrap();
                 let expected_copy = anywhere_platform::paths::display_path(&canonical_target);
                 assert_eq!(
@@ -124,7 +124,7 @@ impl ContextReader for ContextPlatform {
     fn file_selection_supported(&self, application: &ApplicationInfo) -> bool {
         application.bundle_id == "com.apple.finder" || application.bundle_id == "test.file-manager"
     }
-    fn finder_selected_paths(&self, _: &ApplicationInfo) -> Result<Vec<PathBuf>> {
+    fn selected_file_paths(&self, _: &ApplicationInfo) -> Result<Vec<PathBuf>> {
         self.check_capture(ContextSource::FinderSelection)?;
         Ok(self.finder_paths.clone())
     }
@@ -192,12 +192,11 @@ impl anywhere_platform::BrowserWorkbenchHost for ContextPlatform {}
 
 #[tokio::test]
 async fn file_selection_uses_adapter_capability_instead_of_finder_identity() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().canonicalize().unwrap();
+    let (_directory, path) = canonical_temp_dir();
     let mut fake = ContextPlatform::new("test.file-manager");
     fake.finder_paths = vec![path.clone()];
     let app = application(Arc::new(fake));
-    let initial = app.activate().await.unwrap().unwrap();
+    let initial = activate(&app).await;
     let state = capture_state(
         &app,
         initial.session_id,
@@ -219,7 +218,7 @@ async fn file_selection_uses_adapter_capability_instead_of_finder_identity() {
 
 #[tokio::test]
 async fn current_app_copy_distinguishes_a_selected_folder_from_the_open_folder() {
-    let fixture = tempfile::tempdir().unwrap();
+    let fixture = temp_dir();
     let current = fixture
         .path()
         .join("deep".repeat(27))
@@ -232,7 +231,7 @@ async fn current_app_copy_distinguishes_a_selected_folder_from_the_open_folder()
     platform.finder_paths = vec![selected.clone()];
     let platform = Arc::new(platform);
     let app = application(platform.clone());
-    let initial = app.activate().await.unwrap().unwrap();
+    let initial = activate(&app).await;
     let captured = capture_state(
         &app,
         initial.session_id,
@@ -247,16 +246,15 @@ async fn current_app_copy_distinguishes_a_selected_folder_from_the_open_folder()
         .find(|scope| scope.is_current_app)
         .unwrap()
         .id;
-    app.update_context_input(
+    let _ = update_context(
+        &app,
         initial.session_id,
         "copy path".into(),
         1,
         Some(scope.clone()),
         InputMode::Environment,
     )
-    .await
-    .unwrap()
-    .unwrap();
+    .await;
     let state = settled(&app, initial.session_id, 1).await;
 
     for (source, target) in [
@@ -283,11 +281,11 @@ async fn current_app_copy_distinguishes_a_selected_folder_from_the_open_folder()
             .unwrap();
         assert!(display.ends_with(last.to_str().unwrap()), "{display}");
         assert!(display.chars().count() <= 120);
-        assert!(app
-            .execute(state.session_id, state.revision, offer.id.clone())
-            .await
-            .unwrap()
-            .succeeded());
+        assert!(
+            execute_candidate(&app, state.session_id, state.revision, offer.id.clone())
+                .await
+                .succeeded()
+        );
         assert_eq!(
             platform.copies.lock().unwrap().last().unwrap(),
             readable.to_str().unwrap()
@@ -344,7 +342,7 @@ async fn capture_failures_preserve_precise_status_and_other_sources() {
         fake.clipboard = Some("https://example.org/copied".into());
         let fake = Arc::new(fake);
         let app = application(fake.clone());
-        let initial = app.activate().await.unwrap().unwrap();
+        let initial = activate(&app).await;
         let survivor = if source == ContextSource::Clipboard {
             ContextSource::BrowserCurrentPage
         } else {
@@ -368,15 +366,7 @@ async fn capture_failures_preserve_precise_status_and_other_sources() {
                     .iter()
                     .any(|offer| offer.command_id.as_deref() == Some("core.url.open")));
                 if source == ContextSource::Clipboard {
-                    assert!(app
-                        .execute(
-                            state.session_id,
-                            state.revision,
-                            candidate(&state, "core.url.copy")
-                        )
-                        .await
-                        .unwrap()
-                        .succeeded());
+                    assert!(execute(&app, &state, "core.url.copy").await.succeeded());
                     assert_eq!(*fake.copies.lock().unwrap(), ["https://example.org/page"]);
                 }
                 checked = true;
@@ -394,7 +384,7 @@ async fn denied_selected_text_reports_status_without_hiding_other_actions() {
     fake.selected_denied = true;
     fake.clipboard = Some("https://example.org/copied".into());
     let app = application(Arc::new(fake));
-    let initial = app.activate().await.unwrap().unwrap();
+    let initial = activate(&app).await;
     let _ = capture_state(&app, initial.session_id, 0, ContextSource::Clipboard, URL).await;
     for _ in 0..200 {
         if let Some(state) = app.latest_state(initial.session_id) {
@@ -426,13 +416,15 @@ async fn disabled_sources_are_not_read_and_typed_input_still_works() {
     let fake = Arc::new(fake);
     let app = application(fake.clone());
     app.set_capture_sources(false, false, false, false);
-    let initial = app.activate().await.unwrap().unwrap();
+    let initial = activate(&app).await;
     assert!(initial.context_captures.is_empty());
-    let typed = app
-        .update_input(initial.session_id, "https://example.org/typed".into(), 1)
-        .await
-        .unwrap()
-        .unwrap();
+    let typed = update_input(
+        &app,
+        initial.session_id,
+        "https://example.org/typed".into(),
+        1,
+    )
+    .await;
     assert!(typed
         .context_summary
         .iter()
@@ -480,7 +472,7 @@ async fn capture_state(
 
 #[tokio::test]
 async fn copied_finder_selection_hides_redundant_collection_copy() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = temp_dir();
     let paths = vec![temp.path().join("one.txt"), temp.path().join("two.txt")];
     for path in &paths {
         std::fs::write(path, "data").unwrap();
@@ -489,7 +481,7 @@ async fn copied_finder_selection_hides_redundant_collection_copy() {
     fake.finder_paths = paths.clone();
     fake.clipboard = Some(serde_json::to_string(&paths).unwrap());
     let app = application(Arc::new(fake));
-    let initial = app.activate().await.unwrap().unwrap();
+    let initial = activate(&app).await;
     capture_state(
         &app,
         initial.session_id,
@@ -499,11 +491,7 @@ async fn copied_finder_selection_hides_redundant_collection_copy() {
     )
     .await;
     capture_state(&app, initial.session_id, 0, ContextSource::Clipboard, TEXT).await;
-    let state = app
-        .update_input(initial.session_id, "copy".into(), 1)
-        .await
-        .unwrap()
-        .unwrap();
+    let state = update_input(&app, initial.session_id, "copy".into(), 1).await;
     assert!(state
         .candidates
         .iter()
@@ -518,7 +506,7 @@ async fn copied_finder_selection_hides_redundant_collection_copy() {
 
 #[tokio::test]
 async fn finder_multiselection_keeps_collection_and_uses_one_action() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = temp_dir();
     let first = temp.path().join("one.txt");
     let second = temp.path().join("two,文件.txt");
     std::fs::write(&first, "one").unwrap();
@@ -527,7 +515,7 @@ async fn finder_multiselection_keeps_collection_and_uses_one_action() {
     fake.finder_paths = vec![first.clone(), second.clone()];
     let fake = Arc::new(fake);
     let app = application(fake.clone());
-    let initial = app.activate().await.unwrap().unwrap();
+    let initial = activate(&app).await;
     let state = capture_state(
         &app,
         initial.session_id,
@@ -571,9 +559,7 @@ async fn finder_multiselection_keeps_collection_and_uses_one_action() {
         .candidates
         .iter()
         .any(|candidate| candidate.command_id.as_deref() == Some("core.file.open")));
-    app.execute(initial.session_id, 0, selection_actions[0].id.clone())
-        .await
-        .unwrap();
+    execute_candidate(&app, initial.session_id, 0, selection_actions[0].id.clone()).await;
     let copied = fake.copies.lock().unwrap();
     let paths: Vec<String> = serde_json::from_str(&copied[0]).unwrap();
     assert_eq!(
@@ -587,8 +573,7 @@ async fn finder_multiselection_keeps_collection_and_uses_one_action() {
 
 #[tokio::test]
 async fn finder_multi_directory_git_enrichment_keeps_one_root_across_queries() {
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let (_temp, root) = canonical_temp_dir();
     std::fs::create_dir(root.join(".git")).unwrap();
     let first = root.join("one");
     let second = root.join("two");
@@ -597,7 +582,7 @@ async fn finder_multi_directory_git_enrichment_keeps_one_root_across_queries() {
     let mut fake = ContextPlatform::new("com.apple.finder");
     fake.finder_paths = vec![first, second];
     let app = application(Arc::new(fake));
-    let initial = app.activate().await.unwrap().unwrap();
+    let initial = activate(&app).await;
     let state = capture_state(
         &app,
         initial.session_id,
@@ -626,21 +611,13 @@ async fn finder_multi_directory_git_enrichment_keeps_one_root_across_queries() {
             .count(),
         1
     );
-    let git = state
-        .context_candidates
-        .iter()
-        .find(|offer| offer.command_id.as_deref() == Some("core.git.status"))
-        .unwrap();
+    let git = context_row(&state, "core.git.status");
     assert_eq!(git.context_keys.as_slice(), std::slice::from_ref(&key));
     assert_eq!(
         git.execution_target_label.as_deref(),
         Some(root.to_string_lossy().as_ref())
     );
-    let updated = app
-        .update_input(initial.session_id, "copy".into(), 1)
-        .await
-        .unwrap()
-        .unwrap();
+    let updated = update_input(&app, initial.session_id, "copy".into(), 1).await;
     assert_eq!(updated.preferred_context_key.as_deref(), Some(key.as_str()));
     assert!(updated
         .context_candidates
@@ -657,7 +634,7 @@ async fn canonical_url_offer_keeps_membership_in_both_selected_text_and_page() {
     fake.browser_url = Some("https://example.org/page".into());
     *fake.selected.lock().unwrap() = fake.browser_url.clone();
     let app = application(Arc::new(fake));
-    let initial = app.activate().await.unwrap().unwrap();
+    let initial = activate(&app).await;
     let _ = capture_state(
         &app,
         initial.session_id,
@@ -684,11 +661,7 @@ async fn canonical_url_offer_keeps_membership_in_both_selected_text_and_page() {
         .iter()
         .find(|context| context.source == ContextSource::BrowserCurrentPage)
         .unwrap();
-    let open = state
-        .context_candidates
-        .iter()
-        .find(|offer| offer.command_id.as_deref() == Some("core.url.open"))
-        .unwrap();
+    let open = context_row(&state, "core.url.open");
     assert!(open.context_keys.contains(&selected.key));
     assert!(open.context_keys.contains(&page.key));
     assert_eq!(
@@ -704,7 +677,7 @@ async fn copied_current_page_hides_copy_url_and_merges_open_across_sources() {
     fake.clipboard = Some("  https://EXAMPLE.org:443/page\n".into());
     let fake = Arc::new(fake);
     let app = application(fake.clone());
-    let initial = app.activate().await.unwrap().unwrap();
+    let initial = activate(&app).await;
     let _ = capture_state(&app, initial.session_id, 0, ContextSource::Clipboard, URL).await;
     let _ = capture_state(
         &app,
@@ -714,16 +687,14 @@ async fn copied_current_page_hides_copy_url_and_merges_open_across_sources() {
         URL,
     )
     .await;
-    let state = app
-        .update_scoped_input(
-            initial.session_id,
-            "".into(),
-            1,
-            Some("app.com.microsoft.edgemac".into()),
-        )
-        .await
-        .unwrap()
-        .unwrap();
+    let state = update_scoped(
+        &app,
+        initial.session_id,
+        "".into(),
+        1,
+        Some("app.com.microsoft.edgemac".into()),
+    )
+    .await;
     let browser = state
         .context_summary
         .iter()
@@ -753,15 +724,7 @@ async fn copied_current_page_hides_copy_url_and_merges_open_across_sources() {
         .iter()
         .chain(state.context_candidates.iter())
         .all(|offer| offer.command_id.as_deref() != Some("core.url.copy")));
-    assert!(app
-        .execute(
-            state.session_id,
-            state.revision,
-            candidate(&state, "core.url.open")
-        )
-        .await
-        .unwrap()
-        .succeeded());
+    assert!(execute(&app, &state, "core.url.open").await.succeeded());
     assert_eq!(
         *fake.opened_urls.lock().unwrap(),
         ["https://example.org/page"]
@@ -772,11 +735,8 @@ async fn copied_current_page_hides_copy_url_and_merges_open_across_sources() {
         (3, Some("web".into())),
         (4, None),
     ] {
-        let searched = app
-            .update_scoped_input(initial.session_id, "copy".into(), revision, scope)
-            .await
-            .unwrap()
-            .unwrap();
+        let searched =
+            update_scoped(&app, initial.session_id, "copy".into(), revision, scope).await;
         assert!(searched
             .candidates
             .iter()
@@ -792,7 +752,7 @@ async fn different_current_page_and_clipboard_urls_keep_distinct_execution_targe
     fake.clipboard = Some("https://example.org/copied?token=private".into());
     let fake = Arc::new(fake);
     let app = application(fake.clone());
-    let initial = app.activate().await.unwrap().unwrap();
+    let initial = activate(&app).await;
     let _ = capture_state(&app, initial.session_id, 0, ContextSource::Clipboard, URL).await;
     let _ = capture_state(
         &app,
@@ -802,16 +762,14 @@ async fn different_current_page_and_clipboard_urls_keep_distinct_execution_targe
         URL,
     )
     .await;
-    let state = app
-        .update_scoped_input(
-            initial.session_id,
-            "".into(),
-            1,
-            Some("app.com.microsoft.edgemac".into()),
-        )
-        .await
-        .unwrap()
-        .unwrap();
+    let state = update_scoped(
+        &app,
+        initial.session_id,
+        "".into(),
+        1,
+        Some("app.com.microsoft.edgemac".into()),
+    )
+    .await;
     for (command, count) in [("core.url.copy", 1), ("core.url.open", 2)] {
         assert_eq!(
             state
@@ -829,11 +787,11 @@ async fn different_current_page_and_clipboard_urls_keep_distinct_execution_targe
         .collect();
     assert_ne!(opens[0].id, opens[1].id);
     for offer in &opens {
-        assert!(app
-            .execute(state.session_id, state.revision, offer.id.clone())
-            .await
-            .unwrap()
-            .succeeded());
+        assert!(
+            execute_candidate(&app, state.session_id, state.revision, offer.id.clone())
+                .await
+                .succeeded()
+        );
     }
     assert_eq!(
         *fake.opened_urls.lock().unwrap(),
@@ -842,15 +800,7 @@ async fn different_current_page_and_clipboard_urls_keep_distinct_execution_targe
             "https://example.org/copied?token=private"
         ]
     );
-    assert!(app
-        .execute(
-            state.session_id,
-            state.revision,
-            candidate(&state, "core.url.copy")
-        )
-        .await
-        .unwrap()
-        .succeeded());
+    assert!(execute(&app, &state, "core.url.copy").await.succeeded());
     assert_eq!(*fake.copies.lock().unwrap(), ["https://example.org/page"]);
     assert!(state.candidates.iter().all(|offer| !offer
         .subtitle
@@ -865,7 +815,7 @@ async fn selected_text_is_resolved_once_and_survives_typing() {
     *fake.selected.lock().unwrap() = Some("https://example.org/selected".into());
     let fake = Arc::new(fake);
     let app = application(fake.clone());
-    let initial = app.activate().await.unwrap().unwrap();
+    let initial = activate(&app).await;
     let home = capture_state(
         &app,
         initial.session_id,
@@ -878,11 +828,7 @@ async fn selected_text_is_resolved_once_and_survives_typing() {
         .context_summary
         .iter()
         .any(|context| context.type_id == URL && context.source == ContextSource::SelectedText));
-    let revised = app
-        .update_input(initial.session_id, "open".into(), 1)
-        .await
-        .unwrap()
-        .unwrap();
+    let revised = update_input(&app, initial.session_id, "open".into(), 1).await;
     assert!(revised
         .context_summary
         .iter()
@@ -902,7 +848,7 @@ async fn supported_browser_urls_and_clipboard_have_distinct_sources_across_revis
         fake.clipboard = Some("https://example.org/copied".into());
         let fake = Arc::new(fake);
         let app = application(fake.clone());
-        let initial = app.activate().await.unwrap().unwrap();
+        let initial = activate(&app).await;
         let _ = capture_state(
             &app,
             initial.session_id,
@@ -912,11 +858,7 @@ async fn supported_browser_urls_and_clipboard_have_distinct_sources_across_revis
         )
         .await;
         let _ = capture_state(&app, initial.session_id, 0, ContextSource::Clipboard, URL).await;
-        let revised = app
-            .update_input(initial.session_id, "json".into(), 1)
-            .await
-            .unwrap()
-            .unwrap();
+        let revised = update_input(&app, initial.session_id, "json".into(), 1).await;
         assert!(revised
             .context_summary
             .iter()
@@ -937,7 +879,7 @@ async fn unsupported_browser_does_not_attempt_url_capture() {
     fake.browser_url = Some("https://example.org/page".into());
     let fake = Arc::new(fake);
     let app = application(fake.clone());
-    let initial = app.activate().await.unwrap().unwrap();
+    let initial = activate(&app).await;
     assert!(initial
         .context_captures
         .iter()
@@ -951,7 +893,7 @@ async fn browser_automation_denial_does_not_hide_clipboard_context() {
     fake.browser_denied = true;
     fake.clipboard = Some("https://example.org/copied".into());
     let app = application(Arc::new(fake));
-    let initial = app.activate().await.unwrap().unwrap();
+    let initial = activate(&app).await;
     let _ = capture_state(&app, initial.session_id, 0, ContextSource::Clipboard, URL).await;
     for _ in 0..200 {
         if let Some(state) = app.latest_state(initial.session_id) {
@@ -975,7 +917,7 @@ async fn recognized_clipboard_url_keeps_actions_but_hides_its_raw_value_in_prese
     let mut fake = ContextPlatform::new("test.editor");
     fake.clipboard = Some("https://example.org/?token=private".into());
     let app = application(Arc::new(fake));
-    let initial = app.activate().await.unwrap().unwrap();
+    let initial = activate(&app).await;
     let captured = capture_state(&app, initial.session_id, 0, ContextSource::Clipboard, URL).await;
     assert!(captured.context_summary.iter().any(|context| {
         context.source == ContextSource::Clipboard
@@ -1003,13 +945,9 @@ async fn late_selected_text_joins_current_revision_and_old_session_is_discarded(
     fake.selected_gate = Some(gate.clone());
     let fake = Arc::new(fake);
     let app = application(fake.clone());
-    let first = app.activate().await.unwrap().unwrap();
+    let first = activate(&app).await;
     fake.selected_started.notified().await;
-    let revised = app
-        .update_input(first.session_id, "open".into(), 1)
-        .await
-        .unwrap()
-        .unwrap();
+    let revised = update_input(&app, first.session_id, "open".into(), 1).await;
     assert!(!revised
         .context_summary
         .iter()
@@ -1027,10 +965,10 @@ async fn late_selected_text_joins_current_revision_and_old_session_is_discarded(
     old.selected_gate = Some(gate.clone());
     let old = Arc::new(old);
     let application = application(old.clone());
-    let stale = application.activate().await.unwrap().unwrap();
+    let stale = activate(&application).await;
     old.selected_started.notified().await;
     *old.selected.lock().unwrap() = Some("https://example.org/fresh".into());
-    let fresh = application.activate().await.unwrap().unwrap();
+    let fresh = activate(&application).await;
     gate.release();
     let current = capture_state(
         &application,
@@ -1058,7 +996,7 @@ async fn content_input_search_and_current_app_use_separate_graphs_without_changi
     *fake.selected.lock().unwrap() = Some("https://example.org/selected".into());
     let fake = Arc::new(fake);
     let app = application(fake.clone());
-    let initial = app.activate().await.unwrap().unwrap();
+    let initial = activate(&app).await;
     app.wait_action_binding(initial.session_id, 0, "core.url.open")
         .await
         .unwrap();
@@ -1066,17 +1004,15 @@ async fn content_input_search_and_current_app_use_separate_graphs_without_changi
         (1, "https://example.org/selected"),
         (2, "https://example.org/edited"),
     ] {
-        let state = app
-            .update_context_input(
-                initial.session_id,
-                text.into(),
-                revision,
-                None,
-                InputMode::Content,
-            )
-            .await
-            .unwrap()
-            .unwrap();
+        let state = update_context(
+            &app,
+            initial.session_id,
+            text.into(),
+            revision,
+            None,
+            InputMode::Content,
+        )
+        .await;
         assert!(state
             .context_summary
             .iter()
@@ -1088,27 +1024,25 @@ async fn content_input_search_and_current_app_use_separate_graphs_without_changi
             .collect();
         assert_eq!(opens.len(), 1);
         assert_eq!(opens[0].execution_target_label.as_deref(), Some(text));
-        assert!(app
-            .execute(state.session_id, revision, opens[0].id.clone())
-            .await
-            .unwrap()
-            .succeeded());
+        assert!(
+            execute_candidate(&app, state.session_id, revision, opens[0].id.clone())
+                .await
+                .succeeded()
+        );
     }
     assert_eq!(
         *fake.opened_urls.lock().unwrap(),
         ["https://example.org/selected", "https://example.org/edited"]
     );
-    let home = app
-        .update_context_input(
-            initial.session_id,
-            "".into(),
-            3,
-            None,
-            InputMode::Environment,
-        )
-        .await
-        .unwrap()
-        .unwrap();
+    let home = update_context(
+        &app,
+        initial.session_id,
+        "".into(),
+        3,
+        None,
+        InputMode::Environment,
+    )
+    .await;
     assert!(home.context_summary.iter().all(|c| !matches!(
         c.source,
         ContextSource::Clipboard | ContextSource::SelectedText
@@ -1124,11 +1058,15 @@ async fn content_input_search_and_current_app_use_separate_graphs_without_changi
             .count(),
         1
     );
-    let empty = app
-        .update_context_input(initial.session_id, "".into(), 4, None, InputMode::Search)
-        .await
-        .unwrap()
-        .unwrap();
+    let empty = update_context(
+        &app,
+        initial.session_id,
+        "".into(),
+        4,
+        None,
+        InputMode::Search,
+    )
+    .await;
     assert!(empty.context_summary.is_empty());
     assert!(empty.candidates.is_empty());
     assert!(empty.scopes.is_empty());
@@ -1145,19 +1083,17 @@ async fn late_capture_updates_metadata_without_joining_the_content_graph() {
     fake.selected_gate = Some(gate.clone());
     let fake = Arc::new(fake);
     let app = application(fake.clone());
-    let initial = app.activate().await.unwrap().unwrap();
+    let initial = activate(&app).await;
     fake.selected_started.notified().await;
-    let content = app
-        .update_context_input(
-            initial.session_id,
-            "https://example.org/input".into(),
-            1,
-            None,
-            InputMode::Content,
-        )
-        .await
-        .unwrap()
-        .unwrap();
+    let content = update_context(
+        &app,
+        initial.session_id,
+        "https://example.org/input".into(),
+        1,
+        None,
+        InputMode::Content,
+    )
+    .await;
     let seq = content.snapshot_seq;
     gate.release();
     for _ in 0..200 {

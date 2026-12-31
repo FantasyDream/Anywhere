@@ -1,10 +1,8 @@
-//! Finder context read through Automation. An empty selection is distinct from a failed read.
-use super::native::launcher_application_identity_status;
+//! Finder context read through direct Apple Events. An empty selection is distinct from a failed read.
 use crate::{ApplicationInfo, ContextReadError};
 use anyhow::{bail, Context, Result};
 use std::{
     collections::HashSet,
-    ffi::CString,
     path::{Component, Path, PathBuf},
     time::Duration,
 };
@@ -23,13 +21,15 @@ pub(super) fn application_directory(application: &ApplicationInfo) -> Result<Opt
     if captured {
         verify_finder_instance(application, "before_directory")?;
     }
-    let script = include_str!("../../native/finder.applescript");
-    let output =
-        super::automation::read(script, application, SCRIPT_TIMEOUT, MAX_SCRIPT_OUTPUT_BYTES)?;
+    let output = super::automation::finder_application_directory(
+        application,
+        SCRIPT_TIMEOUT,
+        MAX_SCRIPT_OUTPUT_BYTES,
+    )?;
     if captured {
         verify_finder_instance(application, "after_directory")?;
     }
-    // osascript appends one newline; do not trim valid spaces from a filesystem name.
+    // The transport appends one newline; do not trim valid spaces from a filesystem name.
     let path = output.strip_suffix('\n').unwrap_or(&output);
     if path.is_empty() {
         return Ok(None);
@@ -46,43 +46,28 @@ pub(super) fn application_directory(application: &ApplicationInfo) -> Result<Opt
 
 /// Read the selection associated with the Finder instance captured at activation.
 ///
-/// The native sender binds Apple Events to the captured PID and validates its
-/// kernel start identity before dispatch and before publishing a reply.
+/// Direct Apple Events bind to the captured PID and validate its kernel start
+/// identity before dispatch and before publishing a reply.
 pub(super) fn selected_paths(application: &ApplicationInfo) -> Result<Vec<PathBuf>> {
     if application.bundle_id != "com.apple.finder" {
         return Ok(Vec::new());
     }
     verify_finder_instance(application, "before_selection")?;
-    let output = super::automation::read(
-        include_str!("../../native/finder_selection.applescript"),
+    let output = super::automation::finder_selected_paths(
         application,
         SCRIPT_TIMEOUT,
         MAX_SCRIPT_OUTPUT_BYTES,
+        MAX_SELECTED_PATHS,
     )?;
     verify_finder_instance(application, "after_selection")?;
     parse_selected_paths(&output)
 }
 
 fn verify_finder_instance(application: &ApplicationInfo, stage: &'static str) -> Result<()> {
-    let expected = application
-        .instance_id
-        .as_deref()
-        .filter(|value| !value.is_empty())
-        .ok_or(ContextReadError::Unavailable)?;
-    if application.pid <= 0 {
+    if application.pid <= 0 || application.instance_id.as_deref().is_none_or(str::is_empty) {
         return Err(ContextReadError::Unavailable.into());
     }
-    let bundle_id = CString::new(application.bundle_id.as_str())
-        .context("captured Finder bundle ID is invalid")?;
-    let instance_id = CString::new(expected).context("captured Finder instance ID is invalid")?;
-    // SAFETY: both C strings outlive the synchronous native identity check.
-    let status = unsafe {
-        launcher_application_identity_status(
-            application.pid,
-            bundle_id.as_ptr(),
-            instance_id.as_ptr(),
-        )
-    };
+    let status = super::identity::status(application);
     if status != 1 {
         let reason = match status {
             0 => "invalid_identity",
@@ -104,7 +89,7 @@ fn verify_finder_instance(application: &ApplicationInfo, stage: &'static str) ->
 }
 
 fn parse_selected_paths(output: &str) -> Result<Vec<PathBuf>> {
-    // osascript adds one newline to its returned text. Do not trim more: a
+    // The transport adds one newline to returned text. Do not trim more: a
     // filename may itself end in whitespace or a newline.
     let payload = output
         .strip_suffix('\n')
