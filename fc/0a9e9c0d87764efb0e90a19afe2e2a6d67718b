@@ -1,0 +1,19 @@
+crates/anywhere-gpui/src/launcher/view/browser/model.rs
+  s_efd7cb027a0862::t_7a0e884a958442 343-346,416-419,444-447
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "fc0a9e9c0d87764efb0e90a19afe2e2a6d67718b",
+  "prompts": {},
+  "sessions": {
+    "s_efd7cb027a0862": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2cb2e-228a-75b1-b0b7-8bf2e47a3d16",
+        "model": "vercel/deepseek/deepseek-v4.1-flash-1214"
+      },
+      "human_author": "diwen.zhang <diwen.zhang@lkcoffee.com>"
+    }
+  }
+}
