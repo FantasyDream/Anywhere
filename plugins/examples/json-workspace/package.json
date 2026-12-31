@@ -12,7 +12,7 @@
     "@nyariv/sandboxjs": "0.9.7",
     "acorn": "8.19.0",
     "jsonc-parser": "3.3.1",
-    "jsonpath-js": "0.3.1"
+    "jsonpath-js": "0.5.1"
   },
   "devDependencies": {
     "esbuild": "0.28.2"
