@@ -1,0 +1,19 @@
+crates/anywhere-platform/src/file_search.rs
+  s_efd7cb027a0862::t_82affebb7b8142 378
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "2a471dbab4bd889a79fece4304f3f098c0db030f",
+  "prompts": {},
+  "sessions": {
+    "s_efd7cb027a0862": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2cb2e-228a-75b1-b0b7-8bf2e47a3d16",
+        "model": "vercel/deepseek/deepseek-v4.1-flash-1214"
+      },
+      "human_author": "diwen.zhang <diwen.zhang@lkcoffee.com>"
+    }
+  }
+}
