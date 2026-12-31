@@ -113,6 +113,23 @@ pub(crate) fn configure_launcher_window_options(options: &mut gpui_kit::WindowOp
     }
 }
 
+/// Resolve the actual renderer mode per window. AppKit supplies the blur
+/// when a glass view is present, so Metal only needs alpha transparency.
+pub(crate) fn sync_product_backdrop(
+    window: &gpui_kit::Window,
+    previous: Option<gpui_kit::WindowBackgroundAppearance>,
+) -> gpui_kit::WindowBackgroundAppearance {
+    let desired = product_window_background();
+    #[cfg(target_os = "macos")]
+    let desired = material::renderer_background(desired, |enabled| {
+        native_ns_window(window).is_some_and(|native| macos::glass::sync_glass(&native, enabled))
+    });
+    if previous != Some(desired) {
+        window.set_background_appearance(desired);
+    }
+    desired
+}
+
 pub(crate) fn product_window_background() -> gpui_kit::WindowBackgroundAppearance {
     material::window_background_appearance(uses_opaque_fallback())
 }
@@ -326,32 +343,6 @@ pub(crate) fn default_product_paths(
         let data_directory = home.join(".local").join("share").join("Anywhere");
         let bundled_plugin_directory = executable.with_file_name("plugins");
         Ok((data_directory, bundled_plugin_directory))
-    }
-}
-
-#[cfg(feature = "legacy-webview")]
-pub(crate) fn configure_webview_builder<'a>(
-    builder: wry::WebViewBuilder<'a>,
-) -> wry::WebViewBuilder<'a> {
-    #[cfg(windows)]
-    {
-        windows::configure_webview_builder(builder)
-    }
-    #[cfg(not(windows))]
-    {
-        builder
-    }
-}
-
-#[cfg(feature = "legacy-webview")]
-pub(crate) fn web_document_origin(canonical_origin: &str) -> String {
-    #[cfg(windows)]
-    {
-        windows::web_document_origin(canonical_origin)
-    }
-    #[cfg(not(windows))]
-    {
-        canonical_origin.to_owned()
     }
 }
 

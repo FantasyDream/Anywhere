@@ -20,56 +20,16 @@ impl LauncherView {
         self.window_handle
     }
 
-    #[cfg(feature = "legacy-webview")]
-    pub(super) fn web_window_palette(&self) -> crate::ui::design_tokens::Palette {
-        theme::window_palette(self.web_surface.opaque_canvas)
-    }
-
     pub fn platform_appearance_changed(&self, cx: &mut Context<Self>) {
-        #[cfg(feature = "legacy-webview")]
-        {
-            let Some(handle) = self
-                .web_surface
-                .document
-                .as_ref()
-                .map(|document| document.handle.clone())
-            else {
-                cx.notify();
-                return;
-            };
-            if let Some(web_view) = self.web_surface.view.as_ref() {
-                let web_theme = if theme::surface_is_light() {
-                    wry::Theme::Light
-                } else {
-                    wry::Theme::Dark
-                };
-                if let Err(error) = web_view.read(cx).set_theme(web_theme) {
-                    tracing::warn!(%error, "web_theme_update_failed");
-                }
-            }
-            if event_handle_matches(self, &handle) {
-                let _ =
-                    self.evaluate_web_script(&canvas_script(!self.web_surface.opaque_canvas), cx);
-                let _ = self.evaluate_web_script(
-                    &web_theme_script(
-                        &self.web_window_palette(),
-                        theme::fixed(),
-                        theme::surface_is_light(),
-                        self.reading_scale(),
-                    ),
-                    cx,
-                );
-            }
-        }
         cx.notify();
     }
 
     pub(crate) fn sync_window_background_appearance(&mut self, window: &mut Window) -> bool {
-        let desired = crate::platform::product_window_background();
+        let desired =
+            crate::platform::sync_product_backdrop(window, self.presence.last_window_background);
         if self.presence.last_window_background == Some(desired) {
             return false;
         }
-        window.set_background_appearance(desired);
         self.presence.last_window_background = Some(desired);
         self.presence.background_updates = self.presence.background_updates.wrapping_add(1);
         true
@@ -163,7 +123,16 @@ impl LauncherView {
             && !self.model.object_actions_active
             && self.model.menu_path().is_none();
         (self.presence.presented || self.runtime_state == RuntimeState::Preview)
-            && matches!(self.screen, Screen::Launcher | Screen::FileSearch)
+            && matches!(
+                self.screen,
+                Screen::Launcher
+                    | Screen::FileSearch
+                    | Screen::ApplicationHistory
+                    | Screen::BrowserWorkbench
+                    | Screen::Clipboard
+                    | Screen::WebList
+                    | Screen::WebPackages
+            )
             && self.kind == ViewKind::Main
             && !waiting_for_results
     }

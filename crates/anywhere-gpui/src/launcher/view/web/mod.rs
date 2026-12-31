@@ -1,7 +1,6 @@
 use super::*;
 
 mod controller;
-mod document;
 mod interaction;
 mod model;
 mod native_model;

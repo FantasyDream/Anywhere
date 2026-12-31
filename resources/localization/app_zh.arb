@@ -106,7 +106,7 @@
   "richText": "富文本",
   "data": "数据",
   "text": "文本",
-  "searchAppActions": "搜索 {app} 的操作…",
+  "searchAppActions": "搜索{app}的操作…",
   "@searchAppActions": {
     "placeholders": {
       "app": {
@@ -168,6 +168,7 @@
   "refresh": "刷新",
   "chooseTheToolsAvailableInAnywhere": "选择在 Anywhere 中可用的工具。",
   "builtIn": "内置功能",
+  "packageContentDigest": "内容摘要",
   "approvalAppliesToThisPackageDigest": "授权仅适用于当前校验通过的包摘要并立即生效；停用或卸载会立即撤销访问权限。",
   "searchFileNamesInTheFileSearch": "通过文件搜索动作按名称查找文件",
   "includeHiddenFiles": "包含隐藏文件",
@@ -255,6 +256,8 @@
   "background": "后台",
   "nativeRuntimeSummary": "{workspace} 个工作台命令、{background} 个后台命令、{resolvers} 个识别器",
   "@nativeRuntimeSummary": {"placeholders": {"workspace": {"type": "String"}, "background": {"type": "String"}, "resolvers": {"type": "String"}}},
+  "nativePermissionHttps": "通过 HTTPS 向以下域名发送数据：{domains}",
+  "@nativePermissionHttps": {"placeholders": {"domains": {"type": "String"}}},
   "nativePermissionStorage": "storage.local：{keys}",
   "@nativePermissionStorage": {"placeholders": {"keys": {"type": "String"}}},
   "uninstall": "卸载",
@@ -295,6 +298,7 @@
   "typeFileName": "输入文件或文件夹名称开始搜索",
   "filePageLoadFailed": "未能加载更多文件，请重试。",
   "fileSearchIncompleteHelp": "请检查搜索位置能否访问，然后重试。",
+  "tryAnotherKeyword": "试试其他应用名或操作关键词",
   "noMatchingActions": "没有匹配的动作",
   "noActionsAvailable": "没有可用动作",
   "currentPage": "当前网页",
@@ -461,6 +465,7 @@
   "letterWithModifier": "请使用修饰键加字母键。",
   "reservedEditingShortcut": "此快捷键用于编辑或窗口操作，无法重新绑定。",
   "openSystemSettingsFailed": "无法打开系统设置，请手动打开。",
+  "shelfCopyAndReturnShort": "复制并返回",
   "shelfCopyAndReturn": "复制并返回原应用",
   "shelfDeleteTitle": "删除这条历史记录？",
   "shelfDeleteDescription": "仅删除这条已保存的历史记录。",
@@ -588,12 +593,8 @@
   "excludedApplicationsHelp": "使用逗号或换行分隔 Bundle ID",
   "searchEngine": "搜索引擎",
   "searchEngineDescription": "选择在完整遍历完成前提供首批文件候选的引擎",
-  "searchEngineSystemIndex": "系统索引",
-  "searchEngineWindowsIndex": "Windows 搜索索引",
-  "searchEngineEverything": "Everything",
+  "searchEngineLightfind": "Lightfind",
   "searchEngineRipgrep": "Ripgrep",
-  "searchEngineCombined": "组合模式",
-  "searchEngineDirectScan": "直接扫描",
   "directoryAccess": "目录访问权限",
   "preparingDirectoryAccess": "正在准备目录访问权限…",
   "authorizedDirectories": "已授权目录",
@@ -698,6 +699,14 @@
       }
     }
   },
+  "shortcutInUse": "「{name}」快捷键已被占用。请更换按键，或解除冲突后重试。",
+  "@shortcutInUse": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "retryShortcuts": "重试快捷键",
   "searchDirectoryLimits": "最多使用 8 个目录和 32 个排除项。",
   "absoluteSearchDirectories": "搜索目录必须使用绝对路径，每行一个。",
@@ -795,15 +804,23 @@
   "recentUsed": "最近使用",
   "suggestedLabel": "建议",
   "moreLabel": "更多",
+  "alwaysShowQuickTools": "始终显示常用工具",
   "compactMode": "精简模式",
   "moveLeft": "向左移",
   "moveRight": "向右移",
   "removeFromQuickTools": "从常用工具中移除",
   "pinToQuickTools": "固定到常用工具",
-  "pinnedToolsLimitHint": "最多可固定 {count} 个常用工具",
+  "pinnedToolsLimitHint": "已固定 {count} 项，先取消一项再添加",
   "@pinnedToolsLimitHint": {"placeholders": {"count": {"type": "int"}}},
   "pinnedToolsCount": "已固定 {count}/5",
   "@pinnedToolsCount": {"placeholders": {"count": {"type": "int"}}},
+  "selectHint": "选择",
+  "confirmHint": "确认",
+  "reorderHint": "排序",
+  "pinHint": "固定",
+  "unpinHint": "取消固定",
+  "pinnedState": "已固定",
+  "unpinnedState": "未固定",
   "toolSearchPlaceholder": "搜索应用、文件或操作…",
   "toolUnavailableMissing": "未安装或当前不可用",
   "homePreferencesSaveFailed": "保存常用工具顺序失败",
@@ -832,5 +849,11 @@
   "kindToolBadge": "工具",
   "kindFileBadge": "文件",
   "kindActionBadge": "操作",
-  "link": "链接"
+  "link": "链接",
+  "fileSearchIncomplete": "搜索未完成",
+  "fileSearchNoResultsHelp": "试试更短的关键词，或检查名称拼写。",
+  "savedDirectories": "已保存的目录",
+  "workspaceInputPlaceholder": "在此粘贴或输入文本",
+  "workspaceOutputPlaceholder": "运行后在此显示结果",
+  "workspaceFormulaPlaceholder": "输入表达式"
 }

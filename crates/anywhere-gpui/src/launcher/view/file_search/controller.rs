@@ -1,6 +1,10 @@
 use super::*;
 use anywhere_protocol::LauncherState;
 
+fn page_down_needs_more(key: &str, target: usize, count: usize) -> bool {
+    key == "pagedown" && target + 1 >= count
+}
+
 impl LauncherView {
     pub(in crate::launcher::view) fn request_more_files(
         &mut self,
@@ -210,10 +214,14 @@ impl LauncherView {
                     self.file_search.browsing = true;
                     self.model.selected = target;
                     self.notice = None;
+                    let load_more = page_down_needs_more(input.key, target, count);
                     if self.preview.open {
                         self.request_preview(cx);
                     }
                     self.reveal_result_row(target);
+                    if load_more {
+                        self.request_more_files(true, cx);
+                    }
                     cx.notify();
                 }
             }
@@ -280,5 +288,15 @@ impl LauncherView {
             self.schedule_selected_preview(cx);
         }
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn page_down_load_more_only_triggers_at_the_last_loaded_row() {
+        assert!(super::page_down_needs_more("pagedown", 9, 10));
+        assert!(!super::page_down_needs_more("pagedown", 8, 10));
+        assert!(!super::page_down_needs_more("pageup", 9, 10));
     }
 }

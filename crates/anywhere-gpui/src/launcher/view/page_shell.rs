@@ -258,6 +258,18 @@ impl LauncherView {
         top: gpui_kit::Pixels,
         cx: &Context<Self>,
     ) -> Div {
+        self.render_action_overlay_box(
+            div()
+                .absolute()
+                .top(top)
+                .right(px(metrics::SPACE_XL))
+                .max_w_full()
+                .child(panel),
+            cx,
+        )
+    }
+
+    pub(super) fn render_action_overlay_box(&self, positioned: Div, cx: &Context<Self>) -> Div {
         div()
             .absolute()
             .inset_0()
@@ -285,14 +297,7 @@ impl LauncherView {
                         }),
                     ),
             )
-            .child(
-                div()
-                    .absolute()
-                    .top(top)
-                    .right(px(metrics::SPACE_XL))
-                    .max_w_full()
-                    .child(panel),
-            )
+            .child(positioned)
     }
 
     pub(super) fn render_window_titlebar(&self, cx: &Context<Self>) -> impl IntoElement {
@@ -427,46 +432,6 @@ impl LauncherView {
         Self::full_width_divider().mx(px(metrics::SPACE_XL))
     }
 
-    pub(super) fn scope_button(
-        &self,
-        scope: Option<String>,
-        selected: bool,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let selected_scope = scope
-            .as_deref()
-            .and_then(|id| self.model.scopes.iter().find(|item| item.id == id));
-        let label = selected_scope
-            .map(|item| item.label.clone())
-            .unwrap_or_else(|| l10n::all_types(self.locale));
-        let tooltip = if selected_scope.is_some_and(|scope| scope.is_current_app) {
-            l10n::shortcut_hint(
-                self.locale,
-                &l10n::all_actions_available_in_the_current_app(self.locale),
-                "Tab / Shift+Tab",
-            )
-        } else {
-            l10n::shortcut_hint(
-                self.locale,
-                &l10n::filter_actions(self.locale, &label),
-                "Tab / Shift+Tab",
-            )
-        };
-        let id = SharedString::from(format!("scope-{}", scope.as_deref().unwrap_or("all")));
-        components::filter_chip(id, label, selected)
-            .mx(px(metrics::ROW_INSET_Y_COMPACT))
-            .tooltip(components::text_tooltip(tooltip))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.mark_scope_user_controlled();
-                this.model.select_scope(scope.clone());
-                this.reveal_selected_scope();
-                this.request_live_update(cx);
-                this.clear_notice();
-                this.resize_current_window(cx);
-                cx.notify();
-            }))
-    }
-
     pub(super) fn render_tool_surface(
         &self,
         id: &'static str,
@@ -494,30 +459,68 @@ impl LauncherView {
         &self,
         id: &'static str,
         count: usize,
-        padding_x: f32,
         scroll: &gpui_kit::UniformListScrollHandle,
         cx: &mut Context<Self>,
         render_row: impl Fn(&mut Self, usize, &mut Context<Self>) -> AnyElement + 'static,
     ) -> Div {
+        self.render_scrollable_uniform_list_inner(id, count, scroll, None, cx, render_row)
+    }
+
+    pub(super) fn render_scrollable_uniform_list_with_on_scroll(
+        &self,
+        id: &'static str,
+        count: usize,
+        scroll: &gpui_kit::UniformListScrollHandle,
+        on_scroll: impl Fn(&mut Self, &gpui_kit::ScrollEvent, &mut Window, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+        render_row: impl Fn(&mut Self, usize, &mut Context<Self>) -> AnyElement + 'static,
+    ) -> Div {
+        self.render_scrollable_uniform_list_inner(
+            id,
+            count,
+            scroll,
+            Some(Box::new(on_scroll)),
+            cx,
+            render_row,
+        )
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn render_scrollable_uniform_list_inner(
+        &self,
+        id: &'static str,
+        count: usize,
+        scroll: &gpui_kit::UniformListScrollHandle,
+        on_scroll: Option<
+            Box<dyn Fn(&mut Self, &gpui_kit::ScrollEvent, &mut Window, &mut Context<Self>)>,
+        >,
+        cx: &mut Context<Self>,
+        render_row: impl Fn(&mut Self, usize, &mut Context<Self>) -> AnyElement + 'static,
+    ) -> Div {
+        let mut list = gpui_kit::uniform_list(
+            id,
+            count,
+            cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                range
+                    .map(|index| render_row(this, index, cx))
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .size_full()
+        .px(px(metrics::LIST_PADDING_X))
+        .py(px(metrics::LIST_PADDING_Y))
+        .track_scroll(scroll);
+        if let Some(on_scroll) = on_scroll {
+            list = list.on_scroll(cx.listener(move |this, event, window, cx| {
+                on_scroll(this, event, window, cx);
+            }));
+        }
         div()
             .flex_1()
             .min_w_0()
             .min_h_0()
             .relative()
-            .child(
-                gpui_kit::uniform_list(
-                    id,
-                    count,
-                    cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
-                        range
-                            .map(|index| render_row(this, index, cx))
-                            .collect::<Vec<_>>()
-                    }),
-                )
-                .size_full()
-                .px(px(padding_x))
-                .track_scroll(scroll),
-            )
+            .child(list)
             .vertical_scrollbar(&ScrollHandles::base(scroll))
     }
 
@@ -532,10 +535,10 @@ impl LauncherView {
         status: Option<AnyElement>,
         rows: Vec<AnyElement>,
     ) -> AnyElement {
-        let available = metrics::POPOVER_MAX_HEIGHT
-            - metrics::MENU_HEADER_HEIGHT
+        let scale = self.reading_scale();
+        let available = (metrics::POPOVER_MAX_HEIGHT - metrics::MENU_HEADER_HEIGHT) * scale
             - 2. * metrics::CONTROL_BORDER_WIDTH;
-        let list_height = (row_count as f32 * metrics::MENU_ROW_HEIGHT).min(available);
+        let list_height = (row_count as f32 * metrics::MENU_ROW_HEIGHT * scale).min(available);
         let list = div()
             .id(list_id)
             .test_support()
@@ -548,57 +551,59 @@ impl LauncherView {
             .children(rows);
         components::action_popover_scaled(panel_id, title, self.reading_scale())
             .debug_selector(move || panel_id.into())
+            .test_support()
             .when_some(status, |panel, status| panel.child(status))
             .child(
                 div()
                     .relative()
                     .h(px(list_height))
-                    .flex_none()
+                    .min_h_0()
+                    .flex_shrink(1.)
                     .child(list)
                     .vertical_scrollbar(scroll),
             )
             .into_any_element()
     }
 
-    pub(super) fn render_row_primary_action(
+    pub(super) fn render_row_shortcut_action(
         &self,
         id: impl Into<SharedString>,
         label: impl Into<SharedString>,
-        on_click: impl Fn(&mut Self, &gpui_kit::ClickEvent, &mut Window, &mut Context<Self>) + 'static,
-        cx: &Context<Self>,
-    ) -> Div {
-        div().pl(px(metrics::SPACE_XS)).flex().items_center().child(
-            components::primary_row_action_at(id, label, self.reading_scale())
-                .test_support()
-                .on_click(cx.listener(move |this, event, window, cx| {
-                    cx.stop_propagation();
-                    on_click(this, event, window, cx);
-                })),
-        )
-    }
-
-    pub(super) fn render_row_icon_action(
-        &self,
-        id: impl Into<SharedString>,
-        label: String,
-        tooltip: String,
-        icon: IconName,
+        shortcut: Option<SharedString>,
         on_click: impl Fn(&mut Self, &gpui_kit::ClickEvent, &mut Window, &mut Context<Self>) + 'static,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let scale = self.reading_scale();
-        components::row_action_button_scaled(id, label, scale)
+        let label = label.into();
+        let tooltip = match &shortcut {
+            Some(shortcut) => l10n::shortcut_hint(self.locale, label.as_ref(), shortcut.as_ref()),
+            None => label.to_string(),
+        };
+        components::row_shortcut_action_at(id, label, shortcut, self.reading_scale())
             .test_support()
             .tooltip(components::text_tooltip(tooltip))
             .on_click(cx.listener(move |this, event, window, cx| {
                 cx.stop_propagation();
                 on_click(this, event, window, cx);
             }))
-            .child(
-                Icon::new(icon)
-                    .size(px(metrics::ICON_SIZE * scale))
-                    .text_color(theme::result_ink(true)),
-            )
             .into_any_element()
+    }
+
+    pub(super) fn render_row_actions_shortcut(
+        &self,
+        id: impl Into<SharedString>,
+        on_click: impl Fn(&mut Self, &gpui_kit::ClickEvent, &mut Window, &mut Context<Self>) + 'static,
+        cx: &Context<Self>,
+    ) -> Div {
+        div().pl(px(metrics::SPACE_XS)).flex().items_center().child(
+            self.render_row_shortcut_action(
+                id,
+                l10n::actions(self.locale),
+                Some(SharedString::from(crate::platform::primary_shortcut_label(
+                    "K",
+                ))),
+                on_click,
+                cx,
+            ),
+        )
     }
 }

@@ -109,6 +109,19 @@ fn validate_permissions(manifest: &NativePluginManifest, prefix: &str) -> Result
                     );
                 }
             }
+            NativePermission::Https { domains } => {
+                let mut seen = BTreeSet::new();
+                ensure!(
+                    (1..=8).contains(&domains.len()),
+                    "expected 1 to 8 HTTPS domains"
+                );
+                for domain in domains {
+                    ensure!(
+                        valid_domain(domain) && seen.insert(domain),
+                        "invalid or duplicate HTTPS domain"
+                    );
+                }
+            }
             NativePermission::ClipboardWriteText {} => {}
         }
     }
@@ -121,6 +134,25 @@ fn validate_permissions(manifest: &NativePluginManifest, prefix: &str) -> Result
         );
     }
     Ok(())
+}
+
+fn valid_domain(domain: &str) -> bool {
+    domain.len() <= 253
+        && domain.contains('.')
+        && domain
+            .rsplit('.')
+            .next()
+            .is_some_and(|tld| tld.bytes().all(|b| b.is_ascii_lowercase()) && tld.len() >= 2)
+        && !domain.ends_with(".localhost")
+        && !domain.ends_with(".local")
+        && domain.split('.').all(|label| {
+            (1..=63).contains(&label.len())
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        })
 }
 
 fn validate_resolvers(manifest: &NativePluginManifest, prefix: &str) -> Result<()> {
@@ -335,6 +367,31 @@ mod tests {
                 }
             ]
         })
+    }
+
+    #[test]
+    fn https_grants_require_distinct_exact_domains() {
+        let mut value = manifest();
+        for domains in [
+            json!([]),
+            json!(["*.example.org"]),
+            json!(["127.0.0.1"]),
+            json!(["host.local"]),
+            json!(["a.org", "a.org"]),
+            json!(["a.org:443"]),
+        ] {
+            let mut invalid = value.clone();
+            invalid["permissions"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"name":"network.https","domains":domains}));
+            assert!(parse_manifest(&serde_json::to_vec(&invalid).unwrap()).is_err());
+        }
+        value["permissions"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"name":"network.https","domains":["api.example.org"]}));
+        assert!(parse_manifest(&serde_json::to_vec(&value).unwrap()).is_ok());
     }
 
     #[test]

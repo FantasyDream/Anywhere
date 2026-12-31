@@ -18,8 +18,7 @@ from windows_packaging import (
 
 def package(executable: Path,
             wix: Path,
-            development_preview: bool = False,
-            legacy_webview: bool = False) -> Path:
+            development_preview: bool = False) -> Path:
     executable = executable.resolve(strict=True)
     require_windows_x64(executable)
     output = ROOT / ('build/windows-preview'
@@ -43,7 +42,7 @@ def package(executable: Path,
                 'version': release_version(),
                 'commit': commit,
                 'architecture': 'x64',
-                'webview_free': not legacy_webview,
+                'webview_free': True,
                 'signing': 'unsigned (development preview)',
                 'installer_sha256': sha256(installer),
                 'executable_sha256': sha256(executable),
@@ -72,16 +71,9 @@ def main() -> None:
         '--development-preview',
         action='store_true',
         help='Write separately named unsigned preview artifacts and provenance')
-    parser.add_argument(
-        '--legacy-webview',
-        action='store_true',
-        help=
-        'Record that the executable was built with --features legacy-webview')
     args = parser.parse_args()
     try:
-        print(
-            package(args.executable, args.wix, args.development_preview,
-                    args.legacy_webview))
+        print(package(args.executable, args.wix, args.development_preview))
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.exit(1, f'{error}\n')
 

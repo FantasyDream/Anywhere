@@ -76,7 +76,7 @@ impl NativePluginBroker {
             command_id,
             input: event_input.clone(),
         };
-        let request = RuntimeRequest::new(StorageAccess::ReadWrite);
+        let request = RuntimeRequest::new(StorageAccess::ReadWrite).with_current(current.clone());
         let host = Arc::new(ServiceRuntimeHost::new(
             self.clone(),
             invocation_id.clone(),

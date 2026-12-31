@@ -247,7 +247,7 @@ impl LauncherView {
                 |page| page.child(self.application_search_paths_settings(cx)),
             )
             .child(
-                self.settings_rows_card(
+                self.settings_rows(
                     [
                         self.settings_preference_toggle_row(&FILE_SEARCH_ENABLED, cx),
                         self.settings_preference_toggle_row(&HOME_SEARCH_FILES, cx),
@@ -280,7 +280,7 @@ impl LauncherView {
                                 )
                                 .when(capabilities::FILE_SEARCH_PRIVACY_SETTINGS, |row| {
                                     row.child(
-                                        settings_ghost_button(
+                                        settings_secondary_button(
                                             "open-full-disk-access",
                                             l10n::full_disk_access(self.locale),
                                         )
@@ -305,33 +305,35 @@ impl LauncherView {
                     ]),
                 ),
             )
-            .child(self.settings_list_editor_card(
-                l10n::authorized_directories(self.locale),
-                l10n::authorized_directories_help(self.locale),
-                &self.settings_editor.controls().file_roots_input,
-                "file-search-roots",
-                capabilities::FILE_SEARCH_PATH_EXAMPLES,
-                false,
-                cx,
-            ))
-            .child(self.settings_list_editor_card(
-                l10n::excluded_directory_names(self.locale),
-                l10n::one_directory_name_per_line(self.locale),
-                &self.settings_editor.controls().file_exclusions_input,
-                "file-search-exclusions",
-                "node_modules, target, .git",
-                false,
-                cx,
-            ))
-            .child(self.settings_list_editor_card(
-                l10n::excluded_applications(self.locale),
-                l10n::excluded_applications_help(self.locale),
-                &self.settings_editor.controls().excluded_apps_input,
-                "excluded-apps",
-                "com.example.Editor, com.example.Terminal",
-                true,
-                cx,
-            ))
+            .child(self.settings_rows([
+                self.settings_list_editor(
+                    l10n::authorized_directories(self.locale),
+                    l10n::authorized_directories_help(self.locale),
+                    &self.settings_editor.controls().file_roots_input,
+                    "file-search-roots",
+                    capabilities::FILE_SEARCH_PATH_EXAMPLES,
+                    false,
+                    cx,
+                ),
+                self.settings_list_editor(
+                    l10n::excluded_directory_names(self.locale),
+                    l10n::one_directory_name_per_line(self.locale),
+                    &self.settings_editor.controls().file_exclusions_input,
+                    "file-search-exclusions",
+                    "node_modules, target, .git",
+                    false,
+                    cx,
+                ),
+                self.settings_list_editor(
+                    l10n::excluded_applications(self.locale),
+                    l10n::excluded_applications_help(self.locale),
+                    &self.settings_editor.controls().excluded_apps_input,
+                    "excluded-apps",
+                    "com.example.Editor, com.example.Terminal",
+                    true,
+                    cx,
+                ),
+            ]))
     }
 
     fn application_search_paths_settings(&self, cx: &Context<Self>) -> Div {
@@ -400,7 +402,7 @@ impl LauncherView {
                             }),
                     ),
             );
-        self.settings_rows_card([self.settings_stack_row(
+        self.settings_rows([self.settings_stack_row(
             l10n::windows_application_search_paths(self.locale),
             l10n::windows_application_search_paths_help(self.locale),
             controls,
@@ -436,7 +438,7 @@ impl LauncherView {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn settings_list_editor_card(
+    fn settings_list_editor(
         &self,
         title: String,
         description: String,
@@ -535,26 +537,29 @@ impl LauncherView {
                     ),
             )
             .child(
-                Button::new(SharedString::from(format!("{id}-toggle-bulk")))
-                    .ghost()
-                    .icon(if expanded {
-                        IconName::ChevronDown
-                    } else {
-                        IconName::ChevronRight
-                    })
-                    .label(l10n::bulk_text_editing(self.locale))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.settings_editor.bulk_editor = (!expanded).then_some(id);
-                        if this.settings_editor.bulk_editor.is_some() {
-                            let input = match input_index {
-                                0 => &this.settings_editor.controls().file_roots_input,
-                                1 => &this.settings_editor.controls().file_exclusions_input,
-                                _ => &this.settings_editor.controls().excluded_apps_input,
-                            };
-                            input.update(cx, |input, cx| input.focus(window, cx));
-                        }
-                        cx.notify();
-                    })),
+                div().flex().items_center().child(
+                    Button::new(SharedString::from(format!("{id}-toggle-bulk")))
+                        .ghost()
+                        .rounded(px(metrics::PILL_RADIUS))
+                        .icon(if expanded {
+                            IconName::ChevronDown
+                        } else {
+                            IconName::ChevronRight
+                        })
+                        .label(l10n::bulk_text_editing(self.locale))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.settings_editor.bulk_editor = (!expanded).then_some(id);
+                            if this.settings_editor.bulk_editor.is_some() {
+                                let input = match input_index {
+                                    0 => &this.settings_editor.controls().file_roots_input,
+                                    1 => &this.settings_editor.controls().file_exclusions_input,
+                                    _ => &this.settings_editor.controls().excluded_apps_input,
+                                };
+                                input.update(cx, |input, cx| input.focus(window, cx));
+                            }
+                            cx.notify();
+                        })),
+                ),
             )
             .when(expanded, |controls| {
                 controls.child(
@@ -567,6 +572,6 @@ impl LauncherView {
                     ),
                 )
             });
-        self.settings_rows_card([self.settings_stack_row(title, description, controls)])
+        self.settings_rows([self.settings_stack_row(title, description, controls)])
     }
 }

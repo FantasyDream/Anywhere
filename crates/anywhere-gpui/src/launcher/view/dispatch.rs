@@ -37,6 +37,10 @@ impl LauncherView {
     }
 
     pub(super) fn activate_selection(&mut self, cx: &mut Context<Self>) {
+        if self.compact_home() {
+            self.expand_home(cx);
+            return;
+        }
         if self.model.object_actions_active
             && self.object_panel.as_ref().is_some_and(|panel| !panel.ready)
         {
@@ -138,13 +142,10 @@ impl LauncherView {
                 self.open_screen(Screen::FileSearch, window, cx);
             }
             anywhere_protocol::HostView::WebPlugin { invocation_id } => {
-                self.close_web_surface(cx);
-                self.web_surface.invocation_id = Some(invocation_id.clone());
-                self.open_screen(Screen::WebTool, window, cx);
-                if let Some(live) = self.live.clone() {
-                    let receiver = live.open_web_document(invocation_id, None);
-                    self.poll_web_document(receiver, cx);
-                }
+                self.drop_web_host_interaction(cx);
+                self.web_surface.unsupported_tool =
+                    Some((invocation_id, l10n::web_host_disabled_notice(self.locale)));
+                self.open_screen(Screen::UnsupportedTool, window, cx);
             }
             anywhere_protocol::HostView::WebList { invocation_id } => {
                 self.open_web_list(invocation_id, window, cx);

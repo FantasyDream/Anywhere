@@ -132,15 +132,6 @@ pub use anywhere_core::application::web_plugins::WebPackageReview;
 pub use anywhere_protocol::native_plugin::NativeCommand as NativePackageCommand;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct WebDocument {
-    pub handle: String,
-    pub origin: String,
-    pub entry: String,
-    pub title: String,
-    pub builtin: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PluginWorkspace {
     pub invocation_id: String,
     pub session_id: u32,
@@ -160,6 +151,7 @@ pub struct PluginWorkspace {
     pub output_spans: Vec<PluginWorkspaceSpan>,
     pub count: Option<u32>,
     pub diagnostics: Vec<PluginWorkspaceDiagnostic>,
+    pub blocks: Vec<anywhere_protocol::native_bridge::NativeBlock>,
     pub busy_action_id: Option<String>,
     pub composing: bool,
     pub edited: bool,

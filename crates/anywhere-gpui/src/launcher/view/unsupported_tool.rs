@@ -9,7 +9,7 @@ impl LauncherView {
             return self
                 .render_page_shell(
                     l10n::tool_access_changed(self.locale).into(),
-                    "".into(),
+                    SharedString::default(),
                     None,
                     self.empty_page_state(l10n::reopen_tool_after_access_change(self.locale), None),
                     cx,
@@ -24,25 +24,26 @@ impl LauncherView {
             .unsupported_tool
             .clone()
             .unwrap_or_else(|| ("unknown".to_owned(), String::new()));
-        let title = l10n::unsupported_tool(self.locale);
+        let scale = self.reading_scale();
         let description = l10n::unsupported_tool_description(self.locale);
         let mut sections = div()
-            .stack_vertical(metrics::SPACE_MD)
-            .p(px(metrics::SPACE_LG))
+            .w_full()
+            .min_w_0()
+            .stack_vertical(metrics::SPACE_LG)
+            .px(px(metrics::SPACE_XL))
+            .py(px(metrics::SPACE_XL))
             .child(
                 div()
-                    .text_size(px(metrics::BODY_SIZE))
+                    .body_text_scaled(scale)
                     .text_color(theme::secondary())
                     .child(description),
             )
             .child(
                 div()
-                    .rounded(px(metrics::CONTROL_RADIUS))
-                    .p(px(metrics::SPACE_MD))
-                    .stack_vertical(metrics::SPACE_SM)
+                    .stack_vertical(metrics::SPACE_XS)
                     .child(
                         div()
-                            .text_size(px(metrics::CAPTION_SIZE))
+                            .caption_text_scaled(scale)
                             .text_color(theme::muted())
                             .child(l10n::tool_id(self.locale)),
                     )
@@ -51,7 +52,7 @@ impl LauncherView {
                             .min_w(px(0.))
                             .whitespace_normal()
                             .font_family(crate::platform::mono_font_family())
-                            .text_size(px(metrics::CAPTION_SIZE))
+                            .body_text_scaled(scale)
                             .text_color(theme::primary())
                             .child(id),
                     ),
@@ -59,12 +60,10 @@ impl LauncherView {
         if !input.is_empty() {
             sections = sections.child(
                 div()
-                    .rounded(px(metrics::CONTROL_RADIUS))
-                    .p(px(metrics::SPACE_MD))
-                    .stack_vertical(metrics::SPACE_SM)
+                    .stack_vertical(metrics::SPACE_XS)
                     .child(
                         div()
-                            .text_size(px(metrics::CAPTION_SIZE))
+                            .caption_text_scaled(scale)
                             .text_color(theme::muted())
                             .child(l10n::input_label(self.locale)),
                     )
@@ -75,7 +74,7 @@ impl LauncherView {
                             .min_w(px(0.))
                             .whitespace_normal()
                             .font_family(crate::platform::mono_font_family())
-                            .text_size(px(metrics::CAPTION_SIZE))
+                            .body_text_scaled(scale)
                             .text_color(theme::primary())
                             .child(input),
                     ),
@@ -91,7 +90,7 @@ impl LauncherView {
             .child(sections)
             .vertical_scrollbar(&self.scrolls.unsupported_tool);
         self.render_page_shell(
-            SharedString::from(title),
+            SharedString::from(l10n::unsupported_tool(self.locale)),
             SharedString::from(l10n::native_destination_unavailable(self.locale)),
             None,
             content.into_any_element(),

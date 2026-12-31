@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::design_tokens::desktop;
 
 impl LauncherView {
     pub(in crate::launcher::view) fn general_settings(
@@ -27,16 +28,18 @@ impl LauncherView {
         let theme = self.theme_settings(window, cx);
         let language = self.language_settings(cx);
         let text_scale = self.text_scale_settings(cx);
-        self.settings_rows_card([
-            theme,
-            language,
-            text_scale,
-            self.settings_row_bare(
-                l10n::open_at_login(self.locale),
-                login_error.unwrap_or_else(|| l10n::open_at_login_description(self.locale)),
-                login_controls,
-            ),
-        ])
+        div()
+            .stack_vertical(metrics::SPACE_LG)
+            .child(self.settings_rows([theme]))
+            .child(self.settings_rows([
+                language,
+                text_scale,
+                self.settings_row_bare(
+                    l10n::open_at_login(self.locale),
+                    login_error.unwrap_or_else(|| l10n::open_at_login_description(self.locale)),
+                    login_controls,
+                ),
+            ]))
     }
 
     fn text_scale_settings(&self, cx: &Context<Self>) -> Div {
@@ -65,14 +68,11 @@ impl LauncherView {
         const SWATCH_HEIGHT: f32 = 56.0;
         const SWATCH_SPLIT_WIDTH: f32 = 1.0;
 
-        let light_bg = gpui_kit::hsla(0.0, 0.0, 0.97, 1.0);
-        let light_card = gpui_kit::hsla(0.0, 0.0, 1.0, 1.0);
-        let light_bar = gpui_kit::hsla(0.0, 0.0, 0.72, 1.0);
-        let dark_bg = gpui_kit::hsla(0.61, 0.14, 0.13, 1.0);
-        let dark_card = gpui_kit::hsla(0.61, 0.12, 0.18, 1.0);
-        let dark_bar = gpui_kit::hsla(0.61, 0.10, 0.42, 1.0);
-        let accent_bar = theme::accent();
-        let half_preview = |bg, card, bar| {
+        let half_preview = |palette: desktop::DesktopPalette| {
+            let bg = theme::token(palette.window);
+            let card = theme::token(palette.elevated);
+            let bar = theme::token(palette.muted).opacity(0.45);
+            let accent_bar = theme::token(palette.accent_fill);
             div()
                 .flex_1()
                 .h_full()
@@ -123,16 +123,16 @@ impl LauncherView {
             .flex();
         match mode {
             UiTheme::System => frame
-                .child(half_preview(light_bg, light_card, light_bar))
+                .child(half_preview(desktop::LIGHT))
                 .child(
                     div()
                         .w(px(SWATCH_SPLIT_WIDTH))
                         .h_full()
                         .bg(theme::divider()),
                 )
-                .child(half_preview(dark_bg, dark_card, dark_bar)),
-            UiTheme::Light => frame.child(half_preview(light_bg, light_card, light_bar)),
-            UiTheme::Dark => frame.child(half_preview(dark_bg, dark_card, dark_bar)),
+                .child(half_preview(desktop::DARK)),
+            UiTheme::Light => frame.child(half_preview(desktop::LIGHT)),
+            UiTheme::Dark => frame.child(half_preview(desktop::DARK)),
         }
     }
 
@@ -156,7 +156,7 @@ impl LauncherView {
         let available_cards_w = (viewport_w
             - sidebar_w
             - 2.0 * metrics::SPACE_XL
-            - 2.0 * metrics::SPACE_MD
+            - 2.0 * metrics::SPACE_LG
             - 2.0 * metrics::DIVIDER_WIDTH)
             .max(0.0);
         let required_cards_w =
@@ -232,7 +232,7 @@ impl LauncherView {
                 .track_focus(&controls.theme_focus[idx])
                 .tab_stop(!saving && active)
                 .p(px(metrics::SPACE_XS))
-                .rounded(px(metrics::CARD_RADIUS))
+                .rounded(px(metrics::CONTROL_RADIUS))
                 .overflow_hidden()
                 .border(px(if active {
                     SELECTED_BORDER_WIDTH
@@ -240,9 +240,9 @@ impl LauncherView {
                     metrics::DIVIDER_WIDTH
                 }))
                 .border_color(if active {
-                    theme::accent()
+                    theme::selection_outline()
                 } else {
-                    theme::divider()
+                    theme::transparent()
                 })
                 .focus_visible(|style| {
                     style
@@ -250,7 +250,7 @@ impl LauncherView {
                         .border_color(theme::primary())
                 })
                 .bg(if active {
-                    theme::elevated_surface()
+                    theme::selection_fill()
                 } else {
                     theme::transparent()
                 })

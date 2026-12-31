@@ -23,23 +23,7 @@ impl LauncherView {
             .flex()
             .flex_col()
             .child(self.render_web_list_results(cx))
-            .child(self.render_web_list_footer(cx))
             .into_any_element();
-        let has_actions = self.web_list.model.primary_action().is_some()
-            && self
-                .web_list
-                .model
-                .selected_item()
-                .is_some_and(|item| item.actions.len() > 1);
-        let trailing = has_actions.then(|| {
-            components::page_actions_button(
-                "web-list-page-actions",
-                l10n::actions(self.locale),
-                self.web_list.model.actions_open,
-            )
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_web_list_actions(cx)))
-            .into_any_element()
-        });
         let page = self
             .render_page_shell_with_trailing(
                 SharedString::from(title),
@@ -48,60 +32,12 @@ impl LauncherView {
                     .editor()
                     .map(|input| (input, "web-list-search", placeholder)),
                 content,
-                trailing,
+                None,
                 cx,
             )
             .into_any_element();
         self.render_tool_surface("web-list-surface", "WebList", page, panel, cx)
             .into_any_element()
-    }
-
-    fn render_web_list_footer(&self, cx: &mut Context<Self>) -> AnyElement {
-        let scale = self.reading_scale();
-        let count = self.web_list.model.items.len();
-        let left = div()
-            .text_size(px(metrics::LABEL_SIZE * scale))
-            .text_color(theme::secondary())
-            .child(l10n::file_found_count(self.locale, count as i64))
-            .into_any_element();
-        let primary = self.web_list.model.primary_action();
-        let primary_label = primary
-            .map(|action| action.title.clone())
-            .unwrap_or_else(|| l10n::copy(self.locale));
-        let copy_desc = components::ActionDescriptor::new("web-list-footer-primary", primary_label)
-            .shortcut("↵")
-            .enabled(primary.is_some());
-        let has_actions = self
-            .web_list
-            .model
-            .selected_item()
-            .is_some_and(|item| item.actions.len() > 1);
-        let actions_desc = components::ActionDescriptor::new(
-            "web-list-footer-actions",
-            l10n::actions(self.locale),
-        )
-        .shortcut(crate::platform::primary_shortcut_label("K"))
-        .enabled(has_actions);
-        let right = div()
-            .flex()
-            .items_center()
-            .gap(px(metrics::SPACE_XS))
-            .child(
-                components::footer_action_button(&copy_desc, true, false, scale).on_click(
-                    cx.listener(|this, _, _, cx| {
-                        this.run_web_list_primary_action(cx);
-                    }),
-                ),
-            )
-            .child(components::footer_divider())
-            .child(
-                components::footer_action_button(&actions_desc, false, false, scale).on_click(
-                    cx.listener(|this, _, _, cx| {
-                        this.toggle_web_list_actions(cx);
-                    }),
-                ),
-            );
-        components::footer_bar("web-list-footer", left, right).into_any_element()
     }
 
     fn render_web_list_results(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -128,7 +64,6 @@ impl LauncherView {
             self.render_scrollable_uniform_list(
                 "web-list-results",
                 self.web_list.model.items.len(),
-                metrics::LIST_PADDING_X,
                 &self.web_list.scroll,
                 cx,
                 Self::render_web_list_row,
@@ -160,42 +95,43 @@ impl LauncherView {
             .title(title.clone())
             .title_tooltip(title)
             .title_highlight_query(self.web_list.model.query.clone());
-        if let Some(subtitle) = &item.subtitle {
-            let sub = SharedString::from(subtitle.clone());
+        let badge = item.badge.as_deref().filter(|badge| !badge.is_empty());
+        let raw_subtitle = item.subtitle.as_deref().unwrap_or("");
+        let subtitle = badge
+            .and_then(|badge| {
+                raw_subtitle
+                    .strip_prefix(&format!("{badge} · "))
+                    .or_else(|| raw_subtitle.strip_prefix(&format!("{badge} ·")))
+                    .map(str::trim)
+                    .filter(|rest| !rest.is_empty())
+            })
+            .unwrap_or(raw_subtitle);
+        if !subtitle.is_empty() {
+            let sub = SharedString::from(subtitle.to_owned());
             row = row.subtitle(sub.clone()).subtitle_tooltip(sub);
         }
-        if let Some(badge) = &item.badge {
-            row = row.source_label(SharedString::from(badge.clone()));
+        if let Some(badge) = badge.filter(|badge| *badge != subtitle) {
+            row = row.source_label(SharedString::from(badge.to_owned()));
         }
-        if selected {
-            if let Some(primary) = item.actions.first() {
-                let click_item = item.id.clone();
-                let click_action = primary.id.clone();
-                let select_id = item.id.clone();
-                row = row.trailing(self.render_row_primary_action(
-                    format!("web-list-primary-{item_id}"),
-                    primary.title.clone(),
-                    move |this, _, _, cx| {
-                        if this
-                            .web_list
-                            .model
-                            .select_rendered_item(revision, index, &select_id)
-                        {
-                            this.execute_web_list_item_action(
-                                click_item.clone(),
-                                click_action.clone(),
-                                cx,
-                            );
-                        }
-                    },
-                    cx,
-                ));
-            }
+        if selected && item.actions.len() > 1 {
+            let select_id = item.id.clone();
+            row = row.trailing(self.render_row_actions_shortcut(
+                format!("web-list-actions-{item_id}"),
+                move |this, _, _, cx| {
+                    if this
+                        .web_list
+                        .model
+                        .select_rendered_item(revision, index, &select_id)
+                    {
+                        this.toggle_web_list_actions(cx);
+                    }
+                },
+                cx,
+            ));
         }
         let select_id = item.id.clone();
         let double_id = item.id.clone();
         row.build()
-            .font_family(crate::platform::mono_font_family())
             .on_click(cx.listener(move |this, _, _, cx| {
                 if this
                     .web_list

@@ -31,9 +31,7 @@ TOOLS = [
 ]
 
 
-def package(executable: Path,
-            tools_dir: Path,
-            legacy_webview: bool = False) -> tuple[Path, Path]:
+def package(executable: Path, tools_dir: Path) -> tuple[Path, Path]:
     executable = executable.resolve(strict=True)
     require_windows_x64(executable)
     tools_dir = tools_dir.resolve(strict=True)
@@ -69,14 +67,13 @@ def package(executable: Path,
         'commit': commit,
         'source_dirty': dirty,
         'executable_sha256': sha256(executable),
-        'webview_free': not legacy_webview,
+        'webview_free': True,
         'features': [
             'deterministic-fixtures',
             'measurement-tools',
             'isolated-data-launcher',
             'package-self-test',
             'source-provenance',
-            *(('legacy-webview',) if legacy_webview else ()),
         ],
         'tools': TOOLS,
     }
@@ -133,16 +130,9 @@ def main() -> None:
         type=Path,
         default=ROOT / 'target/x86_64-pc-windows-msvc/release/examples',
     )
-    parser.add_argument(
-        '--legacy-webview',
-        action='store_true',
-        help=
-        'Record that the executable was built with --features legacy-webview',
-    )
     args = parser.parse_args()
     try:
-        archive, checksum = package(args.executable, args.tools_dir,
-                                    args.legacy_webview)
+        archive, checksum = package(args.executable, args.tools_dir)
         print(archive)
         print(checksum)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:

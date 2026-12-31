@@ -162,6 +162,7 @@ pub enum NativeHostError {
     TooLarge,
     Cancelled,
     QuotaExceeded,
+    Timeout,
     StorageUnavailable,
     HostFailure,
 }
@@ -175,6 +176,7 @@ impl NativeHostError {
             Self::TooLarge => "TOO_LARGE",
             Self::Cancelled => "CANCELLED",
             Self::QuotaExceeded => "QUOTA_EXCEEDED",
+            Self::Timeout => "TIMEOUT",
             Self::StorageUnavailable => "STORAGE_UNAVAILABLE",
             Self::HostFailure => "HOST_FAILURE",
         }

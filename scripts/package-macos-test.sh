@@ -56,10 +56,13 @@ trap 'rm -rf "$SCRATCH"' EXIT
 TEST_APP="$SCRATCH/$TEST_APP_NAME"
 ditto "$APP" "$TEST_APP"
 QA="$TEST_APP/Contents/Resources/QA"
-mkdir -p "$QA/desktop-acceptance" "$SCRATCH/tools"
+mkdir -p "$QA/desktop-acceptance" "$SCRATCH/tools" "$TEST_APP/Contents/Helpers"
+cargo build --manifest-path scripts/macos-tools/Cargo.toml --target-dir scripts/macos-tools/target \
+  --locked --release --bin mac-desktop
+cp scripts/macos-tools/target/release/mac-desktop "$TEST_APP/Contents/Helpers/"
+codesign --force --sign "$SIGN_IDENTITY" "$TEST_APP/Contents/Helpers/mac-desktop"
 for required in \
   "$ROOT/scripts/desktop-acceptance/run.py" \
-  "$ROOT/scripts/desktop-acceptance/MacDesktop.swift" \
   "$ROOT/scripts/test-package/README.md" \
   "$ROOT/scripts/test-package/fixtures.py" \
   "$ROOT/scripts/test-package/self_test.py" \
@@ -70,7 +73,6 @@ for required in \
   fi
 done
 cp "$ROOT/scripts/desktop-acceptance/run.py" \
-  "$ROOT/scripts/desktop-acceptance/MacDesktop.swift" \
   "$QA/desktop-acceptance/"
 cp "$ROOT/scripts/test-package/README.md" \
   "$ROOT/scripts/test-package/fixtures.py" \

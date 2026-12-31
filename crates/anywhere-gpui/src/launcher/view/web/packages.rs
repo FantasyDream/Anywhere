@@ -118,6 +118,10 @@ impl LauncherView {
         entries
     }
 
+    pub(in crate::launcher::view) fn package_entry_count(&self) -> usize {
+        self.all_package_entries().len()
+    }
+
     pub(super) fn all_package_selected_index(
         &self,
         entries: &[(PackageTab, usize, PackageRow<'_>)],
@@ -171,14 +175,46 @@ impl LauncherView {
 
     fn current_package(&self, target: &PackageTarget) -> Option<PackageRow<'_>> {
         if self.screen != Screen::WebPackages
-            || self.web_surface.package_tab != target.tab
             || self.web_surface.review.is_some()
             || self.web_surface.native.review.is_some()
         {
             return None;
         }
-        self.selected_package(target.tab)
-            .filter(|p| p.id == target.id && p.installation == (&target.source, &target.digest))
+        let package = match self.web_surface.package_tab {
+            PackageTab::All => {
+                let entries = self.all_package_entries();
+                let index = self.all_package_selected_index(&entries);
+                let (source_tab, _, package) = entries.get(index)?;
+                if *source_tab != target.tab {
+                    return None;
+                }
+                *package
+            }
+            tab if tab == target.tab => self.selected_package(tab)?,
+            _ => return None,
+        };
+        (package.id == target.id && package.installation == (&target.source, &target.digest))
+            .then_some(package)
+    }
+
+    fn selected_package_open_action(&self, tab: PackageTab) -> Option<(PackageTarget, String)> {
+        let (source_tab, package) = match tab {
+            PackageTab::All => {
+                let entries = self.all_package_entries();
+                let index = self.all_package_selected_index(&entries);
+                let (source_tab, _, package) = entries.get(index)?;
+                (*source_tab, *package)
+            }
+            PackageTab::Native | PackageTab::Web => {
+                let (index, _) = self.package_selection(tab);
+                (tab, self.package_at(tab, index)?)
+            }
+        };
+        if source_tab == PackageTab::All {
+            return None;
+        }
+        let action_id = package.open_action_id?;
+        Some((package.target(source_tab), action_id.to_owned()))
     }
 
     fn render_package_row(
@@ -259,26 +295,24 @@ impl LauncherView {
                             scale,
                         ))
                     })
-                    .when(!selected, |row| {
-                        row.child(components::status_badge_scaled(
-                            if package_enabled {
-                                l10n::enabled(self.locale)
-                            } else {
-                                l10n::disabled(self.locale)
-                            },
-                            badge_ink(if package_enabled {
-                                theme::success()
-                            } else {
-                                theme::secondary()
-                            }),
-                            if package_enabled {
-                                IconName::Check
-                            } else {
-                                IconName::Minus
-                            },
-                            scale,
-                        ))
-                    }),
+                    .child(components::status_badge_scaled(
+                        if package_enabled {
+                            l10n::enabled(self.locale)
+                        } else {
+                            l10n::disabled(self.locale)
+                        },
+                        badge_ink(if package_enabled {
+                            theme::success()
+                        } else {
+                            theme::secondary()
+                        }),
+                        if package_enabled {
+                            IconName::Check
+                        } else {
+                            IconName::Minus
+                        },
+                        scale,
+                    )),
             );
         let row = if render_tab != PackageTab::All
             && selected
@@ -290,12 +324,12 @@ impl LauncherView {
                 l10n::enable_action(self.locale)
             };
             let target = package.target(source_tab);
-            let toggle_button = components::row_action_button_scaled(
-                SharedString::from(format!("{prefix}-toggle-{}", package.id)),
-                toggle_label.clone(),
-                scale,
-            )
-            .test_support()
+            let toggle_button = components::flat_pill_button(SharedString::from(format!(
+                "{prefix}-toggle-{}",
+                package.id
+            )))
+            .small()
+            .label(toggle_label)
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 if this
@@ -304,8 +338,7 @@ impl LauncherView {
                 {
                     this.toggle_selected_package(source_tab, cx);
                 }
-            }))
-            .child(toggle_label);
+            }));
             row.trailing(
                 div()
                     .id(format!("{prefix}-toggle-slot-{}", package.id))
@@ -354,20 +387,22 @@ impl LauncherView {
                 .as_ref()
                 .map(|r| self.render_package_review(self.web_review_view(r), cx)),
         };
-        let body = review.unwrap_or_else(|| {
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h_0()
-                .child(self.render_package_manager_tabs(cx))
-                .child(self.render_package_list(tab, cx))
-        });
+        let body = review
+            .map(|review| review.into_any_element())
+            .unwrap_or_else(|| {
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .child(self.render_package_manager_tabs(cx))
+                    .child(self.render_package_list(tab, cx))
+                    .into_any_element()
+            });
         let page = self.render_page_shell(
             SharedString::from(l10n::tools(self.locale)),
             SharedString::default(),
             None,
-            body.into_any_element(),
+            body,
             cx,
         );
         let confirmation = self.render_uninstall_confirmation(tab, cx);
@@ -507,6 +542,11 @@ impl LauncherView {
                 .flex()
                 .justify_end()
                 .gap(px(metrics::SPACE_SM))
+                .items_center()
+                .child(components::dialog_navigation_hint(
+                    self.locale,
+                    self.reading_scale(),
+                ))
                 .child(
                     Button::new(if native {
                         "native-uninstall-cancel"
@@ -515,7 +555,9 @@ impl LauncherView {
                     })
                     .secondary()
                     .track_focus(&package_focus.confirm_cancel_focus)
+                    .accessibility_label(l10n::cancel(self.locale))
                     .label(l10n::cancel(self.locale))
+                    .child(components::keycap_scaled("Esc", self.reading_scale()))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.close_uninstall_prompt(tab, window, cx);
                     })),
@@ -527,13 +569,16 @@ impl LauncherView {
                         "web-uninstall-confirm"
                     })
                     .danger()
+                    .rounded(px(metrics::PILL_RADIUS))
+                    .border(px(metrics::CONTROL_BORDER_WIDTH))
+                    .border_color(theme::danger())
                     .track_focus(&package_focus.confirm_accept_focus)
                     .label(l10n::remove(self.locale))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.confirm_uninstall(tab, &id, window, cx);
                     })),
                 ),
-            1.0,
+            self.reading_scale(),
         ))
     }
 
@@ -546,11 +591,13 @@ impl LauncherView {
             .id("package-manager-tabs")
             .test_support()
             .flex_none()
-            .row_centered(metrics::SPACE_XS)
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap(px(metrics::SPACE_XS))
             .px(px(metrics::SPACE_MD))
-            .py(px(metrics::SPACE_SM))
-            .border_b(px(metrics::DIVIDER_WIDTH))
-            .border_color(theme::divider())
+            .py(px(metrics::SPACE_LG))
+            .bg(theme::sidebar_surface())
             .child(tab_chip(
                 "package-tab-all",
                 l10n::all_packages_filter(self.locale),
@@ -575,120 +622,136 @@ impl LauncherView {
         selected_target: Option<(PackageTab, &PackageTarget)>,
         selected: Option<&PackageRow<'_>>,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> AnyElement {
         let native = tab == PackageTab::Native;
-        div()
-            .px(px(metrics::SPACE_MD))
-            .py(px(metrics::SPACE_SM))
-            .border_t(px(metrics::DIVIDER_WIDTH))
-            .border_color(theme::divider())
-            .row_centered(metrics::SPACE_SM)
-            .child(
-                Button::new(match tab {
-                    PackageTab::All => "import-all-package",
-                    PackageTab::Native => "import-native-package",
-                    PackageTab::Web => "import-web-package",
-                })
-                .secondary()
-                .label(l10n::import_package(self.locale))
-                .disabled(self.web_surface.review_loading || self.web_surface.review_approving)
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    let dialog = rfd::AsyncFileDialog::new()
-                        .set_title(if native {
-                            l10n::import_local_native_plugin(this.locale)
-                        } else {
-                            l10n::import_local_web_tool(this.locale)
-                        })
-                        .add_filter("Anywhere plugin", &["awplugin"])
-                        .set_parent(window);
-                    cx.spawn(async move |this, cx| {
-                        let Some(file) = dialog.pick_file().await else {
-                            return;
-                        };
-                        this.update(cx, |this, cx| {
-                            this.inspect_package(file.path().to_owned(), cx);
-                        })
-                        .ok();
+        let import_label = l10n::import_package(self.locale);
+        let import_id = match tab {
+            PackageTab::All => "import-all-package",
+            PackageTab::Native => "import-native-package",
+            PackageTab::Web => "import-web-package",
+        };
+        let import = components::flat_pill_button(import_id)
+            .small()
+            .label(import_label.clone())
+            .disabled(self.web_surface.review_loading || self.web_surface.review_approving)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                let dialog = rfd::AsyncFileDialog::new()
+                    .set_title(if native {
+                        l10n::import_local_native_plugin(this.locale)
+                    } else {
+                        l10n::import_local_web_tool(this.locale)
                     })
-                    .detach();
-                })),
-            )
-            .child(div().flex_1())
-            .when_some(
-                selected_target.filter(|_| tab == PackageTab::All),
-                |row, (source_tab, _)| {
-                    row.child(
-                        Button::new("manage-selected-package-tab")
-                            .secondary()
-                            .label(l10n::manage_web_tools(self.locale))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if let Some((st, source_index)) = this.selected_all_package_source()
-                                {
-                                    match st {
-                                        PackageTab::Native => {
-                                            this.web_surface.native.model.selected = source_index;
-                                        }
-                                        PackageTab::Web => {
-                                            this.web.selected = source_index;
-                                        }
-                                        PackageTab::All => {}
-                                    }
-                                    this.switch_package_tab(st, cx);
-                                } else {
-                                    this.switch_package_tab(source_tab, cx);
+                    .add_filter("Anywhere plugin", &["awplugin"])
+                    .set_parent(window);
+                cx.spawn(async move |this, cx| {
+                    let Some(file) = dialog.pick_file().await else {
+                        return;
+                    };
+                    this.update(cx, |this, cx| {
+                        this.inspect_package(file.path().to_owned(), cx);
+                    })
+                    .ok();
+                })
+                .detach();
+            }));
+        let mut actions = div().row_centered(metrics::SPACE_XS);
+        if let Some((source_tab, _)) = selected_target.filter(|_| tab == PackageTab::All) {
+            actions = actions.child(
+                components::flat_pill_button("manage-selected-package-tab")
+                    .small()
+                    .label(l10n::manage_web_tools(self.locale))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some((st, source_index)) = this.selected_all_package_source() {
+                            match st {
+                                PackageTab::Native => {
+                                    this.web_surface.native.model.selected = source_index;
                                 }
-                            })),
-                    )
-                },
-            )
-            .when_some(
-                selected
-                    .filter(|_| tab != PackageTab::All)
-                    .and_then(|p| p.open_action_id.map(|id| (p.target(tab), id.to_owned()))),
-                |row, (target, action_id)| {
-                    row.child(
-                        Button::new(if native {
-                            "open-installed-native-plugin"
+                                PackageTab::Web => {
+                                    this.web.selected = source_index;
+                                }
+                                PackageTab::All => {}
+                            }
+                            this.switch_package_tab(st, cx);
                         } else {
-                            "open-installed-plugin"
-                        })
-                        .secondary()
-                        .label(l10n::open_approved_tool(self.locale))
-                        .disabled(self.settings_dirty(cx) || self.settings_editor.model.saving)
-                        .on_click(cx.listener(
-                            move |this, _, window, cx| {
-                                if this.current_package(&target).and_then(|p| p.open_action_id)
-                                    != Some(action_id.as_str())
-                                    || this.settings_dirty(cx)
-                                    || this.settings_editor.model.saving
-                                {
-                                    return;
-                                }
-                                this.retire_package_review();
-                                this.settings_editor.dismiss_on_done = false;
-                                this.screen = Screen::Launcher;
-                                crate::platform::configure_main_window_after_update(PRODUCT_NAME);
-                                this.activate_action_shortcut(
-                                    crate::host::ActionShortcutBinding {
-                                        action_id: action_id.clone(),
-                                        title: String::new(),
-                                        shortcut: String::new(),
-                                        global: false,
-                                        routes: Vec::new(),
-                                    },
-                                    window,
-                                    cx,
-                                );
-                            },
-                        )),
-                    )
-                },
-            )
-            .children(
-                selected
-                    .filter(|package| tab != PackageTab::All && !package.builtin)
-                    .map(|package| self.package_menu(tab, *package, cx)),
-            )
+                            this.switch_package_tab(source_tab, cx);
+                        }
+                    })),
+            );
+        }
+        if let Some((target, action_id)) = self.selected_package_open_action(tab) {
+            let open_label = l10n::open_approved_tool(self.locale);
+            let open_shortcut = crate::platform::primary_shortcut_label("Enter");
+            let open_native = target.tab == PackageTab::Native;
+            actions = actions.child(
+                components::flat_primary_pill_button(if open_native {
+                    "open-installed-native-plugin"
+                } else {
+                    "open-installed-plugin"
+                })
+                .small()
+                .accessibility_label(l10n::shortcut_hint(
+                    self.locale,
+                    &open_label,
+                    &open_shortcut,
+                ))
+                .label(open_label)
+                .child(
+                    div()
+                        .text_size(px(metrics::KEYCAP_FONT_SIZE * self.reading_scale()))
+                        .child(open_shortcut),
+                )
+                .disabled(self.settings_dirty(cx) || self.settings_editor.model.saving)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.open_installed_package_action(&target, &action_id, window, cx);
+                })),
+            );
+        }
+        if let Some(package) = selected.filter(|package| tab != PackageTab::All && !package.builtin)
+        {
+            actions = actions.child(self.package_menu(tab, *package, cx));
+        }
+        components::footer_bar("web-packages-footer", import, actions).into_any_element()
+    }
+
+    pub(super) fn open_selected_package_action(
+        &mut self,
+        tab: PackageTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some((target, action_id)) = self.selected_package_open_action(tab) {
+            self.open_installed_package_action(&target, &action_id, window, cx);
+        }
+    }
+
+    fn open_installed_package_action(
+        &mut self,
+        target: &PackageTarget,
+        action_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.current_package(target).and_then(|p| p.open_action_id) != Some(action_id)
+            || self.settings_dirty(cx)
+            || self.settings_editor.model.saving
+        {
+            return;
+        }
+        self.retire_package_review();
+        self.settings_editor.dismiss_on_done = false;
+        self.screen = Screen::Launcher;
+        crate::platform::configure_main_window_after_update(PRODUCT_NAME);
+        self.activate_action_shortcut(
+            crate::host::ActionShortcutBinding {
+                action_id: action_id.to_owned(),
+                title: String::new(),
+                shortcut: String::new(),
+                global: false,
+                routes: Vec::new(),
+            },
+            window,
+            cx,
+        );
     }
 
     fn package_menu(
@@ -702,16 +765,19 @@ impl LauncherView {
         let rollback = package.rollback;
         let view = cx.weak_entity();
         let locale = self.locale;
-        Button::new(if native {
+        components::flat_pill_button(if native {
             "native-package-more"
         } else {
             "web-package-more"
         })
+        .small()
         .when_some(self.web_surface.package_focus(), |button, focus| {
             button.track_focus(&focus.package_more_focus)
         })
-        .ghost()
-        .label(l10n::more_actions(locale))
+        .icon(IconName::Ellipsis)
+        .label(l10n::actions(locale))
+        .accessibility_label(l10n::more_actions(locale))
+        .tooltip(l10n::more_actions(locale))
         .dropdown_caret(true)
         .dropdown_menu(move |mut menu, _, _| {
             if rollback {
@@ -931,12 +997,17 @@ impl LauncherView {
                     .flex_1()
                     .min_h_0()
                     .w_full()
+                    // Keep the measured viewport separate from the scrolling permission list.
                     .child(
                         div()
                             .size_full()
-                            .overflow_y_scrollbar()
+                            .id("package-permissions-scroll")
+                            .track_scroll(&self.scrolls.package_review)
+                            .overflow_y_scroll()
                             .child(self.render_package_review_body(&review)),
-                    ),
+                    )
+                    .relative()
+                    .vertical_scrollbar(&self.scrolls.package_review),
             )
             .child(self.render_package_review_footer(&review, cx))
     }
@@ -956,14 +1027,17 @@ impl LauncherView {
         div()
             .w_full()
             .min_w_0()
-            .p(px(metrics::SPACE_LG))
-            .stack_vertical(metrics::SPACE_MD)
+            .p(px(metrics::SPACE_XL))
+            .stack_vertical(metrics::SPACE_LG)
             .child(
                 div()
                     .flex()
                     .items_center()
                     .justify_between()
                     .gap(px(metrics::SPACE_MD))
+                    .pb(px(metrics::SPACE_MD))
+                    .border_b(px(metrics::DIVIDER_WIDTH))
+                    .border_color(theme::divider())
                     .child(
                         div()
                             .flex_1()
@@ -988,15 +1062,22 @@ impl LauncherView {
                             ),
                     )
                     .child(
-                        line(
-                            theme::secondary(),
-                            digest.chars().take(16).collect::<String>(),
-                        )
-                        .flex_none()
-                        .px(px(metrics::SPACE_SM))
-                        .py(px(metrics::ROW_INSET_Y_REGULAR))
-                        .rounded(px(metrics::BADGE_RADIUS))
-                        .font_family(crate::platform::mono_font_family()),
+                        div()
+                            .id("package-content-digest")
+                            .flex_none()
+                            .row_centered(metrics::SPACE_XS)
+                            .caption_text_scaled(scale)
+                            .text_color(theme::secondary())
+                            .tooltip(components::text_tooltip(format!("SHA-256\n{digest}")))
+                            .child(l10n::package_content_digest(self.locale))
+                            .child(
+                                div()
+                                    .font_family(crate::platform::mono_font_family())
+                                    .child(format!(
+                                        "{}…",
+                                        digest.chars().take(16).collect::<String>()
+                                    )),
+                            ),
                     ),
             )
     }
@@ -1006,6 +1087,56 @@ impl LauncherView {
         let line = |color: gpui_kit::Hsla, text: String| {
             div().body_text_scaled(scale).text_color(color).child(text)
         };
+        let note = |color: gpui_kit::Hsla, text: String| {
+            div()
+                .caption_text_scaled(scale)
+                .text_color(color)
+                .child(text)
+        };
+        let commands_section = div()
+            .stack_vertical(metrics::SPACE_XS)
+            .child(
+                line(
+                    theme::primary(),
+                    l10n::plugin_command_count(self.locale, &review.command_count.to_string()),
+                )
+                .font_weight(FontWeight::MEDIUM),
+            )
+            .when(!review.commands_text.is_empty(), |card| {
+                card.child(line(theme::secondary(), review.commands_text.clone()))
+            })
+            .when_some(review.runtime_summary.clone(), |card, summary| {
+                card.child(note(theme::muted(), summary))
+            });
+        let notices = div()
+            .pt(px(metrics::SPACE_MD))
+            .border_t(px(metrics::DIVIDER_WIDTH))
+            .border_color(theme::divider())
+            .stack_vertical(metrics::SPACE_XS)
+            .child(note(
+                theme::muted(),
+                l10n::plugin_execution_boundary(self.locale),
+            ))
+            .when(review.updating, |element| {
+                element.child(note(
+                    theme::warning(),
+                    l10n::this_replaces_the_installed_code_closes_its(self.locale),
+                ))
+            })
+            .when_some(review.same_version_enabled, |element, enabled| {
+                element.child(note(
+                    theme::muted(),
+                    if enabled {
+                        l10n::plugin_version_installed(self.locale)
+                    } else {
+                        l10n::plugin_version_disabled(self.locale)
+                    },
+                ))
+            })
+            .child(note(
+                theme::muted(),
+                l10n::approval_applies_to_this_package_digest(self.locale),
+            ));
         self.package_review_card(
             review.id,
             review.version,
@@ -1013,41 +1144,9 @@ impl LauncherView {
             review.digest,
             review.updating,
         )
-        .child(line(
-            theme::primary(),
-            l10n::plugin_command_count(self.locale, &review.command_count.to_string()),
-        ))
-        .when(!review.commands_text.is_empty(), |card| {
-            card.child(line(theme::secondary(), review.commands_text.clone()))
-        })
-        .when_some(review.runtime_summary.clone(), |card, summary| {
-            card.child(line(theme::secondary(), summary))
-        })
+        .child(commands_section)
         .child(self.render_review_permissions(review))
-        .child(line(
-            theme::secondary(),
-            l10n::plugin_execution_boundary(self.locale),
-        ))
-        .when(review.updating, |element| {
-            element.child(line(
-                theme::warning(),
-                l10n::this_replaces_the_installed_code_closes_its(self.locale),
-            ))
-        })
-        .when_some(review.same_version_enabled, |element, enabled| {
-            element.child(line(
-                theme::secondary(),
-                if enabled {
-                    l10n::plugin_version_installed(self.locale)
-                } else {
-                    l10n::plugin_version_disabled(self.locale)
-                },
-            ))
-        })
-        .child(line(
-            theme::secondary(),
-            l10n::approval_applies_to_this_package_digest(self.locale),
-        ))
+        .child(notices)
     }
 
     fn render_package_review_footer(
@@ -1057,6 +1156,11 @@ impl LauncherView {
     ) -> Div {
         let tab = review.tab;
         let approve_token = review.token.to_owned();
+        let approve_label = match review.same_version_enabled {
+            Some(false) => l10n::approve_and_enable(self.locale),
+            Some(true) => l10n::approve(self.locale),
+            None => l10n::approve_and_install(self.locale),
+        };
         let (cancel_id, approve_id) = match tab {
             PackageTab::Native => ("cancel-native-review", "approve-native-package"),
             PackageTab::Web | PackageTab::All => ("cancel-web-review", "approve-web-package"),
@@ -1073,21 +1177,23 @@ impl LauncherView {
             .justify_end()
             .gap(px(metrics::SPACE_SM))
             .child(
-                Button::new(cancel_id)
-                    .ghost()
+                components::flat_pill_button(cancel_id)
+                    .accessibility_label(l10n::cancel(self.locale))
                     .label(l10n::cancel(self.locale))
+                    .child(components::keycap_scaled("Esc", self.reading_scale()))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.cancel_web_package_review(window, cx);
                     })),
             )
             .child(
-                Button::new(approve_id)
-                    .primary()
-                    .label(match review.same_version_enabled {
-                        Some(false) => l10n::approve_and_enable(self.locale),
-                        Some(true) => l10n::approve(self.locale),
-                        None => l10n::approve_and_install(self.locale),
-                    })
+                components::flat_primary_pill_button(approve_id)
+                    .accessibility_label(approve_label.clone())
+                    .label(approve_label)
+                    .child(
+                        div()
+                            .text_size(px(metrics::KEYCAP_FONT_SIZE * self.reading_scale()))
+                            .child(crate::platform::primary_shortcut_label("Enter")),
+                    )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.approve_package_review(tab, approve_token.clone(), cx);
                     })),
@@ -1099,25 +1205,20 @@ impl LauncherView {
         let line = |color: gpui_kit::Hsla, text: String| {
             div().body_text_scaled(scale).text_color(color).child(text)
         };
-        let mut card = div()
-            .stack_vertical(metrics::SPACE_SM)
-            .child(
-                line(theme::primary(), l10n::requested_access(self.locale))
-                    .font_weight(FontWeight::MEDIUM),
-            )
-            .child(line(
+        let mut card = div().stack_vertical(metrics::SPACE_XS).child(
+            line(theme::primary(), l10n::requested_access(self.locale))
+                .font_weight(FontWeight::MEDIUM),
+        );
+        if review.permissions.is_empty() {
+            card = card.child(line(
                 theme::secondary(),
-                if review.permissions.is_empty() {
-                    l10n::no_host_permissions(self.locale)
-                } else {
-                    review
-                        .permissions
-                        .iter()
-                        .map(|permission| format!("• {permission}"))
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                },
+                l10n::no_host_permissions(self.locale),
             ));
+        } else {
+            for permission in &review.permissions {
+                card = card.child(line(theme::secondary(), format!("• {permission}")));
+            }
+        }
         if review.updating {
             card = card
                 .when(!review.added.is_empty(), |card| {

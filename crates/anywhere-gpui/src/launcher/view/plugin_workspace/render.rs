@@ -39,10 +39,9 @@ impl LauncherView {
         let can_open_standalone = workspace.can_open_standalone;
         let input_len = workspace.input.len();
         let output_len = workspace.output.as_ref().map_or(0, String::len);
-        let indentation = workspace.indentation;
-        let toolbar = self.render_plugin_workspace_toolbar(workspace, cx);
-        let feedback = self.render_plugin_workspace_feedback(workspace);
+        let toolbar = self.render_plugin_workspace_toolbar(window, workspace, cx);
         let panel = self.render_plugin_workspace_actions_panel(workspace, cx);
+        let footer = self.render_plugin_workspace_footer();
         let mut trailing = div().row_centered(metrics::SPACE_XS);
         if self.kind == ViewKind::Main && can_open_standalone && self.tool_windows.opening.is_none()
         {
@@ -50,6 +49,7 @@ impl LauncherView {
             trailing = trailing.child(
                 Button::new("plugin-workspace-open-window")
                     .ghost()
+                    .small()
                     .icon(IconName::ExternalLink)
                     .accessibility_label(label.clone())
                     .tooltip(label)
@@ -60,12 +60,14 @@ impl LauncherView {
         }
         trailing = trailing.child(
             components::page_refresh_button("plugin-workspace-reload", self.locale)
+                .small()
                 .on_click(cx.listener(|this, _, _, cx| this.plugin_workspace_reload(cx))),
         );
         let clear_label = l10n::clear(self.locale);
         trailing = trailing.child(
             Button::new("plugin-workspace-clear")
                 .ghost()
+                .small()
                 .icon(IconName::X)
                 .accessibility_label(clear_label.clone())
                 .tooltip(clear_label)
@@ -78,15 +80,14 @@ impl LauncherView {
                     l10n::actions(self.locale),
                     page_actions_open,
                 )
+                .small()
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.toggle_plugin_workspace_actions(window, cx)
                 })),
             );
         }
 
-        let footer = self.render_plugin_workspace_footer(workspace, indentation, cx);
-        let panes =
-            self.render_plugin_workspace_panes(window, input_len, output_len, indentation, cx);
+        let panes = self.render_plugin_workspace_panes(window, input_len, output_len, cx);
         let body = div()
             .id("plugin-workspace-body")
             .flex()
@@ -95,7 +96,6 @@ impl LauncherView {
             .min_h_0()
             .min_w_0()
             .child(toolbar)
-            .child(feedback)
             .child(panes)
             .child(footer)
             .into_any_element();
@@ -122,6 +122,7 @@ impl LauncherView {
 
     fn render_plugin_workspace_toolbar(
         &self,
+        window: &Window,
         workspace: &crate::host::PluginWorkspace,
         cx: &mut Context<Self>,
     ) -> gpui_kit::Stateful<Div> {
@@ -149,7 +150,7 @@ impl LauncherView {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px(metrics::CONTROL_RADIUS))
+                    .rounded(px(metrics::PILL_RADIUS))
                     .cursor_pointer()
                     .text_size(px(metrics::CONTROL_FONT_SIZE))
                     .font_weight(if selected {
@@ -158,7 +159,7 @@ impl LauncherView {
                         FontWeight::NORMAL
                     })
                     .bg(if selected {
-                        theme::editor_surface()
+                        theme::selected()
                     } else {
                         theme::transparent()
                     })
@@ -190,6 +191,13 @@ impl LauncherView {
                     .text_color(theme::muted())
                     .child(prefix.to_owned())
             });
+        let formula_focused = self.plugin_workspace_controls().is_some_and(|controls| {
+            controls
+                .formula
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+        });
         let formula = self
             .plugin_workspace_controls()
             .map(|controls| controls.formula.clone());
@@ -209,10 +217,16 @@ impl LauncherView {
         let disabled = self.plugin_workspace.model.composing
             || self.plugin_workspace.model.busy_action.is_some()
             || workspace.busy_action_id.is_some();
+        let supports_formula = workspace
+            .page
+            .modes
+            .iter()
+            .any(|mode| !mode.prefix.is_empty());
         let run_label = l10n::run(locale);
-        let run = Button::new("plugin-workspace-run")
-            .primary()
+        let run = components::flat_primary_pill_button("plugin-workspace-run")
             .small()
+            .border_1()
+            .border_color(theme::accent_ink().opacity(0.32))
             .icon(IconName::Play)
             .label(run_label.clone())
             .disabled(disabled)
@@ -224,11 +238,13 @@ impl LauncherView {
             ))
             .on_click(cx.listener(|this, _, _, cx| this.plugin_workspace_run_now(cx)));
 
-        let indent_label = workspace.indentation.to_string();
-        let indentation = Button::new("plugin-workspace-indentation")
-            .ghost()
+        let indent_label = if locale == Locale::Zh {
+            format!("{} 空格", workspace.indentation)
+        } else {
+            format!("{} sp", workspace.indentation)
+        };
+        let indentation = components::flat_pill_button("plugin-workspace-indentation")
             .small()
-            .icon(IconName::ListChecks)
             .label(indent_label.clone())
             .accessibility_label(indent_label)
             .on_click(cx.listener(|this, _, _, cx| this.plugin_workspace_toggle_indentation(cx)));
@@ -242,81 +258,29 @@ impl LauncherView {
             .px(px(metrics::SPACE_XL))
             .py(px(metrics::SPACE_MD))
             .child(mode_control)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(metrics::PLUGIN_WORKSPACE_CONTROLS_MIN_WIDTH))
-                    .row_centered(metrics::SPACE_XS)
-                    .rounded(px(metrics::CONTROL_RADIUS))
-                    .border(px(metrics::CONTROL_BORDER_WIDTH))
-                    .border_color(theme::control_border())
-                    .bg(theme::editor_surface())
-                    .px(px(metrics::SPACE_MD))
-                    .py(px(metrics::SPACE_XS))
-                    .children(prefix)
-                    .when_some(formula_editor, |row, editor| row.child(editor)),
-            )
-            .child(indentation)
+            .when(supports_formula, |bar| {
+                bar.child(
+                    div()
+                        .flex_1()
+                        .min_w(px(metrics::PLUGIN_WORKSPACE_CONTROLS_MIN_WIDTH))
+                        .row_centered(metrics::SPACE_XS)
+                        .rounded(px(metrics::PILL_RADIUS))
+                        .border(px(metrics::FIELD_FOCUS_BORDER_WIDTH))
+                        .border_color(if formula_focused {
+                            theme::focus_ring()
+                        } else {
+                            theme::divider()
+                        })
+                        .bg(theme::editor_surface())
+                        .px(px(metrics::SPACE_MD))
+                        .py(px(metrics::SPACE_XS))
+                        .children(prefix)
+                        .when_some(formula_editor, |row, editor| row.child(editor)),
+                )
+                .child(indentation)
+            })
+            .when(!supports_formula, |bar| bar.child(div().flex_1()))
             .child(run)
-    }
-
-    fn render_plugin_workspace_feedback(
-        &self,
-        workspace: &crate::host::PluginWorkspace,
-    ) -> AnyElement {
-        let locale = self.locale;
-        let (icon, color, message) = if let Some(error) = self.plugin_workspace.model.error.clone()
-        {
-            (IconName::CircleX, theme::danger(), error)
-        } else if self.plugin_workspace.model.compute_in_flight.is_some() {
-            (
-                IconName::LoaderCircle,
-                theme::accent(),
-                l10n::running(locale),
-            )
-        } else if let Some(feedback) = self.plugin_workspace.model.feedback.clone() {
-            (IconName::CircleCheck, theme::success(), feedback)
-        } else if let Some(diagnostic) = self.plugin_workspace.model.first_diagnostic() {
-            (
-                IconName::TriangleAlert,
-                theme::danger(),
-                format_diagnostic(diagnostic),
-            )
-        } else {
-            let detail = match workspace.count {
-                Some(count) => format!("{} {count}", l10n::results(locale)),
-                None => String::new(),
-            };
-            return div()
-                .id("plugin-workspace-feedback")
-                .test_support()
-                .role(gpui_kit::Role::Status)
-                .aria_label(detail.clone())
-                .h(px(metrics::SPACE_XL))
-                .px(px(metrics::SPACE_XL))
-                .flex()
-                .items_center()
-                .text_color(theme::muted())
-                .child(detail)
-                .into_any_element();
-        };
-        div()
-            .id("plugin-workspace-feedback")
-            .test_support()
-            .role(gpui_kit::Role::Status)
-            .aria_label(message.clone())
-            .h(px(metrics::SPACE_XL))
-            .px(px(metrics::SPACE_XL))
-            .row_centered(metrics::SPACE_XS)
-            .text_color(color)
-            .tooltip(components::text_tooltip(message.clone()))
-            .child(
-                Icon::new(icon)
-                    .size(px(metrics::ICON_SIZE))
-                    .text_color(color),
-            )
-            .child(div().min_w_0().truncate().caption_text().child(message))
-            .into_any_element()
     }
 
     fn render_plugin_workspace_panes(
@@ -324,28 +288,27 @@ impl LauncherView {
         window: &mut Window,
         input_len: usize,
         output_len: usize,
-        indentation: u8,
         cx: &mut Context<Self>,
     ) -> gpui_kit::Stateful<Div> {
         let locale = self.locale;
-        let source = self
+        let Some((source, output)) = self
             .plugin_workspace_controls()
-            .expect("controls initialized")
-            .source
-            .clone();
-        let output = self
-            .plugin_workspace_controls()
-            .expect("controls initialized")
-            .output
-            .clone();
+            .map(|controls| (controls.source.clone(), controls.output.clone()))
+        else {
+            return div()
+                .id("plugin-workspace-panes")
+                .flex()
+                .flex_1()
+                .min_h_0()
+                .min_w_0();
+        };
         let view = cx.weak_entity();
         let paste_source = source.clone();
         let source_editor = Textarea::new(&source)
             .accessibility_id("plugin-workspace-input")
             .aria_label(l10n::input(locale))
-            .appearance(true)
-            .bordered(true)
-            .bg(theme::editor_surface())
+            .appearance(false)
+            .bordered(false)
             .font_family(crate::platform::mono_font_family())
             .text_size(px(metrics::BODY_SIZE))
             .line_height(px(metrics::BODY_SIZE * metrics::BODY_LINE_HEIGHT))
@@ -373,6 +336,9 @@ impl LauncherView {
             .min_h_0()
             .w_full();
 
+        let copy_disabled = self.plugin_workspace.model.composing
+            || self.plugin_workspace.model.draft_sync_failed
+            || !self.plugin_workspace.model.is_idle();
         let copy_result = self
             .plugin_workspace
             .model
@@ -380,69 +346,51 @@ impl LauncherView {
             .cloned()
             .map(|action| {
                 let label = model::localized(&action.localized_titles, &action.title, locale);
-                Button::new("plugin-workspace-copy-result")
-                    .ghost()
+                let tooltip = action.shortcut.as_deref().map_or_else(
+                    || label.clone(),
+                    |shortcut| l10n::shortcut_hint(locale, &label, shortcut),
+                );
+                let action_id = action.id;
+                components::flat_primary_pill_button("plugin-workspace-copy-result")
                     .small()
+                    .border_1()
+                    .border_color(theme::accent_ink().opacity(0.32))
                     .icon(IconName::Copy)
                     .label(label.clone())
+                    .disabled(copy_disabled)
                     .accessibility_label(label)
+                    .tooltip(tooltip)
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.execute_plugin_workspace_action(action.id.clone(), cx)
+                        this.execute_plugin_workspace_action(action_id.clone(), cx)
                     }))
             });
 
-        let pane_header = |title: String, detail: String, dot_color: gpui_kit::Hsla| {
-            div()
-                .h(px(metrics::PLUGIN_WORKSPACE_HEADER_HEIGHT))
-                .flex_none()
-                .px(px(metrics::SPACE_MD))
-                .border_b(px(metrics::DIVIDER_WIDTH))
-                .border_color(theme::divider())
-                .row_centered(metrics::SPACE_SM)
-                .child(
-                    div()
-                        .size(px(metrics::DRAFT_INDICATOR_SIZE))
-                        .flex_none()
-                        .rounded(px(metrics::SELECTION_INDICATOR_WIDTH))
-                        .bg(dot_color),
-                )
-                .child(
-                    div()
-                        .caption_text()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme::secondary())
-                        .child(title),
-                )
-                .child(
-                    div()
-                        .caption_text()
-                        .text_color(theme::muted())
-                        .child(detail),
-                )
-        };
         let input_focused = source.read(cx).focus_handle(cx).is_focused(window);
         let output_focused = output.read(cx).focus_handle(cx).is_focused(window);
-        let input_lines = source.read(cx).value().as_ref().lines().count().max(1);
-        let output_lines = output.read(cx).value().as_ref().lines().count().max(1);
+        let input_lines = source.read(cx).value().as_ref().lines().count();
+        let output_lines = output.read(cx).value().as_ref().lines().count();
+        let line_unit = if locale == Locale::Zh { "行" } else { "ln" };
+        let result_count = self
+            .plugin_workspace
+            .model
+            .workspace()
+            .and_then(|workspace| workspace.count);
         let input_header = pane_header(
             l10n::input(locale),
-            format!("{input_len} B · {input_lines}"),
-            theme::accent(),
-        )
-        .child(div().flex_1())
-        .child(
-            div()
-                .caption_text()
-                .text_color(theme::muted())
-                .child(indentation.to_string()),
+            format!("{input_lines} {line_unit} · {input_len} B"),
+            input_focused,
+            None,
         );
+        let output_detail = match result_count {
+            Some(count) => format!("{} {count} · {output_len} B", l10n::results(locale)),
+            None => format!("{output_lines} {line_unit} · {output_len} B"),
+        };
         let output_header = pane_header(
             l10n::output(locale),
-            format!("{output_len} B · {output_lines}"),
-            theme::success(),
-        )
-        .child(div().flex_1())
-        .when_some(copy_result, |row, button| row.child(button));
+            output_detail,
+            output_focused,
+            copy_result.map(|button| button.into_any_element()),
+        );
 
         let input_editor_frame = div()
             .flex()
@@ -450,7 +398,6 @@ impl LauncherView {
             .flex_1()
             .min_w_0()
             .min_h_0()
-            .p(px(metrics::SPACE_XS))
             .child(source_editor);
         let input_pane = div()
             .id("plugin-workspace-input-pane")
@@ -460,22 +407,10 @@ impl LauncherView {
             .flex_1()
             .min_w_0()
             .min_h_0()
-            .rounded(px(metrics::CONTROL_RADIUS))
-            .border(px(if input_focused {
-                metrics::FIELD_FOCUS_BORDER_WIDTH
-            } else {
-                metrics::CONTROL_BORDER_WIDTH
-            }))
-            .border_color(if input_focused {
-                theme::focus_ring()
-            } else {
-                theme::control_border()
-            })
-            .bg(theme::editor_surface())
             .overflow_hidden()
             .child(input_header)
             .child(input_editor_frame);
-        let output_pane = div()
+        let mut output_pane = div()
             .id("plugin-workspace-output-pane")
             .test_support()
             .flex()
@@ -483,21 +418,21 @@ impl LauncherView {
             .flex_1()
             .min_w_0()
             .min_h_0()
-            .rounded(px(metrics::CONTROL_RADIUS))
-            .border(px(if output_focused {
-                metrics::FIELD_FOCUS_BORDER_WIDTH
-            } else {
-                metrics::CONTROL_BORDER_WIDTH
-            }))
-            .border_color(if output_focused {
-                theme::focus_ring()
-            } else {
-                theme::control_border()
-            })
-            .bg(theme::editor_surface())
             .overflow_hidden()
-            .child(output_header)
-            .child(output_editor);
+            .child(output_header);
+        let (blocks, has_output) = self
+            .plugin_workspace
+            .model
+            .workspace
+            .as_ref()
+            .map(|workspace| (workspace.blocks.as_slice(), workspace.output.is_some()))
+            .unwrap_or((&[], false));
+        if !blocks.is_empty() {
+            output_pane = output_pane.child(super::blocks::render_blocks(blocks));
+        }
+        if blocks.is_empty() || has_output {
+            output_pane = output_pane.child(output_editor);
+        }
 
         let panes = div()
             .id("plugin-workspace-panes")
@@ -505,62 +440,93 @@ impl LauncherView {
             .flex_1()
             .min_h_0()
             .min_w_0()
-            .px(px(metrics::SPACE_XL))
-            .pb(px(metrics::SPACE_SM))
-            .gap(px(metrics::SPACE_MD));
+            .mx(px(metrics::SPACE_XL))
+            .mb(px(metrics::SPACE_SM))
+            .rounded(px(metrics::CARD_RADIUS))
+            .border(px(metrics::CONTROL_BORDER_WIDTH))
+            .border_color(theme::control_border())
+            .bg(theme::editor_surface())
+            .overflow_hidden();
         let narrow = window.viewport_size().width < px(metrics::PLUGIN_WORKSPACE_NARROW_WIDTH);
         if narrow {
-            panes.flex_col().child(input_pane).child(output_pane)
+            panes
+                .flex_col()
+                .child(input_pane)
+                .child(
+                    div()
+                        .h(px(metrics::DIVIDER_WIDTH))
+                        .w_full()
+                        .flex_none()
+                        .bg(theme::divider()),
+                )
+                .child(output_pane)
         } else {
-            panes.flex_row().child(input_pane).child(output_pane)
+            panes
+                .flex_row()
+                .child(input_pane)
+                .child(
+                    div()
+                        .w(px(metrics::DIVIDER_WIDTH))
+                        .h_full()
+                        .flex_none()
+                        .bg(theme::divider()),
+                )
+                .child(output_pane)
         }
     }
 
-    fn render_plugin_workspace_footer(
-        &self,
-        workspace: &crate::host::PluginWorkspace,
-        indentation: u8,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn render_plugin_workspace_footer(&self) -> AnyElement {
+        let locale = self.locale;
         let scale = self.reading_scale();
-        let mode_label = workspace
-            .page
-            .modes
-            .iter()
-            .find(|m| m.id == workspace.mode)
-            .map(|m| model::localized(&m.localized_titles, &m.title, self.locale))
-            .unwrap_or_else(|| workspace.mode.clone());
-        let left = div()
-            .text_size(px(metrics::LABEL_SIZE * scale))
-            .text_color(theme::secondary())
-            .child(format!("{mode_label} · {indentation} · UTF-8"))
-            .into_any_element();
-        let copy_desc =
-            components::ActionDescriptor::new("plugin-footer-copy", l10n::copy_output(self.locale))
-                .shortcut(crate::platform::primary_shortcut_label("Shift+C"))
-                .enabled(workspace.output.is_some());
-        let run_desc =
-            components::ActionDescriptor::new("plugin-footer-run", l10n::run(self.locale))
-                .shortcut(crate::platform::primary_shortcut_label("↵"));
+        let status = if let Some(error) = self.plugin_workspace.model.error.clone() {
+            Some((IconName::CircleX, theme::danger(), error))
+        } else if self.plugin_workspace.model.compute_in_flight.is_some() {
+            Some((
+                IconName::LoaderCircle,
+                theme::accent(),
+                l10n::running(locale),
+            ))
+        } else if let Some(feedback) = self.plugin_workspace.model.feedback.clone() {
+            Some((IconName::CircleCheck, theme::success(), feedback))
+        } else {
+            self.plugin_workspace
+                .model
+                .first_diagnostic()
+                .map(|diagnostic| {
+                    (
+                        IconName::TriangleAlert,
+                        theme::danger(),
+                        format_diagnostic(diagnostic),
+                    )
+                })
+        };
+        let left = status.map_or_else(
+            || div().into_any_element(),
+            |(icon, color, message)| {
+                div()
+                    .id("plugin-workspace-feedback")
+                    .test_support()
+                    .role(gpui_kit::Role::Status)
+                    .aria_label(message.clone())
+                    .flex_1()
+                    .min_w_0()
+                    .row_centered(metrics::SPACE_XS)
+                    .text_color(color)
+                    .tooltip(components::text_tooltip(message.clone()))
+                    .child(
+                        Icon::new(icon)
+                            .size(px(metrics::ICON_SIZE))
+                            .text_color(color),
+                    )
+                    .child(div().min_w_0().truncate().caption_text().child(message))
+                    .into_any_element()
+            },
+        );
         let right = div()
-            .flex()
-            .items_center()
-            .gap(px(metrics::SPACE_XS))
-            .child(
-                components::footer_action_button(&copy_desc, false, false, scale).on_click(
-                    cx.listener(|this, _, _, cx| {
-                        this.copy_plugin_workspace_result(cx);
-                    }),
-                ),
-            )
-            .child(components::footer_divider())
-            .child(
-                components::footer_action_button(&run_desc, true, false, scale).on_click(
-                    cx.listener(|this, _, _, cx| {
-                        this.plugin_workspace_run_now(cx);
-                    }),
-                ),
-            );
+            .text_size(px(metrics::LABEL_SIZE * scale))
+            .text_color(theme::muted())
+            .child("UTF-8")
+            .into_any_element();
         components::footer_bar("plugin-workspace-footer", left, right).into_any_element()
     }
 
@@ -573,9 +539,6 @@ impl LauncherView {
             return None;
         }
         let scale = self.reading_scale();
-        let disabled = self.plugin_workspace.model.composing
-            || self.plugin_workspace.model.draft_sync_failed
-            || workspace.busy_action_id.is_some();
         let rows = workspace
             .page
             .actions
@@ -584,9 +547,7 @@ impl LauncherView {
             .map(|(index, action)| {
                 let label = model::localized(&action.localized_titles, &action.title, self.locale);
                 let action_id = action.id.clone();
-                let enabled = !disabled
-                    && !(action.kind == crate::host::PluginWorkspaceActionKind::CopyResult
-                        && workspace.output.is_none());
+                let enabled = self.plugin_workspace.model.action_enabled(action);
                 components::action_popover_row_scaled(
                     format!("plugin-workspace-action-{index}"),
                     label,
@@ -598,7 +559,7 @@ impl LauncherView {
                 )
                 .aria_selected(self.plugin_workspace.model.action_selected == index)
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    if !this.plugin_workspace.model.actions_open {
+                    if !enabled || !this.plugin_workspace.model.actions_open {
                         return;
                     }
                     this.plugin_workspace.actions_return_focus = None;
@@ -608,18 +569,66 @@ impl LauncherView {
                 .into_any_element()
             })
             .collect::<Vec<_>>();
-        Some(
-            components::action_popover_scaled(
-                "plugin-workspace-actions-panel",
-                l10n::actions(self.locale),
-                scale,
-            )
-            .debug_selector(|| "plugin-workspace-actions-panel".into())
-            .test_support()
-            .children(rows)
-            .into_any_element(),
-        )
+        Some(self.render_scrollable_action_popover(
+            "plugin-workspace-actions-panel",
+            "plugin-workspace-action-list",
+            l10n::actions(self.locale),
+            rows.len(),
+            &self.plugin_workspace.actions_scroll,
+            None,
+            rows,
+        ))
     }
+}
+
+fn pane_header(title: String, detail: String, focused: bool, trailing: Option<AnyElement>) -> Div {
+    div()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .border_b(px(metrics::DIVIDER_WIDTH))
+        .border_color(theme::divider())
+        .bg(if focused {
+            theme::selected().opacity(0.32)
+        } else {
+            theme::transparent()
+        })
+        .child(
+            div()
+                .h(px(metrics::FOCUS_BORDER_WIDTH))
+                .w_full()
+                .bg(if focused {
+                    theme::primary().opacity(0.55)
+                } else {
+                    theme::transparent()
+                }),
+        )
+        .child(
+            div()
+                .h(px(
+                    metrics::PLUGIN_WORKSPACE_HEADER_HEIGHT - metrics::FOCUS_BORDER_WIDTH
+                ))
+                .px(px(metrics::SPACE_MD))
+                .row_centered(metrics::SPACE_SM)
+                .child(
+                    div()
+                        .caption_text()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(if focused {
+                            theme::primary()
+                        } else {
+                            theme::secondary()
+                        })
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .caption_text()
+                        .text_color(theme::muted())
+                        .child(detail),
+                )
+                .when_some(trailing, |row, item| row.child(div().flex_1()).child(item)),
+        )
 }
 
 fn action_icon(action: &PluginWorkspaceAction) -> IconName {

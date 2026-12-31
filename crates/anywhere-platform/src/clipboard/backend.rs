@@ -1,4 +1,4 @@
-//! clipboard-rs owns format IO. macOS guards Cocoa failures at the platform boundary.
+//! Shared clipboard orchestration. macOS guards Cocoa failures at the platform boundary.
 use super::*;
 use clipboard_rs::{Clipboard, ClipboardContent, ClipboardContext};
 #[cfg(not(target_os = "macos"))]
@@ -41,8 +41,7 @@ fn context<T>(operation: impl FnOnce(&ClipboardContext) -> Result<T>) -> Result<
 }
 #[cfg(target_os = "macos")]
 fn allowed() -> bool {
-    // SAFETY: a parameter-free query of system access policy, without reading content.
-    unsafe { crate::macos::native::launcher_clipboard_history_access_allowed() == 1 }
+    crate::macos::clipboard::history_access_allowed()
 }
 #[cfg(not(target_os = "macos"))]
 fn allowed() -> bool {
@@ -50,8 +49,7 @@ fn allowed() -> bool {
 }
 #[cfg(target_os = "macos")]
 fn same_generation(generation: i64) -> bool {
-    // SAFETY: generation-only query.
-    unsafe { crate::macos::native::launcher_clipboard_change_count() == generation }
+    crate::macos::clipboard::pasteboard_change_count() == generation
 }
 #[cfg(not(target_os = "macos"))]
 fn same_generation(_: i64) -> bool {
@@ -59,32 +57,17 @@ fn same_generation(_: i64) -> bool {
 }
 
 #[cfg(target_os = "macos")]
+fn map_macos_clipboard_error(error: crate::macos::clipboard::ClipboardError) -> anyhow::Error {
+    use crate::macos::clipboard::ClipboardError;
+    match error {
+        ClipboardError::Unavailable => ContextReadError::Unavailable.into(),
+        ClipboardError::TooLarge => ContextReadError::TooLarge.into(),
+        ClipboardError::PermissionDenied => ContextReadError::PermissionDenied.into(),
+    }
+}
+#[cfg(target_os = "macos")]
 fn read_format(_clipboard: &dyn Clipboard, name: &str, capacity: usize) -> Result<Option<Vec<u8>>> {
-    let name = std::ffi::CString::new(name)?;
-    let mut length = 0;
-    let mut status = 0;
-    // SAFETY: valid input string and writable outputs. The shim bounds the
-    // allocation and returns one owned buffer from one NSData read.
-    let pointer = unsafe {
-        crate::macos::native::launcher_clipboard_read_format(
-            name.as_ptr(),
-            capacity as u64,
-            &mut length,
-            &mut status,
-        )
-    };
-    if !pointer.is_null() {
-        // SAFETY: the shim returned `length` initialized bytes; release with its allocator.
-        let bytes = unsafe { std::slice::from_raw_parts(pointer, length as usize).to_vec() };
-        unsafe { crate::macos::native::launcher_free_bytes(pointer) };
-        return Ok(Some(bytes));
-    }
-    match status {
-        0 => Ok(None),
-        3 => Err(ContextReadError::TooLarge.into()),
-        4 => Err(ContextReadError::PermissionDenied.into()),
-        _ => Err(ContextReadError::Unavailable.into()),
-    }
+    crate::macos::clipboard::read_format(name, capacity).map_err(map_macos_clipboard_error)
 }
 #[cfg(not(target_os = "macos"))]
 fn read_format(clipboard: &dyn Clipboard, name: &str, capacity: usize) -> Result<Option<Vec<u8>>> {
@@ -127,12 +110,8 @@ pub fn read(generation: i64) -> Result<Option<ClipboardPayload>> {
 }
 #[cfg(target_os = "macos")]
 fn guard_files() -> Result<()> {
-    // SAFETY: checks item count before the library allocates paths.
-    ensure!(
-        unsafe { crate::macos::native::launcher_clipboard_item_count() }
-            <= MAX_FILE_LIST_ITEMS as u64,
-        ContextReadError::TooManyItems
-    );
+    let count = crate::macos::clipboard::item_count().unwrap_or(usize::MAX);
+    ensure!(count <= MAX_FILE_LIST_ITEMS, ContextReadError::TooManyItems);
     Ok(())
 }
 #[cfg(not(target_os = "macos"))]
@@ -241,18 +220,19 @@ fn collect_with_reader(
             let mut text_ok = remaining > 0;
             #[cfg(target_os = "macos")]
             if text_ok {
-                let status = unsafe {
-                    crate::macos::native::launcher_clipboard_text_guard(remaining as u64)
-                };
-                match status {
-                    1 => {}
-                    2 | 0 => text_ok = false,
-                    3 => {
+                match crate::macos::clipboard::text_guard(remaining) {
+                    Ok(Some(())) => {}
+                    Ok(None) => text_ok = false,
+                    Err(crate::macos::clipboard::ClipboardError::TooLarge) => {
                         oversized = true;
                         text_ok = false;
                     }
-                    4 => return Err(ContextReadError::PermissionDenied.into()),
-                    _ => text_ok = false,
+                    Err(crate::macos::clipboard::ClipboardError::PermissionDenied) => {
+                        return Err(ContextReadError::PermissionDenied.into());
+                    }
+                    Err(crate::macos::clipboard::ClipboardError::Unavailable) => {
+                        text_ok = false;
+                    }
                 }
             }
             if text_ok {
@@ -391,15 +371,18 @@ pub fn read_text(capacity: usize) -> Result<Option<String>> {
         // This foreground path preserves the existing system prompt behavior.
         #[cfg(target_os = "macos")]
         {
-            // SAFETY: bounded foreground size query, may request clipboard access.
-            let status =
-                unsafe { crate::macos::native::launcher_clipboard_text_guard(capacity as u64) };
-            match status {
-                1 => {}
-                2 => return Ok(None),
-                3 => return Err(ContextReadError::TooLarge.into()),
-                4 => return Err(ContextReadError::PermissionDenied.into()),
-                _ => return Err(ContextReadError::Unavailable.into()),
+            match crate::macos::clipboard::text_guard(capacity) {
+                Ok(Some(())) => {}
+                Ok(None) => return Ok(None),
+                Err(crate::macos::clipboard::ClipboardError::TooLarge) => {
+                    return Err(ContextReadError::TooLarge.into());
+                }
+                Err(crate::macos::clipboard::ClipboardError::PermissionDenied) => {
+                    return Err(ContextReadError::PermissionDenied.into());
+                }
+                Err(crate::macos::clipboard::ClipboardError::Unavailable) => {
+                    return Err(ContextReadError::Unavailable.into());
+                }
             }
         }
         let text = c.get_text().map_err(|_| ContextReadError::Unavailable)?;
@@ -441,8 +424,8 @@ pub fn watch(changed: Box<dyn Fn() + Send>) -> Result<Box<dyn ClipboardWatch>> {
 #[cfg(target_os = "macos")]
 pub fn watch(changed: Box<dyn Fn() + Send>) -> Result<Box<dyn ClipboardWatch>> {
     // clipboard-rs uses the same 500 ms changeCount polling on macOS, but its
-    // watcher calls Cocoa outside an exception boundary. Keep format IO in the
-    // library and use the guarded metadata-only native query for notifications.
+    // watcher calls Cocoa outside an exception boundary. Use the guarded
+    // metadata-only query in the macOS module for notifications.
     super::macos_watch::watch(changed)
 }
 

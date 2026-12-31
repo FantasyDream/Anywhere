@@ -1,6 +1,6 @@
 //! Clipboard reads, commands, and async result publication.
 use super::*;
-use crate::host::{ClipboardSnapshot, HostRequest};
+use crate::host::{ClipboardDetail, ClipboardSnapshot, HostRequest};
 
 impl LauncherView {
     pub(in crate::launcher::view) fn schedule_clipboard_search(&mut self, cx: &mut Context<Self>) {
@@ -30,7 +30,7 @@ impl LauncherView {
             .clipboard
             .model
             .selected_item()
-            .filter(|item| matches!(item.kind.as_str(), "text" | "rich_text" | "link"))
+            .filter(|item| matches!(item.kind.as_str(), "text" | "rich_text" | "link" | "image"))
             .filter(|_| self.presence.presented && !self.clipboard.model.loading)
             .map(|item| item.id);
         let (Some(item_id), Some(live)) = (target, self.live.as_ref()) else {
@@ -49,6 +49,7 @@ impl LauncherView {
         {
             return;
         }
+        let screen = self.screen;
         let receiver = live.clipboard_inspector(item_id);
         self.clipboard
             .controls
@@ -57,25 +58,49 @@ impl LauncherView {
         self.clipboard.controls.inspector = Some(state::ClipboardInspector {
             item_id,
             revision,
+            thumbnail: None,
+            loading: true,
             text: None,
             pages: Vec::new(),
             selected_page: 0,
         });
         cx.spawn(async move |this, cx| {
-            if let Ok(Ok(text)) = receiver.await {
-                let _ = this.update(cx, |this, cx| {
-                    if this.screen == Screen::Clipboard
-                        && this.presence.presented
-                        && this.clipboard.model.selected_id() == Some(item_id)
-                        && this.clipboard_inspector_revision() == revision
-                    {
-                        if let Some(state) = this.clipboard.controls.inspector.as_mut() {
-                            state.set_text(text);
-                            cx.notify();
-                        }
+            let detail = receiver.await.ok().and_then(Result::ok).flatten();
+            let _ = this.update(cx, |this, cx| {
+                if this.screen != screen
+                    || !this.presence.presented
+                    || this.clipboard.model.selected_id() != Some(item_id)
+                    || this.clipboard_inspector_revision() != revision
+                {
+                    return;
+                }
+                let Some(state) = this
+                    .clipboard
+                    .controls
+                    .inspector
+                    .as_mut()
+                    .filter(|state| state.item_id == item_id && state.revision == revision)
+                else {
+                    return;
+                };
+                state.loading = false;
+                match detail {
+                    Some(ClipboardDetail::Text(text)) => state.set_text(Some(text)),
+                    Some(ClipboardDetail::Image {
+                        thumbnail,
+                        width,
+                        height,
+                    }) => {
+                        let frame = image::Frame::new(thumbnail);
+                        state.thumbnail = Some(state::ClipboardThumbnail {
+                            image: Arc::new(gpui_kit::RenderImage::new(smallvec::smallvec![frame])),
+                            dimensions: format!("{width} × {height}"),
+                        });
                     }
-                });
-            }
+                    None => {}
+                }
+                cx.notify();
+            });
         })
         .detach();
     }
@@ -151,6 +176,7 @@ impl LauncherView {
                                 this.restore_clipboard_scroll_offset(&origin);
                             }
                         }
+                        this.ensure_clipboard_shelf_selection();
                     }
                     Err(Some(error)) => {
                         this.clipboard.model.loading = false;
@@ -196,6 +222,7 @@ impl LauncherView {
                 match event {
                     Some(Ok(snapshot)) if same_query => {
                         this.clipboard.model.apply(snapshot);
+                        this.ensure_clipboard_shelf_selection();
                         // Any earlier in-flight search was read before this operation.
                         this.clipboard.model.query_generation =
                             this.clipboard.model.query_generation.wrapping_add(1);

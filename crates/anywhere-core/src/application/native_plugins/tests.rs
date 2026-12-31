@@ -119,6 +119,19 @@ export default {
       case 'command': {
         const text = CTX(event.input) ?? '';
         if (event.commandId === 'fail') throw new Error('command failed');
+        if (event.commandId === 'clear') {
+          CALL('storage.remove', {key:'indent'});
+          if (CALL('storage.get', {key:'indent'}) !== null) throw new Error('not removed');
+          return {response:'command', requestId:event.requestId, result:{}};
+        }
+        if (event.commandId === 'https') {
+          const blocked = TRY_CALL('https.start', {method:'GET',url:'https://other.example.org/'});
+          if (blocked.ok || !blocked.error.includes('PERMISSION_DENIED')) throw new Error('scope');
+          const id = CALL('https.start', {method:'GET',url:'https://api.example.org/'});
+          CALL('https.cancel', id);
+          if (TRY_CALL('https.wait',id).ok) throw new Error('reused');
+          return {response:'command', requestId:event.requestId, result:{}};
+        }
         if (event.commandId === 'storage') {
           CALL('storage.set', {key: 'indent', value: 4});
           return {response: 'command', requestId: event.requestId, result: {message: 'stored'}};
@@ -712,6 +725,35 @@ fn background_command_writes_once_and_only_records_usage_on_success() {
 }
 
 #[test]
+fn https_requires_grant_and_rejects_wrong_domain_before_start() {
+    let root = tempfile::tempdir().unwrap();
+    let (app, session) = app_with(Arc::new(TestPlatform::default()));
+    let mut store = store(&app, root.path());
+    for (id, allowed) in [("dev.example.online", true), ("dev.example.offline", false)] {
+        let mut permissions = vec![context_read(&["core.text"])];
+        if allowed {
+            permissions.push(json!({"name":"network.https","domains":["api.example.org"]}));
+        }
+        let package = native_package(
+            id,
+            "1.0.0",
+            json!(permissions),
+            json!([]),
+            json!([]),
+            json!([background_command("https")]),
+        );
+        approve(&mut store, &app, root.path(), id, &package);
+        let result = start_background(
+            &app,
+            &reference(&app, id, "https"),
+            &text_context(session, "test"),
+            session,
+        );
+        assert_eq!(result.is_ok(), allowed);
+    }
+}
+
+#[test]
 fn native_command_storage_permission_is_manifest_scoped() {
     let root = tempfile::tempdir().unwrap();
     let platform = Arc::new(TestPlatform::default());
@@ -728,7 +770,7 @@ fn native_command_storage_permission_is_manifest_scoped() {
         ]),
         json!(["indent"]),
         json!([]),
-        json!([background_command("storage")]),
+        json!([background_command("storage"), background_command("clear")]),
     );
     approve(&mut store, &app, root.path(), "storage-allowed", &allowed);
     let source = store.source_id("dev.example.storage").unwrap();
@@ -756,6 +798,20 @@ fn native_command_storage_permission_is_manifest_scoped() {
             .unwrap(),
         Some(b"4".to_vec())
     );
+
+    start_background(
+        &app,
+        &reference(&app, "dev.example.storage", "clear"),
+        &context,
+        session,
+    )
+    .unwrap();
+    assert!(storage
+        .bind_with_quota(&namespace, 64 * 1024, 16)
+        .unwrap()
+        .get("indent")
+        .unwrap()
+        .is_none());
 
     let denied = native_package(
         "dev.example.storage-denied",

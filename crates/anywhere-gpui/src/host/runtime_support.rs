@@ -2,13 +2,13 @@ use super::{
     directory_access::DirectoryAccess,
     dto::{
         AppHistoryObjectAction, AppHistorySource, ClipboardSnapshot, ExecutionDetail, ExecutionRow,
-        PluginWorkspace, WebDocument, WebPackage,
+        PluginWorkspace, WebPackage,
     },
     HostPreferences,
 };
 use crate::settings::{FeatureSetting, SettingsSnapshot};
 use anyhow::Result;
-use anywhere_core::application::frontend_runtime::{ApplicationRuntime, WebDocumentView};
+use anywhere_core::application::frontend_runtime::ApplicationRuntime;
 use anywhere_core::application::native_plugins::NativeWorkspaceSnapshot;
 use anywhere_protocol::{CandidatePresentation, ExecutionSessionDetail, ExecutionSessionSummary};
 use std::path::PathBuf;
@@ -61,6 +61,7 @@ pub(super) fn apply_preferences(
             excluded_directory_names: preferences.file_search_excluded_names.clone(),
             engine: preferences.file_search_engine(),
             include_hidden: preferences.file_search_include_hidden,
+            search_contents: preferences.file_search_content_enabled,
             restrict_to_roots: true,
         },
     )?;
@@ -238,16 +239,6 @@ pub(super) fn web_packages_from(application: &ApplicationRuntime) -> Result<Vec<
         .collect())
 }
 
-pub(super) fn web_document(document: WebDocumentView) -> WebDocument {
-    WebDocument {
-        handle: document.binding.runtime_id().to_owned(),
-        origin: document.origin,
-        entry: document.entry,
-        title: document.title,
-        builtin: document.builtin,
-    }
-}
-
 pub(super) fn plugin_workspace(snapshot: NativeWorkspaceSnapshot) -> PluginWorkspace {
     PluginWorkspace {
         invocation_id: snapshot.invocation_id,
@@ -268,6 +259,7 @@ pub(super) fn plugin_workspace(snapshot: NativeWorkspaceSnapshot) -> PluginWorks
         output_spans: snapshot.output_spans,
         count: snapshot.count,
         diagnostics: snapshot.diagnostics,
+        blocks: snapshot.blocks,
         busy_action_id: snapshot.busy_action_id,
         composing: snapshot.composing,
         edited: snapshot.edited,

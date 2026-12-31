@@ -135,7 +135,6 @@ impl Render for ProductShell {
 
 pub fn run(cx: &mut GpuiApp, packages: tokio::sync::mpsc::Receiver<std::path::PathBuf>) {
     gpui_kit::init(cx);
-    crate::ui::load_fonts(cx);
     crate::platform::initialize_desktop(cx);
     crate::launcher::bind_keys(cx);
     crate::platform::prepare_window_material();

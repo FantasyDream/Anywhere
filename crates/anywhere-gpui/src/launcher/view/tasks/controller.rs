@@ -126,15 +126,129 @@ impl LauncherView {
     }
 
     pub(in crate::launcher::view) fn stop_selected_execution(&mut self, cx: &mut Context<Self>) {
-        if let (Some(live), Some(row)) = (self.live.clone(), self.tasks.model.selected_row()) {
-            let receiver = live.stop_execution(row.id.clone());
-            self.poll_screen_host(
-                receiver,
-                |this| this.screen == Screen::Tasks,
-                |_, (), _| {},
-                cx,
-            );
+        if self.tasks.model.stop_confirmation.is_some() {
+            return;
         }
+        let Some(confirmation) = self
+            .tasks
+            .model
+            .selected_row()
+            .filter(|row| row.status == anywhere_protocol::ExecutionSessionStatus::Running)
+            .map(|row| StopTaskConfirmation {
+                task_id: row.id.clone(),
+                title: row.title.clone(),
+                target: row.directory.clone(),
+            })
+        else {
+            return;
+        };
+        self.tasks.model.stop_confirmation = Some(confirmation);
+        self.tasks.model.stop_confirmation_choice = StopConfirmationChoice::Cancel;
+        self.tasks.model.tool_options_open = false;
+        self.tasks.model.tool_option_selected = 0;
+        self.tasks.model.task_actions_open = false;
+        self.tasks.model.task_action_selected = 0;
+        self.focus_stop_confirmation_button(false, cx);
+        cx.notify();
+    }
+
+    fn focus_stop_confirmation_button(&mut self, confirm: bool, cx: &mut Context<Self>) {
+        self.defer_on_window(cx, move |this, window, cx| {
+            if this.screen != Screen::Tasks || !this.tasks.model.stop_confirmation_open() {
+                return;
+            }
+            let selected =
+                this.tasks.model.stop_confirmation_choice == StopConfirmationChoice::Stop;
+            if selected == confirm {
+                if let Some(focus) = &this.tasks.controls.stop_confirm_focus {
+                    let target = if confirm {
+                        &focus.confirm
+                    } else {
+                        &focus.cancel
+                    };
+                    target.focus(window, cx);
+                }
+            }
+        });
+    }
+
+    fn set_stop_confirmation_choice(&mut self, stop: bool, cx: &mut Context<Self>) {
+        let choice = if stop {
+            StopConfirmationChoice::Stop
+        } else {
+            StopConfirmationChoice::Cancel
+        };
+        if self.tasks.model.stop_confirmation_choice == choice {
+            return;
+        }
+        self.tasks.model.stop_confirmation_choice = choice;
+        self.focus_stop_confirmation_button(stop, cx);
+        cx.notify();
+    }
+
+    pub(in crate::launcher::view) fn capture_stop_confirmation_return_focus(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.tasks.model.stop_confirmation.is_none()
+            || self.tasks.controls.stop_return_focus.is_some()
+        {
+            return;
+        }
+        let modal_focus = self.tasks.controls.stop_confirm_focus.as_ref();
+        self.tasks.controls.stop_return_focus = window.focused(cx).filter(|focused| {
+            modal_focus.is_none_or(|focus| focused != &focus.cancel && focused != &focus.confirm)
+        });
+    }
+
+    fn restore_stop_confirmation_focus(&mut self, cx: &mut Context<Self>) {
+        let target = self
+            .tasks
+            .controls
+            .stop_return_focus
+            .take()
+            .unwrap_or_else(|| self.surface_focus_handle.clone());
+        self.defer_on_window(cx, move |this, window, cx| {
+            if this.screen == Screen::Tasks && !this.tasks.model.stop_confirmation_open() {
+                target.focus(window, cx);
+            }
+        });
+    }
+
+    pub(in crate::launcher::view) fn cancel_stop_execution(&mut self, cx: &mut Context<Self>) {
+        if self.tasks.model.stop_confirmation.take().is_none() {
+            return;
+        }
+        self.tasks.model.stop_confirmation_choice = StopConfirmationChoice::Cancel;
+        self.restore_stop_confirmation_focus(cx);
+        cx.notify();
+    }
+
+    pub(in crate::launcher::view) fn confirm_stop_execution(&mut self, cx: &mut Context<Self>) {
+        let Some(confirmation) = self.tasks.model.stop_confirmation.take() else {
+            self.tasks.model.stop_confirmation_choice = StopConfirmationChoice::Cancel;
+            return;
+        };
+        self.tasks.model.stop_confirmation_choice = StopConfirmationChoice::Cancel;
+        if self
+            .tasks
+            .model
+            .stoppable_row(&confirmation.task_id)
+            .is_some()
+        {
+            if let Some(live) = self.live.clone() {
+                let receiver = live.stop_execution(confirmation.task_id);
+                self.poll_screen_host(
+                    receiver,
+                    |this| this.screen == Screen::Tasks,
+                    |_, (), _| {},
+                    cx,
+                );
+            }
+        }
+        self.restore_stop_confirmation_focus(cx);
+        cx.notify();
     }
 
     pub(in crate::launcher::view) fn remove_selected_execution(&mut self, cx: &mut Context<Self>) {
@@ -425,6 +539,40 @@ impl LauncherView {
         use crate::launcher::view::input::KeyFlow;
         if self.screen != Screen::Tasks {
             return KeyFlow::Continue;
+        }
+        if self.tasks.model.stop_confirmation.is_some() {
+            match input.key {
+                "left" if !input.modifiers.modified && !input.repeated => {
+                    self.set_stop_confirmation_choice(false, cx);
+                }
+                "right" if !input.modifiers.modified && !input.repeated => {
+                    self.set_stop_confirmation_choice(true, cx);
+                }
+                "tab"
+                    if !input.modifiers.command
+                        && !input.modifiers.control
+                        && !input.modifiers.alt
+                        && !input.repeated =>
+                {
+                    let stop =
+                        self.tasks.model.stop_confirmation_choice != StopConfirmationChoice::Stop;
+                    self.set_stop_confirmation_choice(stop, cx);
+                }
+                "enter" | "return" | "space" | " "
+                    if !input.modifiers.modified && !input.repeated =>
+                {
+                    if self.tasks.model.stop_confirmation_choice == StopConfirmationChoice::Stop {
+                        self.confirm_stop_execution(cx);
+                    } else {
+                        self.cancel_stop_execution(cx);
+                    }
+                }
+                "escape" if !input.modifiers.modified && !input.repeated => {
+                    self.cancel_stop_execution(cx);
+                }
+                _ => {}
+            }
+            return KeyFlow::Handled;
         }
         if self.tasks.model.tool_options_open {
             if input.modifiers.primary_only() && input.key.eq_ignore_ascii_case("k") {

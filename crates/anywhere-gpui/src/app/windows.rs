@@ -12,8 +12,14 @@ use gpui_kit::{
 };
 
 const SHELF_WIDTH: f32 = 458.0;
-const SHELF_HEIGHT: f32 = 540.0;
-const SHELF_MINIMUM_EDGE: f32 = 360.0;
+// Start with five history rows and leave subsequent sizing to the user.
+const SHELF_HEIGHT: f32 = metrics::TITLE_BAR_INSET
+    + metrics::ROW_HEIGHT
+    + metrics::DIVIDER_WIDTH
+    + 5. * metrics::ROW_HEIGHT
+    + 2. * metrics::LIST_PADDING_Y;
+const SHELF_MINIMUM_WIDTH: f32 = 360.0;
+const SHELF_MINIMUM_HEIGHT: f32 = 360.0;
 const TASKS_MINIMUM_HEIGHT: f32 = 420.0;
 
 pub(super) struct AuxiliaryWindow {
@@ -228,7 +234,7 @@ pub(super) fn shelf_window_options(cx: &mut GpuiApp) -> WindowOptions {
     auxiliary_window_options(
         CLIPBOARD_SHELF_TITLE.into(),
         size(px(SHELF_WIDTH), px(SHELF_HEIGHT)),
-        size(px(SHELF_MINIMUM_EDGE), px(SHELF_MINIMUM_EDGE)),
+        size(px(SHELF_MINIMUM_WIDTH), px(SHELF_MINIMUM_HEIGHT)),
         cx,
     )
 }
@@ -248,7 +254,7 @@ pub(crate) fn tool_window_options(title: String, cx: &mut GpuiApp) -> WindowOpti
 pub(super) fn tasks_window_options(cx: &mut GpuiApp) -> WindowOptions {
     auxiliary_window_options(
         TASKS_WINDOW_TITLE.into(),
-        tasks_window_size(),
+        size(px(crate::ui::TASKS_WINDOW_WIDTH), px(TASKS_MINIMUM_HEIGHT)),
         size(px(metrics::LAUNCHER_REFLOW_WIDTH), px(TASKS_MINIMUM_HEIGHT)),
         cx,
     )

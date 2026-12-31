@@ -1,5 +1,6 @@
 //! Generic native plugin workspace UI and editor adapters.
 pub(super) mod adapter;
+mod blocks;
 mod controller;
 mod editor;
 mod model;
@@ -76,6 +77,7 @@ pub(super) struct PluginWorkspacePage {
     pub(super) opening_invocation: Option<String>,
     pub(super) context_sync_in_flight: bool,
     pub(super) context_sync_pending: bool,
+    pub(super) actions_scroll: ScrollHandle,
     pub(super) actions_return_focus: Option<FocusHandle>,
 }
 

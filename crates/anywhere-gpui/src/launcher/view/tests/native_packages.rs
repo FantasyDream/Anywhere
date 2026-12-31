@@ -203,7 +203,18 @@ fn native_package_removal_confirmation_restores_focus(cx: &mut TestAppContext) {
             .confirm_cancel_focus
             .is_focused(window));
     });
-    dispatch_shortcut(cx, window, "escape");
+    dispatch_shortcut(cx, window, "right");
+    render_and_update(cx, window, |window, cx| {
+        assert!(view
+            .read(cx)
+            .web_surface
+            .package_focus()
+            .unwrap()
+            .confirm_accept_focus
+            .is_focused(window));
+    });
+    dispatch_shortcut(cx, window, "left");
+    dispatch_shortcut(cx, window, "space");
     render_and_update(cx, window, |window, cx| {
         let view = view.read(cx);
         assert!(view.web_surface.native.uninstall_target.is_none());
@@ -250,6 +261,20 @@ fn native_package_review_actions_stay_inside_the_window(cx: &mut TestAppContext)
         }
         assert!(cancel.right() <= approve.left());
     });
+    dispatch_shortcut(cx, window, "down");
+    read_view(cx, &view, |view, _| {
+        assert!(view.scrolls.package_review.offset().y < px(0.));
+    });
+    dispatch_shortcut(cx, window, "end");
+    read_view(cx, &view, |view, _| {
+        let scroll = &view.scrolls.package_review;
+        assert!(scroll.max_offset().y > px(0.));
+        assert_eq!(scroll.offset().y, -scroll.max_offset().y);
+    });
+    dispatch_shortcut(cx, window, "home");
+    read_view(cx, &view, |view, _| {
+        assert_eq!(view.scrolls.package_review.offset().y, px(0.))
+    });
 }
 
 #[gpui_kit::test]
@@ -295,5 +320,73 @@ fn web_uninstall_confirmation_expires_on_reinstall_or_digest_change(cx: &mut Tes
         package.digest.push('1');
         view.apply_package_result(Ok(vec![package]));
         assert!(view.web_surface.uninstall_target.is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn web_packages_tab_and_arrow_keys_cycle_sidebar_categories(cx: &mut TestAppContext) {
+    let (window, view) = open_view(cx);
+    update_view_in_window(cx, window, &view, |view, cx, window| {
+        view.screen = Screen::WebPackages;
+        view.web_surface.package_tab = PackageTab::All;
+        view.surface_focus_handle.focus(window, cx);
+        cx.notify();
+    });
+    render_and_update(cx, window, |window, cx| {
+        window.press("tab", cx);
+    });
+    read_view(cx, &view, |view, _| {
+        assert_eq!(view.web_surface.package_tab, PackageTab::Native);
+    });
+    render_and_update(cx, window, |window, cx| {
+        window.press("right", cx);
+    });
+    read_view(cx, &view, |view, _| {
+        assert_eq!(view.web_surface.package_tab, PackageTab::Web);
+    });
+    render_and_update(cx, window, |window, cx| {
+        window.press("left", cx);
+    });
+    read_view(cx, &view, |view, _| {
+        assert_eq!(view.web_surface.package_tab, PackageTab::Native);
+    });
+}
+
+#[gpui_kit::test]
+fn short_native_approval_fits_above_footer_and_all_tab_keeps_open(cx: &mut TestAppContext) {
+    let (window, view) = open_view(cx);
+    update_view_in_window(cx, window, &view, |view, cx, window| {
+        view.open_screen(Screen::WebPackages, window, cx);
+        view.locale = Locale::Zh;
+        view.web_surface.package_tab = PackageTab::Native;
+        view.web_surface
+            .native
+            .model
+            .apply(vec![native_package("example", false)]);
+        let mut review = native_review();
+        review.commands.truncate(1);
+        review.command_count = 1;
+        review.background_action_count = 0;
+        review.resolver_count = 0;
+        review.permissions.truncate(2);
+        view.web_surface.native.review = Some(review);
+        cx.notify();
+    });
+    sync_test_viewport_to_desired(cx, window, &view);
+    render_and_update(cx, window, |window, cx| {
+        assert_eq!(view.read(cx).scrolls.package_review.max_offset().y, px(0.));
+        assert!(
+            window.find("approve-native-package").bounds().bottom()
+                <= window.viewport_size().height
+        );
+    });
+    dispatch_shortcut(cx, window, "escape");
+    render_and_update(cx, window, |window, cx| {
+        assert!(window.try_find("open-installed-native-plugin").is_some());
+        window.click("package-tab-all", cx);
+    });
+    render_and_update(cx, window, |window, cx| {
+        assert_eq!(view.read(cx).web_surface.package_tab, PackageTab::All);
+        assert!(window.try_find("open-installed-native-plugin").is_some());
     });
 }

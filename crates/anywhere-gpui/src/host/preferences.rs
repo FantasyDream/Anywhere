@@ -153,7 +153,7 @@ impl Default for HomePreferences {
                 .iter()
                 .map(|id| (*id).to_owned())
                 .collect(),
-            compact: false,
+            compact: true,
         }
     }
 }
@@ -190,7 +190,7 @@ impl<'de> Deserialize<'de> for HomePreferences {
         let compact = map
             .get("compact")
             .and_then(serde_json::Value::as_bool)
-            .unwrap_or(false);
+            .unwrap_or(true);
         let tool_ids = match map.get("toolIds") {
             Some(serde_json::Value::Array(items)) => items
                 .iter()
@@ -237,6 +237,8 @@ pub struct HostPreferences {
     pub browser_edge_enabled: Option<bool>,
     pub file_search_engine: anywhere_platform::FileSearchEngine,
     pub file_search_include_hidden: bool,
+    #[serde(default)]
+    pub file_search_content_enabled: bool,
     pub file_search_roots: Vec<String>,
     pub file_search_excluded_names: Vec<String>,
     #[serde(deserialize_with = "deserialize_action_shortcuts")]
@@ -285,6 +287,7 @@ impl Default for HostPreferences {
             browser_edge_enabled: None,
             file_search_engine: crate::platform::capabilities::default_file_search_engine(),
             file_search_include_hidden: false,
+            file_search_content_enabled: false,
             file_search_roots: Vec::new(),
             file_search_excluded_names: Vec::new(),
             action_shortcuts: Vec::new(),
@@ -920,7 +923,7 @@ mod tests {
             legacy.home.tool_ids,
             vec!["files", "clip", "browser", "json", "history"]
         );
-        assert!(!legacy.home.compact);
+        assert!(legacy.home.compact);
 
         let empty: HostPreferences =
             serde_json::from_str(r#"{"home":{"toolIds":[],"compact":true}}"#).unwrap();
@@ -935,6 +938,6 @@ mod tests {
             noisy.home.tool_ids,
             vec!["files", "clip", "browser", "json", "history"]
         );
-        assert!(!noisy.home.compact);
+        assert!(noisy.home.compact);
     }
 }

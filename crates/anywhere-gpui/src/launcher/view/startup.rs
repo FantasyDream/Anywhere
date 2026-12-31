@@ -109,9 +109,31 @@ impl LauncherView {
     }
 
     pub(super) fn hotkey_error_message(&self) -> Option<String> {
-        self.hotkey_error
-            .as_ref()
-            .map(|error| l10n::global_shortcut_registration_failed(self.locale, error))
+        self.hotkey_error.as_ref().map(|error| {
+            let cleaned = error
+                .split("HotKey {")
+                .next()
+                .map(str::trim)
+                .map(|head| head.trim_end_matches(':').trim())
+                .filter(|head| !head.is_empty())
+                .unwrap_or(error.as_str());
+            // Only condense known conflicts after successful rollback. Preserve other diagnostics.
+            if let Some((stage, reason)) = cleaned.split_once("; previous bindings restored: ") {
+                if reason.starts_with("HotKey already registered") {
+                    let name = match stage {
+                        "register Current App shortcut" => Some(l10n::current_app(self.locale)),
+                        "register Universal Search shortcut" => {
+                            Some(l10n::universal_search(self.locale))
+                        }
+                        _ => None,
+                    };
+                    if let Some(name) = name {
+                        return l10n::shortcut_in_use(self.locale, &name);
+                    }
+                }
+            }
+            l10n::global_shortcut_registration_failed(self.locale, cleaned)
+        })
     }
 
     pub(super) fn registered_preferences(&self) -> HostPreferences {
@@ -236,6 +258,7 @@ impl LauncherView {
             notice_kind: components::NoticeKind::Error,
             measured_notice_height: metrics::NOTICE_MIN_HEIGHT,
             search_header_layout: SearchHeaderLayout::Full,
+            show_quick_indices: false,
             hud_toast: HudToastState::default(),
             preview: PreviewState::default(),
             live,
@@ -250,7 +273,10 @@ impl LauncherView {
             live_state: LiveState::default(),
             activation_prefill: ActivationPrefill::default(),
             presence: WindowPresence {
-                last_window_background: Some(crate::platform::product_window_background()),
+                last_window_background: Some(crate::platform::sync_product_backdrop(
+                    window,
+                    Some(crate::platform::product_window_background()),
+                )),
                 ..WindowPresence::default()
             },
             focus_transitions: Cell::new(0),
@@ -346,6 +372,10 @@ impl LauncherView {
     }
 
     fn apply_launcher_query_change(&mut self, value: String, cx: &mut Context<Self>) {
+        if self.screen == Screen::Launcher {
+            self.root_navigation_open = false;
+            self.home_state.region = crate::launcher::home_tools::HomeRegion::SearchInput;
+        }
         self.pending_shortcut_execution = None;
         self.shortcuts.cancel_resolving();
         self.model.clear_shortcut_choices();

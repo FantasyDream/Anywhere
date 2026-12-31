@@ -3,7 +3,7 @@ use anyhow::{bail, ensure, Context, Result};
 use anywhere_platform::clipboard::ClipboardPayload;
 use std::{
     collections::BTreeMap,
-    path::{Path, PathBuf},
+    path::PathBuf,
     time::{Duration, Instant},
 };
 
@@ -111,55 +111,6 @@ impl PreviewStore {
         std::fs::write(&path, bytes)?;
         self.insert(vec![path], title, Some(directory))
     }
-    pub(crate) fn web_snapshot(&mut self, name: &str, bytes: &[u8]) -> Result<PreviewResource> {
-        ensure!(bytes.len() <= 16 * 1024 * 1024, "preview is too large");
-        let name = name
-            .chars()
-            .map(|ch| {
-                if ch.is_control() || r#"\/:*?"<>|"#.contains(ch) {
-                    '_'
-                } else {
-                    ch
-                }
-            })
-            .collect::<String>();
-        let name = name.trim_matches(['.', ' ']);
-        let filename = Path::new(name);
-        let extension = filename
-            .extension()
-            .and_then(|value| value.to_str())
-            .unwrap_or("");
-        let stem = filename
-            .file_stem()
-            .and_then(|value| value.to_str())
-            .unwrap_or("File");
-        let extension = extension[..extension.floor_char_boundary(32)].trim_matches(['.', ' ']);
-        let stem_limit =
-            112usize.saturating_sub(extension.len() + usize::from(!extension.is_empty()));
-        let stem = stem[..stem.floor_char_boundary(stem_limit)].trim_matches(['.', ' ']);
-        let stem = if stem.is_empty() { "File" } else { stem };
-        let path_name = if extension.is_empty() {
-            format!("Preview-{stem}")
-        } else {
-            format!("Preview-{stem}.{extension}")
-        };
-        let directory = self.temporary()?;
-        let path = directory.path().join(path_name);
-        std::fs::write(&path, bytes)?;
-        let mut permissions = path.metadata()?.permissions();
-        permissions.set_readonly(true);
-        let resource = self.insert(vec![path.clone()], name.to_owned(), Some(directory))?;
-        if let Err(error) = std::fs::set_permissions(&path, permissions) {
-            self.release(&resource.id);
-            return Err(error.into());
-        }
-        #[cfg(windows)]
-        if let Some(lease) = self.leases.get_mut(&resource.id) {
-            lease.readonly_snapshot = Some(path);
-        }
-        Ok(resource)
-    }
-
     fn temporary(&mut self) -> Result<tempfile::TempDir> {
         if let Some(root) = &self.root {
             std::fs::create_dir_all(root)?;

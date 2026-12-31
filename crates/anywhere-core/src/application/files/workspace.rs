@@ -44,6 +44,7 @@ impl Application {
             excluded_directory_names: names,
             engine,
             include_hidden,
+            search_contents,
             restrict_to_roots,
         } = options;
         if enabled && restrict_to_roots && roots.is_empty() {
@@ -86,6 +87,7 @@ impl Application {
             excluded_directory_names: names,
             engine,
             include_hidden,
+            search_contents,
             restrict_to_roots,
         };
         let Some((id, scan)) =

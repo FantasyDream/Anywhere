@@ -16,6 +16,7 @@ pub(super) struct ObjectPanel {
 #[derive(Clone)]
 struct ParentList {
     rows: Vec<LauncherRow>,
+    row_kind: components::RowKind,
     selected: usize,
     bounds: gpui_kit::Bounds<gpui_kit::Pixels>,
     inset: gpui_kit::Pixels,
@@ -31,7 +32,8 @@ impl ParentList {
             view.scrolls.launcher_base()
         };
         let bounds = scroll.bounds();
-        let row_height = px(components::RowDensity::Regular.height_at(view.reading_scale()));
+        let row_kind = view.candidate_row_kind();
+        let row_height = px(row_kind.height_at(view.reading_scale()));
         let scroll_offset = scroll.offset();
         let start = (-scroll_offset.y).max(gpui_kit::Pixels::ZERO);
         let first = (start / row_height).floor() as usize;
@@ -45,6 +47,7 @@ impl ParentList {
             .collect();
         Some(Self {
             rows,
+            row_kind,
             selected,
             bounds,
             inset: row_height * first as f32 - start,
@@ -56,13 +59,13 @@ impl ParentList {
     fn panel_bounds(
         &self,
         window: &Window,
-        row_height: f32,
         scale: f32,
     ) -> Option<(gpui_kit::Pixels, gpui_kit::Pixels)> {
         let size = window.viewport_size();
         if size != self.size || size.width < px(metrics::LAUNCHER_REFLOW_WIDTH * scale.max(1.0)) {
             return None;
         }
+        let row_height = self.row_kind.height_at(scale);
         let top = self.bounds.origin.y + self.inset + px(row_height * self.selected as f32);
         let bottom = top + px(row_height);
         let margin = px(metrics::SPACE_SM);
@@ -243,13 +246,13 @@ impl LauncherView {
         &self,
         window: &Window,
     ) -> Option<gpui_kit::Size<gpui_kit::Pixels>> {
-        let parent = self.object_panel.as_ref()?.parent.as_ref()?;
+        let panel = self
+            .object_panel
+            .as_ref()
+            .filter(|_| self.model.object_actions_active)?;
+        let parent = panel.parent.as_ref()?;
         let scale = self.reading_scale();
-        parent.panel_bounds(
-            window,
-            components::RowDensity::Regular.height_at(scale),
-            scale,
-        )?;
+        parent.panel_bounds(window, scale)?;
         self.model.object_actions_active.then_some(parent.size)
     }
 
@@ -265,13 +268,9 @@ impl LauncherView {
             .filter(|_| self.model.object_actions_active)?;
         let title = l10n::object_action_title(self.locale, &panel.target);
         let parent = panel.parent.clone();
-        let position = parent.as_ref().and_then(|parent| {
-            parent.panel_bounds(
-                window,
-                components::RowDensity::Regular.height_at(scale),
-                scale,
-            )
-        });
+        let position = parent
+            .as_ref()
+            .and_then(|parent| parent.panel_bounds(window, scale));
         let parent_query = panel.parent_query.clone();
         let body = self.render_object_panel_body(panel, cx);
         let key_scope = div()
@@ -370,9 +369,9 @@ impl LauncherView {
             div()
                 .px(px(metrics::SPACE_SM))
                 .py(px(metrics::ROW_INSET_Y_COMPACT))
-                .rounded(px(metrics::CONTROL_RADIUS))
-                .border(px(metrics::CONTROL_BORDER_WIDTH))
-                .border_color(theme::control_border())
+                .min_w_0()
+                .max_w_1_3()
+                .truncate()
                 .caption_text_scaled(scale)
                 .text_color(theme::secondary())
                 .child(label)
@@ -423,6 +422,7 @@ impl LauncherView {
                     row_selected,
                     scale,
                 )
+                .row_kind(parent.row_kind)
                 .build()
             })
             .collect();

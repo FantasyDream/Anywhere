@@ -29,7 +29,10 @@ impl StorageAccess {
     fn allows(self, method: &str) -> bool {
         matches!(
             (self, method),
-            (Self::ReadWrite, "storage.get" | "storage.set") | (Self::Read, "storage.get")
+            (
+                Self::ReadWrite,
+                "storage.get" | "storage.set" | "storage.remove"
+            ) | (Self::Read, "storage.get")
         )
     }
 }
@@ -66,6 +69,7 @@ pub(super) struct RuntimeRequest {
     storage: StorageAccess,
     handles: RequestHandles,
     token: Option<RuntimeRequestToken>,
+    current: Option<NativeCurrent>,
 }
 
 impl RuntimeRequest {
@@ -74,7 +78,13 @@ impl RuntimeRequest {
             storage,
             handles: RequestHandles::default(),
             token: None,
+            current: None,
         }
+    }
+
+    pub(super) fn with_current(mut self, current: NativeCurrent) -> Self {
+        self.current = Some(current);
+        self
     }
 
     pub(super) fn with_token(mut self, token: RuntimeRequestToken) -> Self {
@@ -94,6 +104,7 @@ pub(super) struct ServiceRuntimeHost {
     generation: Option<u64>,
     active: Arc<AtomicBool>,
     request: RuntimeRequest,
+    tasks: super::network::Tasks,
 }
 
 impl ServiceRuntimeHost {
@@ -112,6 +123,7 @@ impl ServiceRuntimeHost {
             generation,
             active,
             request,
+            tasks: Default::default(),
         }
     }
 
@@ -122,6 +134,75 @@ impl ServiceRuntimeHost {
             self.generation,
             self.request.token.as_ref(),
         )
+    }
+
+    fn network(&self, method: &str, params: Value) -> Result<Value, NativeHostError> {
+        let current = self
+            .request
+            .current
+            .clone()
+            .ok_or(NativeHostError::PermissionDenied)?;
+        let (domains, active) = {
+            let service = self
+                .broker
+                .lock()
+                .map_err(|_| NativeHostError::HostFailure)?;
+            self.ensure_current_locked(&service)?;
+            let entry = service
+                .entry_for_invocation(&self.invocation_id)
+                .map_err(|_| NativeHostError::PermissionDenied)?;
+            let domains = entry
+                .manifest
+                .permissions
+                .iter()
+                .find_map(|permission| {
+                    if let anywhere_protocol::native_plugin::NativePermission::Https { domains } =
+                        permission
+                    {
+                        Some(domains.clone())
+                    } else {
+                        None
+                    }
+                })
+                .ok_or(NativeHostError::PermissionDenied)?;
+            (domains, entry.active.clone())
+        };
+        match method {
+            "https.start" => {
+                let broker = self.broker.clone();
+                let id = self.invocation_id.clone();
+                let scope = self.scope.clone();
+                let generation = self.generation;
+                let token = self.request.token.clone();
+                self.tasks.start(
+                    params,
+                    &domains,
+                    Arc::new(move || {
+                        active.load(Ordering::Acquire)
+                            && current()
+                            && broker.lock().is_ok_and(|service| {
+                                service
+                                    .ensure_runtime_request_current(
+                                        &id,
+                                        &scope,
+                                        generation,
+                                        token.as_ref(),
+                                    )
+                                    .is_ok()
+                            })
+                    }),
+                )
+            }
+            "https.wait" | "https.cancel" => {
+                self.tasks.finish(params, method == "https.cancel", || {
+                    if !current() {
+                        return Err(NativeHostError::Cancelled);
+                    }
+                    self.ensure_current()
+                })
+            }
+            _ => Err(NativeHostError::InvalidRequest),
+        }
     }
 
     fn ensure_current(&self) -> Result<(), NativeHostError> {
@@ -173,6 +254,9 @@ impl NativeRuntimeHost for ServiceRuntimeHost {
 
     fn call(&self, method: &str, params: Value) -> Result<Value, NativeHostError> {
         self.ensure_current()?;
+        if method.starts_with("https.") {
+            return self.network(method, params);
+        }
         if !self.request.storage.allows(method) {
             return Err(NativeHostError::PermissionDenied);
         }
@@ -225,7 +309,7 @@ impl NativeRuntimeHost for ServiceRuntimeHost {
                     None => Ok(Value::Null),
                 }
             }
-            "storage.set" => {
+            "storage.set" | "storage.remove" => {
                 let bytes = serde_json::to_vec(&write_value.unwrap_or(Value::Null))
                     .map_err(|_| NativeHostError::InvalidRequest)?;
                 if bytes.len() > super::MAX_STORAGE_VALUE_BYTES {
@@ -242,9 +326,12 @@ impl NativeRuntimeHost for ServiceRuntimeHost {
                 if !self.request.storage.allows(method) || !entry.allows_storage_key(&key) {
                     return Err(NativeHostError::PermissionDenied);
                 }
-                store
-                    .put(&key, &bytes)
-                    .map_err(|_| NativeHostError::StorageUnavailable)?;
+                if method == "storage.remove" {
+                    store.remove(&key)
+                } else {
+                    store.put(&key, &bytes)
+                }
+                .map_err(|_| NativeHostError::StorageUnavailable)?;
                 Ok(Value::Null)
             }
             _ => Err(NativeHostError::PermissionDenied),

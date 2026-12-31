@@ -198,3 +198,31 @@ fn launcher_file_search_accepts_shift_enter_with_no_matches(cx: &mut TestAppCont
         assert_eq!(view.model.query, "Code");
     });
 }
+
+#[gpui_kit::test]
+fn file_actions_follow_browsing_and_return_stays_on_the_row(cx: &mut TestAppContext) {
+    let (window, view) = open_view(cx);
+    update_view(cx, &view, |view, cx| {
+        view.screen = Screen::FileSearch;
+        view.file_search.browsing = false;
+        view.model.rows = vec![file_row("file", "Report.md")].into();
+        view.model.select_row(0);
+        cx.notify();
+    });
+    sync_test_viewport_to_desired(cx, window, &view);
+    render_and_update(cx, window, |window, _| {
+        assert!(window.try_find("file-search-footer").is_none());
+        assert!(window.try_find("candidate-0-primary").is_none());
+        assert!(window.try_find("candidate-0-preview").is_none());
+        assert!(window.try_find("candidate-0-actions").is_none());
+    });
+    update_view(cx, &view, |view, cx| {
+        view.file_search.browsing = true;
+        cx.notify();
+    });
+    render_and_update(cx, window, |window, _| {
+        assert!(window.try_find("file-search-footer").is_none());
+        assert!(window.try_find("candidate-0-primary").is_none());
+        assert!(window.try_find("candidate-0-preview").is_some());
+    });
+}

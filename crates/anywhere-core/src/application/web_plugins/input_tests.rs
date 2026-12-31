@@ -8,8 +8,22 @@ fn json_package() -> anywhere_plugin::web::VerifiedWebPackage {
     // The built JSON example is exercised separately by web_sdk_conformance --json.
     let mut manifest: serde_json::Value =
         serde_json::from_str(include_str!("fixtures/web-json-input-matchers.json")).unwrap();
-    manifest["entry"] = json!("index.html");
-    package_manifest(manifest, "<p>synthetic</p>")
+    manifest.as_object_mut().unwrap().remove("entry");
+    manifest["background"] = json!({"entry": "dist/background.js", "resolvers": []});
+    for command in manifest["commands"].as_array_mut().unwrap() {
+        command["runtime"] = json!("list");
+        if let Some(entry) = command["entrypoint"].as_str() {
+            let valid = entry.replace('-', "_");
+            command["entrypoint"] = json!(valid);
+        }
+    }
+    verified_package(
+        manifest,
+        &[(
+            "dist/background.js",
+            b"export function workspace() { return {}; } export function copyFormat() { return {}; }",
+        )],
+    )
 }
 
 fn raw(text: &str, source: ContextSource) -> ResolvedContext {
@@ -22,12 +36,13 @@ fn context_only_web_commands_cannot_be_offered_or_executed_without_their_object(
     let package = package_manifest(
         json!({
             "schemaVersion":1, "id":"dev.example.tool", "name":"Example", "version":"1.0.0",
-            "apiVersion":"2", "platforms":["macos"], "entry":"index.html",
+            "apiVersion":"2", "platforms":["macos"],
+            "background":{"entry":"dist/background.js","resolvers":[]},
             "permissions":[{"name":"context.read", "types":[kind]}],
             "commands":[{"id":"open", "title":"Unescape", "entrypoint":"workspace",
-                         "accepts":[kind], "requireContext":true}]
+                         "runtime":"background", "accepts":[kind], "requireContext":true}]
         }),
-        "<p>synthetic</p>",
+        "export function workspace() {}",
     );
     let (mut service, registry) = service(&package);
     let command = reference(&registry);
@@ -148,14 +163,7 @@ fn web_input_matchers_hide_unrecognized_text_while_keywords_open_an_empty_worksp
             &[raw(keyword, ContextSource::UserInput)],
             None,
         );
-        assert_eq!(results.len(), 1, "keyword: {keyword}");
-        assert_eq!(results[0].presentation.title, "JSON Workspace");
-        assert!(
-            results
-                .iter()
-                .all(|offer| offer.context().unwrap().type_id
-                    == crate::features::tools::ENTRY_CONTEXT)
-        );
+        assert!(results.is_empty(), "keyword: {keyword}");
     }
     let selected = raw("[]", ContextSource::SelectedText);
     assert_eq!(
@@ -194,8 +202,7 @@ fn web_input_matchers_require_matching_content_before_offering_helper_actions() 
         |_| 0,
     );
     let bindings = crate::features::tools::EntrySource { search: &search }.binding_offers(&[]);
-    assert_eq!(bindings.len(), 1);
-    assert_eq!(bindings[0].presentation.title, "JSON Workspace");
+    assert!(bindings.is_empty());
 }
 
 #[test]
@@ -335,7 +342,7 @@ async fn web_input_matcher_launcher_search_and_content_mode_execute_the_committe
         .filter_map(|candidate| candidate.command_id.as_deref())
         .filter(|id| id.starts_with("web:dev.anywhere.json-workspace:"))
         .collect();
-    assert_eq!(commands, ["web:dev.anywhere.json-workspace:open"]);
+    assert!(commands.is_empty());
     for (revision, mode) in [(2, InputMode::Search), (3, InputMode::Content)] {
         let input = " {\"numbers\":[1,2,3]} ";
         let state = app
@@ -360,108 +367,21 @@ async fn web_input_matcher_launcher_search_and_content_mode_execute_the_committe
             .await
             .unwrap();
         assert!(result.succeeded(), "{:?}", result.error);
-        let HostView::WebPlugin { invocation_id } = result.view.unwrap() else {
+        let HostView::WebList { invocation_id } = result.view.unwrap() else {
             panic!()
         };
-        let binding = app
-            .bind_web_document(&invocation_id, WebPlatform::Macos)
-            .unwrap();
-        let expected = WebInput::Text {
-            source: ContextSource::UserInput,
-            text: input.into(),
+        let invocation = {
+            let web = app.web_plugins.lock().unwrap();
+            web.invocations.get(&invocation_id).unwrap().input.clone()
         };
-        let invocation = app.web_invocation(&binding, source(&binding)).unwrap();
-        assert_eq!(invocation.input, expected);
-        assert_eq!(
-            app.web_snapshot(&binding, source(&binding))
-                .unwrap()
-                .context,
-            expected
-        );
-    }
-}
-
-#[tokio::test]
-async fn web_launch_baseline_uses_the_committed_revision_for_entry_search() {
-    let app = app();
-    app.publish_web_catalog(catalog(&json_package())).unwrap();
-    let session = app.begin_activation().unwrap();
-    let mut last_binding = None;
-
-    for (revision, keyword) in [(1, "json"), (2, "jsonpath"), (3, "JSON Workspace")] {
-        let state = app
-            .update_context_input(session, keyword.into(), revision, None, InputMode::Search)
-            .await
-            .unwrap()
-            .unwrap();
-        let candidate = state
-            .candidates
-            .iter()
-            .find(|candidate| {
-                candidate.command_id.as_deref() == Some("web:dev.anywhere.json-workspace:open")
-            })
-            .unwrap_or_else(|| panic!("missing JSON Workspace candidate for {keyword}"));
-        assert_eq!(candidate.subtitle.as_deref(), Some("JSON Workspace"));
-        let result = app
-            .execute(session, revision, candidate.id.clone())
-            .await
-            .unwrap();
-        assert!(result.succeeded(), "{:?}", result.error);
-        let HostView::WebPlugin { invocation_id } = result.view.unwrap() else {
-            panic!()
-        };
-        let binding = app
-            .bind_web_document(&invocation_id, WebPlatform::Macos)
-            .unwrap();
-        let invocation = app.web_invocation(&binding, source(&binding)).unwrap();
         assert_eq!(
             invocation.input,
-            WebInput::Empty {
-                reason: WebInputReason::NoObject
-            },
-            "{keyword}"
+            WebInput::Text {
+                source: ContextSource::UserInput,
+                text: input.into(),
+            }
         );
-        assert_eq!(
-            app.web_snapshot(&binding, source(&binding))
-                .unwrap()
-                .context,
-            WebInput::Empty {
-                reason: WebInputReason::NoObject
-            },
-            "the launch revision must not project the search keyword as document input: {keyword}"
-        );
-        last_binding = Some(binding);
     }
-
-    let document = r#"{"n":900719925474099312345,"n":1,"text":"中文\n"}"#;
-    app.update_context_input(session, document.into(), 4, None, InputMode::Content)
-        .await
-        .unwrap()
-        .unwrap();
-    let binding = last_binding.unwrap();
-    let expected = WebInput::Text {
-        source: ContextSource::UserInput,
-        text: document.into(),
-    };
-    assert_eq!(
-        app.web_snapshot(&binding, source(&binding))
-            .unwrap()
-            .context,
-        expected
-    );
-
-    {
-        let mut session = app.session().unwrap();
-        session.state_mut().snapshot_seq = session.state.snapshot_seq.saturating_add(1);
-        session.resolution.snapshot_seq = session.state.snapshot_seq;
-    }
-    assert_eq!(
-        app.web_snapshot(&binding, source(&binding))
-            .unwrap()
-            .context,
-        expected,
-        "a snapshot at the same revision must retain the current document input"
-    );
 }
 
 #[tokio::test]
@@ -503,19 +423,19 @@ async fn web_escaped_input_matchers_keep_exact_invocation_and_route_each_entrypo
             .await
             .unwrap();
         assert!(result.succeeded());
-        let HostView::WebPlugin { invocation_id } = result.view.unwrap() else {
+        let HostView::WebList { invocation_id } = result.view.unwrap() else {
             panic!()
         };
-        let binding = app
-            .bind_web_document(&invocation_id, WebPlatform::Macos)
-            .unwrap();
-        let invocation = app.web_invocation(&binding, source(&binding)).unwrap();
+        let invocation = {
+            let web = app.web_plugins.lock().unwrap();
+            web.invocations.get(&invocation_id).unwrap().input.clone()
+        };
         assert_eq!(
             invocation.entrypoint,
             if command == "open" {
-                "workspace"
+                "workspace".to_owned()
             } else {
-                command
+                command.replace('-', "_")
             }
         );
         assert_eq!(

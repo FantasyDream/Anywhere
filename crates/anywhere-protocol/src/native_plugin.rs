@@ -72,6 +72,8 @@ pub enum NativePermission {
     ClipboardWriteText {},
     #[serde(rename = "storage.local")]
     LocalStorage { keys: Vec<String> },
+    #[serde(rename = "network.https")]
+    Https { domains: Vec<String> },
 }
 
 impl NativePermission {
@@ -79,6 +81,7 @@ impl NativePermission {
         match self {
             Self::ContextRead { .. } => "context.read",
             Self::ClipboardWriteText {} => "clipboard.writeText",
+            Self::Https { .. } => "network.https",
             Self::LocalStorage { .. } => "storage.local",
         }
     }

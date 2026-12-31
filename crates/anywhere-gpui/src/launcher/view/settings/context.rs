@@ -39,24 +39,32 @@ impl LauncherView {
         ];
 
         div()
-            .stack_vertical(metrics::SPACE_LG)
-            .child(components::section_heading(
+            .stack_vertical(metrics::SPACE_SM)
+            .child(self.settings_section_header(
                 l10n::context_sources(self.locale),
-                IconName::Layers,
-            ))
-            .child(self.settings_caption(
-                crate::platform::capabilities::context_sources_description(self.locale),
-                theme::muted(),
+                Some(crate::platform::capabilities::context_sources_description(
+                    self.locale,
+                )),
             ))
             .when(
                 crate::platform::capabilities::DESKTOP_CONTEXT_CAPTURE,
                 |page| {
+                    let mut missing_capture = false;
                     let rows = CAPTURE_SPECS
                         .iter()
                         .map(|spec| {
                             let title = (spec.title)(self.locale);
                             let subtitle = (spec.subtitle)(self.locale);
                             let enabled = (spec.get)(&self.settings_editor.draft);
+                            if enabled
+                                && !self
+                                    .model
+                                    .context_captures()
+                                    .iter()
+                                    .any(|capture| capture.source == spec.source)
+                            {
+                                missing_capture = true;
+                            }
                             let control = self.settings_preference_switch(
                                 spec.id,
                                 title.clone(),
@@ -75,7 +83,23 @@ impl LauncherView {
                             )
                         })
                         .collect::<Vec<_>>();
-                    page.child(self.settings_rows_card(rows))
+                    page.child(self.settings_rows(rows))
+                        .when(missing_capture, |page| {
+                            page.child(
+                                div()
+                                    .px(px(metrics::SPACE_XS))
+                                    .row_centered(metrics::SPACE_XS)
+                                    .text_color(theme::muted())
+                                    .child(
+                                        Icon::new(IconName::Info)
+                                            .size(px(metrics::ROW_KEYCAP_ICON_SIZE)),
+                                    )
+                                    .child(self.settings_caption(
+                                        l10n::context_sources_not_captured(self.locale),
+                                        theme::muted(),
+                                    )),
+                            )
+                        })
                 },
             )
     }
@@ -92,105 +116,78 @@ impl LauncherView {
         if !enabled {
             return self.settings_row_bare(title, subtitle, control);
         }
-        let capture = self
+        let Some(capture) = self
             .model
             .context_captures()
             .iter()
             .rev()
-            .find(|capture| capture.source == source);
-        let (status, detail, attention) = if let Some(capture) = capture {
-            (
-                context_capture_status_label(capture.status, source, self.locale),
-                context_capture_status_detail(capture.status, source, self.locale),
-                matches!(
-                    capture.status,
-                    ContextCaptureStatus::PermissionDenied
-                        | ContextCaptureStatus::ApplicationChanged
-                        | ContextCaptureStatus::TimedOut
-                        | ContextCaptureStatus::TooLarge
-                        | ContextCaptureStatus::TooManyItems
-                        | ContextCaptureStatus::Unavailable
-                        | ContextCaptureStatus::Failed
-                ),
-            )
-        } else {
-            (
-                l10n::capture_not_read(self.locale),
-                l10n::context_sources_not_captured(self.locale),
-                false,
-            )
+            .find(|capture| capture.source == source)
+        else {
+            return self.settings_row_bare(title, subtitle, control);
         };
+        let (status, detail, attention) = (
+            context_capture_status_label(capture.status, source, self.locale),
+            context_capture_status_detail(capture.status, source, self.locale),
+            matches!(
+                capture.status,
+                ContextCaptureStatus::PermissionDenied
+                    | ContextCaptureStatus::ApplicationChanged
+                    | ContextCaptureStatus::TimedOut
+                    | ContextCaptureStatus::TooLarge
+                    | ContextCaptureStatus::TooManyItems
+                    | ContextCaptureStatus::Unavailable
+                    | ContextCaptureStatus::Failed
+            ),
+        );
         let privacy_pane = crate::platform::capabilities::FILE_SEARCH_PRIVACY_SETTINGS
-            .then(|| capture.and_then(|capture| privacy_pane_for_capture(source, capture.status)))
+            .then(|| privacy_pane_for_capture(source, capture.status))
             .flatten();
-        div()
-            .min_h(px(70.))
-            .px(px(metrics::SPACE_MD))
-            .py(px(metrics::SPACE_SM))
-            .row_centered(metrics::SPACE_LG)
+        let status_row = div()
+            .id(SharedString::from(format!("context-status-{source:?}")))
+            .tooltip(components::text_tooltip(detail.clone()))
+            .aria_description(detail)
+            .flex()
+            .items_center()
+            .gap(px(metrics::SPACE_XS))
+            .text_size(px(metrics::KEYCAP_FONT_SIZE))
+            .line_height(px(metrics::KEYCAP_FONT_SIZE * metrics::CAPTION_LINE_HEIGHT))
+            .text_color(if attention {
+                theme::warning()
+            } else {
+                theme::muted()
+            })
             .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.))
-                    .stack_vertical(3.)
-                    .child(
-                        div()
-                            .truncate()
-                            .body_text()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(theme::primary())
-                            .child(title),
-                    )
-                    .child(
-                        div()
-                            .caption_text()
-                            .text_color(theme::secondary())
-                            .child(subtitle),
-                    )
-                    .child(
-                        div()
-                            .id(SharedString::from(format!("context-status-{source:?}")))
-                            .tooltip(components::text_tooltip(detail.clone()))
-                            .aria_description(detail)
-                            .flex()
-                            .items_center()
-                            .gap(px(5.))
-                            .text_size(px(10.5))
-                            .line_height(px(10.5 * metrics::CAPTION_LINE_HEIGHT))
-                            .text_color(if attention {
-                                theme::warning()
-                            } else {
-                                theme::muted()
-                            })
-                            .child(
-                                Icon::new(if attention {
-                                    IconName::TriangleAlert
-                                } else {
-                                    IconName::CircleCheck
-                                })
-                                .size(px(11.)),
-                            )
-                            .child(div().flex_1().min_w(px(0.)).truncate().child(status))
-                            .when_some(privacy_pane, |element, pane| {
-                                element.child(
-                                    Button::new(SharedString::from(format!(
-                                        "context-open-settings-{source:?}"
-                                    )))
-                                    .ghost()
-                                    .label(l10n::open_settings(self.locale))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        if !open_privacy_settings(pane) {
-                                            this.set_notice(
-                                                l10n::open_system_settings_failed(this.locale),
-                                                components::NoticeKind::Error,
-                                            );
-                                            cx.notify();
-                                        }
-                                    })),
-                                )
-                            }),
-                    ),
+                Icon::new(if attention {
+                    IconName::TriangleAlert
+                } else {
+                    IconName::CircleCheck
+                })
+                .size(px(metrics::ROW_KEYCAP_ICON_SIZE)),
             )
+            .child(div().flex_1().min_w(px(0.)).truncate().child(status))
+            .when_some(privacy_pane, |element, pane| {
+                element.child(
+                    settings_secondary_button(
+                        SharedString::from(format!("context-open-settings-{source:?}")),
+                        l10n::open_settings(self.locale),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if !open_privacy_settings(pane) {
+                            this.set_notice(
+                                l10n::open_system_settings_failed(this.locale),
+                                components::NoticeKind::Error,
+                            );
+                            cx.notify();
+                        }
+                    })),
+                )
+            });
+        div()
+            .min_h(px(metrics::SETTINGS_ROW_MIN_HEIGHT))
+            .px(px(metrics::SPACE_LG))
+            .py(px(metrics::SPACE_MD))
+            .row_centered(metrics::SPACE_LG)
+            .child(self.settings_row_copy(title, subtitle).child(status_row))
             .child(control)
     }
 }

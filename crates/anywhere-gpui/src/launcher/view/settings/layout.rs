@@ -66,8 +66,7 @@ impl LauncherView {
         self.settings_row_bare(
             title,
             subtitle,
-            Button::new(id)
-                .secondary()
+            components::flat_pill_button(id)
                 .disabled(self.settings_editor.model.saving)
                 .label(selected_label)
                 .dropdown_caret(true)
@@ -98,9 +97,39 @@ impl LauncherView {
         color: gpui_kit::Hsla,
     ) -> Div {
         div()
-            .text_size(px(metrics::CAPTION_SIZE))
+            .caption_text_scaled(self.reading_scale())
             .text_color(color)
             .child(text.into())
+    }
+
+    pub(super) fn settings_section_header(
+        &self,
+        title: impl Into<SharedString>,
+        subtitle: Option<String>,
+    ) -> Div {
+        let scale = self.reading_scale();
+        div()
+            .px(px(metrics::SPACE_XS))
+            .stack_vertical(metrics::ROW_TEXT_GAP_COMPACT)
+            .child(
+                div()
+                    .text_size(px(metrics::LABEL_SIZE * scale))
+                    .line_height(px(metrics::LABEL_SIZE * metrics::BODY_LINE_HEIGHT * scale))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme::primary())
+                    .child(title.into()),
+            )
+            .when_some(
+                subtitle.filter(|text| !text.trim().is_empty()),
+                |header, text| {
+                    header.child(
+                        div()
+                            .caption_text_scaled(scale)
+                            .text_color(theme::muted())
+                            .child(text),
+                    )
+                },
+            )
     }
 
     pub(super) fn two_line_copy(
@@ -163,12 +192,9 @@ impl LauncherView {
         div()
             .id(SharedString::from(format!("settings-field-{id}")))
             .test_support()
-            .px(px(metrics::SPACE_MD))
-            .py(px(metrics::SPACE_SM))
+            .px(px(metrics::SPACE_LG))
+            .py(px(metrics::SPACE_MD))
             .stack_vertical(metrics::SPACE_SM)
-            .rounded(px(metrics::CARD_RADIUS))
-            .border(px(metrics::DIVIDER_WIDTH))
-            .border_color(theme::divider())
             .child(self.settings_row_copy(title, subtitle))
             .child(control.into_any_element())
     }
@@ -179,31 +205,31 @@ impl LauncherView {
         subtitle: impl Into<SharedString>,
         control: impl IntoElement,
     ) -> Div {
-        self.settings_card(self.settings_row_bare(title, subtitle, control))
+        self.settings_row_bare(title, subtitle, control)
     }
 
-    pub(super) fn settings_card(&self, content: impl IntoElement) -> Div {
-        div()
+    pub(super) fn settings_rows(&self, rows: impl IntoIterator<Item = Div>) -> Div {
+        let mut card = div()
+            .w_full()
             .rounded(px(metrics::CARD_RADIUS))
+            .bg(theme::settings_card_surface())
             .border(px(metrics::DIVIDER_WIDTH))
             .border_color(theme::divider())
-            .child(content.into_any_element())
-    }
-
-    pub(super) fn settings_rows_card(&self, rows: impl IntoIterator<Item = Div>) -> Div {
-        let mut content = div().flex().flex_col();
+            .overflow_hidden()
+            .flex()
+            .flex_col();
         for (index, row) in rows.into_iter().enumerate() {
             if index > 0 {
-                content = content.child(
+                card = card.child(
                     div()
                         .h(px(metrics::DIVIDER_WIDTH))
-                        .mx(px(metrics::SPACE_MD))
+                        .mx(px(metrics::SPACE_LG))
                         .bg(theme::divider()),
                 );
             }
-            content = content.child(row);
+            card = card.child(row);
         }
-        self.settings_card(content)
+        card
     }
 
     pub(super) fn settings_row_bare(
@@ -214,8 +240,8 @@ impl LauncherView {
     ) -> Div {
         div()
             .min_h(px(metrics::SETTINGS_ROW_MIN_HEIGHT))
-            .px(px(metrics::SPACE_MD))
-            .py(px(metrics::SPACE_SM))
+            .px(px(metrics::SPACE_LG))
+            .py(px(metrics::SPACE_MD))
             .flex()
             .flex_wrap()
             .justify_between()
@@ -236,7 +262,7 @@ impl LauncherView {
         control: impl IntoElement,
     ) -> Div {
         div()
-            .px(px(metrics::SPACE_MD))
+            .px(px(metrics::SPACE_LG))
             .py(px(metrics::SPACE_MD))
             .stack_vertical(metrics::SPACE_SM)
             .child(self.settings_row_copy(title, subtitle))

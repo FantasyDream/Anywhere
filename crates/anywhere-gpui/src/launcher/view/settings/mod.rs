@@ -6,21 +6,24 @@ pub(super) fn settings_secondary_button(
     id: impl Into<gpui_kit::ElementId>,
     label: impl Into<SharedString>,
 ) -> Button {
-    Button::new(id).secondary().label(label)
+    components::flat_pill_button(id).label(label)
 }
 
 pub(super) fn settings_ghost_button(
     id: impl Into<gpui_kit::ElementId>,
     label: impl Into<SharedString>,
 ) -> Button {
-    Button::new(id).ghost().label(label)
+    Button::new(id)
+        .ghost()
+        .rounded(px(metrics::PILL_RADIUS))
+        .label(label)
 }
 
 pub(super) fn settings_primary_button(
     id: impl Into<gpui_kit::ElementId>,
     label: impl Into<SharedString>,
 ) -> Button {
-    Button::new(id).primary().label(label)
+    components::flat_primary_pill_button(id).label(label)
 }
 
 pub(super) fn settings_icon_button(
@@ -29,8 +32,7 @@ pub(super) fn settings_icon_button(
     label: impl Into<SharedString>,
 ) -> Button {
     let label = label.into();
-    Button::new(id)
-        .ghost()
+    components::flat_pill_button(id)
         .icon(icon)
         .accessibility_label(label.clone())
         .tooltip(label)
@@ -55,9 +57,7 @@ impl LauncherView {
     ) -> impl IntoElement {
         let owner = cx.weak_entity();
         let locale = self.locale;
-        Button::new("settings-category-picker")
-            .label(category.label(locale))
-            .secondary()
+        settings_secondary_button("settings-category-picker", category.label(locale))
             .dropdown_caret(true)
             .dropdown_menu(move |mut menu, _, _| {
                 for item in SettingsCategory::ALL {
@@ -106,6 +106,8 @@ impl LauncherView {
             .controls
             .confirmation
             .map(|confirmation| self.render_settings_clipboard_confirmation(confirmation, cx));
+        let trailing_caption_buttons = crate::platform::WINDOW_CONTROLS
+            == crate::platform::WindowControlsStyle::TrailingCaptionButtons;
         let sidebar = show_sidebar.then(|| self.render_settings_sidebar(cx));
         div()
             .id("settings-surface")
@@ -133,7 +135,9 @@ impl LauncherView {
                     .min_w(px(0.))
                     .h_full()
                     .overflow_x_hidden()
-                    .pt(px(metrics::TITLE_BAR_INSET))
+                    .when(trailing_caption_buttons, |container| {
+                        container.pt(px(metrics::TITLE_BAR_INSET))
+                    })
                     .flex()
                     .flex_col()
                     .child(self.render_settings_header(
@@ -144,7 +148,7 @@ impl LauncherView {
                         category_picker,
                         cx,
                     ))
-                    .child(div().h(px(0.5)).bg(theme::divider()))
+                    .child(div().h(px(metrics::DIVIDER_WIDTH)).bg(theme::divider()))
                     .child(
                         div()
                             .flex_1()
@@ -152,7 +156,7 @@ impl LauncherView {
                             .min_h(px(0.))
                             .flex()
                             .flex_col()
-                            .bg(theme::content_surface())
+                            .bg(theme::settings_canvas_surface())
                             .when_some(self.render_settings_banners(), |container, banners| {
                                 container.child(banners)
                             })
@@ -173,12 +177,20 @@ impl LauncherView {
                                     .overflow_y_scroll()
                                     .overflow_x_hidden()
                                     .px(px(metrics::SPACE_XL))
-                                    .pt(px(18.))
+                                    .pt(px(metrics::SPACE_LG))
                                     .pb(px(metrics::SPACE_XL))
                                     .flex()
                                     .flex_col()
-                                    .gap(px(12.))
-                                    .child(detail)
+                                    .items_center()
+                                    .child(
+                                        div()
+                                            .w_full()
+                                            .max_w(px(LAUNCHER_WIDTH))
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(metrics::SPACE_LG))
+                                            .child(detail),
+                                    )
                                     .vertical_scrollbar(
                                         &self.settings_editor.controls().scrolls
                                             [self.settings_editor.model.selected as usize],
@@ -186,14 +198,16 @@ impl LauncherView {
                             ),
                     ),
             )
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .right_0()
-                    .child(self.render_window_titlebar(cx)),
-            )
+            .when(trailing_caption_buttons, |page| {
+                page.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .child(self.render_window_titlebar(cx)),
+                )
+            })
             .when_some(action_picker, |element, picker| element.child(picker))
             .when_some(clipboard_confirmation, |element, prompt| {
                 element.child(prompt)
@@ -210,11 +224,21 @@ impl LauncherView {
         category_picker: Option<AnyElement>,
         cx: &mut Context<Self>,
     ) -> Div {
-        const HEADER_PADDING_X: f32 = 18.0;
+        const HEADER_PADDING_X: f32 = 20.0;
+        let native_traffic_lights = crate::platform::WINDOW_CONTROLS
+            == crate::platform::WindowControlsStyle::NativeTrafficLights;
+        let leading_padding =
+            if !show_sidebar && self.kind != ViewKind::Main && native_traffic_lights {
+                80.0
+            } else {
+                HEADER_PADDING_X
+            };
         div()
-            .h(px(metrics::SETTINGS_ACTION_HEIGHT * scale))
+            .h(px(metrics::LONG_WINDOW_TITLE_HEIGHT * scale.max(1.0)))
             .flex_shrink_0()
-            .px(px(HEADER_PADDING_X))
+            .bg(theme::settings_canvas_surface())
+            .pl(px(leading_padding))
+            .pr(px(HEADER_PADDING_X))
             .flex()
             .items_center()
             .justify_between()
@@ -226,14 +250,35 @@ impl LauncherView {
                         .debug_selector(|| "settings-toolbar-title".into())
                         .flex_1()
                         .min_w(px(0.))
+                        .h_full()
+                        .flex()
+                        .items_center()
                         .overflow_hidden()
-                        .text_size(px(metrics::BODY_SIZE * scale))
-                        .line_height(px(metrics::BODY_SIZE * scale))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme::primary())
-                        .truncate()
-                        .child(categories),
+                        .when(native_traffic_lights, |drag| {
+                            drag.window_control_area(gpui_kit::WindowControlArea::Drag)
+                                .on_mouse_down(MouseButton::Left, |_, window, _| {
+                                    window.start_window_move();
+                                })
+                        })
+                        .child(
+                            div()
+                                .w_full()
+                                .text_size(px(metrics::HEADING_SIZE * scale))
+                                .line_height(px(metrics::HEADING_SIZE * scale))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(theme::primary())
+                                .truncate()
+                                .child(categories),
+                        ),
                 )
+            })
+            .when(!show_sidebar, |header| {
+                header.child(div().flex_1().h_full().when(native_traffic_lights, |drag| {
+                    drag.window_control_area(gpui_kit::WindowControlArea::Drag)
+                        .on_mouse_down(MouseButton::Left, |_, window, _| {
+                            window.start_window_move();
+                        })
+                }))
             })
             .child(
                 div()
@@ -251,7 +296,7 @@ impl LauncherView {
                     })
                     .when(dirty, |element| {
                         element.child(
-                            settings_ghost_button(
+                            settings_secondary_button(
                                 "discard-settings-draft",
                                 l10n::discard_changes(self.locale),
                             )
@@ -263,29 +308,38 @@ impl LauncherView {
                             )),
                         )
                     })
-                    .when(dirty || self.hotkey_error.is_some(), |element| {
-                        element.child(
-                            Button::new("save-settings")
-                                .when(dirty, |button| button.primary())
-                                .when(!dirty, |button| button.secondary())
-                                .when(dirty, |button| {
-                                    button.child(components::keycap_scaled(
-                                        crate::platform::primary_shortcut_label("S"),
-                                        scale,
-                                    ))
-                                })
-                                .label(if dirty {
-                                    l10n::save_changes(self.locale)
-                                } else {
-                                    l10n::retry_shortcuts(self.locale)
-                                })
-                                .disabled(
-                                    self.settings_editor.draft_save_queued
-                                        || self.settings_editor.model.saving && !dirty,
-                                )
-                                .on_click(cx.listener(|this, _, _, cx| this.save_settings(cx))),
-                        )
-                    })
+                    .when(
+                        dirty
+                            || self.hotkey_error.is_some()
+                                && self.settings_editor.model.selected == SettingsCategory::General,
+                        |element| {
+                            let hotkey_error = self.hotkey_error_message().filter(|_| !dirty);
+                            element.child(
+                                Button::new("save-settings")
+                                    .rounded(px(metrics::PILL_RADIUS))
+                                    .when(dirty, |button| button.primary())
+                                    .when(!dirty, |button| button.secondary())
+                                    .when(dirty, |button| {
+                                        button.child(components::keycap_scaled(
+                                            crate::platform::primary_shortcut_label("S"),
+                                            scale,
+                                        ))
+                                    })
+                                    .when(!dirty, |button| button.icon(IconName::TriangleAlert))
+                                    .when_some(hotkey_error, |button, error| button.tooltip(error))
+                                    .label(if dirty {
+                                        l10n::save_changes(self.locale)
+                                    } else {
+                                        l10n::retry_shortcuts(self.locale)
+                                    })
+                                    .disabled(
+                                        self.settings_editor.draft_save_queued
+                                            || self.settings_editor.model.saving && !dirty,
+                                    )
+                                    .on_click(cx.listener(|this, _, _, cx| this.save_settings(cx))),
+                            )
+                        },
+                    )
                     .when(!self.settings_editor.dismiss_on_done, |actions| {
                         actions.child(
                             Button::new("settings-back-to-search")
@@ -332,31 +386,16 @@ impl LauncherView {
     }
 
     fn render_settings_banners(&self) -> Option<Div> {
-        let hotkey_error = self.hotkey_error_message();
-        let save_banner = self.settings_save_banner();
-        if hotkey_error.is_none() && save_banner.is_none() {
-            return None;
-        }
+        let save_banner = self.settings_save_banner()?;
         let scale = self.reading_scale();
         Some(
             div()
                 .flex_shrink_0()
                 .px(px(metrics::SPACE_XL))
                 .pt(px(metrics::SPACE_SM))
-                .stack_vertical(metrics::SPACE_SM)
-                .when_some(hotkey_error, |container, error| {
-                    container.child(div().id("settings-hotkey-error").test_support().child(
-                        components::notice_at_scale(error, components::NoticeKind::Error, scale),
-                    ))
-                })
-                .when_some(save_banner, |container, (message, kind)| {
-                    container.child(
-                        div()
-                            .id("settings-save-error")
-                            .test_support()
-                            .child(components::notice_at_scale(message, kind, scale)),
-                    )
-                }),
+                .child(div().id("settings-save-error").test_support().child(
+                    components::notice_at_scale(save_banner.0, save_banner.1, scale),
+                )),
         )
     }
 
@@ -508,6 +547,7 @@ impl LauncherView {
         let draft = self.preferences_from_editors(cx);
         let scale = self.reading_scale();
         let sidebar_scale = scale.min(1.25);
+        let hotkey_error = self.hotkey_error_message();
         div()
             .id("settings-sidebar")
             .test_support()
@@ -543,26 +583,30 @@ impl LauncherView {
             .h_full()
             .bg(theme::sidebar_surface())
             .px(px(metrics::LIST_PADDING_X))
-            .pt(px(metrics::PAGE_HEADER_HEIGHT - metrics::SPACE_XL))
             .pb(px(metrics::SPACE_MD))
             .flex()
             .flex_col()
             .child(
                 div()
-                    .px(px(metrics::SPACE_SM))
-                    .pb(px(metrics::LIST_PADDING_X))
-                    .flex()
-                    .items_center()
-                    .child(
-                        div()
-                            .caption_text_scaled(scale)
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(theme::muted())
-                            .child(l10n::settings(self.locale)),
+                    .h(px(metrics::LONG_WINDOW_TITLE_HEIGHT))
+                    .flex_shrink_0()
+                    .when(
+                        crate::platform::WINDOW_CONTROLS
+                            == crate::platform::WindowControlsStyle::NativeTrafficLights,
+                        |drag| {
+                            drag.window_control_area(gpui_kit::WindowControlArea::Drag)
+                                .on_mouse_down(MouseButton::Left, |_, window, _| {
+                                    window.start_window_move();
+                                })
+                        },
                     ),
             )
             .children(SettingsCategory::ALL.into_iter().map(|category| {
                 let selected = category == self.settings_editor.model.selected;
+                let shortcut_error = (category == SettingsCategory::Shortcuts)
+                    .then(|| hotkey_error.clone())
+                    .flatten();
+                let category_dirty = self.settings_category_dirty(category, &draft, cx);
                 let icon = match category {
                     SettingsCategory::General => IconName::Settings,
                     SettingsCategory::Shortcuts => IconName::Keyboard,
@@ -578,23 +622,35 @@ impl LauncherView {
                     category.id()
                 )))
                 .ghost()
+                .rounded(px(metrics::CONTROL_RADIUS))
                 .accessibility_label(category.label(self.locale))
+                .when_some(shortcut_error.clone(), |button, error| {
+                    button.tooltip(error)
+                })
                 .selected(selected)
                 .w_full()
-                .h(px(metrics::ROW_ICON_SLOT * scale))
+                .h(px(metrics::ROW_ICON_SLOT * scale + 6.0))
                 .mb(px(metrics::ROW_INSET_Y_COMPACT))
-                .px(px(metrics::SPACE_SM))
+                .px(px(metrics::SPACE_MD))
                 .justify_start()
-                .result_style(selected)
+                .bg(if selected {
+                    theme::selection_fill()
+                } else {
+                    theme::transparent()
+                })
                 .text_size(px(metrics::BODY_SIZE * scale))
+                .font_weight(if selected {
+                    FontWeight::SEMIBOLD
+                } else {
+                    FontWeight::NORMAL
+                })
                 .text_color(theme::result_ink(selected))
                 .child(
                     div()
                         .relative()
                         .w_full()
                         .row_centered(metrics::SPACE_SM)
-                        .child(crate::ui::styles::result_selection_marker(selected))
-                        .when(self.settings_category_dirty(category, &draft, cx), |row| {
+                        .when(category_dirty && shortcut_error.is_none(), |row| {
                             row.child(
                                 div()
                                     .absolute()
@@ -618,7 +674,22 @@ impl LauncherView {
                                     * metrics::BODY_LINE_HEIGHT
                                     * scale))
                                 .child(category.label(self.locale)),
-                        ),
+                        )
+                        .when_some(shortcut_error, |row, error| {
+                            row.child(
+                                div()
+                                    .id("settings-hotkey-error")
+                                    .test_support()
+                                    .aria_label(error)
+                                    .flex()
+                                    .items_center()
+                                    .child(
+                                        Icon::new(IconName::TriangleAlert)
+                                            .size(px(metrics::ROW_KEYCAP_ICON_SIZE))
+                                            .text_color(theme::warning()),
+                                    ),
+                            )
+                        }),
                 )
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.select_settings_category(category, window, cx);

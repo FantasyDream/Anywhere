@@ -1,12 +1,10 @@
 //! Pure keyboard routing decisions evaluated before screen or widget side effects.
 use super::*;
-use crate::launcher::home_tools::{HomeOverlay, HomeRegion};
+use crate::launcher::home_tools::HomeOverlay;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum HomeOverlayKind {
     None,
-    EditPins,
-    AllTools,
     SourceChoice,
 }
 
@@ -14,8 +12,6 @@ impl From<&HomeOverlay> for HomeOverlayKind {
     fn from(overlay: &HomeOverlay) -> Self {
         match overlay {
             HomeOverlay::None => Self::None,
-            HomeOverlay::EditPins { .. } => Self::EditPins,
-            HomeOverlay::AllTools { .. } => Self::AllTools,
             HomeOverlay::SourceChoice { .. } => Self::SourceChoice,
         }
     }
@@ -25,8 +21,6 @@ impl From<&HomeOverlay> for HomeOverlayKind {
 pub(super) struct KeyRoutingContext {
     pub screen: Screen,
     pub input_mode: InputMode,
-    pub home_tools_visible: bool,
-    pub home_region: HomeRegion,
     pub home_overlay: HomeOverlayKind,
     pub root_navigation_open: bool,
     pub object_actions_active: bool,
@@ -37,8 +31,6 @@ pub(super) struct KeyRoutingContext {
     pub editor_focused: bool,
     pub editor_composing: bool,
     pub has_scope_bar: bool,
-    pub has_pinned_tool_active: bool,
-    pub empty_action: Option<LauncherEmptyAction>,
     pub has_search_files_shortcut: bool,
 }
 
@@ -54,17 +46,7 @@ pub(super) struct RoutedKeyEvent<'a> {
 pub(super) enum KeyIntent {
     SwitchLauncherRootMode,
     SearchFiles,
-    ToggleQuickToolsFocus,
-    MoveQuickTool(isize),
-    ReorderQuickTool(isize),
-    OpenActiveQuickTool,
-    OpenEditPins,
-    OpenAllTools,
-    ReturnQuickToolsToEditor,
-    ReturnQuickToolsToEditorForTyping,
-    FocusScopeBar,
     CycleScopeBar(isize),
-    ReturnScopeBarToEditor,
     FocusPaneCycle(bool),
     DelegateToScreen,
 }
@@ -73,7 +55,7 @@ pub(super) enum KeyIntent {
 pub(super) enum KeyDecision {
     PassToEditor,
     PassToWidget,
-    ConsumeRepeat,
+    Consume,
     Handle(KeyIntent),
 }
 
@@ -99,6 +81,20 @@ pub(super) fn route_key(ctx: KeyRoutingContext, event: RoutedKeyEvent<'_>) -> Ke
     let m = event.modifiers;
     let unmodified = !m.command && !m.control && !m.alt && !m.shift;
 
+    if ctx.preview_open {
+        // Keep explicit button activation available when focus has left the editor.
+        if (matches!(key, "enter" | "return") && (ctx.editor_focused || !unmodified))
+            || (m.primary_only()
+                && matches!(
+                    key,
+                    "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "k"
+                ))
+        {
+            return KeyDecision::Consume;
+        }
+        return KeyDecision::Handle(KeyIntent::DelegateToScreen);
+    }
+
     if m.primary_only()
         && matches!(key, "enter" | "return")
         && ctx.screen == Screen::Launcher
@@ -107,23 +103,9 @@ pub(super) fn route_key(ctx: KeyRoutingContext, event: RoutedKeyEvent<'_>) -> Ke
         && ctx.input_mode != InputMode::Content
     {
         if event.repeated {
-            return KeyDecision::ConsumeRepeat;
+            return KeyDecision::Consume;
         }
         return KeyDecision::Handle(KeyIntent::SwitchLauncherRootMode);
-    }
-
-    if unmodified
-        && ctx.screen == Screen::Launcher
-        && ctx.home_tools_visible
-        && !ctx.root_navigation_open
-        && !ctx.object_actions_active
-    {
-        if key.eq_ignore_ascii_case("f2") {
-            return KeyDecision::Handle(KeyIntent::OpenEditPins);
-        }
-        if key.eq_ignore_ascii_case("f3") {
-            return KeyDecision::Handle(KeyIntent::OpenAllTools);
-        }
     }
 
     if !m.command && !m.control && !m.alt && key.eq_ignore_ascii_case("f6") {
@@ -131,74 +113,16 @@ pub(super) fn route_key(ctx: KeyRoutingContext, event: RoutedKeyEvent<'_>) -> Ke
     }
 
     if ctx.screen == Screen::Launcher
-        && ctx.home_tools_visible
-        && !ctx.root_navigation_open
-        && !ctx.object_actions_active
-        && !ctx.preview_open
-    {
-        if key.eq_ignore_ascii_case("tab") && !m.command && !m.control && !m.alt {
-            return KeyDecision::Handle(KeyIntent::ToggleQuickToolsFocus);
-        }
-        if ctx.home_region == HomeRegion::QuickTools {
-            if event.character_input && !m.command && !m.control && !m.alt {
-                return KeyDecision::Handle(KeyIntent::ReturnQuickToolsToEditorForTyping);
-            }
-            if m.shift && !m.command && !m.control && !m.alt && matches!(key, "left" | "right") {
-                if !ctx.has_pinned_tool_active {
-                    return KeyDecision::ConsumeRepeat;
-                }
-                let delta = if key == "left" { -1 } else { 1 };
-                return KeyDecision::Handle(KeyIntent::ReorderQuickTool(delta));
-            }
-            if unmodified {
-                match key {
-                    "left" => return KeyDecision::Handle(KeyIntent::MoveQuickTool(-1)),
-                    "right" => return KeyDecision::Handle(KeyIntent::MoveQuickTool(1)),
-                    "enter" | "return" => {
-                        if event.repeated {
-                            return KeyDecision::ConsumeRepeat;
-                        }
-                        return KeyDecision::Handle(KeyIntent::OpenActiveQuickTool);
-                    }
-                    "escape" => return KeyDecision::Handle(KeyIntent::ReturnQuickToolsToEditor),
-                    _ => {}
-                }
-            }
-        }
-    }
-
-    if ctx.screen == Screen::Launcher
-        && !ctx.home_tools_visible
         && ctx.has_scope_bar
         && !ctx.root_navigation_open
         && !ctx.object_actions_active
+        && ctx.editor_focused
+        && key.eq_ignore_ascii_case("tab")
+        && !m.command
+        && !m.control
+        && !m.alt
     {
-        if key.eq_ignore_ascii_case("tab") && !m.command && !m.control && !m.alt {
-            if ctx.empty_action == Some(LauncherEmptyAction::SearchAllScopes) && !m.shift {
-                return KeyDecision::Handle(KeyIntent::DelegateToScreen);
-            }
-            if ctx.home_region == HomeRegion::ScopeBar {
-                return KeyDecision::Handle(KeyIntent::ReturnScopeBarToEditor);
-            }
-            if ctx.editor_focused {
-                return KeyDecision::Handle(KeyIntent::FocusScopeBar);
-            }
-        }
-        if ctx.home_region == HomeRegion::ScopeBar {
-            if event.character_input && !m.command && !m.control && !m.alt {
-                return KeyDecision::Handle(KeyIntent::ReturnQuickToolsToEditorForTyping);
-            }
-            if unmodified {
-                match key {
-                    "left" => return KeyDecision::Handle(KeyIntent::CycleScopeBar(-1)),
-                    "right" => return KeyDecision::Handle(KeyIntent::CycleScopeBar(1)),
-                    "escape" | "down" => {
-                        return KeyDecision::Handle(KeyIntent::ReturnScopeBarToEditor);
-                    }
-                    _ => {}
-                }
-            }
-        }
+        return KeyDecision::Handle(KeyIntent::CycleScopeBar(if m.shift { -1 } else { 1 }));
     }
 
     if ctx.screen == Screen::Launcher
@@ -211,7 +135,7 @@ pub(super) fn route_key(ctx: KeyRoutingContext, event: RoutedKeyEvent<'_>) -> Ke
         && ctx.has_search_files_shortcut
     {
         if event.repeated {
-            return KeyDecision::ConsumeRepeat;
+            return KeyDecision::Consume;
         }
         return KeyDecision::Handle(KeyIntent::SearchFiles);
     }
@@ -241,8 +165,6 @@ mod tests {
         KeyRoutingContext {
             screen: Screen::Launcher,
             input_mode: InputMode::Search,
-            home_tools_visible: true,
-            home_region: HomeRegion::SearchInput,
             home_overlay: HomeOverlayKind::None,
             root_navigation_open: false,
             object_actions_active: false,
@@ -253,8 +175,6 @@ mod tests {
             editor_focused: true,
             editor_composing: false,
             has_scope_bar: false,
-            has_pinned_tool_active: true,
-            empty_action: None,
             has_search_files_shortcut: false,
         }
     }
@@ -326,61 +246,37 @@ mod tests {
     }
 
     #[test]
-    fn tab_focuses_quick_tools_and_left_right_or_shift_reorders_instead_of_cycling_scopes() {
+    fn tab_cycles_visible_scopes_without_taking_editor_navigation() {
         let mut ctx = base_ctx();
+        ctx.has_scope_bar = true;
+        let mut event = RoutedKeyEvent {
+            key: "tab",
+            modifiers: KeyModifiers::default(),
+            repeated: false,
+            character_input: false,
+        };
         assert_eq!(
-            route_key(
-                ctx,
-                RoutedKeyEvent {
-                    key: "tab",
-                    modifiers: KeyModifiers::default(),
-                    repeated: false,
-                    character_input: false,
-                }
-            ),
-            KeyDecision::Handle(KeyIntent::ToggleQuickToolsFocus)
+            route_key(ctx, event),
+            KeyDecision::Handle(KeyIntent::CycleScopeBar(1))
         );
-
-        ctx.home_region = HomeRegion::QuickTools;
+        event.modifiers.shift = true;
         assert_eq!(
-            route_key(
-                ctx,
-                RoutedKeyEvent {
-                    key: "right",
-                    modifiers: KeyModifiers::default(),
-                    repeated: false,
-                    character_input: false,
-                }
-            ),
-            KeyDecision::Handle(KeyIntent::MoveQuickTool(1))
+            route_key(ctx, event),
+            KeyDecision::Handle(KeyIntent::CycleScopeBar(-1))
         );
+        event.modifiers.shift = false;
+        for key in ["left", "right", "enter", "escape"] {
+            event.key = key;
+            assert_eq!(
+                route_key(ctx, event),
+                KeyDecision::Handle(KeyIntent::DelegateToScreen)
+            );
+        }
+        event.key = "tab";
+        ctx.editor_focused = false;
         assert_eq!(
-            route_key(
-                ctx,
-                RoutedKeyEvent {
-                    key: "left",
-                    modifiers: KeyModifiers {
-                        shift: true,
-                        modified: true,
-                        ..Default::default()
-                    },
-                    repeated: false,
-                    character_input: false,
-                }
-            ),
-            KeyDecision::Handle(KeyIntent::ReorderQuickTool(-1))
-        );
-        assert_eq!(
-            route_key(
-                ctx,
-                RoutedKeyEvent {
-                    key: "a",
-                    modifiers: KeyModifiers::default(),
-                    repeated: false,
-                    character_input: true,
-                }
-            ),
-            KeyDecision::Handle(KeyIntent::ReturnQuickToolsToEditorForTyping)
+            route_key(ctx, event),
+            KeyDecision::Handle(KeyIntent::DelegateToScreen)
         );
     }
 }

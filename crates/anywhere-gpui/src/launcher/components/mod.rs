@@ -2,23 +2,22 @@ mod action_popover;
 mod controls;
 pub mod footer;
 mod modal;
+#[cfg(test)]
 pub mod tool_icon;
-pub mod tool_strip;
 
 #[allow(unused_imports)]
 pub use action_popover::{action_popover_row_scaled, action_popover_scaled};
 #[allow(unused_imports)]
-pub use controls::{filter_chip, search_field, segmented_control};
+pub use controls::{
+    filter_chip, flat_pill_button, flat_primary_pill_button, search_field, segmented_control,
+};
 #[allow(unused_imports)]
-pub use footer::{footer_action_button, footer_bar, footer_divider, ActionDescriptor};
+pub use footer::footer_bar;
 #[allow(unused_imports)]
-pub use modal::{modal_frame, modal_shell_scaled};
+pub use modal::{dialog_navigation_hint, modal_frame, modal_shell_scaled};
+#[cfg(test)]
 #[allow(unused_imports)]
 pub use tool_icon::{tool_icon, ToolIconKind};
-#[allow(unused_imports)]
-pub use tool_strip::{
-    render_tool_strip_grid, render_tool_strip_item, ToolStripItem, ToolStripProps,
-};
 
 mod highlight;
 mod hud_toast;
@@ -28,8 +27,8 @@ pub use highlight::{compute_match_highlights, highlighted_text};
 pub use hud_toast::hud_toast;
 #[allow(unused_imports)]
 pub use list_row::{
-    primary_row_action_at, row_action_button_scaled, row_leading_icon, ListRow, RowDensity,
-    RowKind, RowVisualState,
+    row_action_button_scaled, row_leading_icon, row_leading_icon_tinted, row_leading_tile,
+    row_shortcut_action_at, ListRow, RowDensity, RowKind, RowVisualState,
 };
 
 use crate::ui::styles::AppStyle as _;
@@ -234,8 +233,7 @@ pub fn notice_at_scale(
         .items_start()
         .gap(px(9.))
         .rounded(px(metrics::CONTROL_RADIUS))
-        .border(px(metrics::CONTROL_BORDER_WIDTH))
-        .border_color(color.opacity(0.24))
+        .bg(color.opacity(0.07))
         .child(
             Icon::new(icon)
                 .size(px(metrics::ICON_SIZE * scale))
@@ -255,27 +253,6 @@ pub fn notice_at_scale(
         .into_any_element()
 }
 
-pub fn section_heading(title: impl Into<SharedString>, icon: gpui_kit::assets::IconName) -> Div {
-    div()
-        .pb(px(10.))
-        .flex()
-        .items_center()
-        .gap(px(metrics::SPACE_SM))
-        .child(
-            Icon::new(icon)
-                .size(px(metrics::BODY_SIZE))
-                .text_color(theme::secondary()),
-        )
-        .child(
-            div()
-                .text_size(px(metrics::LABEL_SIZE))
-                .line_height(px(metrics::LABEL_SIZE * metrics::BODY_LINE_HEIGHT))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme::secondary())
-                .child(title.into()),
-        )
-}
-
 pub fn status_badge_scaled(
     label: impl Into<SharedString>,
     color: Hsla,
@@ -289,8 +266,6 @@ pub fn status_badge_scaled(
         .flex()
         .items_center()
         .gap(px(metrics::SPACE_XS))
-        .rounded(px(metrics::TOOLTIP_RADIUS))
-        .bg(color.opacity(0.14))
         .child(
             Icon::new(icon)
                 .size(px(metrics::CAPTION_SIZE * scale))
@@ -318,8 +293,6 @@ pub fn status_badge_spinning_scaled(
         .flex()
         .items_center()
         .gap(px(metrics::SPACE_XS))
-        .rounded(px(metrics::TOOLTIP_RADIUS))
-        .bg(color.opacity(0.14))
         .child(Spinner::new().xsmall().color(color))
         .child(
             div()

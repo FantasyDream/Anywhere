@@ -1083,6 +1083,9 @@ impl LauncherView {
             self.plugin_workspace.actions_return_focus = None;
             return;
         }
+        self.plugin_workspace
+            .actions_scroll
+            .scroll_to_item(self.plugin_workspace.model.action_selected);
         self.plugin_workspace.actions_return_focus = return_focus;
         cx.notify();
     }
@@ -1102,7 +1105,13 @@ impl LauncherView {
     }
 
     pub(crate) fn activate_selected_plugin_workspace_action(&mut self, cx: &mut Context<Self>) {
-        let Some(action) = self.plugin_workspace.model.selected_action().cloned() else {
+        let Some(action) = self
+            .plugin_workspace
+            .model
+            .selected_action()
+            .filter(|action| self.plugin_workspace.model.action_enabled(action))
+            .cloned()
+        else {
             return;
         };
         self.plugin_workspace.actions_return_focus = None;
@@ -1315,10 +1324,16 @@ impl LauncherView {
         match shortcut {
             PluginWorkspaceShortcut::MenuNext | PluginWorkspaceShortcut::MenuNextFocus => {
                 self.plugin_workspace.model.move_action_selection(true);
+                self.plugin_workspace
+                    .actions_scroll
+                    .scroll_to_item(self.plugin_workspace.model.action_selected);
                 cx.notify();
             }
             PluginWorkspaceShortcut::MenuPrevious | PluginWorkspaceShortcut::MenuPreviousFocus => {
                 self.plugin_workspace.model.move_action_selection(false);
+                self.plugin_workspace
+                    .actions_scroll
+                    .scroll_to_item(self.plugin_workspace.model.action_selected);
                 cx.notify();
             }
             PluginWorkspaceShortcut::MenuActivate => {

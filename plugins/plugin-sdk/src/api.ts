@@ -20,7 +20,7 @@ export type Unsubscribe = () => void;
 export type ResourceStat = CallResults['resources.stat'];
 export type ReadTextOptions = CallOptions & {maxBytes?: number};
 
-/** Business APIs available in a WebView and a finite background action. */
+/** Business APIs available in a finite background action. */
 export interface BackgroundAnywhere {
   url: {
     open(url: string, options?: CallOptions): Promise<void>;
@@ -53,16 +53,5 @@ export interface BackgroundAnywhere {
   app: {
     getSource(options?: CallOptions): Promise<WebCurrentApp | null>;
     getFrontmost(options?: CallOptions): Promise<WebCurrentApp | null>;
-  };
-}
-
-/** Native window operations are offered only to an active WebView. */
-export interface Anywhere extends BackgroundAnywhere {
-  window: {
-    back(options?: CallOptions): Promise<void>;
-    close(options?: CallOptions): Promise<void>;
-  };
-  preview: {
-    open(handle: string, options?: CallOptions): Promise<void>;
   };
 }

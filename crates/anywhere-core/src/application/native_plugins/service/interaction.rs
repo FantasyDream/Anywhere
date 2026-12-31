@@ -252,6 +252,7 @@ impl NativePluginBroker {
                 scope,
             } => {
                 let request = RuntimeRequest::new(StorageAccess::ReadWrite)
+                    .with_current(current.clone())
                     .with_token(RuntimeRequestToken::Action(token.clone()));
                 let host = Arc::new(ServiceRuntimeHost::new(
                     self.clone(),

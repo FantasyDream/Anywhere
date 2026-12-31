@@ -9,7 +9,8 @@ if [[ "${ANYWHERE_EXAMPLES_READY:-0}" != 1 ]]; then
   fi
 fi
 for package in build/native-examples/dev.anywhere.json-workspace.awplugin \
-  build/native-examples/dev.example.native-text-transform.awplugin; do
+  build/native-examples/dev.example.native-text-transform.awplugin \
+  build/native-examples/dev.example.text-pad.awplugin; do
   cargo run -p anywhere-plugin --example inspect_native_package --locked -- "$package"
 done
 if ! cmp -s build/native-examples/dev.anywhere.json-workspace.awplugin crates/anywhere-core/resources/builtin-native-plugins/dev.anywhere.json-workspace.awplugin; then

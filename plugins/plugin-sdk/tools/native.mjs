@@ -7,6 +7,7 @@ const PERMISSION_NAMES = new Set([
   'context.read',
   'clipboard.writeText',
   'storage.local',
+  'network.https',
 ]);
 const INPUT_POLICIES = new Set(['none', 'optional', 'required']);
 const PLUGIN_FIELDS = new Set([
@@ -15,6 +16,7 @@ const PLUGIN_FIELDS = new Set([
   'permissions',
   'contextTypes',
   'storageKeys',
+  'networkDomains',
   'resolvers',
   'commands',
 ]);
@@ -1565,7 +1567,27 @@ export function parseNativeEntry(source, filename = 'native-entry.ts') {
       'context.read requires definePlugin.contextTypes',
       contextEntry?.keyLoc ?? definition.loc,
     );
+  const domains = fields.get('networkDomains');
+  const networkDomains = domains
+    ? staticValue(
+        domains.value,
+        bindings,
+        reader,
+        'definePlugin.networkDomains',
+      )
+    : [];
+  if (
+    !Array.isArray(networkDomains) ||
+    permissionNames.includes('network.https') !== networkDomains.length > 0
+  )
+    fail(
+      reader,
+      'network.https requires matching networkDomains',
+      domains?.keyLoc ?? definition.loc,
+    );
   const permissions = permissionNames.map(permission => {
+    if (permission === 'network.https')
+      return {name: permission, domains: networkDomains};
     if (permission === 'context.read')
       return {name: permission, types: [...contextTypes]};
     if (permission === 'clipboard.writeText') return {name: permission};
@@ -1716,6 +1738,7 @@ export async function buildNativePlugin(options = {}) {
   await esbuild.build({
     entryPoints: [entry],
     outfile,
+    ...(options.alias ? {alias: options.alias} : {}),
     bundle: true,
     format: 'esm',
     platform: 'neutral',

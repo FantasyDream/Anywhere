@@ -164,7 +164,7 @@ impl ContinuousResults {
     pub fn invalidate(&mut self, store: &ScanStore) {
         self.boundary = 0;
         self.runs.clear();
-        self.seen.clear();
+        self.seen = HashSet::new();
         self.seeded = false;
         for path in self.allocated.drain() {
             let _ = store.remove_run(&path);
@@ -530,12 +530,22 @@ impl ContinuousResults {
             }
             !exhausted
         });
-        let progress = store.page_progress_with_seq(boundary, more, true);
+        let (progress, seq) = store.page_progress_with_seq(boundary, more, true);
+        // An empty cursor is only final once the producer has finished and the
+        // same progress snapshot confirms no newer boundary needs merging.
+        if progress.finished && progress.next_cursor.is_none() {
+            self.seen = HashSet::new();
+        }
         Ok(ScanPage {
             hits,
-            progress: progress.0,
-            seq: progress.1,
+            progress,
+            seq,
         })
+    }
+
+    #[cfg(test)]
+    pub(super) fn seen_capacity(&self) -> usize {
+        self.seen.capacity()
     }
 
     #[cfg(test)]

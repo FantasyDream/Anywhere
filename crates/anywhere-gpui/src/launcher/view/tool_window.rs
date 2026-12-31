@@ -16,12 +16,6 @@ pub(super) struct ToolWindowState {
 
 #[derive(Clone, Debug)]
 pub(super) enum ToolWindowOpenOrigin {
-    Web {
-        expected_handle: String,
-        generation: u64,
-        session_id: Option<anywhere_protocol::SessionId>,
-        web_open_generation: u64,
-    },
     PluginWorkspace {
         invocation_id: String,
         generation: u64,
@@ -38,9 +32,6 @@ pub(super) enum ToolWindowOpenOrigin {
 impl ToolWindowOpenOrigin {
     fn key(&self) -> &str {
         match self {
-            Self::Web {
-                expected_handle, ..
-            } => expected_handle,
             Self::PluginWorkspace { invocation_id, .. } => invocation_id,
             Self::TextPad { key, .. } => key,
         }
@@ -134,15 +125,7 @@ impl LauncherView {
         {
             return false;
         }
-        match self.screen {
-            Screen::WebTool => {
-                self.web_surface.document.is_some()
-                    && !self.web_surface.opening
-                    && !self.web_surface.needs_resume
-            }
-            Screen::TextPad => true,
-            _ => false,
-        }
+        self.screen == Screen::TextPad
     }
 
     pub(super) fn matches_tool_window_origin(&self, origin: &ToolWindowOpenOrigin) -> bool {
@@ -152,17 +135,6 @@ impl LauncherView {
                 && self.live_state.session_id == session_id
         };
         match origin {
-            ToolWindowOpenOrigin::Web {
-                expected_handle,
-                generation,
-                session_id,
-                web_open_generation,
-            } => {
-                self.screen == Screen::WebTool
-                    && current(*generation, *session_id)
-                    && self.web_surface.open_generation == *web_open_generation
-                    && event_handle_matches(self, expected_handle)
-            }
             ToolWindowOpenOrigin::PluginWorkspace {
                 invocation_id,
                 generation,
@@ -227,12 +199,6 @@ impl LauncherView {
             self.set_notice(error, components::NoticeKind::Error);
             cx.notify();
         }
-    }
-
-    pub(crate) fn defer_tool_escape(&self, cx: &mut Context<Self>) {
-        self.defer_on_window(cx, |this, window, cx| {
-            this.handle_web_view_escape_from_platform(window, cx);
-        });
     }
 
     pub(in crate::launcher::view) fn spawn_tool_window(
@@ -304,52 +270,7 @@ impl LauncherView {
         }
         if self.screen == Screen::TextPad {
             self.open_text_pad_tool_window(window, cx);
-            return;
         }
-        let Some(document) = self.web_surface.document.as_ref() else {
-            return;
-        };
-        let Some(live) = self.live.clone() else {
-            return;
-        };
-        let title = document.title.clone();
-        let key = document.handle.clone();
-        let locale = self.locale;
-        if self.activate_existing_tool_window(&key, cx) {
-            return;
-        }
-        let (live, state, invocation) = match live.tool_window(&key) {
-            Ok(tool) => tool,
-            Err(error) => {
-                self.set_notice(error.to_string(), components::NoticeKind::Error);
-                cx.notify();
-                return;
-            }
-        };
-        let origin = ToolWindowOpenOrigin::Web {
-            expected_handle: key.clone(),
-            generation: self.live_state.generation,
-            session_id: self.live_state.session_id,
-            web_open_generation: self.web_surface.open_generation,
-        };
-        self.tool_windows.opening = Some(key);
-        self.spawn_tool_window(
-            title,
-            origin,
-            live,
-            locale,
-            move |view, live, window, cx| {
-                view.screen = Screen::WebTool;
-                view.live_state.snapshot_gate = Some(SnapshotGate::new(state.session_id));
-                view.live_state.request_revision = state.revision;
-                view.model.apply_shared(state);
-                view.web_surface.invocation_id = Some(invocation.clone());
-                view.poll_web_document(live.open_web_document(invocation, None), cx);
-                view.refocus_active_editor(window, cx);
-            },
-            cx,
-        );
-        cx.notify();
     }
 
     pub(super) fn open_text_pad_tool_window(

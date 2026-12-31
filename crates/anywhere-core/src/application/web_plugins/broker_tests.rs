@@ -664,7 +664,6 @@ async fn idle_documents_eagerly_release_expired_transfers_without_new_requests()
         ModuleStorageHost::memory().unwrap(),
         "sweep",
     );
-    super::tests::rpc_value(&app, &binding, "ready", "lifecycle.ready").await;
     let id = binding.invocation_id.clone();
     app.web_plugins.begin_test_text(&id, 100);
     tokio::task::yield_now().await;
@@ -990,7 +989,7 @@ async fn file_capabilities_are_scoped_to_the_captured_identity_and_document() {
         panic!("selected file missing");
     };
     let item = &items[0];
-    assert!(item.readable && item.previewable);
+    assert!(item.readable && !item.previewable);
     let params = json!({"handle":item.handle});
     let stat = call_value(&app, &binding, "stat", "resources.stat", params.clone()).await;
     assert_eq!(stat["result"]["value"]["bytes"], 7);
@@ -1022,29 +1021,6 @@ async fn file_capabilities_are_scoped_to_the_captured_identity_and_document() {
         .await["error"]["code"],
         "TOO_LARGE"
     );
-    let mut interactions = app.web_host_interactions().unwrap();
-    let preview = {
-        let app = app.clone();
-        let binding = binding.clone();
-        let params = params.clone();
-        tokio::spawn(
-            async move { call_value(&app, &binding, "preview", "preview.open", params).await },
-        )
-    };
-    let offer = interactions.recv().await.unwrap();
-    let HostInteractionKind::Preview(resource) = &offer.kind else {
-        panic!("missing native preview")
-    };
-    let snapshot = PathBuf::from(&resource.paths[0]);
-    let preview_id = resource.id.clone();
-    assert_ne!(snapshot, path);
-    assert_eq!(snapshot.extension().unwrap(), "csv");
-    assert!(snapshot.metadata().unwrap().permissions().readonly());
-    assert_eq!(std::fs::read_to_string(&snapshot).unwrap(), "a,b\n1,2");
-    offer.respond(Ok(()));
-    assert!(preview.await.unwrap().get("result").is_some());
-    app.release_preview(&preview_id).unwrap();
-    assert!(!snapshot.exists());
 
     for (case, data, expected) in [
         ("empty", vec![], None),
@@ -1066,18 +1042,6 @@ async fn file_capabilities_are_scoped_to_the_captured_identity_and_document() {
         assert_eq!(response["error"]["code"].as_str(), expected, "{case}");
     }
     std::fs::write(&path, "a,b\n1,2").unwrap();
-    let (tool, _, tool_id) = app.tool_window(&binding).unwrap();
-    let tool_binding = tool
-        .bind_web_document(&tool_id, WebPlatform::Macos)
-        .unwrap();
-    let WebInput::Resources { items, .. } = tool
-        .web_invocation(&tool_binding, source(&tool_binding))
-        .unwrap()
-        .input
-    else {
-        panic!("tool file missing")
-    };
-    assert_ne!(items[0].handle, item.handle);
     app.web_plugins.suspend().unwrap();
     let resumed = app
         .resume_web_document(&binding, WebPlatform::Macos)

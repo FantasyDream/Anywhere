@@ -1,5 +1,4 @@
 use super::*;
-use anywhere_core::application::web_plugins::WebDispatchOutcome;
 
 impl LiveLauncher {
     pub fn web_packages(&self) -> HostRequest<Vec<WebPackage>> {
@@ -51,59 +50,6 @@ impl LiveLauncher {
             application.change_web_package(&id, &source_id, &digest, operation)?;
             web_packages_from(&application)
         })
-    }
-
-    pub fn open_web_document(
-        &self,
-        invocation_id: String,
-        resume_handle: Option<String>,
-    ) -> HostRequest<WebDocument> {
-        let application = self.application.clone();
-        self.request(async move {
-            application
-                .open_web_document_view(&invocation_id, resume_handle.as_deref())
-                .await
-                .map(web_document)
-        })
-    }
-
-    pub fn resume_web_document(&self, handle: String) -> HostRequest<WebDocument> {
-        let application = self.application.clone();
-        self.request(async move {
-            application
-                .open_web_document_view("", Some(handle.as_str()))
-                .await
-                .map(web_document)
-        })
-    }
-
-    pub fn close_web_document(&self, handle: String) {
-        let application = self.application.clone();
-        self.runtime().spawn_blocking(move || {
-            if let Err(error) = application.close_web_document(&handle) {
-                tracing::warn!(%error, handle, "web_document_close_failed");
-            }
-        });
-    }
-
-    pub fn dispatch_web_frame(
-        &self,
-        handle: String,
-        origin: String,
-        main_frame: bool,
-        frame: String,
-    ) -> HostRequest<WebDispatchOutcome> {
-        let application = self.application.clone();
-        self.request(async move {
-            application
-                .dispatch_web_frame(&handle, &origin, main_frame, &frame)
-                .await
-        })
-    }
-
-    pub fn wait_web_state(&self, handle: String, after: u64) -> HostRequest<Option<String>> {
-        let application = self.application.clone();
-        self.request(async move { application.wait_web_state(&handle, after).await })
     }
 
     pub fn retain_preview(&self, id: String) {

@@ -7,9 +7,13 @@ import {
   command,
   definePlugin,
   readStorage,
+  removeStorage,
+  startHttps,
+  requestHttps,
   readText,
   resolver,
   workspace,
+  writeStorage,
   writeText,
 } from '../dist/native.js';
 import {readManifest} from '../tools/manifest.mjs';
@@ -37,6 +41,32 @@ function installNativeGlobals(t, overrides = {}) {
   });
 }
 
+test('native settings round trip through QuickJS JSON and preserve host errors', async t => {
+  let saved;
+  installNativeGlobals(t, {
+    call(method, params) {
+      const {key, value} = JSON.parse(params);
+      if (key !== 'prefs') throw new Error('PERMISSION_DENIED');
+      if (method === 'storage.set') {
+        saved = value;
+        return 'null';
+      }
+      assert.equal(method, 'storage.get');
+      return JSON.stringify(saved);
+    },
+  });
+  const prefs = {indent: 4, value: '中文', error: null};
+  assert.equal(await writeStorage('prefs', prefs), undefined);
+  assert.deepEqual(await readStorage('prefs'), prefs);
+  await assert.rejects(writeStorage('other', true), {
+    code: 'PERMISSION_DENIED',
+  });
+  globalThis.__anywhereNativeCall = () => {
+    throw new Error('TOO_LARGE');
+  };
+  await assert.rejects(writeStorage('prefs', 'x'), {code: 'TOO_LARGE'});
+});
+
 test('native bridge accepts raw Core values and value envelopes', async t => {
   const handle = {id: 'source', generation: 3, bytes: 6};
   installNativeGlobals(t, {
@@ -62,7 +92,6 @@ test('native bridge accepts raw Core values and value envelopes', async t => {
     bytes: 3,
   });
   assert.equal(await readStorage('indent'), 4);
-  assert.equal('writeStorage' in (await import('../dist/native.js')), false);
 
   globalThis.__anywhereNativeRead = () => ({value: 'wrapped'});
   assert.equal(readText(handle), 'wrapped');
@@ -970,4 +999,44 @@ test('static parser rejects duplicate workspace mode and action ids', () => {
       ),
     /Duplicate workspace action id "copy"/,
   );
+});
+
+test('native HTTPS statically declares exact domains and supports concurrent tasks', async t => {
+  const source = nativeSource.replace(
+    "'storage.local']",
+    "'storage.local', 'network.https']",
+  );
+  assert.throws(() => parseNativeEntry(source), /networkDomains/);
+  const parsed = parseNativeEntry(
+    source.replace(
+      'permissions: PERMISSIONS,',
+      "permissions: PERMISSIONS, networkDomains: ['api.example.com'],",
+    ),
+  );
+  assert.deepEqual(parsed.permissions.at(-1), {
+    name: 'network.https',
+    domains: ['api.example.com'],
+  });
+  const calls = [];
+  installNativeGlobals(t, {
+    call(method, params) {
+      calls.push([method, JSON.parse(params)]);
+      if (method === 'https.start') return JSON.stringify(calls.length);
+      if (method === 'https.wait')
+        return JSON.stringify({status: 200, body: '你好'});
+      return 'null';
+    },
+  });
+  const request = {method: 'GET', url: 'https://api.example.com/'};
+  const first = await startHttps(request);
+  assert.deepEqual(await requestHttps(request), {status: 200, body: '你好'});
+  await first.cancel();
+  await removeStorage('prefs');
+  assert.deepEqual(calls, [
+    ['https.start', request],
+    ['https.start', request],
+    ['https.wait', 2],
+    ['https.cancel', 1],
+    ['storage.remove', {key: 'prefs'}],
+  ]);
 });

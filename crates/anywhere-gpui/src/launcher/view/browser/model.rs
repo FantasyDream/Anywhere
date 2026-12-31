@@ -13,6 +13,12 @@ pub enum BrowserRowAction {
 }
 
 #[derive(Clone, Debug)]
+pub struct BrowserClosePrompt {
+    pub item: BrowserWorkbenchItem,
+    pub buttons: [gpui_kit::FocusHandle; 2],
+}
+
+#[derive(Clone, Debug)]
 pub struct BrowserPageModel {
     pub session_id: Option<u64>,
     pub browser: BrowserKind,
@@ -31,7 +37,7 @@ pub struct BrowserPageModel {
     pub selected: usize,
     pub actions_open: bool,
     pub action_selected: usize,
-    pub close_confirmation: Option<BrowserWorkbenchItem>,
+    pub close_confirmation: Option<BrowserClosePrompt>,
 }
 
 impl Default for BrowserPageModel {
@@ -213,7 +219,9 @@ impl BrowserPageModel {
             return false;
         };
         self.items.remove(pos);
-        if self.selected >= self.items.len() {
+        if pos < self.selected {
+            self.selected -= 1;
+        } else if self.selected >= self.items.len() {
             self.selected = self.items.len().saturating_sub(1);
         }
         self.reset_overlays();
@@ -423,5 +431,37 @@ mod tests {
         assert!(model.remove_closed_tab("tab:42:1:10"));
         assert_eq!(model.items.len(), 1);
         assert_eq!(model.items[0].id, "tab:42:1:11");
+    }
+
+    #[test]
+    fn closing_tab_above_selection_keeps_selected_tab() {
+        let mut model = BrowserPageModel::default();
+        model.begin_open(BrowserKind::Chrome, BrowserWorkbenchMode::Tabs);
+        let rev = model.next_query_revision();
+        assert!(model.apply_snapshot(BrowserWorkbenchViewSnapshot {
+            revision: rev,
+            browser: BrowserKind::Chrome,
+            mode: BrowserWorkbenchMode::Tabs,
+            query: String::new(),
+            availability: BrowserWorkbenchAvailability::Ready,
+            truncated: false,
+            warnings: vec![],
+            profiles: vec![],
+            selected_profile_id: None,
+            items: vec![
+                tab_item("tab:42:1:10", "10", "https://example.org/one"),
+                tab_item("tab:42:1:11", "11", "https://example.org/two"),
+                tab_item("tab:42:1:12", "12", "https://example.org/three"),
+            ],
+        }));
+        model.selected = 1;
+
+        assert!(model.remove_closed_tab("tab:42:1:10"));
+
+        assert_eq!(model.selected, 0);
+        assert_eq!(
+            model.selected_item().map(|item| item.id.as_str()),
+            Some("tab:42:1:11")
+        );
     }
 }

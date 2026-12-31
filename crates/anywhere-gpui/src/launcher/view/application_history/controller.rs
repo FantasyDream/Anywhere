@@ -297,25 +297,24 @@ impl LauncherView {
                     this.screen == Screen::ApplicationHistory
                         && this.app_history.model.session_generation == session_generation
                 },
-                move |this, (), _| {
+                move |this, (), cx| {
                     if this
                         .app_history
                         .model
                         .selected_item()
                         .is_some_and(|item| item.id == item_id)
                     {
-                        this.set_notice(l10n::copied(this.locale), components::NoticeKind::Success);
+                        this.show_hud_toast(
+                            l10n::copied(this.locale),
+                            IconName::Check,
+                            components::NoticeKind::Success,
+                            cx,
+                        );
                     }
                 },
                 cx,
             );
             self.notice = None;
-            self.show_hud_toast(
-                l10n::copied(self.locale),
-                IconName::Check,
-                components::NoticeKind::Success,
-                cx,
-            );
             cx.notify();
         }
     }

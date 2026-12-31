@@ -406,7 +406,7 @@ impl PluginWorkspaceModel {
 
     pub(super) fn copy_result_action(&self) -> Option<&PluginWorkspaceAction> {
         let workspace = self.workspace.as_ref()?;
-        if !workspace.can_copy_result || workspace.output.is_none() {
+        if !workspace.can_copy_result || workspace.output.as_ref().is_none_or(String::is_empty) {
             return None;
         }
         workspace
@@ -416,12 +416,23 @@ impl PluginWorkspaceModel {
             .find(|action| action.kind == PluginWorkspaceActionKind::CopyResult)
     }
 
+    pub(super) fn action_enabled(&self, action: &PluginWorkspaceAction) -> bool {
+        !self.composing
+            && !self.draft_sync_failed
+            && self.is_idle()
+            && (action.kind != PluginWorkspaceActionKind::CopyResult
+                || self.copy_result_action().is_some())
+    }
+
     pub(super) fn open_actions(&mut self) -> bool {
         if self.actions().is_empty() {
             return false;
         }
         self.actions_open = true;
         self.action_selected = self.action_selected.min(self.actions().len() - 1);
+        if !self.action_enabled(&self.actions()[self.action_selected]) {
+            self.move_action_selection(true);
+        }
         true
     }
 
@@ -433,8 +444,14 @@ impl PluginWorkspaceModel {
 
     pub(super) fn move_action_selection(&mut self, forward: bool) {
         let len = self.actions().len();
-        self.action_selected =
-            super::super::page_state::step_wrapped(self.action_selected, len, forward);
+        let mut next = self.action_selected;
+        for _ in 0..len {
+            next = super::super::page_state::step_wrapped(next, len, forward);
+            if self.action_enabled(&self.actions()[next]) {
+                self.action_selected = next;
+                break;
+            }
+        }
     }
 
     pub(super) fn clear_result_for_edit(&mut self) {

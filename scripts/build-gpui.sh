@@ -2,7 +2,6 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
-source scripts/env.sh
 
 if [[ "$(uname -s)" != Darwin ]]; then
   echo 'Anywhere builds on macOS only.' >&2
@@ -20,20 +19,16 @@ python3 scripts/generate-gpui-localizations.py --check
 python3 -m unittest discover -s scripts/tests -p test_gpui_localizations.py
 plutil -lint crates/anywhere-gpui/macos/Info.plist crates/anywhere-gpui/macos/Release.entitlements
 
-BUILD_ARGS=(--locked --release -p anywhere-gpui)
-if [[ "${ANYWHERE_LEGACY_WEBVIEW:-0}" == "1" ]]; then
-  BUILD_ARGS+=(--features legacy-webview)
-fi
-cargo build "${BUILD_ARGS[@]}"
+cargo build --locked --release -p anywhere-gpui
+python3 scripts/check_fonts.py target/release/anywhere-gpui
 
 rm -rf "$APP"
 mkdir -p \
   "$APP/Contents/MacOS" \
   "$APP/Contents/Resources/Licenses"
 cp target/release/anywhere-gpui "$APP/Contents/MacOS/Anywhere"
-if [[ "${ANYWHERE_LEGACY_WEBVIEW:-0}" != "1" ]] &&
-  otool -L "$APP/Contents/MacOS/Anywhere" | grep -qi 'WebKit'; then
-  echo 'Unexpected WebKit linkage in default WebView-free build.' >&2
+if otool -L "$APP/Contents/MacOS/Anywhere" | grep -qi 'WebKit'; then
+  echo 'Unexpected WebKit linkage in WebView-free build.' >&2
   exit 1
 fi
 DSYM_SOURCE="target/release/anywhere-gpui.dSYM"
@@ -46,8 +41,6 @@ cp crates/anywhere-gpui/macos/Info.plist "$APP/Contents/Info.plist"
 cp resources/icon/Anywhere.icns "$APP/Contents/Resources/Anywhere.icns"
 ditto resources/native-localizations "$APP/Contents/Resources"
 cp LICENSE "$APP/Contents/Resources/Licenses/Anywhere.txt"
-cp resources/licenses/noto-sans-sc.txt resources/licenses/fira-mono.txt \
-  "$APP/Contents/Resources/Licenses/"
 
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" \
   "$APP/Contents/Info.plist"

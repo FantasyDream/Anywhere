@@ -53,6 +53,9 @@ impl WebPluginCatalog {
             let Some(background) = &registration.manifest.background else {
                 continue;
             };
+            if background.resolvers.is_empty() {
+                continue;
+            }
             let file = registration
                 .background_file
                 .as_ref()

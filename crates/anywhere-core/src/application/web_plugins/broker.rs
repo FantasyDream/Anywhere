@@ -55,10 +55,6 @@ impl WebPluginBroker {
         Ok(())
     }
 
-    pub(in crate::application) fn set_web_ui_supported(&self, supported: bool) {
-        self.lock_for_revoke().web_ui_supported = supported;
-    }
-
     pub(in crate::application) fn tool_window(
         &self,
         binding: &WebDocumentBinding,
@@ -214,7 +210,6 @@ impl Source {
 
 pub(super) enum Plan {
     Value(Value),
-    Ready,
     Snapshot,
     Context,
     Input,
@@ -228,7 +223,6 @@ pub(super) enum Plan {
     OpenUrl(url::Url),
     Stat(super::resources::SelectedResource),
     ReadText(super::resources::SelectedResource, usize),
-    Preview(super::resources::SelectedResource),
 }
 pub(super) fn error(code: WebErrorCode) -> WebError {
     WebError::new(code)
@@ -362,7 +356,6 @@ impl WebPluginService {
             }
         }
         let value = match call {
-            WebCall::WindowBack {} | WebCall::WindowClose {} => Value::Null,
             WebCall::ResourceStat { handle } => {
                 return Self::selected_resource(invocation, &handle).map(Plan::Stat)
             }
@@ -373,9 +366,6 @@ impl WebPluginService {
                 }
                 return Self::selected_resource(invocation, &handle)
                     .map(|file| Plan::ReadText(file, limit));
-            }
-            WebCall::PreviewOpen { handle } => {
-                return Self::selected_resource(invocation, &handle).map(Plan::Preview)
             }
             WebCall::UrlOpen { url } => return Self::check_url(entry, &url).map(Plan::OpenUrl),
             WebCall::InvocationGet {} => serde_json::to_value(&invocation.input)
@@ -396,7 +386,6 @@ impl WebPluginService {
             WebCall::FrontmostApp {} => {
                 return Ok(Plan::FrontmostApp);
             }
-            WebCall::Ready {} => return Ok(Plan::Ready),
             WebCall::ClipboardRead {} => {
                 return Ok(Plan::ReadClipboard);
             }
@@ -497,7 +486,6 @@ impl WebPluginService {
                     .map_err(|_| error(WebErrorCode::UntrustedDocument))?;
                 invocation.rpc.prune();
                 let result = match call {
-                    WebCall::WindowBack {} | WebCall::WindowClose {} => Ok(Value::Null),
                     WebCall::Cancel { request_id } => {
                         if !anywhere_plugin::web::wire::valid_id(&request_id)
                             || request_id == request.id

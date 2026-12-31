@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "scenarios": {
+    "idle-startup": {
+      "max_median_footprint_mib": 64.0,
+      "max_peak_footprint_mib": 96.0,
+      "max_median_rss_mib": 128.0
+    }
+  }
+}

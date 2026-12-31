@@ -13,10 +13,17 @@ impl LauncherView {
             .flex()
             .flex_col()
             .child(self.render_history_results(cx))
-            .child(self.render_history_footer(cx))
             .into_any_element();
         let page_title = l10n::app_history(self.locale);
-        let refresh = components::page_refresh_button("app-history-refresh", self.locale)
+        let refresh_label = l10n::refresh(self.locale);
+        let refresh = components::flat_pill_button("app-history-refresh")
+            .icon(IconName::RefreshCw)
+            .accessibility_label(refresh_label.clone())
+            .tooltip(l10n::shortcut_hint(
+                self.locale,
+                &refresh_label,
+                &crate::platform::primary_shortcut_label("R"),
+            ))
             .disabled(self.app_history.model.loading)
             .on_click(cx.listener(|this, _, _, cx| this.refresh_app_history_from_page_menu(cx)));
         let trailing = self.render_history_header_trailing(refresh, cx);
@@ -38,47 +45,6 @@ impl LauncherView {
             .into_any_element();
         self.render_tool_surface("app-history-surface", "ApplicationHistory", page, panel, cx)
             .into_any_element()
-    }
-
-    fn render_history_footer(&self, cx: &mut Context<Self>) -> AnyElement {
-        let scale = self.reading_scale();
-        let count = self.app_history.model.items.len();
-        let left = div()
-            .text_size(px(metrics::LABEL_SIZE * scale))
-            .text_color(theme::secondary())
-            .child(l10n::file_found_count(self.locale, count as i64))
-            .into_any_element();
-        let has_selected = self.app_history.model.selected_item().is_some();
-        let open_desc =
-            components::ActionDescriptor::new("app-history-footer-open", l10n::open(self.locale))
-                .shortcut("↵")
-                .enabled(has_selected);
-        let actions_desc = components::ActionDescriptor::new(
-            "app-history-footer-actions",
-            l10n::actions(self.locale),
-        )
-        .shortcut(crate::platform::primary_shortcut_label("K"))
-        .enabled(has_selected);
-        let right = div()
-            .flex()
-            .items_center()
-            .gap(px(metrics::SPACE_XS))
-            .child(
-                components::footer_action_button(&open_desc, true, false, scale).on_click(
-                    cx.listener(|this, _, _, cx| {
-                        this.use_selected_history_item(cx);
-                    }),
-                ),
-            )
-            .child(components::footer_divider())
-            .child(
-                components::footer_action_button(&actions_desc, false, false, scale).on_click(
-                    cx.listener(|this, _, _, cx| {
-                        this.open_fallback_app_history_actions(cx);
-                    }),
-                ),
-            );
-        components::footer_bar("app-history-footer", left, right).into_any_element()
     }
 
     fn render_history_actions(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -166,55 +132,69 @@ impl LauncherView {
             .filter(|source| source.action_enabled)
             .map(|source| (source.id.clone(), source.title.clone()))
             .collect::<Vec<_>>();
-        if enabled_sources.len() <= 1 {
-            return actions.into_any_element();
-        }
         let selected_id = self.app_history.model.selected_source.clone();
-        let view = cx.weak_entity();
+        let selected_title = selected_id
+            .as_deref()
+            .and_then(|selected_id| {
+                enabled_sources
+                    .iter()
+                    .find(|(source_id, _)| source_id == selected_id)
+                    .map(|(_, title)| title.clone())
+            })
+            .or_else(|| enabled_sources.first().map(|(_, title)| title.clone()));
+        let source = match (enabled_sources.len(), selected_title) {
+            (0, _) => None,
+            (1, Some(title)) => Some(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(metrics::CONTROL_FONT_SIZE * self.reading_scale()))
+                    .text_color(theme::secondary())
+                    .child(title)
+                    .into_any_element(),
+            ),
+            (_, Some(title)) => {
+                let view = cx.weak_entity();
+                Some(
+                    components::flat_pill_button("app-history-source-switcher")
+                        .label(title.clone())
+                        .accessibility_label(l10n::app_history(self.locale))
+                        .tooltip(title)
+                        .dropdown_caret(true)
+                        .dropdown_menu(move |mut menu, _, _| {
+                            for (source_id, source_title) in &enabled_sources {
+                                let view = view.clone();
+                                let target_id = source_id.clone();
+                                let checked = selected_id.as_deref() == Some(source_id.as_str());
+                                menu = menu.item(
+                                    PopupMenuItem::new(source_title.clone())
+                                        .checked(checked)
+                                        .on_click(move |_, _, cx| {
+                                            let _ = view.update(cx, |this, cx| {
+                                                if this.app_history.model.selected_source.as_deref()
+                                                    != Some(target_id.as_str())
+                                                {
+                                                    this.app_history.model.selected_source =
+                                                        Some(target_id.clone());
+                                                    this.app_history.model.reset_selection();
+                                                    this.app_history.model.close_object_actions();
+                                                    this.request_app_history_search(cx);
+                                                    cx.notify();
+                                                }
+                                            });
+                                        }),
+                                );
+                            }
+                            menu
+                        })
+                        .into_any_element(),
+                )
+            }
+            _ => None,
+        };
         div()
             .row_centered(metrics::SPACE_XS)
-            .child(
-                Button::new("app-history-source-switcher")
-                    .ghost()
-                    .icon(IconName::Layers)
-                    .accessibility_label(l10n::app_history(self.locale))
-                    .tooltip(
-                        self.app_history
-                            .model
-                            .sources
-                            .iter()
-                            .find(|source| Some(&source.id) == selected_id.as_ref())
-                            .map(|source| source.title.clone())
-                            .unwrap_or_else(|| l10n::app_history(self.locale)),
-                    )
-                    .dropdown_caret(true)
-                    .dropdown_menu(move |mut menu, _, _| {
-                        for (source_id, source_title) in &enabled_sources {
-                            let view = view.clone();
-                            let target_id = source_id.clone();
-                            let checked = selected_id.as_deref() == Some(source_id.as_str());
-                            menu = menu.item(
-                                PopupMenuItem::new(source_title.clone())
-                                    .checked(checked)
-                                    .on_click(move |_, _, cx| {
-                                        let _ = view.update(cx, |this, cx| {
-                                            if this.app_history.model.selected_source.as_deref()
-                                                != Some(target_id.as_str())
-                                            {
-                                                this.app_history.model.selected_source =
-                                                    Some(target_id.clone());
-                                                this.app_history.model.reset_selection();
-                                                this.app_history.model.close_object_actions();
-                                                this.request_app_history_search(cx);
-                                                cx.notify();
-                                            }
-                                        });
-                                    }),
-                            );
-                        }
-                        menu
-                    }),
-            )
+            .when_some(source, |parent, source| parent.child(source))
             .child(actions)
             .into_any_element()
     }
@@ -225,14 +205,17 @@ impl LauncherView {
         } else if self.app_history.model.items.is_empty() {
             self.empty_state_with_icon(
                 IconName::Clock,
-                l10n::no_matching_entries(self.locale),
+                if self.app_history.model.query.trim().is_empty() {
+                    l10n::no_saved_entries(self.locale)
+                } else {
+                    l10n::no_matching_entries(self.locale)
+                },
                 self.app_history.model.notice_text(self.locale),
             )
         } else {
             self.render_scrollable_uniform_list(
                 "application-history-list",
                 self.app_history.model.items.len(),
-                metrics::LIST_PADDING_X,
                 &self.app_history.scroll,
                 cx,
                 Self::render_history_list_row,
@@ -320,7 +303,11 @@ impl LauncherView {
         }
         let status = history.object_actions_loading.then(|| {
             div()
+                .flex_none()
+                .px(px(metrics::SPACE_MD))
+                .py(px(metrics::SPACE_XS))
                 .caption_text_scaled(self.reading_scale())
+                .text_color(theme::secondary())
                 .child(l10n::loading(self.locale))
                 .into_any_element()
         });
@@ -342,11 +329,6 @@ impl LauncherView {
         let item_id = SharedString::from(item.id.clone());
         let title = SharedString::from(item.title.clone());
         let path = SharedString::from(item.value.clone());
-        let open_label = if can_open {
-            l10n::open(self.locale)
-        } else {
-            l10n::copy(self.locale)
-        };
         let display_path = if item.kind == "remote" {
             path.clone()
         } else {
@@ -375,47 +357,23 @@ impl LauncherView {
             .title_tooltip(title)
             .title_highlight_query(self.app_history.model.query.clone())
             .subtitle(display_path)
-            .subtitle_tooltip(path);
+            .full_subtitle(path);
         if selected && !self.app_history.model.loading {
-            let primary_id = item_id.clone();
             let menu_id = item_id.clone();
-            row = row.trailing(
-                div()
-                    .pl(px(metrics::SPACE_XS))
-                    .flex()
-                    .items_center()
-                    .child(
-                        components::primary_row_action_at(
-                            format!("history-open-{item_id}"),
-                            open_label,
-                            scale,
-                        )
-                        .test_support()
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            if this.select_rendered_history_item(index, &primary_id) {
-                                this.use_selected_history_item(cx);
-                            }
-                        })),
-                    )
-                    .child(self.render_row_icon_action(
-                        format!("history-actions-{item_id}"),
-                        l10n::actions(self.locale),
-                        l10n::actions(self.locale),
-                        IconName::Ellipsis,
-                        move |this, _, _, cx| {
-                            if !this.select_rendered_history_item(index, &menu_id) {
-                                return;
-                            }
-                            if can_open {
-                                this.request_app_history_object_actions(cx);
-                            } else {
-                                this.toggle_fallback_app_history_actions(cx);
-                            }
-                        },
-                        cx,
-                    )),
-            );
+            row = row.trailing(self.render_row_actions_shortcut(
+                format!("history-actions-{item_id}"),
+                move |this, _, _, cx| {
+                    if !this.select_rendered_history_item(index, &menu_id) {
+                        return;
+                    }
+                    if can_open {
+                        this.request_app_history_object_actions(cx);
+                    } else {
+                        this.toggle_fallback_app_history_actions(cx);
+                    }
+                },
+                cx,
+            ));
         }
         let select_id = item_id.clone();
         let context_menu_id = item_id.clone();

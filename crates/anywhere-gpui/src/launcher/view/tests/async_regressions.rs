@@ -357,7 +357,27 @@ fn browser_workbench_switches_modes_and_requires_confirm_for_close_tab(cx: &mut 
                 assert!(!view.browser.model.actions_open);
                 assert!(view.browser.model.close_confirmation.is_some());
 
-                view.cancel_close_browser_tab(cx);
+                view.handle_key("right", KeyModifiers::default(), window, cx);
+                assert!(view
+                    .browser
+                    .model
+                    .close_confirmation
+                    .as_ref()
+                    .unwrap()
+                    .buttons[1]
+                    .is_focused(window));
+                view.handle_key_with_repeat("enter", KeyModifiers::default(), true, window, cx);
+                assert!(view.browser.model.close_confirmation.is_some());
+                view.handle_key("tab", KeyModifiers::default(), window, cx);
+                assert!(view
+                    .browser
+                    .model
+                    .close_confirmation
+                    .as_ref()
+                    .unwrap()
+                    .buttons[0]
+                    .is_focused(window));
+                view.handle_key("space", KeyModifiers::default(), window, cx);
                 assert!(view.browser.model.close_confirmation.is_none());
 
                 view.select_browser_mode(BrowserWorkbenchMode::Bookmarks, cx);
@@ -406,8 +426,7 @@ fn recv_error_clears_auxiliary_panel_task_detail_prefill_and_web_state(cx: &mut 
     let (aux_tx, aux_rx) = tokio::sync::oneshot::channel();
     let (detail_tx, detail_rx) = tokio::sync::oneshot::channel();
     let (prefill_tx, prefill_rx) = tokio::sync::oneshot::channel();
-    #[cfg(feature = "legacy-webview")]
-    let (web_tx, web_rx) = tokio::sync::oneshot::channel();
+
     let (pkg_tx, pkg_rx) = tokio::sync::oneshot::channel();
 
     update_view_in_window(cx, window, &view, |view, cx, window| {
@@ -454,31 +473,11 @@ fn recv_error_clears_auxiliary_panel_task_detail_prefill_and_web_state(cx: &mut 
         view.activation_prefill.pending = true;
         view.activation_prefill.inflight_captures = Some(Vec::new());
         view.poll_activation_prefill(prefill_rx, epoch, cx);
-
-        #[cfg(feature = "legacy-webview")]
-        {
-            view.web_surface.document = Some(crate::host::WebDocument {
-                handle: "doc-1".to_owned(),
-                origin: "https://plugin.local".to_owned(),
-                entry: "index.html".to_owned(),
-                title: "Tool".to_owned(),
-                builtin: true,
-            });
-            view.web_surface.state_handle = Some("doc-1".to_owned());
-            view.poll_web_state(
-                web_rx,
-                "doc-1".to_owned(),
-                0,
-                view.live_state.generation,
-                cx,
-            );
-        }
     });
 
     drop(detail_tx);
     drop(prefill_tx);
-    #[cfg(feature = "legacy-webview")]
-    drop(web_tx);
+
     cx.run_until_parked();
 
     update_view(cx, &view, |view, cx| {
@@ -486,11 +485,6 @@ fn recv_error_clears_auxiliary_panel_task_detail_prefill_and_web_state(cx: &mut 
         assert!(view.notice.is_some());
         assert!(!view.activation_prefill.pending);
         assert!(view.activation_prefill.inflight_captures.is_none());
-        #[cfg(feature = "legacy-webview")]
-        {
-            assert!(view.web_surface.state_handle.is_none());
-            assert!(view.web_surface.error.is_some());
-        }
 
         view.notice = None;
         view.screen = Screen::WebPackages;
@@ -583,9 +577,7 @@ fn open_settings_retires_active_tool_sessions_and_tasks_refresh(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
-fn open_screen_retires_web_tool_and_prepare_hide_blocks_browser_and_web_list(
-    cx: &mut TestAppContext,
-) {
+fn prepare_hide_blocks_browser_and_web_list(cx: &mut TestAppContext) {
     let (window, view) = open_view(cx);
     let (browser_tx, browser_rx) = tokio::sync::oneshot::channel::<
         Result<crate::host::BrowserWorkbenchViewSnapshot, String>,
@@ -594,19 +586,8 @@ fn open_screen_retires_web_tool_and_prepare_hide_blocks_browser_and_web_list(
         Result<anywhere_protocol::web_plugin::WebListSnapshot, String>,
     >();
 
-    update_view_in_window(cx, window, &view, |view, cx, window| {
+    update_view_in_window(cx, window, &view, |view, cx, _window| {
         view.presence.presented = true;
-        view.screen = Screen::WebTool;
-        view.web_surface.document = Some(crate::host::WebDocument {
-            handle: "web-doc".to_owned(),
-            origin: "https://plugin.local".to_owned(),
-            entry: "index.html".to_owned(),
-            title: "Tool".to_owned(),
-            builtin: true,
-        });
-        view.open_screen(Screen::FileSearch, window, cx);
-        assert!(view.web_surface.document.is_none());
-
         view.screen = Screen::BrowserWorkbench;
         view.browser.model.begin_open(
             crate::host::BrowserKind::Chrome,

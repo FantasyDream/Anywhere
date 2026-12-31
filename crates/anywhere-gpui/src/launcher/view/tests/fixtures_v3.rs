@@ -153,15 +153,13 @@ fn v3_shared_fixtures_drive_existing_launcher_and_record_observability(cx: &mut 
 
 #[test]
 fn v3_components_and_tool_icons_share_unified_cross_platform_specs() {
-    use crate::launcher::components::{
-        ActionDescriptor, ListRow, RowKind, RowVisualState, ToolIconKind,
-    };
+    use crate::launcher::components::{ListRow, RowKind, RowVisualState, ToolIconKind};
 
-    assert_eq!(RowKind::Recent.height_at(1.0), 40.0);
-    assert_eq!(RowKind::Search.height_at(1.0), 42.0);
-    assert_eq!(RowKind::Search.step_at(1.0), 43.0);
-    assert_eq!(RowKind::CurrentApp.height_at(1.0), 49.0);
-    assert_eq!(RowKind::CurrentApp.step_at(1.0), 50.0);
+    assert_eq!(RowKind::Recent.height_at(1.0), 60.0);
+    assert_eq!(RowKind::Search.height_at(1.0), 60.0);
+    assert_eq!(RowKind::Search.step_at(1.0), 60.0);
+    assert_eq!(RowKind::CurrentApp.height_at(1.0), 60.0);
+    assert_eq!(RowKind::CurrentApp.step_at(1.0), 60.0);
 
     for id in [
         "files",
@@ -180,12 +178,6 @@ fn v3_components_and_tool_icons_share_unified_cross_platform_specs() {
         let icon = ToolIconKind::from_tool_id(id);
         assert!(!icon.icon_name().path().is_empty(), "{id}");
     }
-
-    let desc = ActionDescriptor::new("open", "打开")
-        .shortcut("↵")
-        .enabled(false)
-        .disabled_reason(Some("缺少权限".into()));
-    assert_eq!(desc.accessibility_label().as_ref(), "打开 (缺少权限)");
 
     let _inactive = ListRow::new("row-inactive")
         .row_kind(RowKind::Recent)
@@ -287,12 +279,18 @@ fn v3_desktop_tokens_and_window_tint_contrast() {
                 "focus contrast {focus_ratio:.2} on {backdrop:#x}"
             );
         }
-        let sel_bg = (
-            ((palette.selection_fill >> 16) & 0xff) as u8,
-            ((palette.selection_fill >> 8) & 0xff) as u8,
-            (palette.selection_fill & 0xff) as u8,
+        for backdrop in [0xff00_0000_u32, 0xffff_ffff, 0xffff_0000, 0xff00_66ff] {
+            let (r, g, b) = blend(palette.window_tint, backdrop);
+            let packed = 0xff00_0000_u32 | ((r as u32) << 16) | ((g as u32) << 8) | (b as u32);
+            let selected_bg = blend(palette.selection_fill, packed);
+            assert!(contrast(palette.selection_ink, selected_bg) >= 4.5);
+        }
+        let accent_bg = (
+            ((palette.accent_fill >> 16) & 0xff) as u8,
+            ((palette.accent_fill >> 8) & 0xff) as u8,
+            (palette.accent_fill & 0xff) as u8,
         );
-        assert!(contrast(palette.selection_ink, sel_bg) >= 4.5);
+        assert!(contrast(palette.accent_ink, accent_bg) >= 4.5);
     }
 
     let _guard = crate::platform::test_material_lock();

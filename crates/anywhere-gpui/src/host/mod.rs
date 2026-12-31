@@ -32,7 +32,7 @@ pub use dto::{
     PluginWorkspaceDiagnostic, PluginWorkspaceDiagnosticTarget, PluginWorkspaceMode,
     PluginWorkspacePage, PluginWorkspaceSelection, PluginWorkspaceSelectionDirection,
     PluginWorkspaceSpan, PluginWorkspaceTokenKind, PluginWorkspaceVersion, PreviewFile,
-    ShortcutCatalogAction, WebDocument, WebPackage, WebPackageReview,
+    ShortcutCatalogAction, WebPackage, WebPackageReview,
 };
 pub use hotkeys::{registered_preferences, HotKeyAction, HotKeyController};
 pub use login_item::LoginItemState;
@@ -42,6 +42,7 @@ pub use preferences::{
     HostPreferences, PresentationPreferences, UiLanguage, UiTextScale, UiTheme,
     DEFAULT_HOME_TOOL_IDS, MAX_PINNED_HOME_TOOLS,
 };
+pub(crate) use runtime::ClipboardDetail;
 pub(crate) use runtime::PluginWorkspacePasteDelivery;
 #[cfg(test)]
 pub use runtime::SettingsDiagnosticsSnapshot;

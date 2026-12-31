@@ -1,6 +1,22 @@
 //! Clipboard selection, menus, and keyboard input for both tool surfaces.
 use super::*;
 
+fn clipboard_shelf_quick_index(key: &str, visible_len: usize) -> Option<usize> {
+    let index = key.parse::<usize>().ok()?;
+    ((1..=9).contains(&index) && index <= visible_len).then(|| index - 1)
+}
+
+fn clipboard_shelf_edge_index(key: &str, visible_len: usize) -> Option<usize> {
+    if visible_len == 0 {
+        return None;
+    }
+    match key {
+        "up" => Some(0),
+        "down" => Some(visible_len - 1),
+        _ => None,
+    }
+}
+
 impl LauncherView {
     pub(in crate::launcher::view) fn confirm_clipboard_delete(&mut self, cx: &mut Context<Self>) {
         // Selection may change when a new snapshot arrives. Authorization is
@@ -188,9 +204,31 @@ impl LauncherView {
         self.close_preview(cx);
     }
 
+    pub(in crate::launcher::view) fn ensure_clipboard_shelf_selection(&mut self) {
+        if self.screen == Screen::ClipboardShelf
+            && !self.clipboard.model.browsing
+            && self.clipboard.model.visible_len() > 0
+        {
+            self.clipboard.model.selected = 0;
+            self.clipboard.model.browsing = true;
+        }
+    }
+
     pub(in crate::launcher::view) fn clipboard_selection_active(&self) -> bool {
         matches!(self.screen, Screen::Clipboard | Screen::ClipboardShelf)
             && self.clipboard.model.selected_item().is_some()
+    }
+
+    pub(in crate::launcher::view) fn close_clipboard_detail_overlay(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.clipboard.controls.detail_overlay_open = false;
+        if self.screen == Screen::Clipboard {
+            self.clipboard.focus_input(window, cx);
+        }
+        cx.notify();
     }
 
     pub(in crate::launcher::view) fn select_clipboard(
@@ -355,8 +393,7 @@ impl LauncherView {
         }
         if self.clipboard.controls.detail_overlay_open {
             if !modified && input.key == "escape" {
-                self.clipboard.controls.detail_overlay_open = false;
-                cx.notify();
+                self.close_clipboard_detail_overlay(window, cx);
                 return KeyFlow::Handled;
             }
             return KeyFlow::Continue;
@@ -399,20 +436,18 @@ impl LauncherView {
         cx: &mut Context<Self>,
     ) -> crate::launcher::view::input::KeyFlow {
         use crate::launcher::view::input::KeyFlow;
-        if let Ok(index) = key.parse::<usize>() {
-            if (1..=9).contains(&index) && index <= self.clipboard.model.items().len() {
-                self.clipboard.model.browsing = true;
-                self.clipboard.model.selected = index - 1;
-                self.refresh_clipboard_selection(cx);
-                self.copy_selected_clipboard(cx);
-                return KeyFlow::Handled;
-            }
+        let visible_len = self.clipboard.model.visible_len();
+        if let Some(index) = clipboard_shelf_quick_index(key, visible_len) {
+            self.clipboard.model.browsing = true;
+            self.clipboard.model.selected = index;
+            self.refresh_clipboard_selection(cx);
+            self.copy_selected_clipboard(cx);
+            return KeyFlow::Handled;
         }
-        if matches!(key, "up" | "down") {
-            let count = self.clipboard.model.items().len();
-            if count > 0 {
+        if key == "up" || key == "down" {
+            if let Some(index) = clipboard_shelf_edge_index(key, visible_len) {
                 self.clipboard.model.browsing = true;
-                self.clipboard.model.selected = if key == "up" { 0 } else { count - 1 };
+                self.clipboard.model.selected = index;
                 self.refresh_clipboard_selection(cx);
             }
             return KeyFlow::Handled;
@@ -487,5 +522,28 @@ impl LauncherView {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{clipboard_shelf_edge_index, clipboard_shelf_quick_index};
+
+    #[test]
+    fn shelf_quick_indices_stay_within_visible_items() {
+        assert_eq!(clipboard_shelf_quick_index("1", 2), Some(0));
+        assert_eq!(clipboard_shelf_quick_index("2", 2), Some(1));
+        assert_eq!(clipboard_shelf_quick_index("3", 2), None);
+        assert_eq!(clipboard_shelf_quick_index("0", 2), None);
+        assert_eq!(clipboard_shelf_quick_index("10", 20), None);
+    }
+
+    #[test]
+    fn shelf_edge_navigation_uses_visible_list() {
+        assert_eq!(clipboard_shelf_edge_index("up", 3), Some(0));
+        assert_eq!(clipboard_shelf_edge_index("down", 3), Some(2));
+        assert_eq!(clipboard_shelf_edge_index("up", 0), None);
+        assert_eq!(clipboard_shelf_edge_index("down", 0), None);
+        assert_eq!(clipboard_shelf_edge_index("enter", 3), None);
     }
 }

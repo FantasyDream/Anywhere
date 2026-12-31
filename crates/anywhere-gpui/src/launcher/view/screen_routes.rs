@@ -27,9 +27,6 @@ impl LauncherView {
             Screen::BrowserWorkbench if next_screen != Screen::BrowserWorkbench => {
                 self.close_browser_workbench(cx);
             }
-            Screen::WebTool if next_screen != Screen::WebTool => {
-                self.close_web_surface(cx);
-            }
             Screen::PluginWorkspace if next_screen != Screen::PluginWorkspace => {
                 self.close_plugin_workspace(cx);
             }
@@ -112,7 +109,7 @@ impl LauncherView {
             self.text_pad.focus_editor(window, cx);
         } else if matches!(
             screen,
-            Screen::Tasks | Screen::WebPackages | Screen::WebTool | Screen::UnsupportedTool
+            Screen::Tasks | Screen::WebPackages | Screen::UnsupportedTool
         ) {
             self.surface_focus_handle.focus(window, cx);
         }
@@ -173,9 +170,6 @@ impl LauncherView {
             self.reset_file_search_browsing(cx);
         } else if matches!(self.screen, Screen::Clipboard | Screen::ClipboardShelf) {
             self.reset_clipboard_browsing(cx);
-        }
-        if self.screen == Screen::WebTool {
-            self.close_web_surface(cx);
         }
         if self.screen == Screen::WebList {
             self.close_web_list(cx);
@@ -384,6 +378,14 @@ impl LauncherView {
             self.focus_launcher_input(window, cx);
             return;
         }
+        if self.home_state.expanded && self.home_root() {
+            self.home_state.expanded = false;
+            self.home_state.region = crate::launcher::home_tools::HomeRegion::SearchInput;
+            self.focus_launcher_input(window, cx);
+            self.resize_current_window(cx);
+            cx.notify();
+            return;
+        }
         self.prepare_hide(cx);
         crate::platform::hide_main_window();
     }
@@ -455,6 +457,7 @@ impl LauncherView {
         }
         self.input_mode = input_mode;
         self.root_navigation_mode = input_mode;
+        self.home_state.expanded = false;
         self.root_navigation_open = false;
         self.home_state.region = crate::launcher::home_tools::HomeRegion::SearchInput;
         self.model.select_scope(None);
@@ -466,8 +469,8 @@ impl LauncherView {
     }
 
     pub(super) fn root_navigation_height(&self) -> f32 {
-        2. * components::RowDensity::Compact.height_at(self.reading_scale())
-            + 3. * metrics::SPACE_XS
+        2. * components::RowDensity::Regular.height_at(self.reading_scale())
+            + 2. * metrics::LIST_PADDING_Y
     }
 
     pub(super) fn render_root_navigation(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -477,9 +480,10 @@ impl LauncherView {
             .test_support()
             .h(px(self.root_navigation_height()))
             .flex_shrink_0()
-            .px(px(10.))
-            .py(px(metrics::SPACE_XS))
-            .stack_vertical(metrics::SPACE_XS)
+            .px(px(metrics::LIST_PADDING_X))
+            .py(px(metrics::LIST_PADDING_Y))
+            .flex()
+            .flex_col()
             .child(self.root_navigation_row(InputMode::Search, cx))
             .child(self.root_navigation_row(InputMode::Environment, cx))
     }
@@ -508,18 +512,13 @@ impl LauncherView {
             _ => "launcher-navigation-environment",
         };
         let mut row = components::ListRow::new(id)
-            .density(components::RowDensity::Compact)
+            .density(components::RowDensity::Regular)
             .text_scale(self.reading_scale())
             .selected(selected)
             .title(label)
-            .title_weight(FontWeight::SEMIBOLD)
             .subtitle(detail)
             .subtitle_id(format!("{id}-detail"))
-            .leading(
-                Icon::new(icon)
-                    .size(px(metrics::ICON_SIZE))
-                    .text_color(theme::result_detail_ink(selected)),
-            );
+            .leading(components::row_leading_icon(icon, selected));
         let hotkey = if mode == InputMode::Search {
             &self.preferences.universal_shortcut
         } else {

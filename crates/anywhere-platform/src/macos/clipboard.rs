@@ -1,6 +1,8 @@
 //! The text clipboard: one bounded snapshot, and writing a value back.
-use super::native::*;
+mod pasteboard;
+
 use anyhow::Result;
+pub(crate) use pasteboard::ClipboardError;
 
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -28,9 +30,11 @@ impl Observation {
     }
 }
 static OBSERVATION: OnceLock<Mutex<Observation>> = OnceLock::new();
+pub(crate) fn pasteboard_change_count() -> i64 {
+    pasteboard::change_count()
+}
 pub(super) fn change_count() -> i64 {
-    // SAFETY: the function returns a pasteboard generation and touches no buffers.
-    let count = unsafe { launcher_clipboard_change_count() };
+    let count = pasteboard_change_count();
     if count < 0 {
         // Both the foreground snapshot and background watcher use this query.
         // Forget recency across an outage rather than dating recovered content
@@ -99,6 +103,21 @@ pub(super) fn clipboard_text() -> Result<Option<String>> {
 }
 pub(super) fn copy_text(text: &str) -> Result<()> {
     crate::clipboard::copy_text(text)
+}
+pub(crate) fn history_access_allowed() -> bool {
+    pasteboard::history_access_allowed()
+}
+pub(crate) fn text_guard(capacity: usize) -> std::result::Result<Option<()>, ClipboardError> {
+    pasteboard::text_guard(capacity)
+}
+pub(crate) fn item_count() -> Option<usize> {
+    pasteboard::item_count()
+}
+pub(crate) fn read_format(
+    format: &str,
+    capacity: usize,
+) -> std::result::Result<Option<Vec<u8>>, ClipboardError> {
+    pasteboard::read_format(format, capacity)
 }
 
 #[cfg(test)]

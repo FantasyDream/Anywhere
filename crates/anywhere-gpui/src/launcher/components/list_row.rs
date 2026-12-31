@@ -23,34 +23,18 @@ pub enum RowKind {
 
 impl RowKind {
     pub fn height_at(self, scale: f32) -> f32 {
-        match self {
-            Self::Recent => (metrics::RECENT_ROW_HEIGHT * scale).max(metrics::RECENT_ROW_HEIGHT),
-            Self::Search => (metrics::SEARCH_ROW_HEIGHT * scale).max(metrics::SEARCH_ROW_HEIGHT),
-            Self::CurrentApp => {
-                (metrics::CURRENT_APP_ROW_HEIGHT * scale).max(metrics::CURRENT_APP_ROW_HEIGHT)
-            }
-            Self::Standard => RowDensity::Regular.height_at(scale),
-        }
+        let _ = self;
+        RowDensity::Regular.height_at(scale)
     }
 
     #[cfg(test)]
     pub fn step_at(self, scale: f32) -> f32 {
-        match self {
-            Self::Recent => self.height_at(scale),
-            Self::Search => (metrics::SEARCH_ROW_STEP * scale).max(metrics::SEARCH_ROW_STEP),
-            Self::CurrentApp => {
-                (metrics::CURRENT_APP_ROW_STEP * scale).max(metrics::CURRENT_APP_ROW_STEP)
-            }
-            Self::Standard => self.height_at(scale),
-        }
+        self.height_at(scale)
     }
 
     fn as_density(self) -> RowDensity {
-        match self {
-            Self::Recent => RowDensity::Compact,
-            Self::CurrentApp => RowDensity::Comfortable,
-            Self::Search | Self::Standard => RowDensity::Regular,
-        }
+        let _ = self;
+        RowDensity::Regular
     }
 }
 
@@ -77,31 +61,15 @@ impl RowVisualState {
 
 impl RowDensity {
     pub fn height_at(self, scale: f32) -> f32 {
-        let vertical_padding = if self == Self::Compact {
-            metrics::ROW_PADDING_Y_COMPACT
-        } else {
-            metrics::ROW_PADDING_Y
-        };
         let content = (self.title_line_height() + self.subtitle_line_height()) * scale
             + self.default_text_gap()
-            + vertical_padding;
-        self.min_height().max(content.ceil())
-    }
-
-    fn min_height(self) -> f32 {
-        match self {
-            Self::Regular => metrics::ROW_HEIGHT,
-            Self::Comfortable => metrics::ROW_HEIGHT_COMFORTABLE,
-            Self::Compact => metrics::ROW_HEIGHT_COMPACT,
-        }
+            + metrics::ROW_PADDING_Y;
+        metrics::ROW_HEIGHT.max(content.ceil())
     }
 
     pub fn inset_y(self) -> f32 {
-        match self {
-            Self::Regular => metrics::ROW_INSET_Y_REGULAR,
-            Self::Comfortable => metrics::ROW_INSET_Y_COMFORTABLE,
-            Self::Compact => metrics::ROW_INSET_Y_COMPACT,
-        }
+        let _ = self;
+        metrics::ROW_INSET_Y_REGULAR
     }
 
     fn default_leading_gap(self) -> f32 {
@@ -109,25 +77,18 @@ impl RowDensity {
     }
 
     fn default_text_gap(self) -> f32 {
-        match self {
-            Self::Regular | Self::Comfortable => metrics::ROW_TEXT_GAP,
-            Self::Compact => metrics::ROW_TEXT_GAP_COMPACT,
-        }
+        let _ = self;
+        metrics::ROW_TEXT_GAP
     }
 
     fn title_size(self) -> f32 {
-        match self {
-            Self::Regular | Self::Comfortable => metrics::ROW_TITLE_REGULAR,
-            Self::Compact => metrics::ROW_TITLE_COMPACT,
-        }
+        let _ = self;
+        metrics::ROW_TITLE_REGULAR
     }
 
     fn title_line_height(self) -> f32 {
-        if self == Self::Compact {
-            metrics::ROW_TITLE_COMPACT_LINE_HEIGHT
-        } else {
-            metrics::ROW_TITLE_LINE_HEIGHT
-        }
+        let _ = self;
+        metrics::ROW_TITLE_LINE_HEIGHT
     }
 
     pub(crate) fn title_weight(self) -> FontWeight {
@@ -135,10 +96,8 @@ impl RowDensity {
     }
 
     fn subtitle_size(self) -> f32 {
-        match self {
-            Self::Regular | Self::Comfortable => metrics::ROW_SUBTITLE_REGULAR,
-            Self::Compact => metrics::ROW_SUBTITLE_COMPACT,
-        }
+        let _ = self;
+        metrics::ROW_SUBTITLE_REGULAR
     }
 
     fn subtitle_line_height(self) -> f32 {
@@ -168,6 +127,7 @@ pub struct ListRow {
     subtitle_id: Option<SharedString>,
     subtitle_color: Option<Hsla>,
     subtitle_tooltip: Option<SharedString>,
+    subtitle_description: Option<SharedString>,
     trailing: Vec<AnyElement>,
 }
 
@@ -195,6 +155,7 @@ impl ListRow {
             subtitle_id: None,
             subtitle_color: None,
             subtitle_tooltip: None,
+            subtitle_description: None,
             trailing: Vec::new(),
         }
     }
@@ -287,6 +248,11 @@ impl ListRow {
         self
     }
 
+    pub fn full_subtitle(mut self, text: SharedString) -> Self {
+        self.subtitle_description = Some(text.clone());
+        self.subtitle_tooltip(text)
+    }
+
     pub fn subtitle_tooltip(mut self, tooltip: impl Into<SharedString>) -> Self {
         self.subtitle_tooltip = Some(tooltip.into());
         self
@@ -299,30 +265,21 @@ impl ListRow {
 
     pub fn build(self) -> Stateful<Div> {
         let leading_gap = self.density.default_leading_gap();
-        let is_search_kind = self.kind == Some(RowKind::Search);
-        let text_gap = if is_search_kind {
-            metrics::ROW_TEXT_GAP_COMPACT
-        } else {
-            self.density.default_text_gap()
-        };
-        let title_line_height = if is_search_kind {
-            metrics::ROW_TITLE_COMPACT_LINE_HEIGHT
-        } else {
-            self.density.title_line_height()
-        };
-        let inset_y = if is_search_kind {
-            metrics::ROW_INSET_Y_COMPACT
-        } else {
-            self.density.inset_y()
-        };
+        let text_gap = self.density.default_text_gap();
+        let title_line_height = self.density.title_line_height();
+        let inset_y = self.density.inset_y();
         let aria_label = self
             .aria_label
             .or_else(|| self.title.clone())
             .unwrap_or_default();
-        let description = match (&self.source_label, &self.subtitle) {
+        let detail = self
+            .subtitle_description
+            .as_ref()
+            .or(self.subtitle.as_ref());
+        let description = match (&self.source_label, detail) {
             (Some(source), Some(subtitle)) => Some(format!("{source} · {subtitle}").into()),
             (Some(source), None) => Some(source.clone()),
-            (None, subtitle) => subtitle.clone(),
+            (None, subtitle) => subtitle.cloned(),
         };
         let active_selected = self.selected && self.enabled && self.active_region;
         let inactive_selected = self.selected && self.enabled && !self.active_region;
@@ -441,12 +398,10 @@ impl ListRow {
                 .child(
                     div()
                         .flex_none()
-                        .when(self.density != RowDensity::Compact, |slot| {
-                            slot.w(px(metrics::ROW_ICON_SLOT))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                        })
+                        .w(px(metrics::ROW_ICON_SLOT))
+                        .flex()
+                        .items_center()
+                        .justify_center()
                         .child(leading),
                 )
                 .child(div().w(px(leading_gap)));
@@ -464,6 +419,7 @@ impl ListRow {
             .role(gpui_kit::Role::ListBoxOption)
             .aria_label(aria_label)
             .aria_selected(self.selected)
+            .aria_disabled(!self.enabled)
             .when_some(description, |row, description| {
                 row.aria_description(description)
             })
@@ -476,18 +432,33 @@ impl ListRow {
     }
 }
 
-pub fn row_leading_icon(icon: IconName, selected: bool) -> Div {
+pub fn row_leading_tile(selected: bool, content: impl IntoElement) -> Div {
     div()
         .size(px(metrics::ROW_ICON_SLOT))
         .flex_none()
         .flex()
         .items_center()
         .justify_center()
-        .child(
-            Icon::new(icon)
-                .size(px(metrics::SEARCH_LEADING_ICON_SIZE))
-                .text_color(theme::result_detail_ink(selected)),
-        )
+        .rounded(px(metrics::ICON_PLATE_RADIUS))
+        .bg(if selected {
+            theme::selection_ink().opacity(0.10)
+        } else {
+            theme::hover()
+        })
+        .child(content)
+}
+
+pub fn row_leading_icon_tinted(icon: IconName, tint: Hsla, selected: bool) -> Div {
+    row_leading_tile(
+        selected,
+        Icon::new(icon)
+            .size(px(metrics::ROW_ICON_SIZE))
+            .text_color(tint),
+    )
+}
+
+pub fn row_leading_icon(icon: IconName, selected: bool) -> Div {
+    row_leading_icon_tinted(icon, theme::result_detail_ink(selected), selected)
 }
 
 pub fn row_action_button_scaled(
@@ -520,19 +491,33 @@ pub fn row_action_button_scaled(
         .cursor_pointer()
 }
 
-pub fn primary_row_action_at(
+pub fn row_shortcut_action_at(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
+    shortcut: Option<SharedString>,
     scale: f32,
 ) -> Stateful<Div> {
     let label = label.into();
-    row_action_button_scaled(id, label.clone(), scale)
+    let accessible = match &shortcut {
+        Some(shortcut) => SharedString::from(format!("{label} {shortcut}")),
+        None => label.clone(),
+    };
+    let button = row_action_button_scaled(id, accessible, scale)
+        .border_color(theme::transparent())
+        .bg(theme::transparent())
+        .px(px(metrics::SPACE_SM))
         .gap(px(metrics::SPACE_XS))
         .font_weight(FontWeight::MEDIUM)
-        .child(label)
-        .child(
-            Icon::new(IconName::CornerDownLeft)
-                .size(px(metrics::ROW_KEYCAP_ICON_SIZE * scale))
-                .text_color(theme::result_detail_ink(true)),
-        )
+        .text_color(theme::result_detail_ink(true))
+        .child(label);
+    match shortcut {
+        Some(shortcut) => button.child(
+            div()
+                .text_size(px(metrics::CAPTION_SIZE * scale))
+                .font_weight(FontWeight::NORMAL)
+                .text_color(theme::result_detail_ink(true))
+                .child(shortcut),
+        ),
+        None => button,
+    }
 }

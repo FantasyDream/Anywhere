@@ -463,9 +463,7 @@ impl AsyncCandidateSource for FileSearchSource {
             })
         };
         let index = async {
-            if store.is_path_query()
-                || policy.options.engine == anywhere_platform::FileSearchEngine::DirectScan
-            {
+            if store.is_path_query() {
                 return Ok(());
             }
             let permit = tokio::select! { p = self.index_worker.clone().acquire_owned() => p?, _ = execution.superseded() => return Ok::<_, anyhow::Error>(()), };
@@ -502,9 +500,7 @@ impl AsyncCandidateSource for FileSearchSource {
             Ok(())
         };
         let scan = async {
-            if !store.is_path_query()
-                && policy.options.engine != anywhere_platform::FileSearchEngine::DirectScan
-            {
+            if !store.is_path_query() {
                 tokio::select! { _ = tokio::time::sleep(std::time::Duration::from_millis(110)) => {}, _ = execution.superseded() => return Ok::<_, anyhow::Error>(()), }
             }
             let permit = tokio::select! { p = self.worker.clone().acquire_owned() => p?, _ = execution.superseded() => return Ok(()), };

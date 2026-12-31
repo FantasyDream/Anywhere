@@ -211,6 +211,26 @@
             "keys"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "domains": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "name": {
+              "const": "network.https",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "domains"
+          ],
+          "type": "object"
         }
       ]
     },

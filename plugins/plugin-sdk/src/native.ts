@@ -63,6 +63,54 @@ export interface NativeComputeRequest {
   readonly sourceFormatted?: boolean;
 }
 
+export type NativeCalloutTone = 'info' | 'success' | 'warning' | 'error';
+
+export interface NativeMetricItem {
+  readonly label: string;
+  readonly value: string;
+  readonly detail?: string;
+}
+
+export interface NativeKeyValueItem {
+  readonly label: string;
+  readonly value: string;
+}
+
+export type NativeBlock =
+  | {
+      readonly type: 'metrics';
+      readonly title?: string;
+      readonly items: readonly NativeMetricItem[];
+    }
+  | {
+      readonly type: 'key_value';
+      readonly title?: string;
+      readonly items: readonly NativeKeyValueItem[];
+    }
+  | {
+      readonly type: 'table';
+      readonly title?: string;
+      readonly columns: readonly string[];
+      readonly rows: readonly (readonly string[])[];
+    }
+  | {
+      readonly type: 'callout';
+      readonly tone: NativeCalloutTone;
+      readonly title?: string;
+      readonly message: string;
+    }
+  | {
+      readonly type: 'badges';
+      readonly title?: string;
+      readonly items: readonly string[];
+    }
+  | {
+      readonly type: 'text';
+      readonly title?: string;
+      readonly content: string;
+      readonly monospace?: boolean;
+    };
+
 export interface NativeComputeReply {
   readonly formatted?: TextHandle;
   readonly selection?: NativeSelection;
@@ -71,6 +119,7 @@ export interface NativeComputeReply {
   readonly spans?: readonly NativeHighlightSpan[];
   readonly outputSpans?: readonly NativeHighlightSpan[];
   readonly diagnostics?: readonly NativeDiagnostic[];
+  readonly blocks?: readonly NativeBlock[];
 }
 
 export interface NativeActionResult {
@@ -198,7 +247,14 @@ function bridgeError(error: unknown): never {
       );
     }
     if (typeof record.message === 'string') {
-      throw new NativeBridgeError('HOST_FAILURE', record.message);
+      // QuickJS throws host codes as Error.message, without a code field.
+      const code =
+        /^(PERMISSION_DENIED|INVALID_REQUEST|INVALID_HANDLE|TOO_LARGE|CANCELLED|QUOTA_EXCEEDED|STORAGE_UNAVAILABLE)$/.test(
+          record.message,
+        )
+          ? record.message
+          : 'HOST_FAILURE';
+      throw new NativeBridgeError(code, record.message);
     }
   }
   throw new NativeBridgeError(
@@ -319,15 +375,70 @@ export function writeText(text: string): TextHandle {
 }
 
 export async function readStorage<T>(key: string): Promise<T> {
+  return hostCall('storage.get', {key}) as Promise<T>;
+}
+
+/** Only plugin actions and explicit background commands may persist settings. */
+export async function writeStorage(
+  key: string,
+  value: NativeJsonValue,
+): Promise<void> {
+  await hostCall('storage.set', {key, value});
+}
+
+export async function removeStorage(key: string): Promise<void> {
+  await hostCall('storage.remove', {key});
+}
+
+export type HttpsRequest = {
+  url: string;
+  authorization?: string;
+} & ({method: 'GET'; body?: never} | {method: 'POST'; body: string});
+
+export interface HttpsResponse {
+  readonly status: number;
+  readonly body: string;
+}
+
+/** Start several requests before waiting. Tasks expire when this event ends. */
+export async function startHttps(request: HttpsRequest) {
+  const id = await hostCall('https.start', request);
+  return {
+    async wait(): Promise<HttpsResponse> {
+      return (await hostCall('https.wait', id)) as HttpsResponse;
+    },
+    async cancel(): Promise<void> {
+      await hostCall('https.cancel', id);
+    },
+  };
+}
+
+export async function requestHttps(
+  request: HttpsRequest,
+): Promise<HttpsResponse> {
+  const task = await startHttps(request);
+  return task.wait();
+}
+
+async function hostCall(
+  method:
+    | 'storage.get'
+    | 'storage.set'
+    | 'storage.remove'
+    | 'https.start'
+    | 'https.wait'
+    | 'https.cancel',
+  params: unknown,
+): Promise<unknown> {
   let raw: unknown;
   try {
     if (typeof __anywhereNativeCall !== 'function')
       throw new NativeBridgeError(
         'HOST_UNAVAILABLE',
-        'The native storage bridge is unavailable.',
+        'The native host bridge is unavailable.',
       );
     raw = await Promise.resolve(
-      __anywhereNativeCall('storage.get', JSON.stringify({key})),
+      __anywhereNativeCall(method, JSON.stringify(params)),
     );
   } catch (error) {
     bridgeError(error);
@@ -340,20 +451,20 @@ export async function readStorage<T>(key: string): Promise<T> {
       record.error !== undefined
     )
       bridgeError(record.error);
-    if (Object.hasOwn(record, 'value')) return record.value as T;
+    if (Object.hasOwn(record, 'value')) return record.value;
   }
   if (typeof raw === 'string') {
     try {
-      return JSON.parse(raw) as T;
+      return JSON.parse(raw);
     } catch {
-      return raw as T;
+      return raw;
     }
   }
-  return raw as T;
+  return raw;
 }
 
 export type NativePermissionName =
-  'context.read' | 'clipboard.writeText' | 'storage.local';
+  'context.read' | 'clipboard.writeText' | 'storage.local' | 'network.https';
 export type NativeInputPolicy = 'none' | 'optional' | 'required';
 
 export interface NativeModeDefinition {
@@ -526,6 +637,7 @@ export interface NativePluginOptions {
   readonly name: string;
   readonly permissions: readonly NativePermissionName[];
   readonly contextTypes?: readonly string[];
+  readonly networkDomains?: readonly string[];
   readonly storageKeys?: readonly string[];
   readonly resolvers?: readonly NativeResolverDeclaration[];
   readonly commands?: readonly (
@@ -538,6 +650,7 @@ export interface NativePlugin {
   readonly name: string;
   readonly permissions: readonly NativePermissionName[];
   readonly contextTypes: readonly string[];
+  readonly networkDomains: readonly string[];
   readonly storageKeys: readonly string[];
   readonly resolvers: readonly NativeResolverDeclaration[];
   readonly commands: readonly (
@@ -691,6 +804,7 @@ export function definePlugin(options: NativePluginOptions): NativePlugin {
     name: options.name,
     permissions: [...options.permissions],
     contextTypes: [...(options.contextTypes ?? [])],
+    networkDomains: [...(options.networkDomains ?? [])],
     storageKeys: [...(options.storageKeys ?? [])],
     resolvers,
     commands,

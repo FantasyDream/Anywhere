@@ -580,3 +580,27 @@ fn opening_settings_cancels_pending_and_inflight_shortcut_resolution_even_if_use
         assert!(view.model.rows.is_empty());
     });
 }
+
+#[gpui_kit::test]
+fn hotkey_conflict_names_the_control_and_preserves_rollback_failures(cx: &mut TestAppContext) {
+    let (_, view) = open_view(cx);
+    update_view(cx, &view, |view, _| {
+        view.locale = Locale::Zh;
+        view.hotkey_error = Some("register Current App shortcut; previous bindings restored: HotKey already registered: HotKey { id: 123 }".into());
+        assert_eq!(
+            view.hotkey_error_message(),
+            Some(l10n::shortcut_in_use(
+                Locale::Zh,
+                &l10n::current_app(Locale::Zh)
+            ))
+        );
+        view.hotkey_error = Some(
+            "register Current App shortcut; failed during rollback: HotKey already registered"
+                .into(),
+        );
+        assert!(view
+            .hotkey_error_message()
+            .unwrap()
+            .contains("failed during rollback"));
+    });
+}

@@ -52,7 +52,6 @@
     },
     "PluginRuntime": {
       "enum": [
-        "webview",
         "background",
         "list"
       ],
@@ -125,7 +124,8 @@
       "required": [
         "id",
         "title",
-        "entrypoint"
+        "entrypoint",
+        "runtime"
       ],
       "type": "object"
     },
@@ -288,19 +288,6 @@
             "name"
           ],
           "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "properties": {
-            "name": {
-              "const": "preview.open",
-              "type": "string"
-            }
-          },
-          "required": [
-            "name"
-          ],
-          "type": "object"
         }
       ]
     },
@@ -335,9 +322,6 @@
         "$ref": "#/$defs/WebCommand"
       },
       "type": "array"
-    },
-    "entry": {
-      "type": "string"
     },
     "icon": {
       "type": [

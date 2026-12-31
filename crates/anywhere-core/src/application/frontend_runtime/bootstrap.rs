@@ -124,7 +124,6 @@ impl ApplicationRuntime {
             settings: Mutex::new(settings),
             web_packages,
             native_packages,
-            web_platform,
             paths,
         });
         Ok(Arc::new(Self::new_window(application, shared)))

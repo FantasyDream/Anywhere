@@ -16,11 +16,6 @@ use gpui_kit::{
     SharedString, Styled, Subscription, TestSupportExt as _, Window,
 };
 
-#[cfg(feature = "legacy-webview")]
-use crate::web_tool::{
-    bootstrap_script, canvas_script, plain_response, reply_script, state_script, visibility_script,
-    web_theme_script, WebDocumentPolicy,
-};
 use crate::{
     host::{
         registered_preferences, ActionShortcutBinding, ActionShortcutRoute, HostPreferences,
@@ -48,8 +43,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-#[cfg(feature = "legacy-webview")]
-use tokio::sync::mpsc::Receiver;
+
 use tokio::sync::oneshot;
 
 mod actions;
@@ -125,10 +119,6 @@ impl ViewKind {
     }
 }
 
-#[cfg(feature = "legacy-webview")]
-const WEB_FRAME_BYTES: usize = 64 * 1024;
-#[cfg(feature = "legacy-webview")]
-const WEB_IPC_QUEUE_CAPACITY: usize = 32;
 const MAX_APPLICATION_ICON_REQUESTS: usize = 4;
 
 #[derive(Clone)]
@@ -281,7 +271,6 @@ enum Screen {
     BrowserWorkbench,
     Tasks,
     WebPackages,
-    WebTool,
     WebList,
     PluginWorkspace,
     TextPad,
@@ -302,7 +291,6 @@ pub enum LauncherEvent {
     RestoreLauncher,
     OpenClipboardShelf,
     OpenTasks(String),
-    WebViewEscapeRequested,
     QuitRequested,
     PreferencesApplied {
         locale: Locale,
@@ -350,6 +338,7 @@ pub struct LauncherView {
     notice_kind: components::NoticeKind,
     measured_notice_height: f32,
     search_header_layout: SearchHeaderLayout,
+    show_quick_indices: bool,
     hud_toast: HudToastState,
     preview: PreviewState,
     live: Option<Arc<LiveLauncher>>,
@@ -413,13 +402,6 @@ pub fn launcher_window_size() -> gpui_kit::Size<gpui_kit::Pixels> {
     gpui_kit::size(px(LAUNCHER_WIDTH), px(metrics::PAGE_HEADER_HEIGHT))
 }
 
-fn event_handle_matches(view: &LauncherView, handle: &str) -> bool {
-    view.web_surface
-        .document
-        .as_ref()
-        .is_some_and(|document| document.handle == handle)
-}
-
 fn action_result_notice_kind(result: &anywhere_protocol::ActionResult) -> components::NoticeKind {
     if result.error.is_some() {
         components::NoticeKind::Error
@@ -437,41 +419,10 @@ fn action_result_notice_kind(result: &anywhere_protocol::ActionResult) -> compon
     }
 }
 
-#[cfg(feature = "legacy-webview")]
-fn accepted_web_acknowledgement_values(
-    request: &serde_json::Value,
-    response: &serde_json::Value,
-) -> Option<String> {
-    let method = request.get("method")?.as_str()?;
-    if !matches!(method, "lifecycle.ready" | "state.subscribe")
-        || request.get("requestId")? != response.get("requestId")?
-        || response.get("error").is_some()
-        || !response.get("result")?.is_object()
-    {
-        return None;
-    }
-    if method == "lifecycle.ready" {
-        let result = response.get("result")?.as_object()?;
-        if result.len() != 1 || !result.contains_key("value") || !result.get("value")?.is_null() {
-            return None;
-        }
-    }
-    Some(method.to_owned())
-}
-
-#[cfg(feature = "legacy-webview")]
-fn web_state_version(frame: &str) -> Option<u64> {
-    serde_json::from_str::<serde_json::Value>(frame)
-        .ok()?
-        .get("version")?
-        .as_u64()
-}
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum PreviewTarget {
     File { candidate_id: String, revision: u32 },
     Clipboard(i64),
-    WebDocument(String),
 }
 
 #[derive(Clone, Debug)]

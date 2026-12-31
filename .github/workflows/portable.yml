@@ -91,7 +91,6 @@ jobs:
       - name: Check Windows GPUI and platform targets
         run: |
           cargo clippy -p anywhere-gpui -p anywhere-platform --all-targets --locked -- -D warnings
-          cargo check -p anywhere-gpui --all-targets --features legacy-webview --locked
       - name: Verify Windows default build is WebView-free
         shell: pwsh
         run: |

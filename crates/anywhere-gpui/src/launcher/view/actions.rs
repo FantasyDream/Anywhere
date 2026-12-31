@@ -59,6 +59,7 @@ pub(crate) fn bind_keys(cx: &mut gpui_kit::App) {
         "Clipboard",
         "ClipboardShelf",
         "ApplicationHistory",
+        "BrowserWorkbench",
         "WebList",
         "Tasks",
         "PluginWorkspace",
@@ -70,6 +71,7 @@ pub(crate) fn bind_keys(cx: &mut gpui_kit::App) {
         "Clipboard",
         "ClipboardShelf",
         "ApplicationHistory",
+        "BrowserWorkbench",
         "WebList",
         "PluginWorkspace",
     ] {
@@ -159,6 +161,10 @@ impl LauncherView {
     ) {
         if self.root_navigation_open {
             cx.propagate();
+            return;
+        }
+        if self.compact_home() {
+            self.expand_home(cx);
             return;
         }
         match self.screen {

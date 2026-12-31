@@ -20,16 +20,12 @@ use crate::features::{
     clipboard::service::HistoryService as ClipboardService,
 };
 use anyhow::Result;
-use anywhere_protocol::web_plugin::WebPlatform;
 pub use documents::WebDocumentView;
 pub use error::{RuntimeError, RuntimeErrorKind, RuntimeResult};
 pub use packages::{NativePackageOperation, WebPackageOperation};
 use std::{
     path::PathBuf,
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc, Mutex,
-    },
+    sync::{Arc, Mutex},
 };
 
 /// Filesystem roots owned by one frontend process.
@@ -59,19 +55,14 @@ struct SharedServices {
     browser: Arc<BrowserWorkbenchService>,
     web_packages: Mutex<Option<WebPackageStore>>,
     native_packages: Mutex<Option<NativePackageStore>>,
-    web_platform: Option<WebPlatform>,
     paths: RuntimePaths,
 }
 
 /// One window's application session and active Web document.
-/// Opening and resuming are serialized per window. Dispatch copies the binding
-/// before awaiting application work.
 pub struct ApplicationRuntime {
     application: Arc<Application>,
     shared: Arc<SharedServices>,
     document: Mutex<Option<WebDocumentBinding>>,
-    opening: tokio::sync::Mutex<()>,
-    web_ui_supported: AtomicBool,
 }
 
 impl ApplicationRuntime {
@@ -80,18 +71,7 @@ impl ApplicationRuntime {
             application,
             shared,
             document: Default::default(),
-            opening: Default::default(),
-            web_ui_supported: AtomicBool::new(true),
         }
-    }
-
-    pub fn set_web_ui_supported(&self, supported: bool) {
-        self.web_ui_supported.store(supported, Ordering::Release);
-        self.application.set_web_ui_supported(supported);
-    }
-
-    pub fn supports_web_ui(&self) -> bool {
-        self.web_ui_supported.load(Ordering::Acquire)
     }
 
     pub fn tool_window(

@@ -126,11 +126,7 @@ impl WebPluginCatalog {
         Ok(())
     }
 
-    pub(super) fn append_to(
-        &self,
-        base: &ActionRegistry,
-        web_ui_supported: bool,
-    ) -> Result<ActionRegistry> {
+    pub(super) fn append_to(&self, base: &ActionRegistry) -> Result<ActionRegistry> {
         let mut next = base.clone();
         next.retain_contributors(|id| !id.starts_with("web:"));
         for entry in self.entries.values() {
@@ -167,7 +163,7 @@ impl WebPluginCatalog {
                         })
                         .collect(),
                     executor: ActionExecutor::WebCommand(reference),
-                    availability: if !web_ui_supported && command.runtime.is_webview() {
+                    availability: if command.runtime.is_webview() {
                         AvailabilityRule::Disabled {
                             reason: "Legacy Web plugins are disabled in this WebView-free build"
                                 .into(),

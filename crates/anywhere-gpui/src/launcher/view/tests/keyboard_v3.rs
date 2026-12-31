@@ -38,68 +38,11 @@ fn v3_k01_ime_composition_wins_over_content_mode_and_shortcuts(cx: &mut TestAppC
 }
 
 #[gpui_kit::test]
-fn v3_k02_k03_quick_tools_keyboard_reorder_f2_f3_and_typing_return(cx: &mut TestAppContext) {
-    let (window, view) = open_view(cx);
-    update_view_in_window(cx, window, &view, |view, cx, window| {
-        view.input_mode = InputMode::Search;
-        view.home_state.current.compact = false;
-        view.focus_launcher_input(window, cx);
-        cx.notify();
-    });
-    sync_test_viewport_to_desired(cx, window, &view);
-    render_and_update(cx, window, |window, cx| {
-        window.press("tab", cx);
-        assert!(view.read(cx).quick_tool_region_active());
-        assert_eq!(
-            view.read(cx).home_state.active_tool_id.as_deref(),
-            Some("files")
-        );
-
-        // Shift+Right reorders pinned item and updates array order.
-        window.press("shift-right", cx);
-        assert_eq!(
-            view.read(cx).home_state.current.tool_ids[..2],
-            ["clip".to_owned(), "files".to_owned()]
-        );
-
-        // F2 opens EditPins, Esc closes back cleanly.
-        window.press("f2", cx);
-        assert!(matches!(
-            view.read(cx).home_state.overlay,
-            HomeOverlay::EditPins { .. }
-        ));
-        window.press("escape", cx);
-        assert_eq!(view.read(cx).home_state.overlay, HomeOverlay::None);
-
-        // F3 opens AllTools, Esc closes back cleanly.
-        window.press("f3", cx);
-        assert!(matches!(
-            view.read(cx).home_state.overlay,
-            HomeOverlay::AllTools { .. }
-        ));
-        window.press("escape", cx);
-        assert_eq!(view.read(cx).home_state.overlay, HomeOverlay::None);
-
-        // Re-focus QuickTools (note Esc above kept QuickTools since overlay opened from there),
-        // then Esc from QuickTools returns focus to SearchInput.
-        window.press("escape", cx);
-        assert_eq!(view.read(cx).home_state.region, HomeRegion::SearchInput);
-
-        // Focus QuickTools again, then typing a character forwards focus back to SearchInput.
-        window.press("tab", cx);
-        assert_eq!(view.read(cx).home_state.region, HomeRegion::QuickTools);
-        window.press("h", cx);
-        assert_eq!(view.read(cx).home_state.region, HomeRegion::SearchInput);
-        assert!(view.update(cx, |view, cx| view.active_editor_focused(window, cx)));
-    });
-}
-
-#[gpui_kit::test]
 fn v3_k04_k05_quick_index_and_tool_page_tab_focus_traversal(cx: &mut TestAppContext) {
     let (window, view) = open_view(cx);
     update_view_in_window(cx, window, &view, |view, cx, window| {
         view.input_mode = InputMode::Search;
-        view.home_state.current.compact = false;
+        view.home_state.expanded = true;
         view.model.rows = (0..5)
             .map(|i| file_row(&format!("recent-{i}"), &format!("File {i}")))
             .collect();
@@ -107,9 +50,9 @@ fn v3_k04_k05_quick_index_and_tool_page_tab_focus_traversal(cx: &mut TestAppCont
         cx.notify();
     });
     render_and_update(cx, window, |window, cx| {
-        // Cmd/Ctrl+5 is outside the 4 rendered Home slots, so selection must stay on 0.
+        // Cmd/Ctrl+5 selects the 5th rendered slot ("recent-4").
         window.press(&primary_shortcut("5"), cx);
-        assert_eq!(view.read(cx).model.selection_id(), Some("recent-0"));
+        assert_eq!(view.read(cx).model.selection_id(), Some("recent-4"));
 
         // Cmd/Ctrl+2 selects the second rendered slot ("recent-1").
         window.press(&primary_shortcut("2"), cx);
@@ -131,20 +74,19 @@ fn v3_k06_file_search_v3_shell_footer_and_esc_anchor(cx: &mut TestAppContext) {
     let (window, view) = open_view(cx);
     update_view_in_window(cx, window, &view, |view, cx, window| {
         view.input_mode = InputMode::Search;
-        view.home_state.region = HomeRegion::QuickTools;
-        view.home_state.active_tool_id = Some("files".to_owned());
-        view.capture_home_return_anchor(Some("files".to_owned()));
+        view.home_state.region = HomeRegion::SearchInput;
+        view.capture_home_return_anchor();
         view.open_screen(Screen::FileSearch, window, cx);
         view.model.rows = vec![file_row("f1", "report.pdf")].into();
         cx.notify();
     });
     sync_test_viewport_to_desired(cx, window, &view);
     render_and_update(cx, window, |window, cx| {
-        assert_eq!(window.viewport_size(), gpui_kit::size(px(874.), px(606.)));
-        assert!(window.try_find("file-search-footer").is_some());
+        assert_eq!(window.viewport_size(), gpui_kit::size(px(874.), px(634.)));
+        assert!(window.try_find("file-search-footer").is_none());
         window.press("escape", cx);
         assert_eq!(view.read(cx).screen, Screen::Launcher);
-        assert_eq!(view.read(cx).home_state.region, HomeRegion::QuickTools);
+        assert_eq!(view.read(cx).home_state.region, HomeRegion::SearchInput);
     });
 }
 
@@ -209,5 +151,29 @@ fn v3_settings_14_ime_composing_protects_all_settings_inputs_from_escape(cx: &mu
         );
         window.press("escape", cx);
         assert_eq!(view.read(cx).screen, Screen::Settings);
+    });
+}
+
+#[gpui_kit::test]
+fn compact_home_enter_reveals_before_execution_and_escape_collapses(cx: &mut TestAppContext) {
+    let (window, view) = open_view(cx);
+    update_view_in_window(cx, window, &view, |view, cx, window| {
+        view.input_mode = InputMode::Search;
+        view.home_state.current.compact = true;
+        view.model.rows = vec![file_row("hidden", "Hidden")].into();
+        view.focus_launcher_input(window, cx);
+        cx.notify();
+    });
+    render_and_update(cx, window, |window, cx| {
+        assert!(window.try_find("home-footer").is_none());
+        assert!(window.try_find("home-expand-tools").is_none());
+        window.press("f2", cx);
+        window.press("f3", cx);
+        assert_eq!(view.read(cx).home_state.overlay, HomeOverlay::None);
+        window.press("enter", cx);
+        assert!(view.read(cx).home_state.expanded);
+        assert!(!view.read(cx).compact_home());
+        window.press("escape", cx);
+        assert!(view.read(cx).compact_home());
     });
 }

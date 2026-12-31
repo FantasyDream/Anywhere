@@ -241,9 +241,13 @@ fn component_theme_uses_the_product_typography_and_control_tokens() {
     assert_eq!(theme.font_size, px(metrics::BODY_SIZE));
     assert_eq!(theme.colors.background, theme::transparent());
     assert_eq!(theme.tokens.background, theme::transparent().into());
+    assert_eq!(theme.colors.muted_foreground, theme::placeholder());
     assert_eq!(theme.tokens.input.color, theme::control_border());
     assert_eq!(theme.tokens.button_primary.color, theme::commit_surface());
-    assert_eq!(theme.tokens.button_secondary.color, theme::transparent());
+    assert_eq!(
+        theme.tokens.button_secondary.color,
+        theme::control_surface()
+    );
     assert_eq!(theme.tokens.list_active.color, theme::result_surface(true));
     assert_eq!(theme.tokens.primary.color, theme::commit_surface());
     assert_eq!(theme.tokens.switch_thumb.color, theme::commit_ink());
@@ -263,15 +267,23 @@ fn component_theme_customizes_tokens_after_dark_mode_loads(cx: &mut TestAppConte
             gpui_kit::component::ThemeMode::Dark
         };
         assert_eq!(theme.mode, expected_mode);
+        // GPUI Kit resolves the virtual system family after the theme update.
+        let fonts = cx.text_system();
+        let requested = crate::platform::ui_font_family();
+        let resolved = fonts.resolve_font(&gpui_kit::font(requested));
         assert_eq!(
-            theme.font_family.as_ref(),
-            crate::platform::ui_font_family()
+            fonts.resolve_font(&gpui_kit::font(theme.font_family.clone())),
+            resolved
         );
         assert_eq!(theme.colors.background, theme::transparent());
         assert_eq!(theme.tokens.background, theme::transparent().into());
+        assert_eq!(theme.colors.muted_foreground, theme::placeholder());
         assert_eq!(theme.tokens.input.color, theme::control_border());
         assert_eq!(theme.tokens.button_primary.color, theme::commit_surface());
-        assert_eq!(theme.tokens.button_secondary.color, theme::transparent());
+        assert_eq!(
+            theme.tokens.button_secondary.color,
+            theme::control_surface()
+        );
         assert_eq!(theme.tokens.list_active.color, theme::result_surface(true));
         assert_eq!(theme.tokens.primary.color, theme::commit_surface());
         assert_eq!(theme.tokens.switch_thumb.color, theme::commit_ink());
@@ -453,7 +465,7 @@ fn clipboard_shelf_uses_a_resizable_normal_window_before_floating_configuration(
     assert_eq!(options.window_min_size, Some(size(px(360.), px(360.))));
     assert_eq!(
         options.window_bounds.map(|b| b.get_bounds().size),
-        Some(size(px(458.), px(540.)))
+        Some(size(px(458.), px(408.5)))
     );
     assert_eq!(
         options

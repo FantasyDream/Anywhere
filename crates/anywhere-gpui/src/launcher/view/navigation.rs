@@ -301,7 +301,7 @@ impl LauncherView {
             self.clear_workspace_editors(window, cx);
         } else {
             self.release_app_history_session();
-            self.close_web_surface(cx);
+            self.drop_web_host_interaction(cx);
             self.close_web_list(cx);
             self.close_browser_workbench(cx);
             self.parent_workspace = None;
@@ -309,6 +309,8 @@ impl LauncherView {
         self.cancel_pending_shortcut_execution();
         self.cancel_activation_prefill();
         let previous_mode = self.input_mode;
+        self.home_state.expanded = false;
+        self.home_state.region = crate::launcher::home_tools::HomeRegion::SearchInput;
         self.screen = Screen::Launcher;
         self.input_mode = input_mode;
         self.root_navigation_open = false;
@@ -451,7 +453,7 @@ impl LauncherView {
             );
         }
         self.retire_active_tool_screen(Screen::Settings, cx);
-        self.close_web_surface(cx);
+        self.drop_web_host_interaction(cx);
         self.ensure_settings_initialized(window, cx);
         self.screen = Screen::Settings;
         self.settings_editor.dismiss_on_done = dismiss_on_done;
@@ -649,29 +651,6 @@ impl LauncherView {
         true
     }
 
-    pub fn handle_web_view_escape_from_platform(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if self.screen != Screen::WebTool {
-            return false;
-        }
-        self.handle_key(
-            "escape",
-            KeyModifiers {
-                command: false,
-                control: false,
-                shift: false,
-                alt: false,
-                modified: false,
-            },
-            window,
-            cx,
-        );
-        true
-    }
-
     pub fn dismiss_on_focus_loss(&self) -> bool {
         self.presence.presented
             && !self.preview.open
@@ -719,7 +698,7 @@ impl LauncherView {
         }
         if self.kind == ViewKind::ToolWindow {
             self.close_preview(cx);
-            self.close_web_surface(cx);
+            self.drop_web_host_interaction(cx);
             self.close_plugin_workspace(cx);
             self.text_pad.model.clear();
             if let (Some(live), Some(id)) = (&self.live, self.live_state.session_id.take()) {
@@ -754,8 +733,6 @@ impl LauncherView {
         self.app_history.model.close_object_actions();
         self.app_history.model.page_actions_open = false;
         self.app_history.model.fallback_actions_open = false;
-        self.web_surface.actions_open = false;
-        self.web_surface.action_selected = 0;
         self.tasks.model.tool_options_open = false;
         self.tasks.model.tool_option_selected = 0;
         self.tasks.model.task_actions_open = false;
@@ -768,18 +745,7 @@ impl LauncherView {
         if self.screen == Screen::PluginWorkspace && self.presence.retained_workspace {
             self.interrupt_plugin_workspace_for_hide();
         }
-        if !self.presence.retained_workspace || self.screen != Screen::WebTool {
-            self.close_web_surface(cx);
-        } else {
-            self.web_surface.needs_resume = true;
-            #[cfg(feature = "legacy-webview")]
-            if self.web_surface.view.is_some() {
-                let _ = self.evaluate_web_script(&visibility_script(false), cx);
-            }
-            self.web_surface.ready = false;
-            self.web_surface.state_handle = None;
-            self.web_surface.state_version = 0;
-        }
+        self.drop_web_host_interaction(cx);
         if let Some(hidden_at) = self.presence.hidden_at.filter(|_| !already_retained) {
             self.presence.retention_task = Some(cx.spawn(async move |this, cx| {
                 cx.background_executor()
@@ -812,7 +778,7 @@ impl LauncherView {
     pub(super) fn release_workspace(&mut self, cx: &mut Context<Self>) {
         self.presence.clear_retention();
         self.close_plugin_workspace(cx);
-        self.close_web_surface(cx);
+        self.drop_web_host_interaction(cx);
         self.close_web_list(cx);
         self.close_browser_workbench(cx);
         self.release_app_history_session();

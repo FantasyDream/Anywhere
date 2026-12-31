@@ -1,11 +1,11 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-source scripts/env.sh
 python3 scripts/check-code-style.py
 python3 -m unittest discover -s scripts/tests -p test_code_style.py
 python3 -m unittest discover -s scripts/tests -p test_macos_app_path.py
 python3 -m unittest discover -s scripts/tests -p test_macos_packaging.py
+python3 -m unittest discover -s scripts/tests -p test_macos_memory_sampler.py
 python3 -m unittest discover -s scripts/tests -p test_windows_packaging.py
 python3 -m unittest discover -s scripts/tests -p test_desktop_acceptance.py
 python3 -m unittest discover -s scripts/tests -p test_release_assets.py

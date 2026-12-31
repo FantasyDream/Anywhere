@@ -7,10 +7,10 @@
 use super::buffers::{BufferError, BufferScope, BufferStore};
 use anywhere_protocol::{
     native_bridge::{
-        NativeActionResult, NativeComputeReply, NativeContext, NativeDiagnostic,
-        NativeDiagnosticTarget, NativeDocument, NativeHighlightSpan, NativePasteReply,
-        NativeSelection, NativeSelectionDirection, TextHandle, MAX_FORMULA_UTF16,
-        MAX_HIGHLIGHT_SPANS, MAX_HIGHLIGHT_UTF16, MAX_TEXT_BYTES,
+        NativeActionResult, NativeBlock, NativeComputeReply, NativeContext, NativeDiagnostic,
+        NativeDiagnosticTarget, NativeDocument, NativeHighlightSpan, NativeKeyValueItem,
+        NativeMetricItem, NativePasteReply, NativeSelection, NativeSelectionDirection, TextHandle,
+        MAX_FORMULA_UTF16, MAX_HIGHLIGHT_SPANS, MAX_HIGHLIGHT_UTF16, MAX_TEXT_BYTES,
     },
     SessionId,
 };
@@ -246,6 +246,7 @@ pub struct NativeWorkspace {
     output_spans: Vec<NativeHighlightSpan>,
     count: Option<u32>,
     diagnostics: Vec<NativeDiagnostic>,
+    blocks: Vec<NativeBlock>,
     highlight_downgraded: bool,
     busy_action: Option<ActionToken>,
     pending_compute: Option<ComputeToken>,
@@ -295,6 +296,7 @@ impl NativeWorkspace {
             output_spans: Vec::new(),
             count: None,
             diagnostics: Vec::new(),
+            blocks: Vec::new(),
             highlight_downgraded: false,
             busy_action: None,
             pending_compute: None,
@@ -416,6 +418,10 @@ impl NativeWorkspace {
 
     pub fn diagnostics(&self) -> &[NativeDiagnostic] {
         &self.diagnostics
+    }
+
+    pub fn blocks(&self) -> &[NativeBlock] {
+        &self.blocks
     }
 
     pub fn highlight_downgraded(&self) -> bool {
@@ -814,6 +820,7 @@ impl NativeWorkspace {
         self.output_spans = output_spans;
         self.count = reply.count;
         self.diagnostics = reply.diagnostics;
+        self.blocks = sanitize_blocks(reply.blocks);
         self.highlight_downgraded = downgraded;
         Ok(ComputeOutcome::Applied {
             formatted: formatted_applied,
@@ -1112,6 +1119,7 @@ impl NativeWorkspace {
         self.output_spans.clear();
         self.count = None;
         self.diagnostics.clear();
+        self.blocks.clear();
         self.highlight_downgraded = false;
     }
 
@@ -1381,6 +1389,103 @@ fn normalize_message(message: &str) -> String {
     }
 }
 
+fn sanitize_multiline_text(text: &str, max_bytes: usize) -> String {
+    let cleaned: String = text
+        .chars()
+        .map(|ch| {
+            if ch.is_control() && ch != '\n' && ch != '\t' {
+                ' '
+            } else {
+                ch
+            }
+        })
+        .collect();
+    cleaned[..cleaned.floor_char_boundary(max_bytes)].to_owned()
+}
+
+fn sanitize_optional_title(title: Option<String>) -> Option<String> {
+    title
+        .map(|text| sanitize_bounded_text(&text, 128))
+        .filter(|text| !text.is_empty())
+}
+
+fn sanitize_blocks(blocks: Vec<NativeBlock>) -> Vec<NativeBlock> {
+    blocks
+        .into_iter()
+        .map(|block| match block {
+            NativeBlock::Metrics { title, items } => NativeBlock::Metrics {
+                title: sanitize_optional_title(title),
+                items: items
+                    .into_iter()
+                    .map(|item| NativeMetricItem {
+                        label: sanitize_bounded_text(&item.label, 96),
+                        value: sanitize_bounded_text(&item.value, 96),
+                        detail: item
+                            .detail
+                            .map(|text| sanitize_bounded_text(&text, 160))
+                            .filter(|text| !text.is_empty()),
+                    })
+                    .collect(),
+            },
+            NativeBlock::KeyValue { title, items } => NativeBlock::KeyValue {
+                title: sanitize_optional_title(title),
+                items: items
+                    .into_iter()
+                    .map(|item| NativeKeyValueItem {
+                        label: sanitize_bounded_text(&item.label, 128),
+                        value: sanitize_bounded_text(&item.value, 512),
+                    })
+                    .collect(),
+            },
+            NativeBlock::Table {
+                title,
+                columns,
+                rows,
+            } => NativeBlock::Table {
+                title: sanitize_optional_title(title),
+                columns: columns
+                    .into_iter()
+                    .map(|col| sanitize_bounded_text(&col, 96))
+                    .collect(),
+                rows: rows
+                    .into_iter()
+                    .map(|row| {
+                        row.into_iter()
+                            .map(|cell| sanitize_bounded_text(&cell, 256))
+                            .collect()
+                    })
+                    .collect(),
+            },
+            NativeBlock::Callout {
+                tone,
+                title,
+                message,
+            } => NativeBlock::Callout {
+                tone,
+                title: sanitize_optional_title(title),
+                message: sanitize_multiline_text(&message, 1024),
+            },
+            NativeBlock::Badges { title, items } => NativeBlock::Badges {
+                title: sanitize_optional_title(title),
+                items: items
+                    .into_iter()
+                    .map(|item| sanitize_bounded_text(&item, 64))
+                    .filter(|item| !item.is_empty())
+                    .collect(),
+            },
+            NativeBlock::Text {
+                title,
+                content,
+                monospace,
+            } => NativeBlock::Text {
+                title: sanitize_optional_title(title),
+                content: sanitize_multiline_text(&content, 8192),
+                monospace,
+            },
+        })
+        .collect()
+}
+
 fn caret_selection(offset: u32) -> NativeSelection {
     NativeSelection {
         start: offset,
@@ -1452,6 +1557,7 @@ mod tests {
 
     fn compute_reply() -> NativeComputeReply {
         NativeComputeReply {
+            blocks: Vec::new(),
             formatted: None,
             selection: None,
             output: None,
@@ -1585,6 +1691,7 @@ mod tests {
             .apply_compute(
                 &token,
                 NativeComputeReply {
+                    blocks: Vec::new(),
                     formatted: Some(source),
                     selection: Some(NativeSelection {
                         start: 1,

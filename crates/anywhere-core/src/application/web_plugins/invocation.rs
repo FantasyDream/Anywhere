@@ -74,7 +74,6 @@ pub(super) struct Invocation {
     binding: Option<WebDocumentBinding>,
     hidden_at: Option<Instant>,
     pub(super) document_epoch: u64,
-    usage_recorded: bool,
     pub(super) lifecycle: RuntimeLifecycle,
     pub(super) list_revision: Option<u64>,
     pub(super) list_snapshot: Option<anywhere_protocol::web_plugin::WebListSnapshot>,
@@ -84,7 +83,6 @@ pub(super) struct Invocation {
 }
 
 pub(super) enum RuntimeLifecycle {
-    Webview { ready: bool, bound_at: Instant },
     Background { state: BackgroundState },
     List,
 }
@@ -120,20 +118,8 @@ impl Invocation {
     }
 }
 impl RuntimeLifecycle {
-    fn webview() -> Self {
-        Self::Webview {
-            ready: false,
-            bound_at: Instant::now(),
-        }
-    }
-
-    fn waiting_for_ready_timed_out(&self) -> bool {
-        matches!(self, Self::Webview {ready: false, bound_at} if bound_at.elapsed() >= Duration::from_secs(10))
-    }
-
     pub(super) fn role(&self) -> anywhere_protocol::web_bridge::WebRole {
         match self {
-            Self::Webview { .. } => anywhere_protocol::web_bridge::WebRole::Webview,
             Self::Background { .. } | Self::List => {
                 anywhere_protocol::web_bridge::WebRole::Background
             }
@@ -141,6 +127,7 @@ impl RuntimeLifecycle {
     }
 }
 
+#[derive(Default)]
 pub struct WebPluginService {
     pub(super) interactions: InteractionPort,
     pub(super) catalog: WebPluginCatalog,
@@ -149,21 +136,6 @@ pub struct WebPluginService {
         BTreeMap<String, std::sync::Arc<super::background_action::BackgroundJob>>,
     pub(super) diagnostics: Diagnostics,
     pub(super) storage: Option<crate::persistence::module_storage::ModuleStorageHost>,
-    pub(super) web_ui_supported: bool,
-}
-
-impl Default for WebPluginService {
-    fn default() -> Self {
-        Self {
-            interactions: Default::default(),
-            catalog: Default::default(),
-            invocations: Default::default(),
-            backgrounds: Default::default(),
-            diagnostics: Default::default(),
-            storage: None,
-            web_ui_supported: true,
-        }
-    }
 }
 
 fn preserve_registration(
@@ -194,68 +166,11 @@ impl WebPluginService {
     /// and third-party).
     pub(crate) fn tool_window(
         &mut self,
-        document: &WebDocumentBinding,
-        session_id: SessionId,
-        revision: Revision,
+        _document: &WebDocumentBinding,
+        _session_id: SessionId,
+        _revision: Revision,
     ) -> Result<(Self, String)> {
-        ensure!(
-            self.web_ui_supported,
-            "Legacy Web plugins are disabled in this WebView-free build"
-        );
-        let mut window = Self {
-            catalog: self.catalog.clone(),
-            storage: self.storage.clone(),
-            diagnostics: self.diagnostics.clone(),
-            web_ui_supported: self.web_ui_supported,
-            ..Default::default()
-        };
-        let parent = self.authorize(document, None)?;
-        ensure!(parent.session_id == session_id, "Web invocation expired");
-        ensure!(
-            parent.lifecycle.role() == anywhere_protocol::web_bridge::WebRole::Webview,
-            "standalone windows require a WebView"
-        );
-        let mut input = parent.input.clone();
-        let mut resource = parent.resource.clone();
-        if let anywhere_protocol::web_plugin::WebInput::Resources { items, .. } = &mut input.input {
-            for item in items {
-                let handle = super::token()?;
-                if let Some(resource) = resource
-                    .as_mut()
-                    .filter(|resource| resource.handle == item.handle)
-                {
-                    resource.handle.clone_from(&handle);
-                    resource.access = Default::default();
-                }
-                item.handle = handle;
-            }
-        }
-        let copied = Invocation {
-            command: parent.command.clone(),
-            digest: parent.digest.clone(),
-            input,
-            session_id,
-            launch_revision: revision,
-            resource,
-            app: parent.app.clone(),
-            binding: None,
-            hidden_at: None,
-            document_epoch: 0,
-            usage_recorded: true,
-            lifecycle: RuntimeLifecycle::webview(),
-            usage: parent.usage.clone(),
-            list_revision: None,
-            list_snapshot: None,
-            rpc: Default::default(),
-            closed: tokio::sync::watch::channel(false).0,
-        };
-        ensure!(
-            self.catalog.entries.contains_key(&copied.command.plugin_id),
-            "Web package unavailable"
-        );
-        let id = super::token()?;
-        window.invocations.insert(id.clone(), copied);
-        Ok((window, id))
+        anyhow::bail!("Legacy Web plugins are disabled in this WebView-free build")
     }
 
     /// Native view disposal may arrive after a reload/resume has rebound the same
@@ -306,7 +221,7 @@ impl WebPluginService {
     ) -> Result<ActionRegistry> {
         let mut catalog = self.catalog.clone();
         catalog.retain_entries(|id| !excluded.contains(id));
-        catalog.append_to(base, self.web_ui_supported)
+        catalog.append_to(base)
     }
     pub(super) fn prepare_registry(
         &self,
@@ -321,7 +236,7 @@ impl WebPluginService {
                 );
             }
         }
-        next.append_to(base, self.web_ui_supported)
+        next.append_to(base)
     }
 
     pub(super) fn preserve_matching(&self, next: &mut WebPluginCatalog) {
@@ -423,7 +338,7 @@ impl WebPluginService {
             .find(|c| c.id == command.command_id)
             .context("Web command no longer exists")?;
         ensure!(
-            self.web_ui_supported || !definition.runtime.is_webview(),
+            !definition.runtime.is_webview(),
             "Legacy Web plugins are disabled in this WebView-free build"
         );
         let workspace = context.type_id == crate::features::tools::ENTRY_CONTEXT;
@@ -500,10 +415,9 @@ impl WebPluginService {
             binding: None,
             hidden_at: None,
             document_epoch: 0,
-            usage_recorded: false,
             lifecycle: match definition.runtime {
                 anywhere_protocol::web_plugin::PluginRuntime::Webview => {
-                    RuntimeLifecycle::webview()
+                    anyhow::bail!("Legacy Web plugins are disabled in this WebView-free build")
                 }
                 anywhere_protocol::web_plugin::PluginRuntime::Background => {
                     RuntimeLifecycle::Background {
@@ -581,9 +495,6 @@ impl WebPluginService {
         invocation.document_epoch = document_epoch;
         invocation.rpc = Default::default();
         invocation.closed = tokio::sync::watch::channel(false).0;
-        if matches!(invocation.lifecycle, RuntimeLifecycle::Webview { .. }) {
-            invocation.lifecycle = RuntimeLifecycle::webview();
-        }
         let previous = invocation.binding.replace(binding.clone());
         invocation.hidden_at = None;
         if let Some(old) = previous {
@@ -716,22 +627,6 @@ impl WebPluginService {
         Ok(app)
     }
 
-    pub(super) fn ready<'src>(
-        &mut self,
-        binding: &WebDocumentBinding,
-        source: impl Into<Option<WebMessageSource<'src>>>,
-    ) -> Result<Option<UsageRecord>> {
-        let invocation = self.authorize(binding, source)?;
-        let RuntimeLifecycle::Webview { ready, .. } = &mut invocation.lifecycle else {
-            anyhow::bail!("ready requires a WebView");
-        };
-        *ready = true;
-        if std::mem::replace(&mut invocation.usage_recorded, true) {
-            return Ok(None);
-        }
-        Ok(Some(invocation.usage.clone()))
-    }
-
     pub(crate) fn suspend(&mut self) {
         for invocation in self.invocations.values_mut() {
             invocation.list_snapshot = None;
@@ -756,12 +651,6 @@ impl WebPluginService {
 
     fn prune(&mut self) {
         self.invocations.retain(|_, invocation| {
-            if invocation.hidden_at.is_none()
-                && invocation.binding.is_some()
-                && invocation.lifecycle.waiting_for_ready_timed_out()
-            {
-                return false;
-            }
             invocation.hidden_at.is_none_or(|at| {
                 at.elapsed()
                     < Duration::from_millis(anywhere_protocol::policy::LAUNCHER_RETENTION_MS)

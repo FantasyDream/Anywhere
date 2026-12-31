@@ -39,33 +39,10 @@ impl ApplicationRuntime {
 
     pub async fn open_web_document(
         &self,
-        invocation_id: &str,
-        resume_handle: Option<&str>,
+        _invocation_id: &str,
+        _resume_handle: Option<&str>,
     ) -> Result<WebDocumentBinding> {
-        anyhow::ensure!(
-            self.supports_web_ui(),
-            "Legacy Web plugins are disabled in this WebView-free build"
-        );
-        let platform = self
-            .shared
-            .web_platform
-            .context("Web tools are not enabled on this platform")?;
-        let _opening = self.opening.lock().await;
-        let binding = match resume_handle {
-            Some(handle) => self.application.resume_web_document(
-                &self.document(handle).map_err(anyhow::Error::new)?,
-                platform,
-            )?,
-            None => self
-                .application
-                .bind_web_document(invocation_id, platform)?,
-        };
-        *self
-            .document
-            .lock()
-            .map_err(|_| anyhow::anyhow!("Web document state unavailable"))? =
-            Some(binding.clone());
-        Ok(binding)
+        anyhow::bail!("Legacy Web plugins are disabled in this WebView-free build")
     }
 
     pub async fn open_web_document_view(

@@ -8,11 +8,6 @@ pub fn webview_creation_count() -> u64 {
     WEBVIEW_CREATED_COUNT.load(Ordering::Acquire)
 }
 
-#[cfg(feature = "legacy-webview")]
-pub(in crate::launcher::view) fn record_webview_creation() {
-    WEBVIEW_CREATED_COUNT.fetch_add(1, Ordering::AcqRel);
-}
-
 /// Snapshot of runtime observability counters used by acceptance tests and probes.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct ViewObservabilityCounters {

@@ -11,6 +11,7 @@ pub(super) struct ScrollHandles {
     pub(super) scope: ScrollHandle,
     pub(super) notice: ScrollHandle,
     pub(super) web_packages: ScrollHandle,
+    pub(super) package_review: ScrollHandle,
     pub(super) unsupported_tool: ScrollHandle,
     pub(super) tool_lists: ToolListScrolls,
 }
@@ -45,7 +46,6 @@ impl IconLoader {
 
 #[derive(Default)]
 pub(super) struct PreviewState {
-    pub(super) web_owner: Option<String>,
     pub(super) host: Option<PreviewHost>,
     pub(super) busy: bool,
     pub(super) generation: u64,
@@ -391,7 +391,14 @@ impl SettingsControls {
     }
 }
 
+pub(super) struct ClipboardThumbnail {
+    pub(super) image: Arc<gpui_kit::RenderImage>,
+    pub(super) dimensions: String,
+}
+
 pub(super) struct ClipboardInspector {
+    pub(super) thumbnail: Option<ClipboardThumbnail>,
+    pub(super) loading: bool,
     pub(super) item_id: i64,
     pub(super) revision: (u64, u64, u64),
     pub(super) text: Option<String>,

@@ -3,14 +3,27 @@ use super::*;
 
 impl Render for LauncherView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let modifiers = window.modifiers();
+        self.show_quick_indices =
+            crate::platform::primary_modifier_only(modifiers.platform, modifiers.control)
+                && !modifiers.alt
+                && !modifiers.shift;
         self.sync_search_placeholder(window, cx);
         self.search_header_layout = self.resolve_search_header_layout(window.viewport_size().width);
         self.measure_launcher_notice(window);
         self.sync_launcher_window_after_render(window, cx);
         let opaque_canvas = self.uses_opaque_canvas(window);
-        if self.web_surface.opaque_canvas != opaque_canvas {
-            self.web_surface.opaque_canvas = opaque_canvas;
-            cx.defer_in(window, |this, _, cx| this.platform_appearance_changed(cx));
+        // Light glass over a dark desktop needs a stronger white tint for dark text.
+        let mut background = theme::window_background(opaque_canvas);
+        if !opaque_canvas
+            && self.presence.last_window_background
+                == Some(gpui_kit::WindowBackgroundAppearance::Transparent)
+        {
+            background.a = if theme::surface_is_light() {
+                metrics::NATIVE_GLASS_LIGHT_TINT_OPACITY
+            } else {
+                metrics::NATIVE_GLASS_TINT_OPACITY
+            };
         }
         if matches!(
             self.screen,
@@ -34,7 +47,9 @@ impl Render for LauncherView {
                 }
             });
         }
-        if self.screen != Screen::Clipboard || !self.presence.presented {
+        let shelf_confirmation =
+            self.screen == Screen::ClipboardShelf && self.clipboard.model.delete_pending.is_some();
+        if !self.presence.presented || (self.screen != Screen::Clipboard && !shelf_confirmation) {
             self.clipboard.controls.inspector = None;
         }
         if self.screen != Screen::WebPackages {
@@ -58,7 +73,6 @@ impl Render for LauncherView {
                 Screen::BrowserWorkbench => self.render_browser_workbench(cx),
                 Screen::Tasks => self.render_tasks(window, cx),
                 Screen::WebPackages => self.render_web_packages(cx),
-                Screen::WebTool => self.render_web_tool(window, cx),
                 Screen::WebList => self.render_web_list(cx),
                 Screen::PluginWorkspace => self.render_plugin_workspace(window, cx),
                 Screen::TextPad => self.render_text_pad(window, cx),
@@ -66,6 +80,7 @@ impl Render for LauncherView {
                 Screen::Settings => self.render_settings(window, cx),
             }
         };
+        self.clipboard.controls.sync_thumbnail_atlas(window);
         div()
             .id("launcher-root")
             .size_full()
@@ -73,13 +88,17 @@ impl Render for LauncherView {
             .flex()
             .flex_col()
             .key_context("Anywhere")
+            .when(
+                matches!(self.screen, Screen::Launcher | Screen::ClipboardShelf),
+                |root| root.on_modifiers_changed(cx.listener(|_, _, _, cx| cx.notify())),
+            )
             .on_action(cx.listener(Self::on_action_open_settings))
             .on_action(cx.listener(Self::on_action_quit_app))
             .when(!crate::platform::is_window_maximized(window), |root| {
                 root.rounded(crate::platform::window_content_corner_radius())
             })
             .overflow_hidden()
-            .bg(theme::window_background(opaque_canvas))
+            .bg(background)
             .text_color(theme::primary())
             .font_family(crate::platform::ui_font_family())
             .font_weight(FontWeight::NORMAL)
@@ -170,7 +189,6 @@ impl Render for LauncherView {
                         | Screen::BrowserWorkbench
                         | Screen::Tasks
                         | Screen::WebPackages
-                        | Screen::WebTool
                         | Screen::WebList
                         | Screen::PluginWorkspace
                         | Screen::TextPad

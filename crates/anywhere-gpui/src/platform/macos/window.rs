@@ -271,11 +271,19 @@ pub(in crate::platform) fn configure_clipboard_shelf_window_style(window: &NSWin
     configure_standard_window_chrome(
         window,
         NativeSurface::ClipboardShelf,
-        true,
+        false,
         true,
         true,
         "clipboard_shelf",
     );
+    for button in [
+        NSWindowButton::MiniaturizeButton,
+        NSWindowButton::ZoomButton,
+    ] {
+        if let Some(button) = window.standardWindowButton(button) {
+            button.setHidden(true);
+        }
+    }
 }
 
 fn screen_visible_frame_under_pointer(

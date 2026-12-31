@@ -38,10 +38,10 @@ impl LauncherView {
         let sources_empty = sources.is_empty();
         let filter_input = self.settings_editor.controls().history_filter_input.clone();
         let window_handle = self.window_handle;
-        let mut rows = div().stack_vertical(metrics::SPACE_SM);
-        for source in sources {
-            rows = rows.child(self.render_app_history_source_card(source, cx));
-        }
+        let source_rows = sources
+            .into_iter()
+            .map(|source| self.render_app_history_source(source, cx))
+            .collect::<Vec<_>>();
         div()
             .stack_vertical(metrics::SPACE_MD)
             .child(self.settings_caption(
@@ -57,104 +57,121 @@ impl LauncherView {
                         l10n::app_history_filter_sources(self.locale),
                     ))
                     .child(
-                        div().row_centered(metrics::SPACE_SM).children(
-                            [
-                                (
-                                    "history-filter-all",
-                                    false,
-                                    l10n::app_history_all_sources(self.locale),
-                                ),
-                                ("history-filter-enabled", true, l10n::enabled(self.locale)),
-                            ]
-                            .into_iter()
-                            .map(|(id, target_enabled, label)| {
-                                let active = enabled_only == target_enabled;
-                                Button::new(id)
-                                    .when(active, |button| button.primary())
-                                    .when(!active, |button| button.secondary())
-                                    .label(label)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.settings_editor.history_enabled_only = target_enabled;
-                                        cx.notify();
-                                    }))
-                            }),
-                        ),
+                        div()
+                            .flex()
+                            .items_center()
+                            .child(components::segmented_control(
+                                "history-source-filters",
+                                [
+                                    (
+                                        "history-filter-all",
+                                        false,
+                                        l10n::app_history_all_sources(self.locale),
+                                    ),
+                                    ("history-filter-enabled", true, l10n::enabled(self.locale)),
+                                ]
+                                .into_iter()
+                                .map(|(id, target_enabled, label)| {
+                                    let active = enabled_only == target_enabled;
+                                    components::filter_chip(id, label, active).on_click(
+                                        cx.listener(move |this, _, _, cx| {
+                                            this.settings_editor.history_enabled_only =
+                                                target_enabled;
+                                            cx.notify();
+                                        }),
+                                    )
+                                })
+                                .collect(),
+                            )),
                     ),
             )
             .child(
-                Button::new("history-adapters-disclosure")
-                    .ghost()
-                    .icon(if self.settings_editor.history_adapters_open {
-                        IconName::ChevronDown
-                    } else {
-                        IconName::ChevronRight
-                    })
-                    .label(l10n::app_history_custom_adapters(self.locale))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.settings_editor.history_adapters_open =
-                            !this.settings_editor.history_adapters_open;
-                        cx.notify();
-                    })),
+                div().flex().items_center().child(
+                    Button::new("history-adapters-disclosure")
+                        .ghost()
+                        .rounded(px(metrics::PILL_RADIUS))
+                        .icon(if self.settings_editor.history_adapters_open {
+                            IconName::ChevronDown
+                        } else {
+                            IconName::ChevronRight
+                        })
+                        .label(l10n::app_history_custom_adapters(self.locale))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.settings_editor.history_adapters_open =
+                                !this.settings_editor.history_adapters_open;
+                            cx.notify();
+                        })),
+                ),
             )
             .when(self.settings_editor.history_adapters_open, |page| {
                 page.child(
-                    self.settings_field_row(
-                        l10n::adapter_directory(self.locale),
-                        l10n::app_history_custom_adapters_help(self.locale),
-                        "app-history-custom-adapters-row",
-                        div()
-                            .row_centered(metrics::SPACE_SM)
-                            .flex_wrap()
-                            .when_some(self.live.as_ref(), |row, live| {
-                                row.child(
-                                    div()
-                                        .min_w(px(120.))
-                                        .flex_1()
-                                        .max_w(px(360.))
-                                        .truncate()
-                                        .text_size(px(metrics::CAPTION_SIZE))
-                                        .text_color(theme::muted())
-                                        .child(
-                                            live.app_history_adapters_directory()
-                                                .display()
-                                                .to_string(),
-                                        ),
-                                )
-                            })
-                            .child(
-                                Button::new("open-app-history-adapters")
+                    self.settings_rows([div().child(
+                        self.settings_field_row(
+                            l10n::adapter_directory(self.locale),
+                            l10n::app_history_custom_adapters_help(self.locale),
+                            "app-history-custom-adapters-row",
+                            div()
+                                .row_centered(metrics::SPACE_SM)
+                                .flex_wrap()
+                                .when_some(self.live.as_ref(), |row, live| {
+                                    row.child(
+                                        div()
+                                            .min_w(px(120.))
+                                            .flex_1()
+                                            .max_w(px(360.))
+                                            .truncate()
+                                            .text_size(px(metrics::CAPTION_SIZE))
+                                            .text_color(theme::muted())
+                                            .child(
+                                                live.app_history_adapters_directory()
+                                                    .display()
+                                                    .to_string(),
+                                            ),
+                                    )
+                                })
+                                .child(
+                                    settings_secondary_button(
+                                        "open-app-history-adapters",
+                                        l10n::app_history_open_adapters(self.locale),
+                                    )
                                     .disabled(self.live.is_none())
-                                    .secondary()
-                                    .label(l10n::app_history_open_adapters(self.locale))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        let Some(live) = this.live.clone() else {
-                                            return;
-                                        };
-                                        let receiver = live.open_app_history_adapters_directory();
-                                        this.poll_screen_host(
-                                            receiver,
-                                            LauncherView::is_settings_surface,
-                                            |this, directory, _| {
-                                                this.set_notice(
-                                                    l10n::opened_folder(this.locale, &directory),
-                                                    components::NoticeKind::Success,
-                                                );
-                                            },
-                                            cx,
-                                        );
-                                        cx.notify();
-                                    })),
-                            ),
-                    ),
+                                    .on_click(cx.listener(
+                                        |this, _, _, cx| {
+                                            let Some(live) = this.live.clone() else {
+                                                return;
+                                            };
+                                            let receiver =
+                                                live.open_app_history_adapters_directory();
+                                            this.poll_screen_host(
+                                                receiver,
+                                                LauncherView::is_settings_surface,
+                                                |this, directory, _| {
+                                                    this.set_notice(
+                                                        l10n::opened_folder(
+                                                            this.locale,
+                                                            &directory,
+                                                        ),
+                                                        components::NoticeKind::Success,
+                                                    );
+                                                },
+                                                cx,
+                                            );
+                                            cx.notify();
+                                        },
+                                    )),
+                                ),
+                        ),
+                    )]),
                 )
             })
-            .child(rows)
+            .when(!source_rows.is_empty(), |page| {
+                page.child(self.settings_rows(source_rows))
+            })
             .when(sources_empty, |element| {
                 element.child(
                     div()
-                        .p(px(metrics::SPACE_MD))
-                        .rounded(px(metrics::CARD_RADIUS))
-                        .text_size(px(metrics::CAPTION_SIZE))
+                        .py(px(metrics::SPACE_SM))
+                        .caption_text()
                         .text_color(theme::secondary())
                         .child(if has_source_filter {
                             l10n::no_matching_entries(self.locale)
@@ -180,7 +197,7 @@ impl LauncherView {
             })
     }
 
-    fn render_app_history_source_card(
+    fn render_app_history_source(
         &self,
         source: crate::host::AppHistorySource,
         cx: &mut Context<Self>,
@@ -201,12 +218,12 @@ impl LauncherView {
         let path = source
             .path
             .as_ref()
-            .map(|path| path.display().to_string())
+            .map(|path| format_path_middle_truncated(&path.display().to_string()))
             .unwrap_or_else(|| source.file_hint.clone());
         div()
-            .p(px(metrics::SPACE_MD))
+            .px(px(metrics::SPACE_LG))
+            .py(px(metrics::SPACE_MD))
             .stack_vertical(metrics::SPACE_SM)
-            .rounded(px(metrics::CARD_RADIUS))
             .child(
                 div()
                     .row_centered(metrics::SPACE_MD)
@@ -214,7 +231,7 @@ impl LauncherView {
                         div()
                             .min_w(px(0.))
                             .flex_1()
-                            .stack_vertical(2.)
+                            .stack_vertical(metrics::ROW_TEXT_GAP_COMPACT)
                             .child(
                                 div()
                                     .truncate()
@@ -247,44 +264,45 @@ impl LauncherView {
                             })),
                     ),
             )
-            .when_some(install_row, |card, row| card.child(row))
-            .when(editing, |card| {
-                card.child(self.settings_input_row(
-                    l10n::app_history_source_path(self.locale),
-                    l10n::app_history_unsaved_path(self.locale),
-                    &self.settings_editor.controls().history_path_input,
-                    "history-custom-path",
-                    "~/Library/Application Support/...",
-                ))
-                .child(
-                    settings_primary_button(
-                        SharedString::from(format!("history-custom-{custom_id}")),
-                        l10n::app_history_save_custom(self.locale),
+            .when_some(install_row, |group, row| group.child(row))
+            .when(editing, |group| {
+                group
+                    .child(self.settings_input_row(
+                        l10n::app_history_source_path(self.locale),
+                        l10n::app_history_unsaved_path(self.locale),
+                        &self.settings_editor.controls().history_path_input,
+                        "history-custom-path",
+                        "~/Library/Application Support/...",
+                    ))
+                    .child(
+                        settings_primary_button(
+                            SharedString::from(format!("history-custom-{custom_id}")),
+                            l10n::app_history_save_custom(self.locale),
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if this.settings_editor.history_path_editing.as_deref()
+                                != Some(custom_id.as_str())
+                            {
+                                return;
+                            }
+                            let path = this
+                                .settings_editor
+                                .controls()
+                                .history_path_input
+                                .read(cx)
+                                .value()
+                                .trim()
+                                .to_owned();
+                            if let Some(live) = this.live.as_ref() {
+                                let receiver = live.configure_app_history(
+                                    custom_id.clone(),
+                                    path,
+                                    SourceMode::Custom,
+                                );
+                                this.poll_history_sources(receiver, cx);
+                            }
+                        })),
                     )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if this.settings_editor.history_path_editing.as_deref()
-                            != Some(custom_id.as_str())
-                        {
-                            return;
-                        }
-                        let path = this
-                            .settings_editor
-                            .controls()
-                            .history_path_input
-                            .read(cx)
-                            .value()
-                            .trim()
-                            .to_owned();
-                        if let Some(live) = this.live.as_ref() {
-                            let receiver = live.configure_app_history(
-                                custom_id.clone(),
-                                path,
-                                SourceMode::Custom,
-                            );
-                            this.poll_history_sources(receiver, cx);
-                        }
-                    })),
-                )
             })
     }
 
@@ -387,8 +405,6 @@ impl LauncherView {
         Some(
             div()
                 .pt(px(metrics::SPACE_XS))
-                .border_t(px(metrics::DIVIDER_WIDTH))
-                .border_color(theme::divider())
                 .row_centered(metrics::SPACE_MD)
                 .child(
                     div()
@@ -450,10 +466,7 @@ impl LauncherView {
                     presentation::format_path_middle_truncated(&configured.display().to_string());
                 (
                     "history-install-unavailable",
-                    format!(
-                        "{} · {truncated}",
-                        l10n::app_history_install_unavailable(self.locale)
-                    ),
+                    l10n::app_history_install_unavailable(self.locale),
                     theme::danger(),
                     truncated,
                 )
@@ -474,10 +487,7 @@ impl LauncherView {
                 };
                 (
                     "history-install-selected",
-                    format!(
-                        "{} · {truncated}",
-                        l10n::app_history_install_selected_help(self.locale)
-                    ),
+                    l10n::app_history_install_selected_help(self.locale),
                     theme::secondary(),
                     button_label,
                 )

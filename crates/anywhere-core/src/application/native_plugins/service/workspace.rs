@@ -263,6 +263,7 @@ impl NativePluginBroker {
             output_spans: workspace.output_spans().to_vec(),
             count: workspace.count(),
             diagnostics: workspace.diagnostics().to_vec(),
+            blocks: workspace.blocks().to_vec(),
             busy_action_id: workspace.busy_action_id().map(str::to_owned),
             composing: workspace.composing(),
             edited: workspace.edited(),

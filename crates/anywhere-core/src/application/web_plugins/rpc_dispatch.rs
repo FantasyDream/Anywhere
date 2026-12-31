@@ -1,11 +1,9 @@
 //! Bounded scheduling and cancellation around the capability planner.
 use super::{
     broker::{error, Plan, Source},
-    interaction::PendingPreview,
-    resources::MAX_PREVIEW_BYTES,
     rpc_state::{RequestControl, RequestTicket, RpcState},
     transfer::{check_reply_budget, failure},
-    WebDispatchOutcome, WebDocumentBinding, WebHostAction, WebHostActionKind, WebMessageSource,
+    WebDispatchOutcome, WebDocumentBinding, WebHostAction, WebMessageSource,
 };
 use crate::{application::Application, persistence::module_storage::ModuleStorageHost};
 use anywhere_protocol::web_bridge::*;
@@ -122,22 +120,9 @@ impl Application {
             Ok(admitted) => admitted,
             Err(error) => return (Err(error), None),
         };
-        let window_action = match call {
-            WebCall::WindowBack {} => Some(WebHostActionKind::Back),
-            WebCall::WindowClose {} => Some(WebHostActionKind::Close),
-            _ => None,
-        };
-        if window_action.is_some() || matches!(call, WebCall::Cancel { .. }) {
+        if matches!(call, WebCall::Cancel { .. }) {
             let result = self.dispatch_immediate(binding, &source, &request, call, reply);
-            let action = window_action
-                .filter(|_| result.is_ok())
-                .map(|kind| WebHostAction {
-                    kind,
-                    request_id: request.id,
-                    handle: binding.runtime_id().into(),
-                    document_epoch: binding.document_epoch(),
-                });
-            return (result, action);
+            return (result, None);
         }
         let (result, committed) = self
             .execute_queued_web_request(binding, &source, &request, call)
@@ -174,9 +159,7 @@ impl Application {
             .running
             .store(true, std::sync::atomic::Ordering::Release);
         let web = self.web_plugins.clone();
-        let resolver = self.resolver.clone();
         let platform = self.platform.clone();
-        let previews = self.previews.clone();
         let worker_binding = binding.clone();
         let worker_source = source.clone();
         let worker_request = request.clone();
@@ -200,20 +183,6 @@ impl Application {
                     .map_err(|_| error(WebErrorCode::HostFailure))?,
                 Plan::ReadText(file, limit) => {
                     Value::String(file.text(limit, &worker_request.control)?)
-                }
-                Plan::Preview(file) => {
-                    let bytes = file.bytes(MAX_PREVIEW_BYTES, &worker_request.control)?;
-                    worker_request.control.check()?;
-                    let snapshot = crate::core::sync::lock_or_deny(&previews, "previews")
-                        .and_then(|mut store| store.web_snapshot(&file.name, &bytes))
-                        .map_err(|err| {
-                            if err.to_string().contains("too many active previews") {
-                                error(WebErrorCode::Busy)
-                            } else {
-                                error(WebErrorCode::HostFailure)
-                            }
-                        })?;
-                    return Ok(Work::Preview(PendingPreview::new(previews, snapshot)));
                 }
                 Plan::FrontmostApp => {
                     let app = platform
@@ -240,18 +209,6 @@ impl Application {
                     platform
                         .copy_text(&text)
                         .map_err(|_| error(WebErrorCode::HostFailure))?;
-                    Value::Null
-                }
-                Plan::Ready => {
-                    let usage = web
-                        .rpc_service()?
-                        .ready(&worker_binding, worker_source.get())
-                        .map_err(|_| error(WebErrorCode::Expired))?;
-                    if let Some(usage) = usage {
-                        resolver
-                            .record_usage(&usage.action_id, &usage.context_type, &usage.source_app)
-                            .map_err(|_| error(WebErrorCode::HostFailure))?;
-                    }
                     Value::Null
                 }
                 Plan::Get(store, key) => match store
@@ -297,13 +254,6 @@ impl Application {
                 };
                 (result, committed_handoff)
             }
-            Ok(Ok(Ok(Work::Preview(preview)))) => {
-                let result = self
-                    .show_web_preview(binding, source, request, preview)
-                    .await;
-                let committed = result.is_ok();
-                (result, committed)
-            }
             Ok(Ok(Ok(Work::Value(value)))) => (Ok(value), false),
             Ok(Ok(Err(error))) => (Err(error), false),
             Ok(Err(_)) => (Err(error(WebErrorCode::HostFailure)), false),
@@ -327,7 +277,6 @@ impl Application {
 }
 enum Work {
     Host(Plan),
-    Preview(PendingPreview),
     Value(Value),
 }
 

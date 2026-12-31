@@ -1,14 +1,14 @@
 use super::runtime_support::{
     app_history_object_action, app_history_sources_from, apply_preferences,
     clipboard_snapshot_from, execution_detail, execution_row, reconcile_access_at_startup,
-    settings_snapshot_from, web_document, web_packages_from,
+    settings_snapshot_from, web_packages_from,
 };
 use super::{
     directory_access::DirectoryAccess,
     dto::{
         ActivationInput, AppHistoryItem, AppHistoryObjectAction, AppHistorySnapshot,
         AppHistorySource, ClipboardSnapshot, ExecutionDetail, ExecutionRow, NativePackage,
-        PreviewFile, ShortcutCatalogAction, WebDocument, WebPackage, WebPackageReview,
+        PreviewFile, ShortcutCatalogAction, WebPackage, WebPackageReview,
     },
     login_item, ActionShortcutBinding, HostPreferences, ProductPaths,
 };
@@ -37,6 +37,7 @@ mod settings;
 mod tasks;
 mod web;
 
+pub(crate) use clipboard::ClipboardDetail;
 pub use native::InspectedPackage;
 pub(crate) use plugin_workspace::PluginWorkspacePasteDelivery;
 
@@ -197,9 +198,7 @@ impl LiveLauncher {
     ) -> Result<Self> {
         let application = {
             let _entered = runtime.enter();
-            let application = ApplicationRuntime::open(paths.clone())?;
-            application.set_web_ui_supported(cfg!(feature = "legacy-webview"));
-            application
+            ApplicationRuntime::open(paths.clone())?
         };
         let preferences_path = paths.data_directory.join("settings.json");
         let preferences = HostPreferences::load(&preferences_path)?;
@@ -243,15 +242,6 @@ impl LiveLauncher {
             #[cfg(test)]
             synchronous_requests: Arc::new(AtomicBool::new(false)),
         })
-    }
-
-    pub(crate) fn tool_window(
-        self: &Arc<Self>,
-        handle: &str,
-    ) -> Result<(Arc<Self>, Arc<LauncherState>, String)> {
-        let (application, state, invocation) = self.application.tool_window(handle)?;
-        let window = self.fork_child(application, None, state.session_id);
-        Ok((window, state, invocation))
     }
 
     pub(crate) fn standalone_tool_window(self: &Arc<Self>) -> Result<Arc<Self>> {

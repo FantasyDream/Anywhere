@@ -884,8 +884,8 @@ async fn reconfiguration_revokes_rows_actions_and_pending_publication() {
 
     // Changing either new setting must revoke execution offers, even with identical roots.
     for (revision, engine, include_hidden) in [
-        (4, anywhere_platform::FileSearchEngine::Combined, false),
-        (5, anywhere_platform::FileSearchEngine::Combined, true),
+        (4, anywhere_platform::FileSearchEngine::Ripgrep, false),
+        (5, anywhere_platform::FileSearchEngine::Ripgrep, true),
     ] {
         let _ = try_update_context(
             &app,
@@ -1464,11 +1464,7 @@ async fn file_search_quick_batch_uses_the_configured_engine() {
         vec![],
     );
     let id = activate(&app).await.session_id;
-    let engines = [
-        FileSearchEngine::SystemIndex,
-        FileSearchEngine::Ripgrep,
-        FileSearchEngine::Combined,
-    ];
+    let engines = [FileSearchEngine::Lightfind, FileSearchEngine::Ripgrep];
     for (offset, engine) in engines.into_iter().enumerate() {
         app.configure_file_search(
             true,

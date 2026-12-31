@@ -4,12 +4,15 @@
 
 ## 功能
 
-工作台接受 `core.text`，允许空白打开，声明两个模式：
+工作台接受 `core.text`，允许空白打开，声明五个模式：
 
 | 模式 | 前缀 | 结果 |
 | --- | --- | --- |
 | `upper`（UPPERCASE） | 空 | 将源文本转为大写 |
 | `lower`（lowercase） | 空 | 将源文本转为小写 |
+| `title` | 空 | 将单词首字母转为大写 |
+| `reverse` | 空 | 逐行反转文字 |
+| `clean` | 空 | 去除空白行 |
 
 动作包括插件动作 `copy-upper`（复制大写结果，`kind: "plugin"`）和宿主动作 `copy-result`（复制当前结果，`kind: "copyResult"`）。`debounceMs` 为 300。
 

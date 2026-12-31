@@ -9,22 +9,20 @@
 | Rust | [Google Rust](https://google.github.io/styleguide/rustguide.html)、锁定工具链的 rustfmt / Clippy | `rustfmt.toml`；100 列，保留现有资源与并发模型，不套用 Chromium 专属限制 |
 | TypeScript / JavaScript | [Google GTS](https://github.com/google/gts) 的 ESLint / Prettier 配置 | `scripts/code-style/eslint.config.mjs`；SDK 类型感知检查，浏览器与构建 / 测试环境分开 |
 | Python | [Google Python](https://google.github.io/styleguide/pyguide.html)、[YAPF](https://github.com/google/yapf) Google preset | `.style.yapf`；4 空格 |
-| Objective-C / C / C++ | [Google Objective-C](https://google.github.io/styleguide/objcguide.html) / [C++](https://google.github.io/styleguide/cppguide.html)、clang-format Google preset | `.clang-format`；2 空格 |
-| Swift | [Google Swift](https://google.github.io/swift/)、[swift-format](https://github.com/swiftlang/swift-format) | `.swift-format`；2 空格、100 列；固定工具及兼容依赖版本 |
 | Shell | [Google Shell](https://google.github.io/styleguide/shellguide.html)、shfmt / ShellCheck | Bash、2 空格；不为排版要求重写已有工具职责 |
 
 不把 Google 建议扩大成框架迁移或功能改写。改变宽松比较、异步错误处理等语义规则时，先确认原有行为并跑相关回归；无法自动保证的规则通过 Review 检查。
 
 ## 安装与检查
 
-仓库根目录执行，需 Node.js 22+、Python 3.10+；macOS 需 Swift 6.0+。首次安装需要网络：
+仓库根目录执行，需 Node.js 22+、Python 3.10+。首次安装需要网络：
 
 ```bash
 scripts/setup-code-style.sh
 python3 scripts/check-code-style.py
 ```
 
-开发工具与依赖固定在 `scripts/code-style/`，实际安装到被忽略的 `node_modules` / `.tools`，不修改全局包或 Git hooks，也不随 App / SDK 发行。macOS CI 安装同一套工具并检查所有语言；Swift 的完整格式检查在 macOS 执行。
+开发工具与依赖固定在 `scripts/code-style/`，实际安装到被忽略的 `node_modules` / `.tools`，不修改全局包或 Git hooks，也不随 App / SDK 发行。macOS CI 安装同一套工具并检查所有语言。macOS 桌面验收、截图和图标工具使用独立的 Rust 工作区，由 `scripts/check-macos-menu.sh` 检查。
 
 插件 SDK 和后台模板使用 TypeScript 7 构建；GTS / ESLint 所在的隔离工具目录使用其支持的 TypeScript 6.0 编程接口依赖，两处版本独立。SDK 交付通过模板解包、类型检查和打包回归验证。
 
@@ -32,7 +30,7 @@ python3 scripts/check-code-style.py
 # 应用全部格式化及可自动执行的 lint 修复，然后检查差异与测试。
 python3 scripts/check-code-style.py --fix
 
-# 仅检查某语言；可选 web / python / native / swift / shell / rust。
+# 仅检查某语言；可选 web / python / shell / rust。
 python3 scripts/check-code-style.py --language web
 
 # 完整工程检查，也包含代码规范。

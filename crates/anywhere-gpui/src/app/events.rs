@@ -16,7 +16,7 @@ use std::{
 };
 
 pub(super) fn install_status_and_shell_events(
-    launcher_window: AnyWindowHandle,
+    _launcher_window: AnyWindowHandle,
     shell: &gpui_kit::Entity<ProductShell>,
     status_actions: tokio::sync::mpsc::Sender<StatusItemAction>,
     cx: &mut GpuiApp,
@@ -81,13 +81,6 @@ pub(super) fn install_status_and_shell_events(
                             }
                         })
                         .detach();
-                    }
-                    LauncherEvent::WebViewEscapeRequested => {
-                        let _ = launcher_window.update(cx, |_, window, cx| {
-                            let _ = shell.launcher.update(cx, |launcher, cx| {
-                                launcher.handle_web_view_escape_from_platform(window, cx)
-                            });
-                        });
                     }
                     LauncherEvent::QuitRequested => cx.quit(),
                     LauncherEvent::PreferencesApplied {

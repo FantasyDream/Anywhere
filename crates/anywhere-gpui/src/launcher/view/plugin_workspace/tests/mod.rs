@@ -85,6 +85,7 @@ fn snapshot(input: &str) -> PluginWorkspace {
             line: Some(1),
             column: Some(1),
         }],
+        blocks: Vec::new(),
         busy_action_id: None,
         composing: false,
         edited: false,
@@ -122,6 +123,24 @@ fn primary() -> KeyModifiers {
         command: true,
         modified: true,
         ..Default::default()
+    }
+}
+
+#[test]
+fn copy_result_requires_nonempty_output_and_host_permission() {
+    for (output, allowed, expected) in [
+        (None, true, false),
+        (Some(""), true, false),
+        (Some("result"), false, false),
+        (Some(" "), true, true),
+        (Some("result"), true, true),
+    ] {
+        let mut workspace = snapshot("source");
+        workspace.output = output.map(String::from);
+        workspace.can_copy_result = allowed;
+        let mut model = PluginWorkspaceModel::default();
+        model.begin(workspace);
+        assert_eq!(model.copy_result_action().is_some(), expected);
     }
 }
 
@@ -2272,29 +2291,6 @@ fn native_workspace_tool_window_uses_an_independent_session_and_draft(cx: &mut T
     assert!(parent_snapshot_still_valid);
     assert_ne!(parent_session, child_session);
 
-    // A Web launch must check the native child against its own session.
-    cx.update_window(window, |_, window, cx| {
-        parent.update(cx, |view, cx| {
-            view.screen = Screen::WebTool;
-            view.web_surface.document = Some(crate::host::WebDocument {
-                handle: "expired".into(),
-                origin: "app://expired".into(),
-                entry: "index.html".into(),
-                title: "Expired".into(),
-                builtin: false,
-            });
-            assert!(view.can_open_tool_window());
-            view.open_tool_window(window, cx);
-            assert_eq!(
-                view.tool_window_handles().next().map(|(handle, _)| handle),
-                Some(child_handle)
-            );
-            view.web_surface.document = None;
-            view.screen = Screen::PluginWorkspace;
-        });
-    })
-    .unwrap();
-
     cx.update_window(child_handle, |_, window, cx| {
         child.update(cx, |view, cx| view.prepare_hide(cx));
         window.remove_window();
@@ -2377,7 +2373,7 @@ fn plugin_workspace_refreshes_input_spans_on_formula_error_without_clobbering_ca
 }
 
 #[gpui_kit::test]
-fn tasks_narrow_overlay_saves_and_restores_filter_focus_on_escape(cx: &mut TestAppContext) {
+fn tasks_narrow_overlay_restores_filter_focus_on_escape_and_toggle(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     let (window, view) = open_window(
         cx,
@@ -2430,9 +2426,108 @@ fn tasks_narrow_overlay_saves_and_restores_filter_focus_on_escape(cx: &mut TestA
     })
     .unwrap();
     cx.update_window(window, |_, window, cx| {
+        assert!(!view.read(cx).tasks.model.task_actions_open);
+        assert!(view.read(cx).tasks.has_focus(window, cx));
+        view.update(cx, |view, cx| view.open_task_actions(window, cx));
+        window.render_frame(cx);
+        window.press(
+            if cfg!(target_os = "macos") {
+                "cmd-k"
+            } else {
+                "ctrl-k"
+            },
+            cx,
+        );
         let view = view.read(cx);
         assert!(!view.tasks.model.task_actions_open);
         assert!(view.tasks.has_focus(window, cx));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn v4_long_action_menu_reveals_selection_and_skips_unavailable_copy(cx: &mut TestAppContext) {
+    let mut workspace = snapshot("source");
+    workspace.can_copy_result = false;
+    for index in 2..20 {
+        let mut action = workspace.page.actions[0].clone();
+        action.id = format!("action-{index}");
+        workspace.page.actions.push(action);
+    }
+    let (window, view) = open_component(cx, workspace);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        view.update(cx, |view, cx| {
+            view.toggle_plugin_workspace_actions(window, cx)
+        });
+        window.render_frame(cx);
+        window.press("down", cx);
+        assert_eq!(view.read(cx).plugin_workspace.model.action_selected, 2);
+        window.press("up", cx);
+        window.press("up", cx);
+        window.render_frame(cx);
+        window.render_frame(cx);
+        assert_eq!(view.read(cx).plugin_workspace.model.action_selected, 19);
+        let list = window.find("plugin-workspace-action-list").bounds();
+        let last = window.find("plugin-workspace-action-19").bounds();
+        assert!(last.top() >= list.top() && last.bottom() <= list.bottom() + px(1.));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn declarative_blocks_render_inside_output_pane(cx: &mut TestAppContext) {
+    use anywhere_protocol::native_bridge::{
+        NativeBlock, NativeCalloutTone, NativeKeyValueItem, NativeMetricItem,
+    };
+    let mut workspace = snapshot("hello");
+    workspace.output = None;
+    workspace.blocks = vec![
+        NativeBlock::Metrics {
+            title: Some("Stats".into()),
+            items: vec![NativeMetricItem {
+                label: "Chars".into(),
+                value: "5".into(),
+                detail: Some("UTF-8".into()),
+            }],
+        },
+        NativeBlock::KeyValue {
+            title: Some("Meta".into()),
+            items: vec![NativeKeyValueItem {
+                label: "Mode".into(),
+                value: "upper".into(),
+            }],
+        },
+        NativeBlock::Table {
+            title: Some("Rows".into()),
+            columns: vec!["Col".into()],
+            rows: vec![vec!["Val".into()]],
+        },
+        NativeBlock::Callout {
+            tone: NativeCalloutTone::Success,
+            title: Some("OK".into()),
+            message: "Validated".into(),
+        },
+        NativeBlock::Badges {
+            title: None,
+            items: vec!["native".into()],
+        },
+        NativeBlock::Text {
+            title: Some("Code".into()),
+            content: "fn main() {}".into(),
+            monospace: true,
+        },
+    ];
+    let (window, _view) = open_component(cx, workspace);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("plugin-workspace-blocks").is_some());
+        assert!(window.try_find("plugin-block-metrics-0").is_some());
+        assert!(window.try_find("plugin-block-kv-1").is_some());
+        assert!(window.try_find("plugin-block-table-2").is_some());
+        assert!(window.try_find("plugin-block-callout-3").is_some());
+        assert!(window.try_find("plugin-block-badges-4").is_some());
+        assert!(window.try_find("plugin-block-text-5").is_some());
     })
     .unwrap();
 }

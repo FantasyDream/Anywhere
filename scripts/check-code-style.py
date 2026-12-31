@@ -3,7 +3,6 @@
 import argparse
 import json
 from pathlib import Path
-import platform
 import re
 import subprocess
 import sys
@@ -12,7 +11,6 @@ from architecture_rules import production_source
 ROOT = Path(__file__).resolve().parent.parent
 PYTOOLS = ROOT / '.tools/code-style/python/bin'
 NODETOOLS = ROOT / 'scripts/code-style/node_modules'
-SWIFT_FORMAT = ROOT / '.tools/code-style/swift-format/.build/release/swift-format'
 PX_LITERAL_PATTERN = re.compile(r'\bpx\(\s*\d+(?:\.\d*)?\s*\)')
 PX_BUDGET_PATH = ROOT / 'scripts/px-literal-budget.json'
 
@@ -46,19 +44,13 @@ def sources():
     result = subprocess.check_output(
         ['git', 'ls-files', '--cached', '--others', '--exclude-standard', '-z'],
         cwd=ROOT)
-    groups = {name: [] for name in ['web', 'python', 'native', 'swift', 'shell']}
+    groups = {name: [] for name in ['web', 'python', 'shell']}
     suffixes = {
         '.ts': 'web',
         '.js': 'web',
         '.mjs': 'web',
         '.cjs': 'web',
         '.py': 'python',
-        '.m': 'native',
-        '.h': 'native',
-        '.c': 'native',
-        '.cc': 'native',
-        '.cpp': 'native',
-        '.swift': 'swift',
         '.sh': 'shell'
     }
     for raw in sorted(set(result.split(b'\0'))):
@@ -87,9 +79,8 @@ def main():
     parser.add_argument('--fix',
                         action='store_true',
                         help='Apply formatting and safe lint fixes')
-    parser.add_argument(
-        '--language',
-        choices=['web', 'python', 'native', 'swift', 'shell', 'rust'])
+    parser.add_argument('--language',
+                        choices=['web', 'python', 'shell', 'rust'])
     args = parser.parse_args()
     groups = sources()
     wanted = {args.language} if args.language else set(groups)
@@ -107,21 +98,6 @@ def main():
             run([
                 PYTOOLS / 'yapf', '--style', '.style.yapf',
                 '--in-place' if args.fix else '--diff', *files
-            ])
-        elif language == 'native':
-            run([
-                PYTOOLS / 'clang-format',
-                *(['-i'] if args.fix else ['--dry-run', '--Werror']), *files
-            ])
-        elif language == 'swift':
-            if platform.system() != 'Darwin':
-                print('Swift formatting is checked by the macOS gate.',
-                      flush=True)
-                continue
-            run([
-                SWIFT_FORMAT, 'format' if args.fix else 'lint',
-                '--configuration', '.swift-format',
-                *(['--in-place'] if args.fix else ['--strict']), *files
             ])
         elif language == 'shell':
             run([

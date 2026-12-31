@@ -29,7 +29,7 @@ impl Default for ThemeInput {
     }
 }
 
-fn token(value: u32) -> Hsla {
+pub(crate) fn token(value: u32) -> Hsla {
     rgba(argb(value)).into()
 }
 
@@ -59,6 +59,7 @@ pub fn desktop_for(input: ThemeInput) -> DesktopPalette {
                 palette.muted = palette.primary;
             }
         }
+        palette.placeholder = palette.primary;
         #[cfg(windows)]
         crate::platform::apply_contrast_desktop_colors(&mut palette);
     }
@@ -108,21 +109,32 @@ pub(crate) fn window_palette(opaque: bool) -> Palette {
         contrast.then(crate::platform::native_surfaces).flatten(),
     );
     if !contrast {
-        // Keep shared desktop V3 foregrounds and selection semantics unified across platforms.
+        // Keep shared desktop V4 foregrounds, selection, and accent semantics unified across platforms.
         palette.primary = desktop.primary;
         palette.secondary = desktop.secondary;
         palette.muted = desktop.muted;
         palette.accent = desktop.accent;
-        palette.commit_surface = desktop.selection_fill;
-        palette.commit_ink = desktop.selection_ink;
+        palette.warning = desktop.warning;
+        palette.danger = desktop.danger;
+        palette.success = desktop.success;
+        palette.text_selection = desktop.text_selection;
+        palette.icon_blue = desktop.icon_blue;
+        palette.icon_green = desktop.icon_green;
+        palette.icon_coral = desktop.icon_coral;
+        palette.icon_purple = desktop.icon_purple;
+        palette.icon_amber = desktop.icon_amber;
+        palette.icon_pink = desktop.icon_pink;
+        palette.icon_neutral = desktop.icon_neutral;
+        palette.commit_surface = desktop.accent_fill;
+        palette.commit_ink = desktop.accent_ink;
         palette.selected_border = desktop.focus_ring;
         palette.action_menu_surface = desktop.elevated;
         palette.action_menu_selection = desktop.selection_fill;
         palette.action_menu_selection_ink = desktop.selection_ink;
         palette.result_surface_selected = desktop.selection_fill;
         palette.result_selected_primary = desktop.selection_ink;
-        palette.result_selected_secondary = desktop.selection_ink;
-        palette.result_selected_indicator = desktop.selection_ink;
+        palette.result_selected_secondary = desktop.selection_secondary;
+        palette.result_selected_indicator = desktop.accent;
     }
     let _ = fixed;
     #[cfg(windows)]
@@ -175,6 +187,14 @@ pub fn elevated_surface() -> Hsla {
     token(desktop_palette().elevated)
 }
 
+pub fn settings_canvas_surface() -> Hsla {
+    token(desktop_palette().window)
+}
+
+pub fn settings_card_surface() -> Hsla {
+    token(desktop_palette().elevated)
+}
+
 pub fn inset_surface() -> Hsla {
     token(desktop_palette().field)
 }
@@ -185,6 +205,26 @@ pub fn selection_fill() -> Hsla {
 
 pub fn selection_ink() -> Hsla {
     token(desktop_palette().selection_ink)
+}
+
+pub fn selection_secondary() -> Hsla {
+    token(desktop_palette().selection_secondary)
+}
+
+pub fn accent_fill() -> Hsla {
+    token(desktop_palette().accent_fill)
+}
+
+pub fn accent_ink() -> Hsla {
+    token(desktop_palette().accent_ink)
+}
+
+pub fn control_surface() -> Hsla {
+    token(desktop_palette().control_surface)
+}
+
+pub fn placeholder() -> Hsla {
+    token(desktop_palette().placeholder)
 }
 
 pub fn interactive_hover() -> Hsla {
@@ -200,11 +240,15 @@ pub fn focus_ring() -> Hsla {
 }
 
 pub fn commit_surface() -> Hsla {
-    selection_fill()
+    accent_fill()
 }
 
 pub fn commit_ink() -> Hsla {
-    selection_ink()
+    accent_ink()
+}
+
+pub(crate) fn modal_scrim() -> Hsla {
+    token(fixed().modal_scrim)
 }
 
 pub(crate) fn fixed() -> &'static FixedColors {
@@ -265,14 +309,14 @@ pub fn result_ink(selected: bool) -> Hsla {
 
 pub fn result_detail_ink(selected: bool) -> Hsla {
     if selected {
-        selection_ink()
+        selection_secondary()
     } else {
         secondary()
     }
 }
 
 pub fn result_indicator() -> Hsla {
-    selection_ink()
+    accent()
 }
 
 pub fn result_pressed() -> Hsla {
@@ -288,7 +332,7 @@ pub fn editor_surface() -> Hsla {
 }
 
 pub fn switch_track() -> Hsla {
-    secondary()
+    token(desktop_palette().switch_track)
 }
 
 pub fn control_selection() -> Hsla {
@@ -331,7 +375,7 @@ pub fn on_dark_selection_outline() -> Hsla {
     token(fixed().on_dark_selection_outline)
 }
 
-/// Result rows rely on their solid blue fill for selection; the focus-ring
+/// Result rows rely on their neutral fill for selection; the focus-ring
 /// outline is kept only when Increase Contrast asks for a stronger boundary.
 pub fn result_selection_outline() -> Hsla {
     if uses_increase_contrast() {
@@ -490,13 +534,14 @@ mod tests {
             reading_scale: 1.0,
         });
         assert_eq!(light.window, 0xfff6_f6f6);
-        assert_eq!(light.sidebar, 0xffed_edee);
-        assert_eq!(light.field, 0xffff_ffff);
-        assert_eq!(light.primary, 0xff20_2022);
-        assert_eq!(light.secondary, 0xff60_6064);
-        assert_eq!(light.accent, 0xff00_66cf);
-        assert_eq!(light.selection_fill, 0xff00_69dc);
-        assert_eq!(light.selection_ink, 0xffff_ffff);
+        assert_eq!(light.sidebar, 0xffed_eded);
+        assert_eq!(light.field, 0xffef_efef);
+        assert_eq!(light.primary, 0xff08_0808);
+        assert_eq!(light.secondary, 0xff42_4242);
+        assert_eq!(light.accent, 0xff00_0000);
+        assert_eq!(light.accent_fill, 0xff12_1212);
+        assert_eq!(light.selection_fill, 0x1b00_0000);
+        assert_eq!(light.selection_ink, 0xff00_0000);
 
         let dark = desktop_for(ThemeInput {
             appearance: WindowAppearance::Dark,
@@ -504,13 +549,14 @@ mod tests {
             reduce_transparency: false,
             reading_scale: 1.0,
         });
-        assert_eq!(dark.window, 0xff24_2424);
-        assert_eq!(dark.sidebar, 0xff2b_2b2b);
-        assert_eq!(dark.field, 0xff17_1718);
-        assert_eq!(dark.primary, 0xfff6_f6f7);
-        assert_eq!(dark.secondary, 0xffbf_bfc3);
-        assert_eq!(dark.accent, 0xff64_abff);
-        assert_eq!(dark.selection_fill, 0xff09_62c8);
+        assert_eq!(dark.window, 0xff16_1616);
+        assert_eq!(dark.sidebar, 0xff12_1212);
+        assert_eq!(dark.field, 0xff10_1010);
+        assert_eq!(dark.primary, 0xffff_ffff);
+        assert_eq!(dark.secondary, 0xffd2_d2d2);
+        assert_eq!(dark.accent, 0xffff_ffff);
+        assert_eq!(dark.accent_fill, 0xfff7_f7f7);
+        assert_eq!(dark.selection_fill, 0x1bff_ffff);
         assert_eq!(dark.selection_ink, 0xffff_ffff);
 
         let contrast_light = desktop_for(ThemeInput {
@@ -533,6 +579,7 @@ mod tests {
         assert_eq!(token(colors::FIXED.menu_surface), rgba(0x2b2e35ff).into());
         assert_eq!(token(colors::FIXED.content_scrim), rgba(0x30343800).into());
         assert_eq!(token(colors::FIXED.page_scrim), rgba(0x30343800).into());
+        assert_eq!(modal_scrim(), rgba(0x000000a8).into());
         assert_eq!(token(colors::GLASS_DARK.result_surface), transparent());
         assert_eq!(
             token(colors::GLASS_DARK.result_surface_selected),
@@ -598,21 +645,18 @@ mod tests {
     #[test]
     fn unchecked_switch_track_remains_distinct_from_checked_surface() {
         let _guard = crate::platform::test_material_lock();
-        assert_eq!(switch_track(), secondary());
+        assert_ne!(switch_track(), commit_surface());
+        assert_ne!(switch_track(), commit_ink());
+        assert_ne!(switch_track(), secondary());
         for appearance in [WindowAppearance::Light, WindowAppearance::Dark] {
-            for opaque in [false, true] {
-                for contrast in [false, true] {
-                    let palette = palette_for(appearance, opaque, contrast);
-                    assert_ne!(
-                        palette.secondary, palette.commit_surface,
-                        "switch track must stay distinct from checked surface ({appearance:?}, opaque={opaque}, contrast={contrast})"
-                    );
-                    assert_ne!(
-                        palette.commit_ink, palette.secondary,
-                        "switch thumb must contrast against track ({appearance:?}, opaque={opaque}, contrast={contrast})"
-                    );
-                }
-            }
+            let desktop = desktop_for(ThemeInput {
+                appearance,
+                increase_contrast: false,
+                reduce_transparency: false,
+                reading_scale: 1.0,
+            });
+            assert_ne!(desktop.switch_track, desktop.accent_fill);
+            assert_ne!(desktop.switch_track, desktop.accent_ink);
         }
     }
 }

@@ -213,7 +213,7 @@ export function checkAssetPath(path) {
 }
 
 function validateSemantics(manifest, schema, warn) {
-  const {id, name, version, platforms, entry, background, icon, permissions} =
+  const {id, name, version, platforms, background, icon, permissions} =
     manifest;
   const commands = manifest.commands ?? [];
   const resolvers = background?.resolvers ?? [];
@@ -237,14 +237,7 @@ function validateSemantics(manifest, schema, warn) {
     platforms.length && unique(platforms),
     'Expected unique supported platforms',
   );
-  if (entry) {
-    checkAssetPath(entry);
-    check(entry.endsWith('.html'), 'Web entry must be local HTML');
-    if (!entry.startsWith('dist/'))
-      warn(
-        `Entry ${entry} is outside dist/; pack only includes files under dist/.`,
-      );
-  }
+  check(background, 'API 2 requires a background entry');
   if (background) {
     checkAssetPath(background.entry);
     check(
@@ -315,12 +308,7 @@ function validateSemantics(manifest, schema, warn) {
     });
     check(unique(canonical), 'Duplicate URL origin');
   }
-  if (
-    permissionNames.some(
-      permission =>
-        permission === 'resources.read' || permission === 'preview.open',
-    )
-  ) {
+  if (permissionNames.some(permission => permission === 'resources.read')) {
     check(
       contextTypes.includes('core.file') &&
         commands.some(command => command.accepts?.includes('core.file')),
@@ -363,9 +351,8 @@ function validateSemantics(manifest, schema, warn) {
     } = command;
     check(segment(id), `Invalid command id: ${id}`);
     check(
-      runtime === 'background' || runtime === 'list'
-        ? background && exportName(entrypoint)
-        : entry && segment(entrypoint),
+      (runtime === 'background' || runtime === 'list') &&
+        exportName(entrypoint),
       `Missing or invalid command entrypoint: ${id}`,
     );
     const localizedEntries = Object.entries(localizedTitles);
@@ -526,9 +513,12 @@ function validateNativeManifest(manifest) {
   for (const permission of permissions) {
     check(
       isObject(permission) &&
-        ['context.read', 'clipboard.writeText', 'storage.local'].includes(
-          permission.name,
-        ),
+        [
+          'context.read',
+          'clipboard.writeText',
+          'storage.local',
+          'network.https',
+        ].includes(permission.name),
       'Unsupported native permission',
     );
     check(!permissionNames.has(permission.name), 'Duplicate native permission');
@@ -547,6 +537,27 @@ function validateNativeManifest(manifest) {
         'Invalid native Context projection types',
       );
       contextTypes = permission.types;
+    } else if (permission.name === 'network.https') {
+      const {domains} = permission;
+      check(
+        Array.isArray(domains) &&
+          domains.length >= 1 &&
+          domains.length <= 8 &&
+          unique(domains) &&
+          domains.every(
+            domain =>
+              typeof domain === 'string' &&
+              domain.length <= 253 &&
+              /\.[a-z]{2,}$/.test(domain) &&
+              !/\.(local|localhost)$/.test(domain) &&
+              domain
+                .split('.')
+                .every(label =>
+                  /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label),
+                ),
+          ),
+        'Invalid native HTTPS domains',
+      );
     } else if (permission.name === 'storage.local') {
       check(
         Array.isArray(permission.keys) &&

@@ -44,6 +44,16 @@ def _contrast_ratio(first, second):
 
 class DesignTokenTests(unittest.TestCase):
 
+    def test_product_and_sdk_use_the_same_system_fonts(self):
+        spec = json.loads((ROOT / 'resources/design-tokens.json').read_text())
+        css, rust = module.render(spec)
+        self.assertIn('pub const FONT_UI: &str = ".SystemUIFont";', rust)
+        sdk = (ROOT / 'plugins/plugin-sdk/styles/fonts.css').read_text()
+        for stack in spec['fonts'].values():
+            self.assertIn(stack, css)
+            self.assertIn(stack, sdk)
+        self.assertFalse(list((ROOT / 'resources/fonts').glob('*.ttf')))
+
     def test_argb_becomes_css_rgba_without_losing_transparency(self):
         self.assertEqual(module.css_color('#a0303438'), '#303438a0')
         self.assertEqual(module.css_color('#00123456'), '#12345600')
@@ -266,14 +276,18 @@ class DesignTokenTests(unittest.TestCase):
         self.assertEqual(set(desktop['light']), set(desktop['dark']))
         self.assertIn('selectionFill', roles)
         for mode_name, palette in desktop.items():
+            for role, color in palette.items():
+                _, red, green, blue = _parse_argb(color)
+                self.assertEqual(red, green, (mode_name, role))
+                self.assertEqual(green, blue, (mode_name, role))
             tint = _parse_argb(palette['windowTint'])
             self.assertGreater(tint[0], 0.0, (mode_name, 'windowTint'))
             self.assertLess(tint[0], 1.0, (mode_name, 'windowTint'))
             backdrops = ('#ff000000', '#ffffffff', '#ffff0000', '#ff0066ff')
             for raw_backdrop in backdrops:
                 composited = _blend(tint, _parse_argb(raw_backdrop))
-                for ink_role in ('primary', 'secondary', 'muted', 'accent',
-                                 'warning', 'danger', 'success'):
+                for ink_role in ('primary', 'secondary', 'muted', 'placeholder',
+                                 'accent', 'warning', 'danger', 'success'):
                     self.assertGreaterEqual(
                         _contrast_ratio(_parse_argb(palette[ink_role]),
                                         composited),
@@ -286,6 +300,21 @@ class DesignTokenTests(unittest.TestCase):
                     4.5,
                     (mode_name, 'hover', raw_backdrop),
                 )
+                selected = _blend(_parse_argb(palette['selectionFill']),
+                                  composited)
+                self.assertGreaterEqual(
+                    _contrast_ratio(_parse_argb(palette['selectionInk']),
+                                    selected),
+                    4.5,
+                    (mode_name, 'selectionFill', raw_backdrop),
+                )
+                for ink_role, background in [('selectionSecondary', selected),
+                                             ('muted', hovered),
+                                             ('placeholder', hovered)]:
+                    self.assertGreaterEqual(
+                        _contrast_ratio(_parse_argb(palette[ink_role]),
+                                        background), 4.5,
+                        (mode_name, raw_backdrop, ink_role))
                 self.assertGreaterEqual(
                     _contrast_ratio(_parse_argb(palette['focusRing']),
                                     composited),
@@ -304,8 +333,8 @@ class DesignTokenTests(unittest.TestCase):
                     )
             self.assertGreaterEqual(
                 _contrast_ratio(
-                    _parse_argb(palette['selectionInk']),
-                    _parse_argb(palette['selectionFill']),
+                    _parse_argb(palette['accentInk']),
+                    _parse_argb(palette['accentFill']),
                 ),
                 4.5,
                 mode_name,

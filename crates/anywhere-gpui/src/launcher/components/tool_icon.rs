@@ -65,6 +65,7 @@ impl ToolIconKind {
     const BlocksFallback: Self = Self::Packages;
 }
 
+#[allow(dead_code)]
 pub fn tool_icon(kind: ToolIconKind, size: f32, color: Hsla) -> Icon {
     Icon::new(kind.icon_name()).size(px(size)).text_color(color)
 }

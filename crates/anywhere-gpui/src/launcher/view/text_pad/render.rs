@@ -10,8 +10,14 @@ impl LauncherView {
         let scale = self.reading_scale();
         let has_text = self.text_pad.model.bytes != 0;
         let _ = self.text_pad.ensure_active_editor(window, cx);
+        let scope_label = if self.kind == ViewKind::ToolWindow {
+            l10n::text_pad_window_copy_scope(self.locale)
+        } else {
+            l10n::text_pad_session_scope(self.locale)
+        };
         let clear = Button::new("text-pad-clear")
             .ghost()
+            .small()
             .icon(IconName::Eraser)
             .disabled(!has_text)
             .accessibility_label(l10n::clear_label(self.locale))
@@ -21,48 +27,28 @@ impl LauncherView {
                 this.text_pad.focus_editor(window, cx);
                 cx.notify();
             }));
-
-        let scope_label = if self.kind == ViewKind::ToolWindow {
-            l10n::text_pad_window_copy_scope(self.locale)
-        } else {
-            l10n::text_pad_session_scope(self.locale)
-        };
-        let status_strip = div()
-            .h(px(metrics::PLUGIN_WORKSPACE_HEADER_HEIGHT))
-            .flex_none()
-            .px(px(metrics::SPACE_XL))
-            .border_b(px(metrics::DIVIDER_WIDTH))
-            .border_color(theme::divider())
-            .flex()
-            .items_center()
-            .justify_between()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(metrics::SPACE_SM))
-                    .child(components::tool_icon(
-                        components::ToolIconKind::TextPad,
-                        15.0,
-                        theme::secondary(),
-                    ))
-                    .child(
-                        div()
-                            .text_size(px(metrics::LABEL_SIZE * scale))
-                            .text_color(theme::secondary())
-                            .child(scope_label),
-                    ),
-            )
-            .child(self.render_text_pad_actions(has_text, cx));
+        let trailing = div()
+            .row_centered(metrics::SPACE_XS)
+            .child(clear)
+            .child(self.render_text_pad_actions(has_text, cx))
+            .into_any_element();
 
         let editor_container = self.render_text_pad_editor_container(scale, cx);
+        let stats = if self.locale == Locale::Zh {
+            format!(
+                "{} 字符 · {} 行 · {} B",
+                self.text_pad.model.chars, self.text_pad.model.lines, self.text_pad.model.bytes
+            )
+        } else {
+            format!(
+                "{} chars · {} lines · {} B",
+                self.text_pad.model.chars, self.text_pad.model.lines, self.text_pad.model.bytes
+            )
+        };
         let left_footer = div()
             .text_size(px(metrics::LABEL_SIZE * scale))
             .text_color(theme::secondary())
-            .child(format!(
-                "{} · {} · {} B",
-                self.text_pad.model.chars, self.text_pad.model.lines, self.text_pad.model.bytes
-            ))
+            .child(stats)
             .into_any_element();
         let right_footer = div()
             .text_size(px(metrics::LABEL_SIZE * scale))
@@ -77,8 +63,7 @@ impl LauncherView {
             .min_h_0()
             .min_w_0()
             .flex()
-            .flex_col()
-            .child(status_strip);
+            .flex_col();
         if let Some(tabs) = self.render_text_pad_tabs(scale, window, cx) {
             body = body.child(tabs);
         }
@@ -90,10 +75,10 @@ impl LauncherView {
         let page = self
             .render_page_shell_with_trailing(
                 SharedString::from(l10n::text_pad_title(self.locale)),
-                SharedString::default(),
+                SharedString::from(scope_label),
                 None,
                 body,
-                Some(clear.into_any_element()),
+                Some(trailing),
                 cx,
             )
             .into_any_element();
@@ -137,8 +122,7 @@ impl LauncherView {
         }
         actions
             .child(
-                Button::new("text-pad-sample")
-                    .ghost()
+                components::flat_pill_button("text-pad-sample")
                     .small()
                     .label(l10n::load_sample(self.locale))
                     .on_click(cx.listener(|this, _, window, cx| {
@@ -146,8 +130,7 @@ impl LauncherView {
                     })),
             )
             .child(
-                Button::new("text-pad-copy")
-                    .ghost()
+                components::flat_primary_pill_button("text-pad-copy")
                     .small()
                     .icon(IconName::Copy)
                     .disabled(!has_text)
@@ -163,7 +146,7 @@ impl LauncherView {
             return div()
                 .flex_1()
                 .min_h_0()
-                .bg(theme::editor_surface())
+                .bg(theme::content_surface())
                 .into_any_element();
         };
         let editor_for_paste = editor.clone();
@@ -202,7 +185,7 @@ impl LauncherView {
             .min_h_0()
             .flex()
             .flex_col()
-            .bg(theme::editor_surface())
+            .bg(theme::content_surface())
             .capture_key_down(move |event, _, cx| {
                 let modifiers = event.keystroke.modifiers;
                 if modifiers.platform || modifiers.control || modifiers.alt {
@@ -257,12 +240,7 @@ impl LauncherView {
             .h(px(metrics::PAGE_TOOLBAR_HEIGHT))
             .flex_none()
             .px(px(metrics::SPACE_XL))
-            .border_b(px(metrics::DIVIDER_WIDTH))
-            .border_color(if tabs_focused {
-                theme::focus_ring()
-            } else {
-                theme::divider()
-            })
+            .pt(px(metrics::SPACE_SM))
             .flex()
             .items_center()
             .gap(px(metrics::SPACE_XS))
@@ -279,8 +257,6 @@ impl LauncherView {
             };
             let tab_border = if active && tabs_focused {
                 theme::focus_ring()
-            } else if active {
-                theme::selected_border()
             } else {
                 theme::transparent()
             };
@@ -296,7 +272,6 @@ impl LauncherView {
                 .role(gpui_kit::Role::Button)
                 .h(px(metrics::FILTER_HEIGHT))
                 .px(px(metrics::SPACE_SM))
-                .rounded(px(metrics::CONTROL_RADIUS))
                 .flex_none()
                 .flex()
                 .items_center()
@@ -337,8 +312,8 @@ impl LauncherView {
                 div()
                     .h(px(metrics::FILTER_HEIGHT))
                     .flex_none()
-                    .rounded(px(metrics::CONTROL_RADIUS))
-                    .border_1()
+                    .rounded(px(metrics::PILL_RADIUS))
+                    .border(px(metrics::FOCUS_BORDER_WIDTH))
                     .border_color(tab_border)
                     .bg(tab_bg)
                     .flex()
@@ -393,11 +368,18 @@ impl LauncherView {
                 .items_center()
                 .justify_end()
                 .gap(px(metrics::SPACE_SM))
+                .items_center()
+                .child(components::dialog_navigation_hint(
+                    self.locale,
+                    self.reading_scale(),
+                ))
                 .child(
                     Button::new("text-pad-close-tab-cancel")
                         .ghost()
                         .track_focus(&cancel_focus)
+                        .accessibility_label(l10n::cancel(self.locale))
                         .label(l10n::cancel(self.locale))
+                        .child(components::keycap_scaled("Esc", self.reading_scale()))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.cancel_close_text_pad_tab(window, cx);
                         })),
@@ -413,7 +395,10 @@ impl LauncherView {
                 )
                 .child(
                     Button::new("text-pad-close-tab-confirm")
-                        .primary()
+                        .danger()
+                        .rounded(px(metrics::PILL_RADIUS))
+                        .border(px(metrics::CONTROL_BORDER_WIDTH))
+                        .border_color(theme::danger())
                         .track_focus(&discard_focus)
                         .label(l10n::discard_label(self.locale))
                         .on_click(cx.listener(|this, _, window, cx| {
@@ -484,11 +469,18 @@ impl LauncherView {
             .items_center()
             .justify_end()
             .gap(px(metrics::SPACE_SM))
+            .items_center()
+            .child(components::dialog_navigation_hint(
+                self.locale,
+                self.reading_scale(),
+            ))
             .child(
                 Button::new("text-pad-discard-cancel")
                     .ghost()
                     .track_focus(&cancel_focus)
+                    .accessibility_label(l10n::cancel(self.locale))
                     .label(l10n::cancel(self.locale))
+                    .child(components::keycap_scaled("Esc", self.reading_scale()))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.cancel_discard_text_pad(window, cx);
                     })),
@@ -504,7 +496,10 @@ impl LauncherView {
             )
             .child(
                 Button::new("text-pad-discard-confirm")
-                    .primary()
+                    .danger()
+                    .rounded(px(metrics::PILL_RADIUS))
+                    .border(px(metrics::CONTROL_BORDER_WIDTH))
+                    .border_color(theme::danger())
                     .track_focus(&discard_focus)
                     .label(l10n::discard_label(self.locale))
                     .on_click(cx.listener(|this, _, window, cx| {

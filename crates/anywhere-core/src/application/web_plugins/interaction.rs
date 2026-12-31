@@ -86,49 +86,6 @@ pub enum HostInteractionKind {
     Preview(PreviewResource),
 }
 
-pub(super) struct PendingPreview {
-    store: Arc<std::sync::Mutex<PreviewStore>>,
-    resource: PreviewResource,
-    claimed: Arc<AtomicBool>,
-}
-
-impl PendingPreview {
-    pub(super) fn new(
-        store: Arc<std::sync::Mutex<PreviewStore>>,
-        resource: PreviewResource,
-    ) -> Self {
-        Self {
-            store,
-            resource,
-            claimed: Arc::new(AtomicBool::new(false)),
-        }
-    }
-
-    fn claim_handle(
-        &self,
-        web: super::WebPluginBroker,
-        binding: WebDocumentBinding,
-        source: Source,
-    ) -> PreviewClaim {
-        PreviewClaim {
-            store: self.store.clone(),
-            id: self.resource.id.clone(),
-            claimed: self.claimed.clone(),
-            web,
-            binding,
-            source,
-        }
-    }
-}
-
-impl Drop for PendingPreview {
-    fn drop(&mut self) {
-        if !self.claimed.load(Ordering::Acquire) {
-            crate::core::sync::lock_for_revoke(&self.store, "previews").release(&self.resource.id);
-        }
-    }
-}
-
 impl HostInteraction {
     /// Return true only while the originating request can still accept input.
     pub fn is_current(&self) -> bool {
@@ -207,28 +164,6 @@ impl Application {
         let (sender, receiver) = mpsc::channel(1);
         web.interactions.sender = Some(sender);
         Ok(receiver)
-    }
-
-    pub(super) async fn show_web_preview(
-        &self,
-        binding: &WebDocumentBinding,
-        source: &Source,
-        request: &RequestTicket,
-        preview: PendingPreview,
-    ) -> WebResult<Value> {
-        let claim = preview.claim_handle(self.web_plugins.clone(), binding.clone(), source.clone());
-        self.request_host_interaction(
-            binding,
-            source,
-            request,
-            HostInteractionKind::Preview(preview.resource.clone()),
-            Some(claim),
-        )
-        .await?;
-        if !preview.claimed.load(Ordering::Acquire) {
-            return Err(error(WebErrorCode::Expired));
-        }
-        Ok(Value::Null)
     }
 
     pub(super) async fn confirm_web_url(

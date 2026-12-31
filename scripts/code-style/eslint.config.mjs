@@ -23,6 +23,8 @@ export default [
     files: [
       'plugins/examples/background-context/**/*.ts',
       'plugins/plugin-sdk/templates/background/**/*.ts',
+      'plugins/plugin-sdk/templates/native/**/*.ts',
+      'plugins/plugin-sdk/templates/list/**/*.ts',
     ],
     languageOptions: {
       parserOptions: {

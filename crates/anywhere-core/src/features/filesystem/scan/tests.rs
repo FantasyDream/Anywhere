@@ -1073,6 +1073,7 @@ fn segmented_external_sort_succeeds_across_16_17_32_62_segments_and_recovers_aft
                 break;
             }
         }
+        assert_eq!(store.continuous.lock().unwrap().seen_capacity(), 0);
         assert_eq!(seen_paths.len(), total, "segments={segments}");
         assert!(
             names.windows(2).all(|w| w[0] < w[1]),
@@ -1267,6 +1268,12 @@ fn pagination_peek_preserves_remaining_bytes_for_unconsumed_runs() {
         .next_cursor
         .is_some()
     {}
+    // A temporary pause must keep deduplication active for later commits.
+    assert!(store.continuous.lock().unwrap().seen_capacity() > 0);
+    store.progress.lock().unwrap().finished = true;
+    let final_page = store.more_incremental(None, &|| false).unwrap();
+    assert!(final_page.hits.is_empty());
+    assert_eq!(store.continuous.lock().unwrap().seen_capacity(), 0);
     assert_eq!(store.storage_used(), boundary);
 }
 

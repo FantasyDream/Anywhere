@@ -29,7 +29,14 @@ impl LauncherView {
         );
         div()
             .stack_vertical(metrics::SPACE_LG)
-            .child(self.settings_rows_card(vec![
+            .child(
+                div()
+                    .stack_vertical(metrics::SPACE_SM)
+                    .child(self.settings_section_header(
+                        l10n::clipboard_history(self.locale),
+                        Some(l10n::text_images_rich_text_and_file_references(self.locale)),
+                    ))
+                    .child(self.settings_rows(vec![
                 self.settings_row_bare(
                     l10n::record_clipboard_history(self.locale),
                     l10n::save_future_copies_while_anywhere_is_running(self.locale),
@@ -57,30 +64,33 @@ impl LauncherView {
                         .child(retention_menu)
                         .child(pause_menu),
                 ),
-            ]))
-            .child(self.settings_caption(
-                l10n::text_images_rich_text_and_file_references(self.locale),
-                theme::muted(),
-            ))
-            .child(components::section_heading(
-                l10n::when_opening_launcher(self.locale),
-                IconName::Search,
-            ))
-            .child(self.settings_rows_card(vec![self.context_capture_row(
-                ContextSource::Clipboard,
-                l10n::clipboard_text(self.locale),
-                l10n::auto_fill_supported_content_copied_within_the(self.locale),
-                self.settings_editor.draft.capture_clipboard,
-                self.settings_preference_switch(
-                    "capture-clipboard",
-                    l10n::clipboard_text(self.locale),
-                    self.settings_editor.draft.capture_clipboard,
-                    false,
-                    |preferences, enabled| preferences.capture_clipboard = enabled,
-                    cx,
-                ),
-                cx,
-            )]))
+                    ])),
+            )
+            .child(
+                div()
+                    .stack_vertical(metrics::SPACE_SM)
+                    .child(
+                        self.settings_section_header(
+                            l10n::when_opening_launcher(self.locale),
+                            None,
+                        ),
+                    )
+                    .child(self.settings_rows(vec![self.context_capture_row(
+                        ContextSource::Clipboard,
+                        l10n::clipboard_text(self.locale),
+                        l10n::auto_fill_supported_content_copied_within_the(self.locale),
+                        self.settings_editor.draft.capture_clipboard,
+                        self.settings_preference_switch(
+                            "capture-clipboard",
+                            l10n::clipboard_text(self.locale),
+                            self.settings_editor.draft.capture_clipboard,
+                            false,
+                            |preferences, enabled| preferences.capture_clipboard = enabled,
+                            cx,
+                        ),
+                        cx,
+                    )])),
+            )
     }
 
     fn clipboard_settings_choice_button(
@@ -133,8 +143,7 @@ impl LauncherView {
             ClipboardSettingsChoice::Pause => "clipboard-pause",
         };
         let view = cx.weak_entity();
-        Button::new(id)
-            .secondary()
+        components::flat_pill_button(id)
             .disabled(disabled)
             .label(button_label)
             .dropdown_caret(true)

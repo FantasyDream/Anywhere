@@ -20,7 +20,6 @@ mod text_pad_v3;
 mod tool_windows;
 
 use super::*;
-use crate::host::WebDocument;
 use crate::launcher::view::navigation::LauncherStreamRecovery;
 use crate::test_support::open_window;
 use anywhere_protocol::{FileObjectKind, HostView};
@@ -394,27 +393,9 @@ fn programmatic_editor_reset_does_not_cancel_a_pending_current_scope(cx: &mut Te
 }
 
 #[gpui_kit::test]
-fn tab_focuses_quick_tools_or_scope_bar_with_left_right_selection(cx: &mut TestAppContext) {
+fn tab_cycles_current_app_scopes_and_keeps_editor_focus(cx: &mut TestAppContext) {
     let (window, view) = open_view(cx);
     update_window(cx, window, |window, cx| {
-        view.update(cx, |view, cx| {
-            view.input_mode = InputMode::Search;
-            view.model.rows.clear();
-            cx.notify();
-        });
-        window.render_frame(cx);
-        window.click("launcher-search-input", cx);
-        window.press("tab", cx);
-        assert!(view.read(cx).quick_tool_region_active());
-        window.press("right", cx);
-        assert_eq!(
-            view.read(cx).home_state.active_tool_id.as_deref(),
-            Some("clip")
-        );
-        window.press("tab", cx);
-        assert!(!view.read(cx).quick_tool_region_active());
-
-        // With scopes in CurrentApp mode, Tab focuses ScopeBar and Left/Right changes scope.
         view.update(cx, |view, cx| {
             view.input_mode = InputMode::Environment;
             view.model.scopes = vec![
@@ -436,17 +417,18 @@ fn tab_focuses_quick_tools_or_scope_bar_with_left_right_selection(cx: &mut TestA
         window.render_frame(cx);
         window.press("tab", cx);
         assert_eq!(
-            view.read(cx).home_state.region,
-            crate::launcher::home_tools::HomeRegion::ScopeBar
-        );
-        window.press("right", cx);
-        assert_eq!(
             view.read(cx).model.selected_scope.as_deref(),
             Some("app.example")
         );
-        window.press("right", cx);
+        assert!(view
+            .read(cx)
+            .search_input()
+            .read(cx)
+            .focus_handle(cx)
+            .is_focused(window));
+        window.press("tab", cx);
         assert_eq!(view.read(cx).model.selected_scope.as_deref(), Some("files"));
-        window.press("left", cx);
+        window.press("shift-tab", cx);
         assert_eq!(
             view.read(cx).model.selected_scope.as_deref(),
             Some("app.example")
@@ -1126,7 +1108,7 @@ fn settings_expose_privacy_recovery_actions(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn file_search_uses_the_original_fixed_page_shape(cx: &mut TestAppContext) {
+fn file_search_fits_a_single_result_and_its_footer(cx: &mut TestAppContext) {
     let (window, view) = open_view(cx);
     update_view(cx, &view, |view, cx| {
         view.screen = Screen::FileSearch;
@@ -1141,7 +1123,13 @@ fn file_search_uses_the_original_fixed_page_shape(cx: &mut TestAppContext) {
         assert!(window.try_find("launcher-mode-label").is_some());
         view.update(cx, |view, _| {
             assert_eq!(view.file_range_label(), "File Search");
-            assert_eq!(view.desired_window_size().height, px(606.));
+            let stable_height = px(crate::ui::layout::surface_dimensions(
+                crate::ui::layout::SurfaceKind::FileSearch,
+            )
+            .1);
+            assert_eq!(view.desired_window_size().height, stable_height);
+            view.model.rows.clear();
+            assert_eq!(view.desired_window_size().height, stable_height);
         });
     });
 }
@@ -1329,31 +1317,40 @@ fn command_k_browses_a_menu_when_no_object_actions_exist(cx: &mut TestAppContext
 fn launcher_height_starts_compact_and_tracks_rows_and_scope_bar(cx: &mut TestAppContext) {
     let (_window, view) = open_view(cx);
     update_view(cx, &view, |view, _| {
+        let initial = view.desired_window_size();
+        assert_eq!(initial.width, px(696.));
         assert_eq!(
-            view.desired_window_size(),
-            gpui_kit::size(px(696.), px(484.))
+            initial.height,
+            px(metrics::PAGE_HEADER_HEIGHT
+                + 2. * metrics::LIST_PADDING_Y
+                + metrics::ROW_HEIGHT * view.model.rows.len() as f32)
         );
+        assert!(initial.height < px(484.));
 
         view.input_mode = InputMode::Search;
         view.home_state.current.compact = true;
         view.model.rows.clear();
         view.model.scopes.clear();
-        assert_eq!(view.desired_window_size().height, px(66.));
+        assert_eq!(
+            view.desired_window_size().height,
+            px(metrics::PAGE_HEADER_HEIGHT)
+        );
 
         view.home_state.current.compact = false;
-        assert_eq!(view.desired_window_size().height, px(408.));
+        assert!(!view.launcher_has_panel());
+        assert_eq!(view.desired_window_size().height, px(72.));
 
         view.input_mode = InputMode::Environment;
         view.model.set_query("a".to_owned());
         view.model.rows = (0..5)
             .map(|index| file_row(&format!("row-{index}"), "Result"))
             .collect();
-        assert_eq!(view.desired_window_size().height, px(408.));
+        assert_eq!(view.desired_window_size().height, px(392.));
 
         view.model.rows = (0..7)
             .map(|index| file_row(&format!("row-{index}"), "Result"))
             .collect();
-        assert_eq!(view.desired_window_size().height, px(484.));
+        assert_eq!(view.desired_window_size().height, px(512.));
     });
 }
 
@@ -1372,7 +1369,7 @@ fn launcher_resize_converges_for_loading_empty_and_changing_result_counts(cx: &m
     assert_eq!(
         cx.update_window(window, |_, window, _| window.viewport_size().height)
             .unwrap(),
-        px(408.)
+        px(392.)
     );
 
     for rows in [1, 5] {
@@ -1384,7 +1381,9 @@ fn launcher_resize_converges_for_loading_empty_and_changing_result_counts(cx: &m
             cx.notify();
         });
         render_and_sync_test_viewport(cx, window, &view);
-        let expected = if rows == 1 { 258. } else { 408. };
+        let expected = metrics::PAGE_HEADER_HEIGHT
+            + 2. * metrics::LIST_PADDING_Y
+            + rows as f32 * metrics::ROW_HEIGHT;
         assert_eq!(
             cx.update_window(window, |_, window, _| window.viewport_size().height)
                 .unwrap(),
@@ -1401,7 +1400,7 @@ fn launcher_resize_converges_for_loading_empty_and_changing_result_counts(cx: &m
     assert_eq!(
         cx.update_window(window, |_, window, _| window.viewport_size().height)
             .unwrap(),
-        px(484.)
+        px(144.)
     );
 
     update_view(cx, &view, |view, cx| {
@@ -1415,7 +1414,7 @@ fn launcher_resize_converges_for_loading_empty_and_changing_result_counts(cx: &m
     assert_eq!(
         cx.update_window(window, |_, window, _| window.viewport_size().height)
             .unwrap(),
-        px(484.)
+        px(144.)
     );
 }
 
@@ -1536,7 +1535,7 @@ fn search_mode_chooser_expands_inside_the_window_and_applies_keyboard_choice(
             Some(false)
         );
         view.update(cx, |view, _| {
-            assert_eq!(view.desired_window_size().height, px(180.5));
+            assert_eq!(view.desired_window_size().height, px(212.5));
         });
         window.press("down", cx);
     });
@@ -1580,11 +1579,11 @@ fn mode_chooser_resizes_compact_window_and_keeps_both_languages_inside_rows(
         cx.run_until_parked();
         sync_test_viewport_to_desired(cx, handle, &view);
         render_and_update(cx, handle, |window, _cx| {
-            assert_eq!(window.viewport_size().height, px(180.5));
+            assert_eq!(window.viewport_size().height, px(212.5));
             let header = window.find("launcher-search-header").bounds();
             let chooser = window.find("launcher-mode-chooser").bounds();
             assert!(chooser.top() >= header.bottom());
-            assert!(chooser.bottom() <= px(180.5));
+            assert!(chooser.bottom() <= px(212.5));
             for id in [
                 "launcher-navigation-search",
                 "launcher-navigation-environment",
@@ -1625,8 +1624,11 @@ fn long_candidate_text_does_not_compress_rows_or_cover_primary_action(cx: &mut T
         let second = window.find("candidate-1").bounds();
         let title = window.find("candidate-0-title").bounds();
         let subtitle = window.find("candidate-0-subtitle").bounds();
-        let action = window.find("candidate-0-primary").bounds();
+        let action = window.find("candidate-0-preview").bounds();
         let input = window.find("launcher-search-input-slot").bounds();
+        assert!(window.try_find("candidate-0-primary").is_none());
+        assert!(window.try_find("candidate-0-shortcut").is_none());
+        assert!(window.try_find("candidate-1-shortcut").is_some());
         assert_eq!(first.size.height, px(metrics::CURRENT_APP_ROW_HEIGHT));
         assert_eq!(second.size.height, px(metrics::CURRENT_APP_ROW_HEIGHT));
         assert_eq!(title.left(), input.left());
@@ -1702,7 +1704,7 @@ fn list_rows_across_pages_keep_height_title_alignment_and_non_overlapping_action
         let title0 = window.find("clipboard-title-1").bounds();
         let title1 = window.find("clipboard-title-2").bounds();
         let subtitle0 = window.find("clipboard-item-1-subtitle").bounds();
-        let action = window.find("clipboard-copy-1").bounds();
+        let action = window.find("clipboard-actions-1").bounds();
         assert_eq!(
             first.size.height,
             px(crate::ui::design_tokens::metrics::ROW_HEIGHT_COMFORTABLE)
@@ -1728,10 +1730,8 @@ fn list_rows_across_pages_keep_height_title_alignment_and_non_overlapping_action
         let title0 = window.find("shelf-title-1").bounds();
         let title1 = window.find("shelf-title-2").bounds();
         let subtitle0 = window.find("clipboard-shelf-item-1-subtitle").bounds();
-        let action = window.find("shelf-more-1").bounds();
-        let copy = window.find("shelf-copy-1").bounds();
-        assert!(action.right() <= copy.left());
-        assert!(copy.right() <= first.right());
+        let action = window.find("shelf-actions-1").bounds();
+        assert!(action.right() <= first.right());
         assert_eq!(
             first.size.height,
             px(crate::ui::design_tokens::metrics::ROW_HEIGHT_COMPACT)
@@ -1783,7 +1783,7 @@ fn list_rows_across_pages_keep_height_title_alignment_and_non_overlapping_action
         let title0 = window.find("history-item-h1-title").bounds();
         let title1 = window.find("history-item-h2-title").bounds();
         let subtitle0 = window.find("history-item-h1-subtitle").bounds();
-        let action = window.find("history-open-h1").bounds();
+        let action = window.find("history-actions-h1").bounds();
         assert_eq!(
             first.size.height,
             px(crate::ui::design_tokens::metrics::ROW_HEIGHT_COMFORTABLE)
@@ -1964,6 +1964,38 @@ fn settings_shortcut_closes_mode_chooser_and_ignores_queued_launcher_resize(
 }
 
 #[gpui_kit::test]
+fn launcher_return_action_tracks_enabled_selection(cx: &mut TestAppContext) {
+    let (window, view) = open_view(cx);
+    update_view(cx, &view, |view, cx| {
+        let mut action = file_row("run", "Test action");
+        action.kind = CandidateKind::Action;
+        action.file_kind = None;
+        let mut disabled = action.clone();
+        disabled.id = "disabled".into();
+        disabled.enabled = false;
+        view.model.rows = vec![action, disabled].into();
+        view.model.selected = 0;
+        view.model.loading = false;
+        cx.notify();
+    });
+    sync_test_viewport_to_desired(cx, window, &view);
+    render_and_update(cx, window, |window, _| {
+        let title = window.find("candidate-0-title").bounds();
+        let action = window.find("candidate-0-primary").bounds();
+        assert!(title.right() <= action.left());
+        assert!(window.try_find("candidate-1-primary").is_none());
+    });
+    update_view(cx, &view, |view, cx| {
+        view.model.selected = 1;
+        cx.notify();
+    });
+    render_and_update(cx, window, |window, _| {
+        assert!(window.try_find("candidate-0-primary").is_none());
+        assert!(window.try_find("candidate-1-primary").is_none());
+    });
+}
+
+#[gpui_kit::test]
 fn selected_file_row_exposes_the_original_preview_affordance(cx: &mut TestAppContext) {
     let (window, view) = open_view(cx);
     update_view(cx, &view, |view, cx| {
@@ -1976,7 +2008,7 @@ fn selected_file_row_exposes_the_original_preview_affordance(cx: &mut TestAppCon
     render_and_update(cx, window, |window, _cx| {
         assert!(window.try_find("candidate-0-preview").is_some());
         assert!(window.try_find("candidate-0-actions").is_none());
-        assert!(window.try_find("candidate-0-primary").is_some());
+        assert!(window.try_find("candidate-0-primary").is_none());
     });
 }
 
@@ -3414,17 +3446,17 @@ fn settings_use_localized_engine_names_and_full_width_path_fields(cx: &mut TestA
         view.locale = Locale::Zh;
         view.model.set_locale(Locale::Zh);
         view.settings_editor.draft.file_search_engine =
-            anywhere_platform::FileSearchEngine::SystemIndex;
+            anywhere_platform::FileSearchEngine::Lightfind;
         view.settings_editor.model.selected = SettingsCategory::Search;
         view.screen = Screen::Settings;
         cx.notify();
     });
     render_and_update(cx, window, |window, cx| {
+        assert_eq!(
+            window.find("cycle-file-engine").label(),
+            Some(l10n::search_engine_lightfind(Locale::Zh).as_str())
+        );
         if cfg!(windows) {
-            assert_eq!(
-                window.find("cycle-file-engine").label(),
-                Some(l10n::search_engine_windows_index(Locale::Zh).as_str())
-            );
             assert_eq!(
                 window.find("application-search-add-folders").label(),
                 Some(l10n::windows_add_application_folders(Locale::Zh).as_str())
@@ -3432,11 +3464,6 @@ fn settings_use_localized_engine_names_and_full_width_path_fields(cx: &mut TestA
             assert_eq!(
                 window.find("application-search-add-shortcuts").label(),
                 Some(l10n::windows_add_application_shortcuts(Locale::Zh).as_str())
-            );
-        } else {
-            assert_eq!(
-                window.find("cycle-file-engine").label(),
-                Some(l10n::search_engine_system_index(Locale::Zh).as_str())
             );
         }
 
@@ -4142,40 +4169,6 @@ fn native_destinations_open_typed_surfaces(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn web_teardown_clears_every_document_owned_field(cx: &mut TestAppContext) {
-    let (_window, view) = open_view(cx);
-    update_view(cx, &view, |view, cx| {
-        view.screen = Screen::WebTool;
-        view.web_surface.document = Some(WebDocument {
-                handle: "handle-a".to_owned(),
-                origin: "anywhere-plugin://0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.plugin.local".to_owned(),
-                entry: "index.html".to_owned(),
-                title: "Tool".to_owned(),
-                builtin: false,
-            });
-        view.web_surface.ready = true;
-        view.web_surface.error = Some("old error".to_owned());
-        view.web_surface.invocation_id = Some("invocation".to_owned());
-        view.web_surface.actions_open = true;
-        view.web_surface.action_selected = 1;
-        view.web_surface.state_handle = Some("state".to_owned());
-        view.web_surface.state_version = 9;
-        assert!(event_handle_matches(view, "handle-a"));
-        assert!(!event_handle_matches(view, "handle-b"));
-        view.close_web_surface(cx);
-        assert!(view.web_surface.document.is_none());
-        assert!(!view.web_surface.ready);
-        assert!(view.web_surface.error.is_none());
-        assert!(view.web_surface.invocation_id.is_none());
-        assert!(!view.web_surface.actions_open);
-        assert_eq!(view.web_surface.action_selected, 0);
-        assert!(view.web_surface.state_handle.is_none());
-        assert_eq!(view.web_surface.state_version, 0);
-        assert!(!event_handle_matches(view, "handle-a"));
-    });
-}
-
-#[gpui_kit::test]
 fn launcher_search_header_has_no_inset_fill(cx: &mut TestAppContext) {
     struct SearchHeader(Entity<LauncherView>);
 
@@ -4189,11 +4182,7 @@ fn launcher_search_header_has_no_inset_fill(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     cx.update(crate::ui::component_theme::install_component_theme);
     let (window, _) = open_hidden_window(cx, |window, cx| {
-        let launcher = cx.new(|cx| {
-            let mut launcher = LauncherView::new(window, cx);
-            launcher.web_surface.opaque_canvas = false;
-            launcher
-        });
+        let launcher = cx.new(|cx| LauncherView::new(window, cx));
         cx.new(|_| SearchHeader(launcher))
     });
     render_and_update(cx, window, |window, _cx| {
@@ -4454,41 +4443,6 @@ fn task_navigation_at_a_boundary_keeps_the_current_detail(cx: &mut TestAppContex
         assert_eq!(view.tasks.model.selected, 0);
         assert!(view.tasks.model.detail.is_none());
         assert_eq!(view.tasks.model.detail_request, 8);
-    });
-}
-
-#[gpui_kit::test]
-fn web_tool_with_no_copy_action_offers_direct_reload_and_page_back(cx: &mut TestAppContext) {
-    let (window, view) = open_view(cx);
-    update_view(cx, &view, |view, cx| {
-        view.screen = Screen::WebTool;
-        view.web_surface.invocation_id = Some("invocation".to_owned());
-        cx.notify();
-    });
-    sync_test_viewport_to_desired(cx, window, &view);
-    render_and_update(cx, window, |window, cx| {
-        assert!(window.try_find("web-tool-actions").is_none());
-        window.click("web-tool-reload", cx);
-        assert_eq!(view.read(cx).screen, Screen::WebTool);
-        assert_eq!(
-            view.read(cx).web_surface.invocation_id.as_deref(),
-            Some("invocation")
-        );
-        window.render_frame(cx);
-        window.click("page-back", cx);
-        assert_eq!(view.read(cx).screen, Screen::Launcher);
-    });
-}
-
-#[gpui_kit::test]
-fn platform_escape_leaves_web_tool_only(cx: &mut TestAppContext) {
-    let (window, view) = open_view(cx);
-    update_view_in_window(cx, window, &view, |view, cx, window| {
-        view.screen = Screen::WebTool;
-        view.notice = None;
-        assert!(view.handle_web_view_escape_from_platform(window, cx));
-        assert_eq!(view.screen, Screen::Launcher);
-        assert!(!view.handle_web_view_escape_from_platform(window, cx));
     });
 }
 
@@ -4790,8 +4744,8 @@ fn notice_changes_converge_to_the_latest_window_size(cx: &mut TestAppContext) {
             view.activate_selection(cx);
             assert_eq!(
                 view.desired_window_size().height,
-                px(258.),
-                "the one-row failure state must size for the V3 query layout"
+                px(152. + view.launcher_notice_height().ceil()),
+                "the notice must not displace the only result"
             );
         });
     });
@@ -4799,7 +4753,7 @@ fn notice_changes_converge_to_the_latest_window_size(cx: &mut TestAppContext) {
     let viewport = cx
         .update_window(window, |_, window, _| window.viewport_size())
         .unwrap();
-    assert_eq!(viewport.height, px(258.));
+    assert_eq!(viewport.height, px(152. + metrics::NOTICE_MIN_HEIGHT));
     let mut visual = VisualTestContext::from_window(window, cx);
     visual.update(|window, cx| {
         window.render_frame(cx);
@@ -4810,7 +4764,9 @@ fn notice_changes_converge_to_the_latest_window_size(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn scope_bar_centers_short_groups_and_keeps_overflow_reachable(cx: &mut TestAppContext) {
+fn scope_bar_aligns_short_groups_to_leading_edge_and_keeps_overflow_reachable(
+    cx: &mut TestAppContext,
+) {
     let (window, view) = open_view(cx);
     update_view(cx, &view, |view, cx| {
         view.model.scopes = vec![
@@ -4837,9 +4793,8 @@ fn scope_bar_centers_short_groups_and_keeps_overflow_reachable(cx: &mut TestAppC
     });
     let one = visual.update(|window, _| window.find("scope-one").bounds());
     let two = visual.update(|window, _| window.find("scope-two").bounds());
-    let group_center = (one.left() + two.right()) / 2.0;
-    let viewport_center = visual.update(|window, _| window.viewport_size().width) / 2.0;
-    assert!((group_center - viewport_center).abs() <= px(2.));
+    assert!(one.left() < px(metrics::SPACE_XL * 2.));
+    assert!(two.left() > one.right());
 }
 
 #[gpui_kit::test]
@@ -4851,7 +4806,7 @@ fn scope_bar_overflow_starts_at_the_leading_edge_and_reveals_a_late_selection(
         view.model.scopes = (0..8)
             .map(|index| crate::launcher::LauncherScope {
                 id: format!("scope-{index}"),
-                label: format!("A very long scope label {index}"),
+                label: format!("{} {index}", "A very long scope label ".repeat(4)),
                 is_current_app: false,
             })
             .collect();
@@ -4878,6 +4833,10 @@ fn scope_bar_overflow_starts_at_the_leading_edge_and_reveals_a_late_selection(
     cx.run_until_parked();
     update_window(cx, window, |window, cx| {
         let last = window.find("scope-scope-7").bounds();
+        let hint = window.find("launcher-scope-hint").bounds();
+        assert_eq!(window.find("scope-scope-7").selected(), Some(true));
+        assert!(last.right() <= hint.left());
+        assert!(last.size.width <= px(metrics::MENU_WIDTH));
         let offset = view.read(cx).scrolls.scope.offset().x;
         assert!(
             last.left() >= px(0.) && last.right() <= window.viewport_size().width,
@@ -5239,3 +5198,77 @@ fn gpui_keymap_dispatches_fixed_commands_while_input_is_focused_without_swallowi
 }
 
 mod page_models;
+
+#[gpui_kit::test]
+fn v4_preview_blocks_root_switch_and_numeric_activation(cx: &mut TestAppContext) {
+    let (window, view) = open_view(cx);
+    update_view_in_window(cx, window, &view, |view, cx, window| {
+        view.input_mode = InputMode::Environment;
+        view.model.rows = vec![file_row("a", "a"), file_row("b", "b")].into();
+        view.model.selected = 0;
+        view.preview.open = true;
+        view.focus_launcher_input(window, cx);
+    });
+    dispatch_shortcut(cx, window, "cmd-2");
+    dispatch_shortcut(cx, window, "cmd-enter");
+    read_view(cx, &view, |view, _| {
+        assert_eq!(view.model.selected, 0);
+        assert_eq!(view.input_mode, InputMode::Environment);
+        assert!(view.preview.open);
+    });
+}
+
+#[gpui_kit::test]
+fn v4_typing_dismisses_mode_chooser_without_switching(cx: &mut TestAppContext) {
+    let (window, view) = open_view(cx);
+    render_and_update(cx, window, |window, cx| {
+        window.click("launcher-mode-toggle", cx);
+        window.press("down", cx);
+        window.input("json", cx);
+    });
+    cx.run_until_parked();
+    read_view(cx, &view, |view, _| {
+        assert!(!view.root_navigation_open);
+        assert_eq!(view.input_mode, InputMode::Environment);
+        assert_eq!(view.model.query, "json");
+    });
+}
+
+#[gpui_kit::test]
+fn v4_scope_tab_wraps_without_intercepting_cursor_keys(cx: &mut TestAppContext) {
+    let (window, view) = open_view(cx);
+    update_window(cx, window, |window, cx| {
+        view.update(cx, |view, cx| {
+            view.input_mode = InputMode::Environment;
+            view.model.scopes = ["a", "b"]
+                .map(|id| crate::launcher::LauncherScope {
+                    id: id.into(),
+                    label: id.into(),
+                    is_current_app: false,
+                })
+                .into();
+            view.model.select_scope(Some("a".into()));
+            view.focus_launcher_input(window, cx);
+        });
+        window.render_frame(cx);
+        for (key, expected) in [
+            ("tab", "b"),
+            ("left", "b"),
+            ("right", "b"),
+            ("tab", "a"),
+            ("shift-tab", "b"),
+        ] {
+            window.press(key, cx);
+            assert_eq!(
+                view.read(cx).model.selected_scope.as_deref(),
+                Some(expected)
+            );
+            assert!(view
+                .read(cx)
+                .search_input()
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window));
+        }
+    });
+}

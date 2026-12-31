@@ -1,13 +1,29 @@
 use super::*;
-#[cfg(not(feature = "legacy-webview"))]
+
 use anywhere_core::application::web_plugins::{HostInteraction, HostInteractionKind};
-#[cfg(feature = "legacy-webview")]
-use anywhere_core::application::web_plugins::{
-    HostInteraction, HostInteractionKind, WebHostAction, WebHostActionKind,
-};
+
 use anywhere_protocol::web_bridge::WebErrorCode;
 
 const SHOW_PATH_BYTES: usize = 180;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum WebInteractionActivation {
+    Cancel,
+    Confirm,
+}
+
+fn web_interaction_activation(
+    cancel_focused: bool,
+    confirm_focused: bool,
+) -> Option<WebInteractionActivation> {
+    if cancel_focused {
+        Some(WebInteractionActivation::Cancel)
+    } else if confirm_focused {
+        Some(WebInteractionActivation::Confirm)
+    } else {
+        None
+    }
+}
 
 impl LauncherView {
     pub(in crate::launcher::view) fn listen_web_host(
@@ -41,19 +57,6 @@ impl LauncherView {
         .detach();
     }
 
-    pub(in crate::launcher::view) fn sync_web_view_visibility(&self, cx: &Context<Self>) {
-        #[cfg(feature = "legacy-webview")]
-        if let Some(web_view) = self.web_surface.view.as_ref() {
-            let visible = self.presence.presented
-                && self.screen == Screen::WebTool
-                && self.web_surface.interaction.is_none()
-                && !(self.web_surface.actions_open && self.web_surface.actions_replace_body);
-            let _ = web_view.read(cx).set_visible(visible);
-        }
-        #[cfg(not(feature = "legacy-webview"))]
-        let _ = cx;
-    }
-
     fn present_web_host_interaction(
         &mut self,
         interaction: HostInteraction,
@@ -62,23 +65,13 @@ impl LauncherView {
     ) {
         if !self.presence.presented
             || !interaction.is_current()
-            || interaction
-                .document_handle
-                .as_deref()
-                .is_some_and(|handle| {
-                    self.screen != Screen::WebTool || !event_handle_matches(self, handle)
-                })
+            || interaction.document_handle.is_some()
         {
             interaction.respond(Err(WebErrorCode::Inactive));
             return;
         }
-        if let HostInteractionKind::Preview(resource) = &interaction.kind {
-            let file = crate::host::PreviewFile {
-                id: resource.id.clone(),
-                paths: resource.paths.clone(),
-                title: resource.title.clone(),
-            };
-            self.show_web_preview(file, interaction, cx);
+        if matches!(interaction.kind, HostInteractionKind::Preview(_)) {
+            interaction.respond(Err(WebErrorCode::UnsupportedMethod));
             return;
         }
         if self.web_surface.interaction.is_some() {
@@ -93,38 +86,21 @@ impl LauncherView {
         let generation = self.web_surface.interaction_generation;
         let expiry = interaction.expiry();
         let window_handle = self.window_handle;
-        #[cfg(feature = "legacy-webview")]
-        if let Some(web_view) = self.web_surface.view.as_ref() {
-            let web_view = web_view.read(cx);
-            let _ = web_view.raw().evaluate_script(
-                "window.dispatchEvent(new CustomEvent('anywhere:panel',{detail:true}));",
-            );
-            if web_view.set_visible(false).is_err() {
-                self.sync_web_view_visibility(cx);
-                let _ = web_view.raw().evaluate_script(
-                    "window.dispatchEvent(new CustomEvent('anywhere:panel',{detail:false}));",
-                );
-                interaction.respond(Err(WebErrorCode::HostFailure));
-                return;
-            }
-        }
-        let modal_focus = self
-            .web_surface
+
+        self.web_surface
             .interaction_focus
+            .get_or_insert_with(|| cx.focus_handle());
+        let cancel_focus = self
+            .web_surface
+            .interaction_cancel_focus
             .get_or_insert_with(|| cx.focus_handle())
             .clone();
         self.web_surface
-            .interaction_cancel_focus
-            .get_or_insert_with(|| cx.focus_handle());
-        let confirm_focus = self
-            .web_surface
             .interaction_confirm_focus
-            .get_or_insert_with(|| cx.focus_handle())
-            .clone();
+            .get_or_insert_with(|| cx.focus_handle());
         self.web_surface.interaction = Some(interaction);
         self.web_surface.interaction_expanded = false;
-        let _ = modal_focus;
-        confirm_focus.focus(window, cx);
+        cancel_focus.focus(window, cx);
         if self.screen == Screen::Launcher {
             self.resize_current_window(cx);
         }
@@ -145,25 +121,8 @@ impl LauncherView {
     pub(in crate::launcher::view) fn drop_web_host_interaction(&mut self, cx: &mut Context<Self>) {
         if let Some(interaction) = self.web_surface.interaction.take() {
             interaction.respond(Err(WebErrorCode::UserCancelled));
-            self.restore_after_web_interaction(cx);
             if self.screen == Screen::Launcher {
                 self.resize_current_window(cx);
-            }
-        }
-    }
-
-    fn restore_after_web_interaction(&self, cx: &Context<Self>) {
-        self.sync_web_view_visibility(cx);
-        #[cfg(feature = "legacy-webview")]
-        if self.presence.presented && self.screen == Screen::WebTool {
-            if let Some(web_view) = &self.web_surface.view {
-                let web_view = web_view.read(cx);
-                let _ = web_view.raw().evaluate_script(
-                    "window.dispatchEvent(new CustomEvent('anywhere:panel',{detail:false}));",
-                );
-                if !self.web_surface.actions_open && self.web_surface.interaction.is_none() {
-                    let _ = web_view.raw().focus();
-                }
             }
         }
     }
@@ -178,10 +137,7 @@ impl LauncherView {
             return;
         };
         interaction.respond(response);
-        if self.presence.presented && self.screen == Screen::WebTool {
-            self.restore_after_web_interaction(cx);
-        } else if self.presence.presented {
-            self.sync_web_view_visibility(cx);
+        if self.presence.presented {
             self.refocus_active_editor(window, cx);
         }
         if self.screen == Screen::Launcher {
@@ -190,15 +146,17 @@ impl LauncherView {
         cx.notify();
     }
 
-    pub(in crate::launcher::view) fn intercept_web_interaction_keystroke(
+    pub(in crate::launcher::view) fn handle_web_interaction_key(
         &mut self,
-        event: &gpui_kit::KeystrokeEvent,
+        key: &str,
         modifiers: KeyModifiers,
         repeated: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let key = event.keystroke.key.as_str();
+        if repeated {
+            return;
+        }
         if is_scope_tab_shortcut(key, modifiers) {
             let handles: Vec<FocusHandle> = [
                 self.web_surface.interaction_cancel_focus.clone(),
@@ -212,36 +170,21 @@ impl LauncherView {
                     .iter()
                     .position(|handle| handle.is_focused(window))
                     .unwrap_or(0);
-                let next = if event.keystroke.modifiers.shift {
+                let next = if modifiers.shift {
                     (current + handles.len() - 1) % handles.len()
                 } else {
                     (current + 1) % handles.len()
                 };
                 handles[next].focus(window, cx);
             }
-            window.prevent_default();
-            cx.stop_propagation();
             return;
         }
-        if !repeated && !modifiers.modified {
+        if !modifiers.modified {
             match key {
                 "escape" => {
                     self.respond_web_host_interaction(Err(WebErrorCode::UserCancelled), window, cx);
                 }
-                "enter" | "return" => {
-                    let cancel_focused = self
-                        .web_surface
-                        .interaction_cancel_focus
-                        .as_ref()
-                        .is_some_and(|handle| handle.is_focused(window));
-                    let outcome = if cancel_focused {
-                        Err(WebErrorCode::UserCancelled)
-                    } else {
-                        Ok(())
-                    };
-                    self.respond_web_host_interaction(outcome, window, cx);
-                }
-                "space" => {
+                "enter" | "return" | "space" | " " => {
                     let cancel_focused = self
                         .web_surface
                         .interaction_cancel_focus
@@ -252,58 +195,19 @@ impl LauncherView {
                         .interaction_confirm_focus
                         .as_ref()
                         .is_some_and(|handle| handle.is_focused(window));
-                    if cancel_focused {
-                        self.respond_web_host_interaction(
-                            Err(WebErrorCode::UserCancelled),
-                            window,
-                            cx,
-                        );
-                    } else if confirm_focused {
-                        self.respond_web_host_interaction(Ok(()), window, cx);
+                    if let Some(activation) =
+                        web_interaction_activation(cancel_focused, confirm_focused)
+                    {
+                        let outcome = match activation {
+                            WebInteractionActivation::Cancel => Err(WebErrorCode::UserCancelled),
+                            WebInteractionActivation::Confirm => Ok(()),
+                        };
+                        self.respond_web_host_interaction(outcome, window, cx);
                     }
                 }
                 _ => {}
             }
         }
-        window.prevent_default();
-        cx.stop_propagation();
-    }
-
-    #[cfg(feature = "legacy-webview")]
-    pub(in crate::launcher::view) fn schedule_web_host_action(
-        &self,
-        action: WebHostAction,
-        generation: u64,
-        cx: &mut Context<Self>,
-    ) {
-        self.defer_on_window(cx, move |this, window, cx| {
-            if !this.presence.presented
-                || this.screen != Screen::WebTool
-                || this.web_surface.needs_resume
-                || this.web_surface.opening
-                || this.live_state.generation != generation
-                || !event_handle_matches(this, &action.handle)
-                || this.live.as_ref().is_none_or(|live| {
-                    live.web_runtime()
-                        .validate_web_host_action(&action)
-                        .is_err()
-                })
-            {
-                return;
-            }
-            if action.kind == WebHostActionKind::Back || this.kind == ViewKind::ToolWindow {
-                this.go_back(window, cx);
-            } else {
-                this.close_preview(cx);
-                this.close_web_surface(cx);
-                this.screen = Screen::Launcher;
-                this.restore_parent_workspace(window, cx);
-                this.notice = None;
-                this.prepare_hide(cx);
-                crate::platform::hide_main_window();
-                cx.notify();
-            }
-        });
     }
 
     pub(in crate::launcher::view) fn render_web_host_interaction(
@@ -421,5 +325,23 @@ impl LauncherView {
             frame = frame.track_focus(focus);
         }
         Some(frame.into_any_element())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{web_interaction_activation, WebInteractionActivation};
+
+    #[test]
+    fn web_interaction_activation_requires_the_explicit_focused_action() {
+        assert_eq!(
+            web_interaction_activation(false, true),
+            Some(WebInteractionActivation::Confirm)
+        );
+        assert_eq!(
+            web_interaction_activation(true, true),
+            Some(WebInteractionActivation::Cancel)
+        );
+        assert_eq!(web_interaction_activation(false, false), None);
     }
 }

@@ -8,6 +8,7 @@ mod background;
 mod compute;
 mod interaction;
 mod invocation;
+mod network;
 mod runtime_host;
 mod workspace;
 
@@ -99,6 +100,7 @@ pub struct NativeWorkspaceSnapshot {
     pub output_spans: Vec<anywhere_protocol::native_bridge::NativeHighlightSpan>,
     pub count: Option<u32>,
     pub diagnostics: Vec<anywhere_protocol::native_bridge::NativeDiagnostic>,
+    pub blocks: Vec<anywhere_protocol::native_bridge::NativeBlock>,
     pub busy_action_id: Option<String>,
     pub composing: bool,
     pub edited: bool,

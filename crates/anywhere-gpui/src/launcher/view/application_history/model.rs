@@ -180,6 +180,9 @@ impl AppHistoryPageModel {
     }
 
     pub fn begin_object_actions_request(&mut self, item_id: String, revision: u32) -> u64 {
+        self.page_actions_open = false;
+        self.fallback_actions_open = false;
+        self.fallback_action_selected = 0;
         self.object_actions_request = self.object_actions_request.wrapping_add(1);
         self.object_actions_item_id = Some(item_id);
         self.object_actions_revision = Some(revision);
@@ -339,5 +342,29 @@ fn add_distinct_history_locations(
             item.id.clone(),
             format!("{leading}{}{trailing}", distinct.join(" › ")),
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opening_object_actions_dismisses_competing_menus() {
+        let mut model = AppHistoryPageModel {
+            page_actions_open: true,
+            fallback_actions_open: true,
+            fallback_action_selected: 1,
+            ..Default::default()
+        };
+
+        let request = model.begin_object_actions_request("history-item".into(), 7);
+
+        assert_eq!(request, 1);
+        assert!(model.object_actions_active);
+        assert!(model.object_actions_loading);
+        assert!(!model.page_actions_open);
+        assert!(!model.fallback_actions_open);
+        assert_eq!(model.fallback_action_selected, 0);
     }
 }

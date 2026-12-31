@@ -18,7 +18,6 @@ impl LauncherView {
             Screen::WebList => SurfaceKind::Snippets,
             Screen::Tasks => SurfaceKind::Tasks,
             Screen::TextPad => SurfaceKind::TextPad,
-            Screen::WebTool => SurfaceKind::JsonWorkspace,
             Screen::WebPackages => SurfaceKind::Packages,
             Screen::Settings => SurfaceKind::Settings,
             Screen::UnsupportedTool => SurfaceKind::UnsupportedTool,
@@ -27,9 +26,57 @@ impl LauncherView {
 
     pub(super) fn desired_window_size(&self) -> gpui_kit::Size<gpui_kit::Pixels> {
         if self.screen != Screen::Launcher {
+            let loading = match self.screen {
+                Screen::FileSearch => self.model.loading,
+                Screen::Clipboard | Screen::ClipboardShelf => self.clipboard.model.loading,
+                Screen::ApplicationHistory => self.app_history.model.loading,
+                Screen::BrowserWorkbench => self.browser.model.loading,
+                Screen::WebPackages => self.web_surface.review_loading,
+                _ => false,
+            };
+            let result_count = match self.screen {
+                Screen::FileSearch => self.model.rows.len(),
+                Screen::Clipboard | Screen::ClipboardShelf => self.clipboard.model.visible_len(),
+                Screen::ApplicationHistory => self.app_history.model.items.len(),
+                Screen::BrowserWorkbench => self.browser.model.items.len(),
+                Screen::WebList => self.web_list.model.items.len(),
+                Screen::WebPackages => match self.web_surface.package_tab {
+                    crate::launcher::view::web::PackageTab::All => self.package_entry_count(),
+                    crate::launcher::view::web::PackageTab::Web => self.web.packages.len(),
+                    crate::launcher::view::web::PackageTab::Native => {
+                        self.web_surface.native.model.packages.len()
+                    }
+                },
+                Screen::Tasks => self.tasks.model.visible_indices().len(),
+                _ => 0,
+            };
+            let overlay_open = self.page_actions_visible()
+                || self.preview.open
+                || (self.screen == Screen::Clipboard
+                    && self.clipboard.controls.detail_overlay_open)
+                || (self.screen == Screen::WebPackages
+                    && (self.web_surface.package_review_pending()
+                        || self.web_surface.native.uninstall_target.is_some()
+                        || self.web_surface.uninstall_target.is_some()));
+            let row_height = match self.screen {
+                Screen::FileSearch => components::RowDensity::Regular,
+                Screen::ClipboardShelf => components::RowDensity::Compact,
+                _ => components::RowDensity::Comfortable,
+            }
+            .height_at(self.reading_scale());
             let spec = crate::ui::layout::layout_for(
                 self.surface_kind(),
-                crate::ui::layout::LayoutState::default(),
+                crate::ui::layout::LayoutState {
+                    loading,
+                    result_count,
+                    overlay_open,
+                    row_height,
+                    notice_height: if self.notice.is_some() {
+                        metrics::NOTICE_MAX_HEIGHT
+                    } else {
+                        0.
+                    },
+                },
                 self.reading_scale(),
                 None,
             );
@@ -43,26 +90,53 @@ impl LauncherView {
                     + self.root_navigation_height()),
             );
         }
-        let spec = crate::ui::layout::layout_for(
-            self.surface_kind(),
-            crate::ui::layout::LayoutState {
-                compact: self.home_state.current.compact,
-                query_empty: self.model.query.trim().is_empty(),
-                has_filter: self.model.selected_scope.is_some(),
-                loading: self.model.loading,
-                result_count: self.model.rows.len(),
-                overlay_open: !matches!(
-                    self.home_state.overlay,
-                    crate::launcher::home_tools::HomeOverlay::None
-                ) || self.model.object_actions_active
-                    || self.model.menu_path().is_some()
-                    || self.web_surface.interaction.is_some(),
-                notice_height: self.launcher_notice_height().ceil() as u32,
-            },
-            self.reading_scale(),
-            None,
-        );
-        gpui_kit::size(px(spec.width), px(spec.height))
+        let (_, max_height) = crate::ui::layout::surface_dimensions(self.surface_kind());
+        let height = if !matches!(
+            self.home_state.overlay,
+            crate::launcher::home_tools::HomeOverlay::None
+        ) || self.model.object_actions_active
+            || self.web_surface.interaction.is_some()
+        {
+            max_height
+        } else {
+            self.launcher_content_height().min(max_height)
+        };
+        gpui_kit::size(px(LAUNCHER_WIDTH), px(height))
+    }
+
+    // Match render_launcher's exact regions and row heights so the window hugs
+    // the candidate list without slack or clipped rows.
+    fn launcher_content_height(&self) -> f32 {
+        const MAX_VISIBLE_LAUNCHER_ROWS: usize = 7;
+        let mut height = self.launcher_input_height();
+        if self.compact_home() {
+            return height;
+        }
+        let scale = self.reading_scale();
+        if self.current_app_target_context().is_some() {
+            height += metrics::PAGE_TOOLBAR_HEIGHT;
+        }
+        if self.has_scope_bar() {
+            height += metrics::PAGE_TOOLBAR_HEIGHT;
+        }
+        if self.result_heading().is_some() {
+            height += metrics::SECTION_HEADER_HEIGHT;
+        }
+        if self.launcher_has_panel() {
+            height += if self.model.loading || self.model.rows.is_empty() {
+                metrics::PAGE_HEADER_HEIGHT * scale
+                    + if self.launcher_empty_action().is_some() {
+                        metrics::CONTROL_HEIGHT + metrics::SPACE_XS
+                    } else {
+                        0.
+                    }
+            } else {
+                self.model.rows.len().min(MAX_VISIBLE_LAUNCHER_ROWS) as f32
+                    * self.candidate_row_kind().height_at(scale)
+                    + 2. * metrics::LIST_PADDING_Y
+            };
+        }
+        height + self.launcher_notice_height().ceil()
     }
 
     pub(super) fn effective_window_size(

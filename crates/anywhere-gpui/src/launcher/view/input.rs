@@ -13,6 +13,41 @@ pub(super) struct KeyInput<'a> {
     pub(super) repeated: bool,
 }
 
+impl KeyInput<'_> {
+    // Tab cycles. Horizontal arrows stop at the edge so moving left from
+    // Cancel never wraps around to a destructive action.
+    pub(super) fn move_dialog_focus(
+        &self,
+        handles: &[FocusHandle],
+        window: &mut Window,
+        cx: &mut Context<LauncherView>,
+    ) -> bool {
+        let current = handles
+            .iter()
+            .position(|handle| handle.is_focused(window))
+            .unwrap_or(0);
+        let next = match self.key {
+            "tab" if !self.modifiers.command && !self.modifiers.control && !self.modifiers.alt => {
+                page_state::step_wrapped(current, handles.len(), !self.modifiers.shift)
+            }
+            "left" if !self.modifiers.modified => current.saturating_sub(1),
+            "right" if !self.modifiers.modified => (current + 1).min(handles.len() - 1),
+            _ => return false,
+        };
+        if !self.repeated {
+            handles[next].focus(window, cx);
+            cx.notify();
+        }
+        true
+    }
+
+    pub(super) fn activates_dialog_button(&self) -> bool {
+        !self.modifiers.modified
+            && !self.repeated
+            && matches!(self.key, "enter" | "return" | "space" | " ")
+    }
+}
+
 fn ignore_repeated_key(
     repeated: bool,
     key: &str,
@@ -23,7 +58,7 @@ fn ignore_repeated_key(
     action_shortcuts: &[ActionShortcutBinding],
 ) -> bool {
     repeated
-        && (matches!(key, "enter" | "return")
+        && (matches!(key, "enter" | "return" | "escape")
             || (primary && matches!(screen, Screen::Clipboard | Screen::ClipboardShelf))
             || (primary
                 && key.eq_ignore_ascii_case("y")
@@ -33,7 +68,7 @@ fn ignore_repeated_key(
                 && (key.eq_ignore_ascii_case("t") || key.eq_ignore_ascii_case("e"))
                 && screen == Screen::TextPad)
             || (key == "space" && matches!(screen, Screen::Clipboard | Screen::ClipboardShelf))
-            || (screen == Screen::Settings && (recording_shortcut || key == "escape"))
+            || (screen == Screen::Settings && recording_shortcut)
             || shortcut.is_some_and(|shortcut| {
                 action_shortcuts
                     .iter()
@@ -62,17 +97,7 @@ impl LauncherView {
     ) {
         self.cancel_activation_prefill();
         if self.web_surface.interaction.is_some() {
-            if !repeated && !modifiers.modified {
-                match key {
-                    "enter" | "return" => self.respond_web_host_interaction(Ok(()), window, cx),
-                    "escape" => self.respond_web_host_interaction(
-                        Err(anywhere_protocol::web_bridge::WebErrorCode::UserCancelled),
-                        window,
-                        cx,
-                    ),
-                    _ => {}
-                }
-            }
+            self.handle_web_interaction_key(key, modifiers, repeated, window, cx);
             return;
         }
         if self.screen == Screen::PluginWorkspace {
@@ -110,6 +135,10 @@ impl LauncherView {
         self.handle_navigation_key(&input, window, cx);
     }
 
+    pub(super) fn quick_index_limit(&self) -> usize {
+        9
+    }
+
     fn handle_launcher_quick_index_shortcut(
         &mut self,
         input: &KeyInput<'_>,
@@ -117,6 +146,10 @@ impl LauncherView {
     ) -> KeyFlow {
         if self.screen != Screen::Launcher
             || self.root_navigation_open
+            || self.compact_home()
+            || self.preview.open
+            || self.model.object_actions_active
+            || input.repeated
             || !input.modifiers.primary_only()
         {
             return KeyFlow::Continue;
@@ -130,8 +163,7 @@ impl LauncherView {
         else {
             return KeyFlow::Continue;
         };
-        let rendered_cap = if self.home_tools_visible() { 4 } else { 9 };
-        if digit >= rendered_cap {
+        if digit >= self.quick_index_limit() {
             return KeyFlow::Continue;
         }
         let Some(stable_id) = self
@@ -302,7 +334,6 @@ impl LauncherView {
             Screen::Tasks => {
                 self.tasks.model.tool_options_open || self.tasks.model.task_actions_open
             }
-            Screen::WebTool => self.web_surface.actions_open,
             Screen::WebList => self.web_list.model.actions_open,
             Screen::BrowserWorkbench => {
                 self.browser.model.actions_open || self.browser.model.close_confirmation.is_some()
@@ -319,7 +350,8 @@ impl LauncherView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> KeyFlow {
-        if input.modifiers.primary()
+        if !self.dialog_owns_keyboard()
+            && input.modifiers.primary()
             && input.modifiers.shift
             && !input.modifiers.alt
             && input.key.eq_ignore_ascii_case("o")
@@ -334,6 +366,10 @@ impl LauncherView {
             return KeyFlow::Handled;
         }
         if self.screen == Screen::WebPackages {
+            if self.web_surface.package_review_pending() {
+                self.handle_package_review_key(input, window, cx);
+                return KeyFlow::Handled;
+            }
             let tab = self.web_surface.package_tab;
             let target = match tab {
                 crate::launcher::view::web::PackageTab::All => None,
@@ -345,33 +381,35 @@ impl LauncherView {
                 }
             };
             if let Some(id) = target {
-                self.web_surface.ensure_package_focus(cx);
-                let cancel = &self
-                    .web_surface
-                    .package_focus()
-                    .expect("web package focus initialized")
-                    .confirm_cancel_focus;
-                let accept = &self
-                    .web_surface
-                    .package_focus()
-                    .expect("web package focus initialized")
-                    .confirm_accept_focus;
-                if is_scope_tab_shortcut(input.key, input.modifiers) {
-                    let next = if accept.is_focused(window) {
-                        cancel
-                    } else {
-                        accept
-                    };
-                    next.focus(window, cx);
-                } else if !input.modifiers.modified && !input.repeated {
-                    match input.key {
-                        "escape" => self.close_uninstall_prompt(tab, window, cx),
-                        "enter" | "return" if accept.is_focused(window) => {
-                            self.confirm_uninstall(tab, &id, window, cx);
-                        }
-                        "enter" | "return" => self.close_uninstall_prompt(tab, window, cx),
-                        _ => {}
-                    }
+                let focus = self.web_surface.ensure_package_focus(cx);
+                let handles = [
+                    focus.confirm_cancel_focus.clone(),
+                    focus.confirm_accept_focus.clone(),
+                ];
+                if input.move_dialog_focus(&handles, window, cx) {
+                    return KeyFlow::Handled;
+                }
+                if input.activates_dialog_button() && handles[1].is_focused(window) {
+                    self.confirm_uninstall(tab, &id, window, cx);
+                } else if input.activates_dialog_button()
+                    || (input.key == "escape" && !input.modifiers.modified && !input.repeated)
+                {
+                    self.close_uninstall_prompt(tab, window, cx);
+                }
+                return KeyFlow::Handled;
+            }
+        }
+        if self.screen == Screen::BrowserWorkbench {
+            if let Some(prompt) = &self.browser.model.close_confirmation {
+                if input.move_dialog_focus(&prompt.buttons, window, cx) {
+                    return KeyFlow::Handled;
+                }
+                if input.activates_dialog_button() && prompt.buttons[1].is_focused(window) {
+                    self.confirm_close_browser_tab(cx);
+                } else if input.activates_dialog_button()
+                    || (input.key == "escape" && !input.modifiers.modified && !input.repeated)
+                {
+                    self.cancel_close_browser_tab(cx);
                 }
                 return KeyFlow::Handled;
             }
@@ -382,14 +420,15 @@ impl LauncherView {
             || self.handle_tasks_overlay_keys(input, cx) == KeyFlow::Handled
             || self.handle_web_list_overlay_keys(input, cx) == KeyFlow::Handled
             || self.handle_browser_overlay_keys(input, cx) == KeyFlow::Handled
-            || self.handle_web_overlay_keys(input, window, cx) == KeyFlow::Handled
         {
-            if had_candidates && !self.page_actions_visible() && input.key == "escape" {
+            let dismissed = input.key == "escape"
+                || (input.modifiers.primary_only() && input.key.eq_ignore_ascii_case("k"));
+            if had_candidates && !self.page_actions_visible() && dismissed {
                 if self.screen == Screen::Tasks {
                     if let Some(focus) = self.tasks.controls.actions_return_focus.take() {
                         focus.focus(window, cx);
                     }
-                } else if self.screen != Screen::WebTool {
+                } else {
                     self.refocus_active_editor(window, cx);
                 }
             }
@@ -404,7 +443,11 @@ impl LauncherView {
         input: &KeyInput<'_>,
         cx: &mut Context<Self>,
     ) -> KeyFlow {
-        if self.is_settings_surface() {
+        if self.is_settings_surface()
+            || self.preview.open
+            || self.root_navigation_open
+            || self.page_actions_visible()
+        {
             return KeyFlow::Continue;
         }
         if let Some(shortcut) = input.shortcut.as_deref() {
@@ -501,7 +544,7 @@ impl LauncherView {
             Screen::Tasks => self.handle_tasks_key(input.key, window, cx),
             Screen::TextPad => self.handle_text_pad_key(input, window, cx),
             Screen::WebPackages => self.handle_web_packages_key(input, window, cx),
-            Screen::WebTool | Screen::UnsupportedTool if input.key == "escape" => {
+            Screen::UnsupportedTool if input.key == "escape" => {
                 self.go_back(window, cx);
             }
             _ => {}

@@ -24,16 +24,12 @@ fn shelf_copy_button_submits_once_at_minimum_width(cx: &mut TestAppContext) {
     });
     sync_test_viewport(cx, window, gpui_kit::size(px(360.), px(360.)));
     update_window(cx, window, |window, cx| {
-        let button = window.find("shelf-copy-42").bounds();
-        assert!(button.left() >= window.find("shelf-more-42").bounds().right());
-        assert!(button.right() <= window.viewport_size().width);
-        assert!(window.try_find("shelf-copy-7").is_none());
-        let previous = view.read(cx).clipboard.model.operation_generation;
-        window.click("shelf-copy-42", cx);
-        assert_eq!(
-            view.read(cx).clipboard.model.operation_generation,
-            previous + 1
-        );
+        assert!(window.try_find("clipboard-shelf-footer").is_none());
+        let action = window.find("shelf-actions-42").bounds();
+        assert!(action.right() <= window.viewport_size().width);
+        assert!(window.try_find("shelf-actions-7").is_none());
+        window.click("shelf-actions-42", cx);
+        assert!(view.read(cx).clipboard.model.actions_open);
         assert_eq!(view.read(cx).clipboard.model.selected_id(), Some(42));
     });
 }
@@ -901,9 +897,10 @@ fn v3_k07_clipboard_typed_actions_link_filter_and_json_handoff(cx: &mut TestAppC
     });
     sync_test_viewport_to_desired(cx, window, &view);
     render_and_update(cx, window, |window, cx| {
-        assert_eq!(window.viewport_size(), gpui_kit::size(px(916.), px(624.)));
-        assert!(window.try_find("clipboard-footer").is_some());
-        assert!(window.try_find("clipboard-footer-open-json").is_some());
+        assert_eq!(window.viewport_size(), gpui_kit::size(px(916.), px(272.5)));
+        assert!(window.try_find("clipboard-footer").is_none());
+        assert!(window.try_find("clipboard-open-json-11").is_some());
+        assert!(window.try_find("clipboard-actions-11").is_some());
 
         view.update(cx, |view, cx| {
             view.clipboard.model.selected = 1;
@@ -911,7 +908,24 @@ fn v3_k07_clipboard_typed_actions_link_filter_and_json_handoff(cx: &mut TestAppC
         });
     });
     render_and_update(cx, window, |window, cx| {
-        assert!(window.try_find("clipboard-footer-open-json").is_none());
+        assert!(window.try_find("clipboard-open-json-11").is_none());
+        assert!(window.try_find("clipboard-open-json-12").is_none());
+        assert!(window.try_find("clipboard-actions-12").is_some());
+
+        view.update(cx, |view, cx| {
+            view.clipboard.model.selected = 2;
+            cx.notify();
+        });
+    });
+    render_and_update(cx, window, |window, cx| {
+        assert!(window.try_find("clipboard-open-json-13").is_none());
+        assert!(window.try_find("clipboard-actions-13").is_some());
+        assert!(crate::launcher::view::clipboard::clipboard_actions_for(
+            Screen::Clipboard,
+            Some(&link_item),
+            true
+        )
+        .contains(&crate::launcher::view::clipboard::ClipboardActionKind::OpenInJsonWorkspace));
 
         // Switching to PluginWorkspace with tool_return_origin = Clipboard restores origin query, filter, and selection on Esc.
         view.update(cx, |view, cx| {
@@ -1100,4 +1114,125 @@ fn v3_clipboard_10_11_12_link_l10n_origin_return_and_pending_workspace_cleanup(
             .any(|id| id == inv_stale),
         "stale PluginWorkspace destination reply must be disposed in Core"
     );
+}
+
+#[gpui_kit::test]
+fn clipboard_menu_tracks_first_and_last_rows_without_covering_inspector(cx: &mut TestAppContext) {
+    let (window, view) = open_view(cx);
+    update_view(cx, &view, |view, cx| {
+        view.screen = Screen::Clipboard;
+        view.clipboard
+            .model
+            .apply(clipboard_snapshot(&[1, 2, 3, 4, 5]));
+        view.clipboard.model.browsing = true;
+        cx.notify();
+    });
+    sync_test_viewport(cx, window, gpui_kit::size(px(916.), px(393.)));
+    for (id, row_id) in [(1, "clipboard-item-1"), (5, "clipboard-item-5")] {
+        update_view(cx, &view, |view, cx| {
+            view.open_clipboard_actions(id, cx);
+        });
+        render_and_update(cx, window, |window, _| {
+            let row = window.find(row_id).bounds();
+            let menu = window.find("clipboard-actions").bounds();
+            assert!(menu.right() <= row.right());
+            assert!(menu.top() >= px(0.) && menu.bottom() <= window.viewport_size().height);
+            if id == 1 {
+                assert!(menu.top() >= row.bottom());
+            } else {
+                assert!(menu.bottom() <= row.top());
+            }
+        });
+        update_view(cx, &view, |view, cx| view.close_clipboard_actions(cx));
+    }
+}
+
+fn prepare_clipboard_text_preview(view: &mut LauncherView, summary: &str, text: &str) {
+    view.set_presented_for_test(true);
+    let mut snapshot = clipboard_snapshot(&[1]);
+    snapshot.items[0].summary = summary.to_owned();
+    snapshot.items[0].byte_count = text.len();
+    view.screen = Screen::Clipboard;
+    view.clipboard.model.apply(snapshot);
+    view.clipboard.model.browsing = true;
+    view.clipboard.model.loading = true;
+    let mut inspector = crate::launcher::view::state::ClipboardInspector {
+        thumbnail: None,
+        loading: false,
+        item_id: 1,
+        revision: (0, 0, 0),
+        text: None,
+        pages: Vec::new(),
+        selected_page: 0,
+    };
+    inspector.set_text(Some(text.to_owned()));
+    view.clipboard.controls.inspector = Some(inspector);
+}
+
+#[gpui_kit::test]
+fn pure_color_clipboard_preview_omits_duplicate_text_and_expands_swatch(cx: &mut TestAppContext) {
+    let (window, view) = open_view(cx);
+    update_view(cx, &view, |view, cx| {
+        prepare_clipboard_text_preview(view, "#3B82F6", "#3B82F6");
+        cx.notify();
+    });
+    for (viewport, narrow) in [
+        (gpui_kit::size(px(916.), px(560.)), false),
+        (gpui_kit::size(px(360.), px(480.)), true),
+    ] {
+        update_view(cx, &view, |view, cx| {
+            view.clipboard.controls.detail_overlay_open = narrow;
+            cx.notify();
+        });
+        sync_test_viewport(cx, window, viewport);
+        render_and_update(cx, window, |window, _| {
+            assert!(window.try_find("clipboard-inspector-scroll").is_none());
+            assert!(window.try_find("clipboard-copy-color-0").is_some());
+            assert!(window.try_find("clipboard-copy-color-1").is_some());
+            assert!(window.try_find("clipboard-inspector-metadata").is_some());
+            let swatch = window.find("clipboard-color-swatch").bounds();
+            let section = window.find("clipboard-color-section").bounds();
+            assert!(
+                swatch.size.height > px(metrics::ROW_HEIGHT_COMFORTABLE),
+                "color swatch should fill the space left by the omitted text preview: swatch={swatch:?} section={section:?}"
+            );
+        });
+    }
+}
+
+#[gpui_kit::test]
+fn color_clipboard_preview_keeps_text_for_changed_body_or_additional_pages(
+    cx: &mut TestAppContext,
+) {
+    let (window, view) = open_view(cx);
+    update_view(cx, &view, |view, cx| {
+        prepare_clipboard_text_preview(view, "#3B82F6", "#3B82F6\nkeep this note");
+        cx.notify();
+    });
+    sync_test_viewport(cx, window, gpui_kit::size(px(916.), px(560.)));
+    render_and_update(cx, window, |window, _| {
+        assert!(window.try_find("clipboard-inspector-scroll").is_some());
+        assert_eq!(
+            window.find("clipboard-color-swatch").bounds().size.height,
+            px(metrics::ROW_HEIGHT_COMFORTABLE)
+        );
+        assert!(window.try_find("clipboard-copy-color-0").is_some());
+        assert!(window.try_find("clipboard-copy-color-1").is_some());
+    });
+
+    update_view(cx, &view, |view, cx| {
+        let inspector = view.clipboard.controls.inspector.as_mut().unwrap();
+        inspector.set_text(Some("#3B82F6".to_owned()));
+        inspector.pages.push(7..7);
+        cx.notify();
+    });
+    render_and_update(cx, window, |window, _| {
+        assert!(window.try_find("clipboard-inspector-scroll").is_some());
+        assert!(window.try_find("clipboard-inspector-page-0").is_some());
+        assert!(window.try_find("clipboard-inspector-page-1").is_some());
+        assert_eq!(
+            window.find("clipboard-color-swatch").bounds().size.height,
+            px(metrics::ROW_HEIGHT_COMFORTABLE)
+        );
+    });
 }

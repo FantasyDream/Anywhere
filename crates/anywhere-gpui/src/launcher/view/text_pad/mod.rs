@@ -427,6 +427,21 @@ impl TextPadPage {
         self.model.confirm_discard || self.model.confirm_close_tab.is_some()
     }
 
+    pub(super) fn refresh_placeholders(
+        &mut self,
+        locale: Locale,
+        window: &mut Window,
+        cx: &mut Context<LauncherView>,
+    ) {
+        self.locale = locale;
+        let placeholder = l10n::text_pad_placeholder(locale);
+        for entry in &self.editors {
+            entry.editor.update(cx, |state, cx| {
+                state.set_placeholder(placeholder.clone(), window, cx);
+            });
+        }
+    }
+
     pub(super) fn editor(&self) -> Option<&Entity<TextareaState>> {
         let active_id = self.model.active_draft_id();
         self.editors
@@ -948,17 +963,7 @@ impl LauncherView {
             focus.copy.clone(),
             focus.discard.clone(),
         ];
-        if is_scope_tab_shortcut(input.key, input.modifiers) {
-            let current = handles
-                .iter()
-                .position(|handle| handle.is_focused(window))
-                .unwrap_or(0);
-            let next = if input.modifiers.shift {
-                (current + handles.len() - 1) % handles.len()
-            } else {
-                (current + 1) % handles.len()
-            };
-            handles[next].focus(window, cx);
+        if input.move_dialog_focus(&handles, window, cx) {
             return input::KeyFlow::Handled;
         }
         let modified = input.modifiers.modified;
@@ -970,7 +975,7 @@ impl LauncherView {
             }
             return input::KeyFlow::Handled;
         }
-        if matches!(input.key, "enter" | "return") && !modified && !input.repeated {
+        if input.activates_dialog_button() {
             let copy_focused = handles[1].is_focused(window);
             let discard_focused = handles[2].is_focused(window);
             if self.text_pad.model.confirm_close_tab.is_some() {

@@ -188,7 +188,7 @@ impl LauncherView {
     ) -> bool {
         match decision {
             key_router::KeyDecision::PassToEditor | key_router::KeyDecision::PassToWidget => true,
-            key_router::KeyDecision::ConsumeRepeat => {
+            key_router::KeyDecision::Consume => {
                 consume_keystroke(window, cx);
                 true
             }
@@ -204,79 +204,8 @@ impl LauncherView {
                 }
                 false
             }
-            key_router::KeyDecision::Handle(key_router::KeyIntent::OpenEditPins) => {
-                let origin_tool = self
-                    .home_state
-                    .active_tool_id
-                    .clone()
-                    .unwrap_or_else(|| "files".to_owned());
-                self.dispatch_tool_intent(
-                    crate::launcher::home_tools::ToolIntent::OpenEditPins { origin_tool },
-                    window,
-                    cx,
-                );
-                consume_keystroke(window, cx);
-                true
-            }
-            key_router::KeyDecision::Handle(key_router::KeyIntent::OpenAllTools) => {
-                self.dispatch_tool_intent(
-                    crate::launcher::home_tools::ToolIntent::OpenAllTools,
-                    window,
-                    cx,
-                );
-                consume_keystroke(window, cx);
-                true
-            }
-            key_router::KeyDecision::Handle(key_router::KeyIntent::ToggleQuickToolsFocus) => {
-                if self.quick_tool_region_active() {
-                    self.leave_quick_tools_to_editor(window, cx);
-                } else {
-                    let index = self.active_quick_tool_index().unwrap_or(0);
-                    self.focus_quick_tool_slot(index, cx);
-                    self.surface_focus_handle.focus(window, cx);
-                }
-                consume_keystroke(window, cx);
-                true
-            }
-            key_router::KeyDecision::Handle(key_router::KeyIntent::MoveQuickTool(delta)) => {
-                self.move_quick_tool_slot(delta, cx);
-                consume_keystroke(window, cx);
-                true
-            }
-            key_router::KeyDecision::Handle(key_router::KeyIntent::ReorderQuickTool(delta)) => {
-                self.reorder_active_quick_tool(delta, cx);
-                consume_keystroke(window, cx);
-                true
-            }
-            key_router::KeyDecision::Handle(key_router::KeyIntent::OpenActiveQuickTool) => {
-                self.activate_active_quick_tool(window, cx);
-                consume_keystroke(window, cx);
-                true
-            }
-            key_router::KeyDecision::Handle(key_router::KeyIntent::ReturnQuickToolsToEditor) => {
-                self.leave_quick_tools_to_editor(window, cx);
-                consume_keystroke(window, cx);
-                true
-            }
-            key_router::KeyDecision::Handle(
-                key_router::KeyIntent::ReturnQuickToolsToEditorForTyping,
-            ) => {
-                self.leave_quick_tools_to_editor(window, cx);
-                true
-            }
-            key_router::KeyDecision::Handle(key_router::KeyIntent::FocusScopeBar) => {
-                self.focus_scope_bar(cx);
-                self.surface_focus_handle.focus(window, cx);
-                consume_keystroke(window, cx);
-                true
-            }
             key_router::KeyDecision::Handle(key_router::KeyIntent::CycleScopeBar(delta)) => {
                 self.cycle_scope_bar_step(delta, cx);
-                consume_keystroke(window, cx);
-                true
-            }
-            key_router::KeyDecision::Handle(key_router::KeyIntent::ReturnScopeBarToEditor) => {
-                self.leave_scope_bar_to_editor(window, cx);
                 consume_keystroke(window, cx);
                 true
             }
@@ -291,50 +220,32 @@ impl LauncherView {
         }
     }
 
-    pub(super) fn intercept_window_keystroke(
+    fn reveal_compact_home_for_key(
         &mut self,
-        event: &gpui_kit::KeystrokeEvent,
+        key: &str,
         modifiers: KeyModifiers,
         repeated: bool,
-        window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
-        if self.window_handle != window.window_handle() {
-            return;
+    ) -> bool {
+        if !self.compact_home() || modifiers.command || modifiers.control || modifiers.alt {
+            return false;
         }
-        self.suppress_composing_keydown.set(false);
-        if self.web_surface.interaction.is_some() {
-            self.intercept_web_interaction_keystroke(event, modifiers, repeated, window, cx);
-            return;
-        }
-        if self.settings_modal_active() {
-            if self.focused_editor_is_composing(window, cx) {
-                self.suppress_composing_keydown.set(true);
-                return;
+        match key {
+            "down" | "up" | "enter" | "return" if !modifiers.shift => {
+                if !repeated {
+                    self.expand_home(cx);
+                }
+                return true;
             }
-            self.intercept_settings_modal_keystroke(event, modifiers, repeated, window, cx);
-            return;
+            _ => {}
         }
-        if self.intercept_clipboard_delete_keystroke(event, modifiers, repeated, window, cx) {
-            return;
-        }
-        if self.shortcuts.recording.is_some() {
-            self.dispatch_key_and_consume(event, modifiers, repeated, window, cx);
-            return;
-        }
-        if self.focused_editor_is_composing(window, cx) {
-            self.suppress_composing_keydown.set(true);
-            return;
-        }
-        let popup_menu_open = event
-            .context_stack
-            .iter()
-            .any(|context| context.contains("PopupMenu"));
-        let active_pinned = self
-            .home_state
-            .active_tool_id
-            .as_deref()
-            .is_some_and(|id| id != crate::launcher::home_tools::ALL_TOOLS_SLOT_ID);
+        false
+    }
+
+    fn classify_character_input(
+        event: &gpui_kit::KeystrokeEvent,
+        modifiers: KeyModifiers,
+    ) -> (bool, bool) {
         let is_control_or_nav = matches!(
             event.keystroke.key.as_str(),
             "enter"
@@ -360,12 +271,92 @@ impl LauncherView {
                 && !modifiers.alt
                 && (event.keystroke.key_char.is_some()
                     || event.keystroke.key.chars().count() == 1));
+        (character_input, printable_typing)
+    }
+
+    // Modal buttons own Space, Tab and arrows before text input or pane routing.
+    pub(super) fn dialog_owns_keyboard(&self) -> bool {
+        match self.screen {
+            Screen::BrowserWorkbench => self.browser.model.close_confirmation.is_some(),
+            Screen::TextPad => self.text_pad.has_pending_modal(),
+            Screen::Tasks => self.tasks.model.stop_confirmation_open(),
+            Screen::WebPackages => {
+                self.web_surface.package_review_pending()
+                    || self.web_surface.uninstall_target.is_some()
+                    || self.web_surface.native.uninstall_target.is_some()
+            }
+            _ => false,
+        }
+    }
+
+    pub(super) fn intercept_window_keystroke(
+        &mut self,
+        event: &gpui_kit::KeystrokeEvent,
+        modifiers: KeyModifiers,
+        repeated: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.window_handle != window.window_handle() {
+            return;
+        }
+        self.suppress_composing_keydown.set(false);
+        if self.web_surface.interaction.is_some() {
+            self.handle_web_interaction_key(
+                event.keystroke.key.as_str(),
+                modifiers,
+                repeated,
+                window,
+                cx,
+            );
+            consume_keystroke(window, cx);
+            return;
+        }
+        if self.settings_modal_active() {
+            if self.focused_editor_is_composing(window, cx) {
+                self.suppress_composing_keydown.set(true);
+                return;
+            }
+            self.intercept_settings_modal_keystroke(event, modifiers, repeated, window, cx);
+            return;
+        }
+        if self.intercept_clipboard_delete_keystroke(event, modifiers, repeated, window, cx) {
+            return;
+        }
+        if self.shortcuts.recording.is_some() {
+            self.dispatch_key_and_consume(event, modifiers, repeated, window, cx);
+            return;
+        }
+        if self.focused_editor_is_composing(window, cx) {
+            self.suppress_composing_keydown.set(true);
+            return;
+        }
+        if self.dialog_owns_keyboard() {
+            let input = build_key_input(event, modifiers, repeated);
+            self.handle_overlay_keys(&input, window, cx);
+            consume_keystroke(window, cx);
+            return;
+        }
+        let popup_menu_open = event
+            .context_stack
+            .iter()
+            .any(|context| context.contains("PopupMenu"));
+        if !popup_menu_open
+            && self.reveal_compact_home_for_key(
+                event.keystroke.key.as_str(),
+                modifiers,
+                repeated,
+                cx,
+            )
+        {
+            consume_keystroke(window, cx);
+            return;
+        }
+        let (character_input, printable_typing) = Self::classify_character_input(event, modifiers);
         let decision = key_router::route_key(
             key_router::KeyRoutingContext {
                 screen: self.screen,
                 input_mode: self.input_mode,
-                home_tools_visible: self.home_tools_visible(),
-                home_region: self.home_state.region,
                 home_overlay: (&self.home_state.overlay).into(),
                 root_navigation_open: self.root_navigation_open,
                 object_actions_active: self.model.object_actions_active,
@@ -376,8 +367,6 @@ impl LauncherView {
                 editor_focused: self.active_editor_focused(window, cx),
                 editor_composing: false,
                 has_scope_bar: self.has_scope_bar(),
-                has_pinned_tool_active: active_pinned,
-                empty_action: self.launcher_empty_action(),
                 has_search_files_shortcut: self.can_search_launcher_query_in_files(),
             },
             key_router::RoutedKeyEvent {
@@ -440,6 +429,13 @@ impl LauncherView {
         if self.screen == Screen::Settings
             && !self.preview.open
             && event.keystroke.key.eq_ignore_ascii_case("escape")
+        {
+            self.dispatch_key_and_consume(event, modifiers, repeated, window, cx);
+            return;
+        }
+        if self.screen == Screen::WebPackages
+            && !self.dialog_owns_keyboard()
+            && is_scope_tab_shortcut(event.keystroke.key.as_str(), modifiers)
         {
             self.dispatch_key_and_consume(event, modifiers, repeated, window, cx);
             return;

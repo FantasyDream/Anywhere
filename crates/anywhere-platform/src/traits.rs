@@ -99,13 +99,7 @@ pub trait ContextReader: Send + Sync {
     }
 
     /// Selected files/directories, independent of the file manager's identity.
-    fn selected_file_paths(&self, application: &ApplicationInfo) -> Result<Vec<PathBuf>> {
-        self.finder_selected_paths(application)
-    }
-
-    /// Legacy adapter hook retained for callers; new adapters implement
-    /// [`Self::selected_file_paths`].
-    fn finder_selected_paths(&self, _application: &ApplicationInfo) -> Result<Vec<PathBuf>> {
+    fn selected_file_paths(&self, _application: &ApplicationInfo) -> Result<Vec<PathBuf>> {
         Ok(Vec::new())
     }
 
@@ -182,17 +176,12 @@ pub trait FileSearchHost: Send + Sync {
 
     /// Engines this platform adapter supports, in display order.
     fn supported_file_search_engines(&self) -> &'static [FileSearchEngine] {
-        &[
-            FileSearchEngine::SystemIndex,
-            FileSearchEngine::Ripgrep,
-            FileSearchEngine::Combined,
-            FileSearchEngine::DirectScan,
-        ]
+        &[FileSearchEngine::Lightfind, FileSearchEngine::Ripgrep]
     }
 
     /// Recommended default engine for this platform adapter.
     fn default_file_search_engine(&self) -> FileSearchEngine {
-        FileSearchEngine::SystemIndex
+        FileSearchEngine::Lightfind
     }
 
     /// Unified provisional filename query across platform-native indexes and scanners.
@@ -206,24 +195,28 @@ pub trait FileSearchHost: Send + Sync {
         options: &FileSearchOptions,
         cancelled: &(dyn Fn() -> bool + Sync),
     ) -> Result<FileIndexResults> {
-        if options.engine == FileSearchEngine::DirectScan || roots.is_empty() || cancelled() {
+        if roots.is_empty() || cancelled() {
             return Ok(FileIndexResults::default());
         }
-        if options.engine == FileSearchEngine::Ripgrep {
-            let request = file_search::FileSearchQuery {
-                text: query,
-                roots,
-                limit: file_search::PROVISIONAL_LIMIT,
-                options,
-                timeout: std::time::Duration::from_secs(2),
-            };
-            return file_search::FileSearchBackend::search(
+        let request = file_search::FileSearchQuery {
+            text: query,
+            roots,
+            limit: file_search::PROVISIONAL_LIMIT,
+            options,
+            timeout: std::time::Duration::from_secs(2),
+        };
+        match options.engine {
+            FileSearchEngine::Lightfind => file_search::FileSearchBackend::search(
+                crate::LightfindBackend::global(),
+                &request,
+                cancelled,
+            ),
+            FileSearchEngine::Ripgrep => file_search::FileSearchBackend::search(
                 &file_search::RipgrepBackend,
                 &request,
                 cancelled,
-            );
+            ),
         }
-        bail!("file search is not supported on this platform")
     }
 }
 

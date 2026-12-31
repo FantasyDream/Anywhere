@@ -24,6 +24,8 @@ impl LauncherView {
             .unwrap_or(BrowserWorkbenchMode::Tabs);
         self.browser.model.begin_open(browser, mode);
         self.browser.clear_input(window, cx);
+        self.browser
+            .set_placeholder(self.browser_search_placeholder(), window, cx);
         self.open_screen(Screen::BrowserWorkbench, window, cx);
         if let Some(live) = &self.live {
             match live.open_browser_session() {
@@ -80,6 +82,15 @@ impl LauncherView {
         cx: &mut Context<Self>,
     ) {
         if self.browser.model.set_mode(mode) {
+            let placeholder = self.browser_search_placeholder();
+            let window_handle = self.window_handle;
+            if let Some(editor) = self.browser.editor().cloned() {
+                let _ = cx.update_window(window_handle, |_, window, cx| {
+                    editor.update(cx, |input, cx| {
+                        input.set_placeholder(placeholder, window, cx);
+                    });
+                });
+            }
             self.request_browser_query(cx);
             cx.notify();
         }
@@ -197,7 +208,15 @@ impl LauncherView {
         };
         self.browser.model.close_actions();
         if action == BrowserRowAction::CloseTab {
-            self.browser.model.close_confirmation = Some(item);
+            self.browser.model.close_confirmation = Some(super::model::BrowserClosePrompt {
+                item,
+                buttons: [cx.focus_handle(), cx.focus_handle()],
+            });
+            self.defer_on_window(cx, |this, window, cx| {
+                if let Some(prompt) = &this.browser.model.close_confirmation {
+                    prompt.buttons[0].focus(window, cx);
+                }
+            });
             cx.notify();
             return;
         }
@@ -225,9 +244,11 @@ impl LauncherView {
     }
 
     pub(in crate::launcher::view) fn confirm_close_browser_tab(&mut self, cx: &mut Context<Self>) {
-        let Some(item) = self.browser.model.close_confirmation.take() else {
+        let Some(prompt) = self.browser.model.close_confirmation.take() else {
             return;
         };
+        self.restore_browser_search_focus(cx);
+        let item = prompt.item;
         let (Some(live), Some(target)) = (self.live.clone(), item.tab_target) else {
             cx.notify();
             return;
@@ -239,8 +260,17 @@ impl LauncherView {
 
     pub(in crate::launcher::view) fn cancel_close_browser_tab(&mut self, cx: &mut Context<Self>) {
         if self.browser.model.close_confirmation.take().is_some() {
+            self.restore_browser_search_focus(cx);
             cx.notify();
         }
+    }
+
+    fn restore_browser_search_focus(&self, cx: &mut Context<Self>) {
+        self.defer_on_window(cx, |this, window, cx| {
+            if this.screen == Screen::BrowserWorkbench && !this.page_actions_visible() {
+                this.focus_page_editor(window, cx);
+            }
+        });
     }
 
     fn poll_browser_action(
@@ -309,12 +339,11 @@ impl LauncherView {
             return KeyFlow::Continue;
         }
         if self.browser.model.close_confirmation.is_some() {
-            match input.key {
-                "enter" | "return" => self.confirm_close_browser_tab(cx),
-                "escape" => self.cancel_close_browser_tab(cx),
-                _ => {}
+            if input.key == "escape" {
+                self.cancel_close_browser_tab(cx);
+                return KeyFlow::Handled;
             }
-            return KeyFlow::Handled;
+            return KeyFlow::Continue;
         }
         if !self.browser.model.actions_open {
             return KeyFlow::Continue;

@@ -1,29 +1,5 @@
 use super::*;
 
-#[cfg(feature = "legacy-webview")]
-#[test]
-fn web_acknowledgements_require_the_current_request_and_success_shape() {
-    let request = serde_json::json!({"method":"lifecycle.ready","requestId":"current"});
-    let accepted = serde_json::json!({"requestId":"current","result":{"value":null}});
-    assert_eq!(
-        accepted_web_acknowledgement_values(&request, &accepted).as_deref(),
-        Some("lifecycle.ready")
-    );
-    for reply in [
-        serde_json::json!({"requestId":"old","result":{"value":null}}),
-        serde_json::json!({"requestId":"current","result":{"value":true}}),
-        serde_json::json!({"requestId":"current","result":{"value":null,"extra":true}}),
-        serde_json::json!({"requestId":"current","result":{"value":null},"error":{}}),
-    ] {
-        assert!(accepted_web_acknowledgement_values(&request, &reply).is_none());
-    }
-    assert!(accepted_web_acknowledgement_values(
-        &serde_json::json!({"method":"storage.get","requestId":"current"}),
-        &accepted,
-    )
-    .is_none());
-}
-
 #[gpui_kit::test]
 fn action_picker_contains_tab_focus_and_matches_localized_titles(cx: &mut TestAppContext) {
     let (window, view) = open_view(cx);

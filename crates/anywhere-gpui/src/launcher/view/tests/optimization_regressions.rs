@@ -370,20 +370,64 @@ fn a_disabled_menu_row_does_not_open_the_selected_menu_or_dismiss_a_notice(
 }
 
 #[gpui_kit::test]
+fn file_results_include_the_filename_in_the_accessible_path(cx: &mut TestAppContext) {
+    let (_, view) = open_view(cx);
+    update_view(cx, &view, |view, _| {
+        let mut row = file_row("one", "同名文件.pdf");
+        for parent in ["fixtures", "fixtures/archive"] {
+            row.subtitle = Some(parent.into());
+            let display = candidate_row::candidate_row_display(
+                &mut view.icons.cache,
+                &row,
+                Screen::FileSearch,
+                false,
+                false,
+            );
+            let expected = std::path::Path::new(parent).join(row.title.as_ref());
+            assert_eq!(display.raw_subtitle_tooltip.as_deref(), expected.to_str());
+            assert!(display
+                .display_subtitle
+                .as_deref()
+                .unwrap()
+                .ends_with("同名文件.pdf"));
+            assert!(display.source_label.is_none());
+        }
+        row.enabled = false;
+        row.subtitle = Some("Unavailable".into());
+        let display = candidate_row::candidate_row_display(
+            &mut view.icons.cache,
+            &row,
+            Screen::FileSearch,
+            false,
+            false,
+        );
+        assert_eq!(display.display_subtitle.as_deref(), Some("Unavailable"));
+    });
+}
+
+#[gpui_kit::test]
 fn file_filter_reflows_and_rows_grow_with_reading_size(cx: &mut TestAppContext) {
     let (window, view) = open_view(cx);
     update_view(cx, &view, |view, cx| {
         view.screen = Screen::FileSearch;
-        view.model.rows = vec![file_row("one", "同名文件.pdf")].into();
+        let mut row = file_row("one", "同名文件.pdf");
+        row.subtitle = Some("/fixtures".into());
+        view.model.rows = vec![row].into();
         view.file_search.browsing = true;
         cx.notify();
     });
-    for width in [519., 520., 521.] {
+    for width in [519., 520., 521., 874.] {
         sync_test_viewport(cx, window, gpui_kit::size(px(width), px(500.)));
         update_window(cx, window, |window, _| {
             let header = window.find("file-search-header").bounds();
             let filter = window.find("file-search-controls").bounds();
             assert_eq!(filter.top() >= header.bottom(), width < 520.);
+            let title = window.find("candidate-0-title").bounds();
+            let location = window.find("candidate-0-subtitle").bounds();
+            assert!(location.size.width > px(0.));
+            assert!(location.top() >= title.bottom());
+            assert_eq!(location.left(), title.left());
+            assert!(location.right() <= window.find("candidate-0-preview").bounds().left());
         });
     }
     update_view(cx, &view, |view, cx| {
@@ -394,10 +438,10 @@ fn file_filter_reflows_and_rows_grow_with_reading_size(cx: &mut TestAppContext) 
     update_window(cx, window, |window, _| {
         let row = window.find("candidate-0").bounds();
         let title = window.find("candidate-0-title").bounds();
-        let primary = window.find("candidate-0-primary").bounds();
-        assert_eq!(row.size.height, px(73.));
-        assert!(title.right() <= primary.left());
-        assert!(primary.right() <= window.viewport_size().width);
+        let preview = window.find("candidate-0-preview").bounds();
+        assert_eq!(row.size.height, px(70.));
+        assert!(title.right() <= preview.left());
+        assert!(preview.right() <= window.viewport_size().width);
     });
 }
 
@@ -491,8 +535,8 @@ fn shelf_rows_keep_two_action_buttons_and_delete_modal_traps_focus(cx: &mut Test
     });
     sync_test_viewport(cx, window, gpui_kit::size(px(480.), px(520.)));
     update_window(cx, window, |window, cx| {
-        assert!(window.try_find("shelf-more-1").is_some());
-        assert!(window.try_find("shelf-copy-1").is_some());
+        assert!(window.try_find("shelf-actions-1").is_some());
+        assert!(window.try_find("clipboard-shelf-footer").is_none());
         assert!(window.try_find("shelf-preview-1").is_none());
         view.update(cx, |view, cx| {
             view.request_delete_clipboard_item(1, cx);

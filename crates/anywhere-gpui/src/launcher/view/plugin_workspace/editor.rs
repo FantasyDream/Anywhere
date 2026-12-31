@@ -28,9 +28,15 @@ impl LauncherView {
         }
         let locale = self.locale;
         let sync_guard = self.plugin_workspace.sync_guard.clone();
-        let source = cx.new(|cx| TextareaState::new(window, cx).placeholder(l10n::input(locale)));
-        let output = cx.new(|cx| TextareaState::new(window, cx).placeholder(l10n::output(locale)));
-        let formula = cx.new(|cx| InputState::new(window, cx).placeholder(l10n::input(locale)));
+        let source = cx.new(|cx| {
+            TextareaState::new(window, cx).placeholder(l10n::workspace_input_placeholder(locale))
+        });
+        let output = cx.new(|cx| {
+            TextareaState::new(window, cx).placeholder(l10n::workspace_output_placeholder(locale))
+        });
+        let formula = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(l10n::workspace_formula_placeholder(locale))
+        });
         let composition_seen = std::rc::Rc::new(std::cell::Cell::new(false));
 
         let source_guard = sync_guard.clone();
@@ -498,13 +504,13 @@ impl LauncherView {
             let output = controls.output.clone();
             let formula = controls.formula.clone();
             source.update(cx, |state, cx| {
-                state.set_placeholder(l10n::input(locale), window, cx)
+                state.set_placeholder(l10n::workspace_input_placeholder(locale), window, cx)
             });
             output.update(cx, |state, cx| {
-                state.set_placeholder(l10n::output(locale), window, cx)
+                state.set_placeholder(l10n::workspace_output_placeholder(locale), window, cx)
             });
             formula.update(cx, |state, cx| {
-                state.set_placeholder(l10n::input(locale), window, cx)
+                state.set_placeholder(l10n::workspace_formula_placeholder(locale), window, cx)
             });
         }
     }
@@ -518,6 +524,8 @@ fn text_decorations(decorations: Vec<adapter::Decoration>) -> Vec<TextDecoration
                 decoration.range,
                 HighlightStyle {
                     color: Some(token_color(decoration.kind)),
+                    font_weight: matches!(decoration.kind, NativeTokenKind::Key)
+                        .then_some(gpui_kit::FontWeight::SEMIBOLD),
                     ..Default::default()
                 },
             )
@@ -527,10 +535,8 @@ fn text_decorations(decorations: Vec<adapter::Decoration>) -> Vec<TextDecoration
 
 fn token_color(kind: NativeTokenKind) -> gpui_kit::Hsla {
     match kind {
-        NativeTokenKind::Key => theme::icon_blue(),
-        NativeTokenKind::String => theme::icon_green(),
-        NativeTokenKind::Number => theme::icon_amber(),
-        NativeTokenKind::Boolean => theme::icon_purple(),
-        NativeTokenKind::Null => theme::icon_coral(),
+        NativeTokenKind::Key | NativeTokenKind::Number => theme::primary(),
+        NativeTokenKind::String => theme::secondary(),
+        NativeTokenKind::Boolean | NativeTokenKind::Null => theme::muted(),
     }
 }

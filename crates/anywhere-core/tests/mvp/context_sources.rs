@@ -124,7 +124,7 @@ impl ContextReader for ContextPlatform {
     fn file_selection_supported(&self, application: &ApplicationInfo) -> bool {
         application.bundle_id == "com.apple.finder" || application.bundle_id == "test.file-manager"
     }
-    fn finder_selected_paths(&self, _: &ApplicationInfo) -> Result<Vec<PathBuf>> {
+    fn selected_file_paths(&self, _: &ApplicationInfo) -> Result<Vec<PathBuf>> {
         self.check_capture(ContextSource::FinderSelection)?;
         Ok(self.finder_paths.clone())
     }

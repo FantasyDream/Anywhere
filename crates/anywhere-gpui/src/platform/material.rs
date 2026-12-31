@@ -95,6 +95,23 @@ pub(crate) fn window_background_appearance(opaque: bool) -> gpui_kit::WindowBack
     }
 }
 
+/// Opaque always wins. Only a successfully mounted native backdrop can
+/// replace GPUI blur, and a failed mount must never expose a bare desktop.
+#[cfg(any(target_os = "macos", test))]
+pub(super) fn renderer_background(
+    requested: gpui_kit::WindowBackgroundAppearance,
+    sync_glass: impl FnOnce(bool) -> bool,
+) -> gpui_kit::WindowBackgroundAppearance {
+    use gpui_kit::WindowBackgroundAppearance as Background;
+    let enabled = requested == Background::Blurred;
+    let attached = sync_glass(enabled);
+    if enabled && attached {
+        Background::Transparent
+    } else {
+        requested
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct NativeSurfaces {
     pub(crate) window: u32,
@@ -498,6 +515,27 @@ mod tests {
                 assert_eq!(accessibility.mode, WindowMaterialMode::Opaque);
             }
         }
+    }
+
+    #[test]
+    fn native_glass_replaces_blur_only_when_attached_and_detaches_for_accessibility() {
+        use gpui_kit::WindowBackgroundAppearance as Background;
+        let mut transitions = Vec::new();
+        for (requested, attached, expected) in [
+            (Background::Blurred, false, Background::Blurred),
+            (Background::Blurred, true, Background::Transparent),
+            (Background::Opaque, false, Background::Opaque),
+            (Background::Blurred, true, Background::Transparent),
+        ] {
+            assert_eq!(
+                renderer_background(requested, |enabled| {
+                    transitions.push(enabled);
+                    attached
+                }),
+                expected
+            );
+        }
+        assert_eq!(transitions, [true, true, false, true]);
     }
 
     #[test]

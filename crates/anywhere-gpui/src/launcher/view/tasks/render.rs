@@ -70,11 +70,25 @@ fn render_task_status_strip(
         })
 }
 
-fn directory_display(directory: &str) -> &str {
-    directory
-        .split(['/', '\\'])
-        .rfind(|part| !part.is_empty())
-        .unwrap_or(directory)
+fn task_status_mark(
+    status: anywhere_protocol::ExecutionSessionStatus,
+    selected: bool,
+    scale: f32,
+) -> AnyElement {
+    let (status_color, icon) = task_status_style(status);
+    let color = if selected {
+        theme::result_ink(true)
+    } else {
+        status_color
+    };
+    if status.is_active() {
+        Spinner::new().xsmall().color(color).into_any_element()
+    } else {
+        Icon::new(icon)
+            .size(px(metrics::CAPTION_SIZE * scale))
+            .text_color(color)
+            .into_any_element()
+    }
 }
 
 impl LauncherView {
@@ -102,8 +116,13 @@ impl LauncherView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let locale = self.locale;
-        let panel = (self.tasks.model.tool_options_open
-            || (self.tasks.model.task_actions_open && self.tasks.model.detail.is_some()))
+        let stop_confirmation = self.tasks.model.stop_confirmation.clone();
+        if stop_confirmation.is_some() {
+            self.capture_stop_confirmation_return_focus(window, cx);
+        }
+        let panel = (stop_confirmation.is_none()
+            && (self.tasks.model.tool_options_open
+                || (self.tasks.model.task_actions_open && self.tasks.model.detail.is_some())))
         .then(|| self.render_tasks_candidates(locale, cx));
         let indices = self.tasks.model.visible_indices();
         let visible_count = indices.len();
@@ -125,7 +144,6 @@ impl LauncherView {
         let sidebar_rows = self.render_scrollable_uniform_list(
             "task-list",
             visible_count,
-            metrics::SPACE_SM,
             &self.tasks.scroll,
             cx,
             move |this, position, cx| this.render_task_list_row(indices[position], cx),
@@ -133,7 +151,7 @@ impl LauncherView {
 
         let narrow = self.tasks_is_narrow(window);
         let sidebar = self
-            .render_tasks_sidebar(window, locale, visible_count, sidebar_rows)
+            .render_tasks_sidebar(window, locale, sidebar_rows)
             .when(narrow, |sidebar| sidebar.w_full().flex_1().min_h_0());
         let detail_visible = !self.tasks.model.rows.is_empty()
             && visible_count > 0
@@ -283,17 +301,101 @@ impl LauncherView {
             .when_some(panel, |page, panel| {
                 page.child(self.render_action_overlay(panel, cx))
             })
+            .when_some(stop_confirmation, |page, confirmation| {
+                page.child(self.render_stop_task_confirmation(&confirmation, cx))
+            })
             .into_any_element()
+    }
+
+    fn render_stop_task_confirmation(
+        &self,
+        confirmation: &StopTaskConfirmation,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let locale = self.locale;
+        let scale = self.reading_scale();
+        let target = crate::launcher::presentation::readable_extended_path(&confirmation.target)
+            .unwrap_or_else(|| confirmation.target.clone());
+        let task_title = SharedString::from(confirmation.title.clone());
+        let target_text = SharedString::from(target);
+        let extra = div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(metrics::SPACE_XS))
+            .child(
+                div()
+                    .id("task-stop-confirmation-title")
+                    .truncate()
+                    .body_text_scaled(scale)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme::primary())
+                    .tooltip(components::text_tooltip(task_title.clone()))
+                    .child(task_title),
+            )
+            .child(
+                div()
+                    .id("task-stop-confirmation-target")
+                    .truncate()
+                    .caption_text_scaled(scale)
+                    .text_color(theme::secondary())
+                    .tooltip(components::text_tooltip(target_text.clone()))
+                    .child(target_text),
+            )
+            .into_any_element();
+        let (cancel_focus, confirm_focus) = match &self.tasks.controls.stop_confirm_focus {
+            Some(focus) => (Some(&focus.cancel), Some(&focus.confirm)),
+            None => (None, None),
+        };
+        let stop_selected =
+            self.tasks.model.stop_confirmation_choice == StopConfirmationChoice::Stop;
+        let cancel = Button::new("task-stop-cancel")
+            .secondary()
+            .rounded(px(metrics::PILL_RADIUS))
+            .when_some(cancel_focus, |button, focus| button.track_focus(focus))
+            .selected(!stop_selected)
+            .accessibility_label(l10n::cancel(locale))
+            .label(l10n::cancel(locale))
+            .child(components::keycap_scaled("Esc", scale))
+            .on_click(cx.listener(|this, _, _, cx| this.cancel_stop_execution(cx)));
+        let confirm = Button::new("task-stop-confirm")
+            .danger()
+            .rounded(px(metrics::PILL_RADIUS))
+            .border(px(metrics::CONTROL_BORDER_WIDTH))
+            .border_color(theme::danger())
+            .when_some(confirm_focus, |button, focus| button.track_focus(focus))
+            .selected(stop_selected)
+            .accessibility_label(l10n::stop(locale))
+            .label(l10n::stop(locale))
+            .on_click(cx.listener(|this, _, _, cx| this.confirm_stop_execution(cx)));
+        let actions = div()
+            .px(px(metrics::SPACE_LG))
+            .py(px(metrics::SPACE_MD))
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(metrics::SPACE_SM))
+            .child(components::dialog_navigation_hint(locale, scale))
+            .child(cancel)
+            .child(confirm);
+        components::modal_shell_scaled(
+            "task-stop-confirmation",
+            IconName::CirclePause,
+            theme::danger(),
+            l10n::stop(locale),
+            String::new(),
+            Some(extra),
+            actions,
+            scale,
+        )
     }
 
     fn render_tasks_sidebar(
         &self,
         window: &Window,
         locale: Locale,
-        visible_count: usize,
         sidebar_rows: impl IntoElement,
     ) -> Div {
-        let scale = self.reading_scale();
         div()
             .w(px(self.tasks_sidebar_width(window)))
             .h_full()
@@ -314,18 +416,6 @@ impl LauncherView {
                         )),
                 )
             })
-            .child(
-                div()
-                    .px(px(metrics::SPACE_LG))
-                    .pt(px(metrics::SPACE_XS))
-                    .pb(px(metrics::CONTROL_PADDING_X))
-                    .flex()
-                    .items_center()
-                    .caption_text_scaled(scale)
-                    .text_color(theme::muted())
-                    .child(div().flex_1().child(l10n::tasks(locale)))
-                    .child(visible_count.to_string()),
-            )
             .child(sidebar_rows)
     }
 
@@ -392,6 +482,9 @@ impl LauncherView {
                                 element.child(
                                     Button::new("stop-execution")
                                         .danger()
+                                        .rounded(px(metrics::PILL_RADIUS))
+                                        .border(px(metrics::CONTROL_BORDER_WIDTH))
+                                        .border_color(theme::danger())
                                         .label(if row.status
                                             == anywhere_protocol::ExecutionSessionStatus::Stopping
                                         {
@@ -591,17 +684,11 @@ impl LauncherView {
         div()
             .flex_1()
             .min_h_0()
-            .mx(px(metrics::SPACE_XL))
-            .mb(px(metrics::SPACE_LG))
             .flex()
             .flex_col()
             .overflow_hidden()
-            .rounded(px(metrics::CONTROL_RADIUS))
             .bg(theme::editor_surface())
-            .border(px(metrics::FIELD_BORDER_WIDTH))
-            .border_color(theme::border())
             .child(header)
-            .child(div().h(px(metrics::DIVIDER_WIDTH)).bg(theme::divider()))
             .child(
                 div()
                     .flex_1()
@@ -774,29 +861,20 @@ impl LauncherView {
         let locale = self.locale;
         let row = self.tasks.model.rows[index].clone();
         let selected = self.tasks.model.selected == index;
-        let (status_color, _) = task_status_style(row.status);
-        let status_color = if selected {
-            theme::result_ink(true)
-        } else {
-            status_color
-        };
-        let status_strip = render_task_status_strip(
-            &row,
-            locale,
-            status_color,
-            theme::result_detail_ink(selected),
-            metrics::SPACE_SM,
-            scale,
-        );
-        let element = div()
-            .id(SharedString::from(format!("execution-row-{index}")))
-            .role(gpui_kit::Role::ListBoxOption)
-            .aria_label(row.title.clone())
-            .aria_selected(selected)
-            .h(px(metrics::TASK_CARD_HEIGHT * scale))
-            .flex_shrink_0()
-            .pb(px(metrics::SPACE_XS))
-            .cursor_pointer()
+        let row_id = format!("execution-row-{index}");
+        let title = SharedString::from(row.title.clone());
+        let status = task_status_label(row.status, locale);
+        let aria_label = SharedString::from(format!("{} · {status}", row.title));
+        let mark = task_status_mark(row.status, selected, scale);
+        components::ListRow::new(row_id)
+            .density(components::RowDensity::Compact)
+            .text_scale(scale)
+            .selected(selected)
+            .aria_label(aria_label)
+            .leading(mark)
+            .title(title.clone())
+            .title_tooltip(title)
+            .build()
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.tasks.controls.show_narrow_detail = true;
                 if this.tasks.model.follow_output {
@@ -805,45 +883,8 @@ impl LauncherView {
                 this.select_task_row(index, window, cx);
                 cx.notify();
             }))
-            .child(
-                div()
-                    .h_full()
-                    .px(px(metrics::ROW_PADDING_X))
-                    .py(px(metrics::SPACE_SM))
-                    .flex()
-                    .items_center()
-                    .result_row(selected, true)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .stack_vertical(metrics::SPACE_XS)
-                            .child(
-                                div()
-                                    .id(SharedString::from(format!("execution-title-{index}")))
-                                    .truncate()
-                                    .body_text_scaled(scale)
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(theme::result_ink(selected))
-                                    .tooltip(components::text_tooltip(row.title.clone()))
-                                    .child(row.title),
-                            )
-                            .child(
-                                div()
-                                    .id(SharedString::from(format!("execution-directory-{index}")))
-                                    .truncate()
-                                    .text_size(px(metrics::LABEL_SIZE * scale))
-                                    .line_height(px(metrics::LABEL_SIZE
-                                        * metrics::BODY_LINE_HEIGHT
-                                        * scale))
-                                    .text_color(theme::result_detail_ink(selected))
-                                    .tooltip(components::text_tooltip(row.directory.clone()))
-                                    .child(directory_display(&row.directory).to_owned()),
-                            )
-                            .child(status_strip),
-                    ),
-            );
-        element.into_any_element()
+            .test_support()
+            .into_any_element()
     }
 
     fn render_tasks_toolbar(
@@ -860,7 +901,7 @@ impl LauncherView {
             .h(px(metrics::ICON_BUTTON_SIZE))
             .px(px(metrics::SPACE_SM))
             .row_centered(metrics::SPACE_XS)
-            .rounded(px(metrics::CONTROL_RADIUS))
+            .rounded(px(metrics::PILL_RADIUS))
             .hover(|style| style.bg(theme::hover()))
             .cursor_pointer()
             .on_click(cx.listener(|this, _, window, cx| {
@@ -880,12 +921,17 @@ impl LauncherView {
                     .caption_text_scaled(self.reading_scale())
                     .text_color(theme::muted())
                     .child(l10n::tool_options(locale)),
-            );
+            )
+            .child(components::keycap_scaled(
+                crate::platform::primary_shortcut_label("K"),
+                self.reading_scale(),
+            ));
         div()
             .debug_selector(|| "tasks-toolbar".into())
             .relative()
             .px(px(metrics::SPACE_XL))
-            .py(px(metrics::CONTROL_PADDING_X))
+            .pt(px(metrics::SPACE_XS))
+            .pb(px(metrics::SPACE_SM))
             .row_centered(metrics::CONTROL_PADDING_X)
             .child(
                 div()

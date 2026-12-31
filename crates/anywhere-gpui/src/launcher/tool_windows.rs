@@ -75,9 +75,8 @@ impl ToolWindowView {
         register_tool_window_close(&launcher, window, cx);
         let launcher_observation = cx.observe(&launcher, |_, _, cx| cx.notify());
         let events = cx.subscribe(&launcher, move |_, tool, event: &LauncherEvent, cx| {
-            if matches!(event, LauncherEvent::WebViewEscapeRequested) {
-                tool.update(cx, |view, cx| view.defer_tool_escape(cx));
-            } else if matches!(
+            let _ = tool;
+            if matches!(
                 event,
                 LauncherEvent::OpenTasks(_)
                     | LauncherEvent::OpenClipboardShelf

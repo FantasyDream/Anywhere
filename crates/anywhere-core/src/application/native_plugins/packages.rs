@@ -781,6 +781,7 @@ fn same_permission(old: &NativePermission, new: &NativePermission) -> bool {
             NativePermission::ContextRead { types: old },
             NativePermission::ContextRead { types: new },
         )
+        | (NativePermission::Https { domains: old }, NativePermission::Https { domains: new })
         | (
             NativePermission::LocalStorage { keys: old },
             NativePermission::LocalStorage { keys: new },

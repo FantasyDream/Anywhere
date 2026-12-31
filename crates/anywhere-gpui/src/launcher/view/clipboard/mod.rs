@@ -17,6 +17,7 @@ use gpui_kit::UniformListScrollHandle;
 #[derive(Default)]
 pub(super) struct ClipboardControls {
     pub(super) shelf_scroll: UniformListScrollHandle,
+    rendered_thumbnail: Option<Arc<gpui_kit::RenderImage>>,
     pub(super) inspector_scroll: ScrollHandle,
     pub(super) inspector: Option<state::ClipboardInspector>,
     pub(super) confirmation: Option<ClipboardConfirmation>,
@@ -28,6 +29,23 @@ pub(super) struct ClipboardControls {
     pub(super) suppress_next_input_change: bool,
     pub(super) pending_return_restore: Option<WorkspaceReturnOrigin>,
     _input_edits: Option<Subscription>,
+}
+
+impl ClipboardControls {
+    pub(super) fn sync_thumbnail_atlas(&mut self, window: &mut Window) {
+        let current = self
+            .inspector
+            .as_ref()
+            .and_then(|state| state.thumbnail.as_ref())
+            .map(|thumb| &thumb.image);
+        if let Some(previous) = self.rendered_thumbnail.as_ref() {
+            if current.is_some_and(|image| Arc::ptr_eq(image, previous)) {
+                return;
+            }
+            let _ = window.drop_image(previous.clone());
+        }
+        self.rendered_thumbnail = current.cloned();
+    }
 }
 
 impl SearchTool<ClipboardPageModel, ClipboardControls> {

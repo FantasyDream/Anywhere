@@ -26,8 +26,7 @@ const maxAsset = 16 * MiB;
 const maxArchive = 20 * MiB;
 const maxExpanded = 80 * MiB;
 const maxEntries = 2000;
-const extensions =
-  /\.(html?|m?js|css|json|txt|md|png|jpe?g|gif|webp|ico|svg|woff2?|ttf|otf|map)$/;
+const extensions = /\.(m?js|json|txt|md|png|jpe?g|gif|webp|ico|svg|map)$/;
 const caseFold = JSON.parse(
   await readFile(new URL('./unicode-case-fold.json', import.meta.url), 'utf8'),
 );

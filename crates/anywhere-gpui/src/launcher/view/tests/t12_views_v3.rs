@@ -213,31 +213,31 @@ fn v3_t13_webview_disabled_by_default_and_native_screens_create_zero_webviews(
         render_and_update(cx, window, |_, _| {});
     }
 
-    #[cfg(not(feature = "legacy-webview"))]
     {
         assert_eq!(
             crate::launcher::view::observability::webview_creation_count(),
             0
         );
-        update_view_in_window(cx, window, &view, |view, cx, _| {
+        update_view_in_window(cx, window, &view, |view, cx, window| {
             view.presence.presented = true;
-            view.screen = Screen::WebTool;
-            view.web_surface.document = Some(crate::host::WebDocument {
-                handle: "doc-disabled".into(),
-                origin: "anywhere-plugin://0000000000000000000000000000000000000000000000000000000000000000.plugin.local".into(),
-                entry: "index.html".into(),
-                title: "Legacy Tool".into(),
-                builtin: false,
-            });
-            cx.notify();
+            view.open_action_destination(
+                anywhere_protocol::HostView::WebPlugin {
+                    invocation_id: "doc-disabled".into(),
+                },
+                window,
+                cx,
+            );
         });
         render_and_update(cx, window, |_, _| {});
         read_view(cx, &view, |view, _| {
+            assert_eq!(view.screen, Screen::UnsupportedTool);
             assert_eq!(
-                view.web_surface.error.as_deref(),
+                view.web_surface
+                    .unsupported_tool
+                    .as_ref()
+                    .map(|(_, detail)| detail.as_str()),
                 Some(l10n::web_host_disabled_notice(Locale::En).as_str())
             );
-            assert!(!view.web_surface.has_web_view());
         });
         assert_eq!(
             crate::launcher::view::observability::webview_creation_count(),
@@ -366,25 +366,30 @@ fn v3_reading_surfaces_paint_sidebar_and_content_backgrounds(cx: &mut TestAppCon
         assert!(quads.iter().any(|quad| quad.background == editor_bg));
     });
 
-    // Clipboard paints content_surface inspector shell and editor_surface preview scroll body.
+    // Only code gets a separate editor surface inside the clipboard inspector.
     update_view_in_window(cx, window, &view, |view, cx, window| {
         view.open_screen(Screen::Clipboard, window, cx);
-        view.clipboard
-            .model
-            .apply(clipboard::clipboard_snapshot(&[1]));
-        view.clipboard.model.browsing = true;
-        view.clipboard.model.selected = 0;
-        cx.notify();
     });
-    update_window(cx, window, |_, cx| {
-        probe.update(cx, |_, cx| cx.notify());
-    });
-    sync_test_viewport(cx, window, gpui_kit::size(px(922.), px(660.)));
-    render_and_update(cx, window, |window, _cx| {
-        let quads = window.painted_quads();
-        assert!(quads.iter().any(|quad| quad.background == content_bg));
-        assert!(quads.iter().any(|quad| quad.background == editor_bg));
-    });
+    for (summary, code) in [("plain preview", false), ("[\n    1\n]", true)] {
+        update_view(cx, &view, |view, cx| {
+            let mut snapshot = clipboard::clipboard_snapshot(&[1]);
+            snapshot.items[0].summary = summary.into();
+            view.clipboard.model.apply(snapshot);
+            view.clipboard.model.browsing = true;
+            view.clipboard.model.selected = 0;
+            cx.notify();
+        });
+        update_window(cx, window, |_, cx| {
+            probe.update(cx, |_, cx| cx.notify());
+        });
+        sync_test_viewport(cx, window, gpui_kit::size(px(922.), px(660.)));
+        render_and_update(cx, window, |window, _cx| {
+            assert!(window.try_find("clipboard-inspector-scroll").is_some());
+            let quads = window.painted_quads();
+            assert!(quads.iter().any(|quad| quad.background == content_bg));
+            assert_eq!(quads.iter().any(|quad| quad.background == editor_bg), code);
+        });
+    }
 }
 
 #[gpui_kit::test]

@@ -41,7 +41,9 @@ fn import_approves_exact_snapshot_persists_and_serves_only_verified_assets() {
     store.approve(&app, &review.token).unwrap();
     assert!(store.approve(&app, &review.token).is_err());
     assert_eq!(
-        store.resource(package.digest(), "index.html").unwrap(),
+        store
+            .resource(package.digest(), "dist/background.js")
+            .unwrap(),
         b"<p>old</p>"
     );
     assert!(store
@@ -51,13 +53,19 @@ fn import_approves_exact_snapshot_persists_and_serves_only_verified_assets() {
     let mut store = open_store(location.clone(), &app);
     assert_eq!(store.statuses().len(), 1);
     fs::write(
-        location.join(package.digest()).join("assets/index.html"),
+        location
+            .join(package.digest())
+            .join("assets/dist/background.js"),
         b"tampered",
     )
     .unwrap();
-    assert!(store.resource(package.digest(), "index.html").is_err());
+    assert!(store
+        .resource(package.digest(), "dist/background.js")
+        .is_err());
     store.set_enabled(&app, &review.id, false).unwrap();
-    assert!(store.resource(package.digest(), "index.html").is_err());
+    assert!(store
+        .resource(package.digest(), "dist/background.js")
+        .is_err());
     store.uninstall(&app, &review.id).unwrap();
     assert!(store.statuses().is_empty());
     assert!(!location.join(package.digest()).exists());
@@ -125,17 +133,26 @@ fn repeated_import_preserves_the_rollback_point_after_restart() {
     archive(&next, &path);
     let review = store.inspect(&path).unwrap();
     assert!(review.updating);
-    assert_eq!(store.resource(old.digest(), "index.html").unwrap(), b"old");
+    assert_eq!(
+        store.resource(old.digest(), "dist/background.js").unwrap(),
+        b"old"
+    );
     store.approve(&app, &review.token).unwrap();
-    assert!(store.resource(old.digest(), "index.html").is_err());
-    assert_eq!(store.resource(next.digest(), "index.html").unwrap(), b"new");
+    assert!(store.resource(old.digest(), "dist/background.js").is_err());
+    assert_eq!(
+        store.resource(next.digest(), "dist/background.js").unwrap(),
+        b"new"
+    );
     let repeated = store.inspect(&path).unwrap();
     store.approve(&app, &repeated.token).unwrap();
     drop(store);
     let mut store = open_store(root.path().join("store"), &app);
     store.rollback(&app, &review.id).unwrap();
-    assert_eq!(store.resource(old.digest(), "index.html").unwrap(), b"old");
-    assert!(store.resource(next.digest(), "index.html").is_err());
+    assert_eq!(
+        store.resource(old.digest(), "dist/background.js").unwrap(),
+        b"old"
+    );
+    assert!(store.resource(next.digest(), "dist/background.js").is_err());
 }
 
 #[test]
@@ -160,7 +177,10 @@ fn same_digest_review_can_reenable_a_disabled_package_and_keep_rollback() {
     let mut store = open_store(location, &app);
     assert!(store.statuses()[0].enabled);
     store.rollback(&app, id).unwrap();
-    assert_eq!(store.resource(old.digest(), "index.html").unwrap(), b"old");
+    assert_eq!(
+        store.resource(old.digest(), "dist/background.js").unwrap(),
+        b"old"
+    );
 }
 #[test]
 fn persistence_failure_restores_existing_catalog_and_permissions() {
@@ -176,7 +196,9 @@ fn persistence_failure_restores_existing_catalog_and_permissions() {
     assert!(store.set_enabled(&app, &review.id, false).is_err());
     assert!(store.statuses()[0].enabled);
     assert_eq!(
-        store.resource(package.digest(), "index.html").unwrap(),
+        store
+            .resource(package.digest(), "dist/background.js")
+            .unwrap(),
         b"old"
     );
 }
@@ -197,7 +219,7 @@ async fn failed_package_save_does_not_revoke_an_open_document() {
     app.begin_activation().unwrap();
     let invocation = {
         let mut web = app.web_plugins.lock().unwrap();
-        let registry = web.catalog.append_to(&Default::default(), true).unwrap();
+        let registry = web.catalog.append_to(&Default::default()).unwrap();
         start(&mut web, &reference(&registry), &context("input"))
     };
     let binding = app
@@ -211,7 +233,9 @@ async fn failed_package_save_does_not_revoke_an_open_document() {
     app.validate_web_document(&binding, source(&binding))
         .unwrap();
     assert_eq!(
-        store.resource(package.digest(), "index.html").unwrap(),
+        store
+            .resource(package.digest(), "dist/background.js")
+            .unwrap(),
         b"body"
     );
     app.close_web_document(&binding).unwrap();
@@ -231,12 +255,16 @@ fn substituted_resource_symlinks_are_rejected() {
     archive(&package, &path);
     let mut store = open_store(location.clone(), &app);
     approve_file(&mut store, &app, &path);
-    let resource = location.join(package.digest()).join("assets/index.html");
+    let resource = location
+        .join(package.digest())
+        .join("assets/dist/background.js");
     let outside = root.path().join("outside");
     fs::write(&outside, b"same bytes").unwrap();
     fs::remove_file(&resource).unwrap();
     symlink(&outside, &resource).unwrap();
-    assert!(store.resource(package.digest(), "index.html").is_err());
+    assert!(store
+        .resource(package.digest(), "dist/background.js")
+        .is_err());
 }
 #[tokio::test(start_paused = true)]
 async fn retained_document_preserves_origin_but_invalidates_old_epoch() {
@@ -247,10 +275,7 @@ async fn retained_document_preserves_origin_but_invalidates_old_epoch() {
     );
     let mut service = WebPluginService::default();
     service.replace_catalog(catalog(&package));
-    let registry = service
-        .catalog
-        .append_to(&Default::default(), true)
-        .unwrap();
+    let registry = service.catalog.append_to(&Default::default()).unwrap();
     let command = reference(&registry);
     let invocation = start(&mut service, &command, &context("text"));
     let old = service.bind(&invocation, WebPlatform::Macos).unwrap();
@@ -280,7 +305,7 @@ async fn unchanged_enable_preserves_document_and_execution_catalog() {
     app.begin_activation().unwrap();
     let invocation = {
         let mut web = app.web_plugins.lock().unwrap();
-        let registry = web.catalog.append_to(&Default::default(), true).unwrap();
+        let registry = web.catalog.append_to(&Default::default()).unwrap();
         start(&mut web, &reference(&registry), &context("input"))
     };
     let binding = app
@@ -304,13 +329,17 @@ fn reinstall_cannot_silently_reuse_damaged_extracted_assets() {
     archive(&package, &path);
     approve_file(&mut store, &app, &path);
     fs::write(
-        location.join(package.digest()).join("assets/index.html"),
+        location
+            .join(package.digest())
+            .join("assets/dist/background.js"),
         b"broken",
     )
     .unwrap();
     let review = store.inspect(&path).unwrap();
     assert!(store.approve(&app, &review.token).is_err());
-    assert!(store.resource(package.digest(), "index.html").is_err());
+    assert!(store
+        .resource(package.digest(), "dist/background.js")
+        .is_err());
     let staged = location.join(package.digest());
     fs::remove_dir_all(&staged).unwrap();
     let review = store.inspect(&path).unwrap();
@@ -323,7 +352,9 @@ fn reinstall_cannot_silently_reuse_damaged_extracted_assets() {
     store.uninstall(&app, &review.id).unwrap();
     approve_file(&mut store, &app, &path);
     assert_eq!(
-        store.resource(package.digest(), "index.html").unwrap(),
+        store
+            .resource(package.digest(), "dist/background.js")
+            .unwrap(),
         b"body"
     );
 }
@@ -359,7 +390,7 @@ fn corrupt_disabled_package_is_isolated_and_can_be_removed_after_restart() {
     drop(store);
     let mut store = open_store(location, &app);
     assert_eq!(store.statuses().iter().filter(|s| s.available).count(), 1);
-    assert!(store.resource(good.digest(), "index.html").is_ok());
+    assert!(store.resource(good.digest(), "dist/background.js").is_ok());
     assert!(store.set_enabled(&app, "dev.example.bad", true).is_err());
     store.set_enabled(&app, "dev.example.good", false).unwrap();
     store.uninstall(&app, "dev.example.bad").unwrap();
@@ -386,11 +417,14 @@ fn corrupt_enabled_package_can_be_disabled_or_rolled_back() {
     drop(store);
     let mut store = open_store(location, &app);
     assert!(!store.statuses()[0].available);
-    assert!(store.resource(new.digest(), "index.html").is_err());
+    assert!(store.resource(new.digest(), "dist/background.js").is_err());
     store.set_enabled(&app, "dev.example.tool", false).unwrap();
     store.rollback(&app, "dev.example.tool").unwrap();
     store.set_enabled(&app, "dev.example.tool", true).unwrap();
-    assert_eq!(store.resource(old.digest(), "index.html").unwrap(), b"old");
+    assert_eq!(
+        store.resource(old.digest(), "dist/background.js").unwrap(),
+        b"old"
+    );
 }
 
 #[test]
@@ -703,19 +737,11 @@ async fn standalone_tool_window_allows_builtin_and_third_party_web_plugins() {
     else {
         panic!("expected built-in Web command");
     };
-    let builtin_invocation = start(&mut app.web_plugins.lock().unwrap(), builtin_cmd, &ctx);
-    let builtin_binding = app
-        .bind_web_document(&builtin_invocation, WebPlatform::Macos)
-        .unwrap();
-    let (builtin_tool, builtin_state, builtin_child_invocation) =
-        app.tool_window(&builtin_binding).unwrap();
-    let builtin_child_binding = builtin_tool
-        .bind_web_document(&builtin_child_invocation, WebPlatform::Macos)
-        .unwrap();
-    assert!(builtin_tool.is_session_active(builtin_state.session_id));
-    assert!(builtin_tool
-        .web_invocation(&builtin_child_binding, source(&builtin_child_binding))
-        .is_ok());
+    let err = app
+        .web_plugins
+        .start(builtin_cmd, &ctx, session_id, 0, None, "test")
+        .expect_err("legacy webview builtin must be rejected");
+    assert!(err.to_string().contains("WebView-free"));
 
     let third_action = registry
         .get("web:dev.example.third-party-pad:open")
@@ -729,12 +755,9 @@ async fn standalone_tool_window_allows_builtin_and_third_party_web_plugins() {
     let third_binding = app
         .bind_web_document(&third_invocation, WebPlatform::Macos)
         .unwrap();
-    let (tool, state, child_invocation) = app.tool_window(&third_binding).unwrap();
-    let child_binding = tool
-        .bind_web_document(&child_invocation, WebPlatform::Macos)
-        .unwrap();
-    assert!(tool.is_session_active(state.session_id));
-    assert!(tool
-        .web_invocation(&child_binding, source(&child_binding))
-        .is_ok());
+    let err = app
+        .tool_window(&third_binding)
+        .err()
+        .expect("standalone web tool windows are disabled");
+    assert!(err.to_string().contains("WebView-free"));
 }

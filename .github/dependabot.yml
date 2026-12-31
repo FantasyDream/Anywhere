@@ -15,7 +15,7 @@ updates:
   - package-ecosystem: npm
     directories:
       - /plugins/plugin-sdk
-      - /plugins/plugin-sdk/templates/minimal
+      - /plugins/plugin-sdk/templates/native
       - /plugins/examples/json-workspace
     schedule:
       interval: monthly

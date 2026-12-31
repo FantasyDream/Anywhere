@@ -30,6 +30,7 @@ impl LauncherView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        self.clipboard.controls.sync_thumbnail_atlas(window);
         let title = l10n::clipboard_shelf(self.locale);
         let status = self.clipboard.model.status.as_ref().and_then(|status| {
             if !status.available {
@@ -76,7 +77,7 @@ impl LauncherView {
             .child(self.render_window_titlebar(cx))
             .child(
                 div()
-                    .h(px(metrics::ROW_HEIGHT_COMFORTABLE))
+                    .h(px(metrics::ROW_HEIGHT))
                     .flex_shrink_0()
                     .px(px(metrics::SPACE_XL))
                     .row_centered(metrics::SPACE_MD)
@@ -137,7 +138,14 @@ impl LauncherView {
                         !actions_open && self.clipboard.model.visible_len() == 0,
                         |element| {
                             element.child(
-                                components::page_refresh_button("shelf-refresh", self.locale)
+                                components::flat_pill_button("shelf-refresh")
+                                    .icon(IconName::RefreshCw)
+                                    .accessibility_label(l10n::refresh(self.locale))
+                                    .tooltip(l10n::shortcut_hint(
+                                        self.locale,
+                                        &l10n::refresh(self.locale),
+                                        &crate::platform::primary_shortcut_label("R"),
+                                    ))
                                     .disabled(self.clipboard.model.loading)
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.request_clipboard_search(cx)
@@ -146,12 +154,7 @@ impl LauncherView {
                         },
                     ),
             )
-            .child(
-                div()
-                    .h(px(metrics::DIVIDER_WIDTH))
-                    .mx(px(metrics::SPACE_XL))
-                    .bg(theme::divider()),
-            )
+            .child(Self::page_header_divider())
             .when_some(notice, |element, notice| {
                 element.child(
                     div()
@@ -161,52 +164,8 @@ impl LauncherView {
                 )
             })
             .child(body)
-            .child(self.render_shelf_footer(cx))
             .children(delete)
             .into_any_element()
-    }
-
-    fn render_shelf_footer(&self, cx: &mut Context<Self>) -> AnyElement {
-        let scale = self.reading_scale();
-        let count = self.clipboard.model.visible_len();
-        let left = div()
-            .text_size(px(metrics::LABEL_SIZE * scale))
-            .text_color(theme::secondary())
-            .child(l10n::file_found_count(self.locale, count as i64))
-            .into_any_element();
-        let copy_desc =
-            components::ActionDescriptor::new("shelf-footer-copy", l10n::copy(self.locale))
-                .shortcut("↵")
-                .enabled(self.clipboard.model.selected_item().is_some());
-        let actions_desc =
-            components::ActionDescriptor::new("shelf-footer-actions", l10n::actions(self.locale))
-                .shortcut(crate::platform::primary_shortcut_label("K"));
-        let right = div()
-            .flex()
-            .items_center()
-            .gap(px(metrics::SPACE_XS))
-            .child(
-                components::footer_action_button(&copy_desc, true, false, scale).on_click(
-                    cx.listener(|this, _, _, cx| {
-                        this.copy_selected_clipboard_and_return(cx);
-                    }),
-                ),
-            )
-            .child(components::footer_divider())
-            .child(
-                components::footer_action_button(&actions_desc, false, false, scale).on_click(
-                    cx.listener(|this, _, _, cx| {
-                        if this.clipboard.model.actions_open {
-                            this.close_clipboard_actions(cx);
-                        } else if let Some(id) = this.clipboard.model.selected_id() {
-                            this.open_clipboard_actions(id, cx);
-                        } else {
-                            this.open_empty_clipboard_actions(cx);
-                        }
-                    }),
-                ),
-            );
-        components::footer_bar("clipboard-shelf-footer", left, right).into_any_element()
     }
 
     fn render_shelf_body(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -238,7 +197,6 @@ impl LauncherView {
         self.render_scrollable_uniform_list(
             "clipboard-shelf-list",
             visible_len,
-            metrics::SPACE_SM,
             &self.clipboard.controls.shelf_scroll,
             cx,
             |this, index, cx| this.render_clipboard_row(Screen::ClipboardShelf, index, cx),
@@ -282,19 +240,61 @@ impl LauncherView {
             }
         }
         let scale = self.reading_scale();
-        let summary = self
+        if self.screen == Screen::ClipboardShelf
+            && self
+                .clipboard
+                .model
+                .selected_item()
+                .is_some_and(|item| item.id == delete_id && item.kind == "image")
+        {
+            self.sync_clipboard_inspector(cx);
+        }
+        let detail = self
             .clipboard
             .model
             .items()
             .iter()
             .find(|item| item.id == delete_id)
-            .map(|item| item.summary.clone())
-            .unwrap_or_default();
+            .map(|item| {
+                if item.kind != "image" {
+                    return div()
+                        .truncate()
+                        .caption_text_scaled(scale)
+                        .text_color(theme::muted())
+                        .child(rows::clipboard_display_summary(self.locale, item))
+                        .into_any_element();
+                }
+                let thumbnail = self
+                    .clipboard
+                    .controls
+                    .inspector
+                    .as_ref()
+                    .filter(|state| state.item_id == delete_id)
+                    .and_then(|state| state.thumbnail.as_ref());
+                div()
+                    .row_centered(metrics::SPACE_SM)
+                    .when_some(thumbnail, |row, thumb| {
+                        row.child(
+                            img(thumb.image.clone())
+                                .size(px(52.))
+                                .flex_none()
+                                .object_fit(ObjectFit::Contain),
+                        )
+                    })
+                    .child(Self::render_clipboard_inspector_metadata(
+                        self.locale,
+                        item,
+                        thumbnail,
+                    ))
+                    .into_any_element()
+            });
         let cancel = Button::new("shelf-delete-cancel")
             .secondary()
             .when_some(cancel_focus, |button, focus| button.track_focus(&focus))
             .selected(!self.clipboard.model.delete_confirm_selected)
+            .accessibility_label(l10n::cancel(self.locale))
             .label(l10n::cancel(self.locale))
+            .child(components::keycap_scaled("Esc", self.reading_scale()))
             .on_click(cx.listener(|this, _, window, cx| {
                 this.dismiss_clipboard_delete(window, cx);
             }));
@@ -313,19 +313,17 @@ impl LauncherView {
             theme::danger(),
             l10n::shelf_delete_title(self.locale),
             l10n::shelf_delete_description(self.locale),
-            Some(
-                div()
-                    .truncate()
-                    .caption_text_scaled(scale)
-                    .text_color(theme::muted())
-                    .child(summary)
-                    .into_any_element(),
-            ),
+            detail,
             div()
                 .flex()
                 .justify_end()
                 .p(px(metrics::SPACE_LG))
                 .gap(px(metrics::SPACE_SM))
+                .items_center()
+                .child(components::dialog_navigation_hint(
+                    self.locale,
+                    self.reading_scale(),
+                ))
                 .child(cancel)
                 .child(confirm),
             scale,
@@ -348,12 +346,12 @@ impl LauncherView {
             .children(actions.into_iter().enumerate().map(|(index, kind)| {
                 let (icon, label, shortcut) = match kind {
                     ClipboardActionKind::Copy => {
-                        (IconName::Copy, l10n::copy(self.locale), "↵".to_owned())
+                        (IconName::Copy, l10n::copy(self.locale), String::new())
                     }
                     ClipboardActionKind::CopyAndReturn => (
                         IconName::CornerUpLeft,
                         l10n::shelf_copy_and_return(self.locale),
-                        crate::platform::primary_shortcut_label("Enter"),
+                        "↵".to_owned(),
                     ),
                     ClipboardActionKind::Preview => {
                         (IconName::Eye, l10n::preview(self.locale), "␣".to_owned())
@@ -390,7 +388,14 @@ impl LauncherView {
                     ))
                     .title(label);
                 if !shortcut.is_empty() {
-                    row = row.trailing(components::keycap(shortcut));
+                    row = row.trailing(
+                        div()
+                            .flex_none()
+                            .pl(px(metrics::SPACE_XS))
+                            .text_size(px(metrics::CAPTION_SIZE * self.reading_scale()))
+                            .text_color(theme::muted())
+                            .child(shortcut),
+                    );
                 }
                 row.build().test_support().on_click(
                     cx.listener(move |view, _, _, cx| view.execute_clipboard_action_kind(kind, cx)),

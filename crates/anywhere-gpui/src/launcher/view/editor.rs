@@ -48,6 +48,7 @@ impl LauncherView {
                 input.set_placeholder(l10n::e_gopen_terminal(locale), window, cx)
             });
         }
+        self.text_pad.refresh_placeholders(locale, window, cx);
         self.refresh_plugin_workspace_placeholders(window, cx);
     }
 

@@ -1039,6 +1039,7 @@ fn sync_instant_preference_fields(target: &mut HostPreferences, source: &HostPre
     target.home_search_files = source.home_search_files;
     target.file_search_engine = source.file_search_engine;
     target.file_search_include_hidden = source.file_search_include_hidden;
+    target.file_search_content_enabled = source.file_search_content_enabled;
 }
 
 impl LauncherView {

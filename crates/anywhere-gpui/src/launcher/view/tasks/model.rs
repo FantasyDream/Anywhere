@@ -17,6 +17,20 @@ pub struct FollowOutputRequest {
     pub generation: u64,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum StopConfirmationChoice {
+    #[default]
+    Cancel,
+    Stop,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct StopTaskConfirmation {
+    pub(super) task_id: String,
+    pub(super) title: String,
+    pub(super) target: String,
+}
+
 #[derive(Debug)]
 pub struct TasksPageModel {
     output_cache: Option<CachedTaskOutput>,
@@ -39,6 +53,8 @@ pub struct TasksPageModel {
     pub refresh_generation: u64,
     pub pending_selection: Option<String>,
     pub refresh_cancel: Option<tokio::sync::oneshot::Sender<()>>,
+    pub(super) stop_confirmation: Option<StopTaskConfirmation>,
+    pub(super) stop_confirmation_choice: StopConfirmationChoice,
 }
 
 impl Default for TasksPageModel {
@@ -64,6 +80,8 @@ impl Default for TasksPageModel {
             refresh_generation: 0,
             pending_selection: None,
             refresh_cancel: None,
+            stop_confirmation: None,
+            stop_confirmation_choice: StopConfirmationChoice::Cancel,
         }
     }
 }
@@ -378,6 +396,16 @@ impl TasksPageModel {
         {
             self.detail = Some(detail);
         }
+    }
+
+    pub(super) fn stoppable_row(&self, task_id: &str) -> Option<&ExecutionRow> {
+        self.rows
+            .iter()
+            .find(|row| row.id == task_id && row.status == ExecutionSessionStatus::Running)
+    }
+
+    pub(in crate::launcher::view) fn stop_confirmation_open(&self) -> bool {
+        self.stop_confirmation.is_some()
     }
 }
 

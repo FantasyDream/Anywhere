@@ -8,6 +8,10 @@ pub const MAX_HIGHLIGHT_UTF16: usize = 65_536;
 pub const MAX_HIGHLIGHT_SPANS: usize = 4096;
 pub const MAX_RESULT_COUNT: usize = 50_000;
 pub const MAX_RESOLVER_RESULTS: usize = 16;
+pub const MAX_UI_BLOCKS: usize = 16;
+pub const MAX_UI_BLOCK_ITEMS: usize = 16;
+pub const MAX_UI_TABLE_COLUMNS: usize = 8;
+pub const MAX_UI_TABLE_ROWS: usize = 64;
 
 macro_rules! validated_deserialize {
     ($ty:ident, $raw:ident { $($field:ident : $fty:ty),* $(,)? }) => {
@@ -259,7 +263,115 @@ impl NativeComputeRequest {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "web-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum NativeCalloutTone {
+    Info,
+    Success,
+    Warning,
+    Error,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "web-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NativeMetricItem {
+    pub label: String,
+    pub value: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "web-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NativeKeyValueItem {
+    pub label: String,
+    pub value: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "web-schema", derive(schemars::JsonSchema))]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum NativeBlock {
+    Metrics {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        items: Vec<NativeMetricItem>,
+    },
+    KeyValue {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        items: Vec<NativeKeyValueItem>,
+    },
+    Table {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        columns: Vec<String>,
+        rows: Vec<Vec<String>>,
+    },
+    Callout {
+        tone: NativeCalloutTone,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        message: String,
+    },
+    Badges {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        items: Vec<String>,
+    },
+    Text {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        content: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        monospace: bool,
+    },
+}
+
+impl NativeBlock {
+    pub fn validate(&self) -> Result<(), &'static str> {
+        match self {
+            Self::Metrics { items, .. } => {
+                if items.is_empty() || items.len() > MAX_UI_BLOCK_ITEMS {
+                    return Err("metrics block requires 1 to 16 items");
+                }
+            }
+            Self::KeyValue { items, .. } => {
+                if items.is_empty() || items.len() > MAX_UI_BLOCK_ITEMS {
+                    return Err("key_value block requires 1 to 16 items");
+                }
+            }
+            Self::Table { columns, rows, .. } => {
+                if columns.is_empty() || columns.len() > MAX_UI_TABLE_COLUMNS {
+                    return Err("table block requires 1 to 8 columns");
+                }
+                if rows.len() > MAX_UI_TABLE_ROWS {
+                    return Err("table block exceeds 64 rows");
+                }
+                if rows.iter().any(|row| row.len() != columns.len()) {
+                    return Err("table row width must match column count");
+                }
+            }
+            Self::Callout { message, .. } => {
+                if message.trim().is_empty() {
+                    return Err("callout message must not be empty");
+                }
+            }
+            Self::Badges { items, .. } => {
+                if items.is_empty() || items.len() > MAX_UI_BLOCK_ITEMS {
+                    return Err("badges block requires 1 to 16 items");
+                }
+            }
+            Self::Text { .. } => {}
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "web-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NativeComputeReply {
@@ -289,6 +401,8 @@ pub struct NativeComputeReply {
     pub output_spans: Vec<NativeHighlightSpan>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub diagnostics: Vec<NativeDiagnostic>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blocks: Vec<NativeBlock>,
 }
 
 impl NativeComputeReply {
@@ -313,6 +427,12 @@ impl NativeComputeReply {
         }
         validate_highlight_spans(&self.spans)?;
         validate_highlight_spans(&self.output_spans)?;
+        if self.blocks.len() > MAX_UI_BLOCKS {
+            return Err("compute reply exceeds 16 UI blocks");
+        }
+        for block in &self.blocks {
+            block.validate()?;
+        }
         Ok(())
     }
 }
@@ -806,6 +926,7 @@ mod tests {
         let response = NativeResponse::Compute {
             request_id: "r1".into(),
             result: NativeComputeReply {
+                blocks: Vec::new(),
                 formatted: Some(handle("formatted", 10)),
                 selection: None,
                 output: Some(handle("output", 5)),
@@ -911,6 +1032,7 @@ mod tests {
             kind: NativeTokenKind::String,
         }];
         let reply = NativeComputeReply {
+            blocks: Vec::new(),
             formatted: None,
             selection: None,
             output: None,
@@ -924,6 +1046,7 @@ mod tests {
             .unwrap();
 
         let over_utf16 = NativeComputeReply {
+            blocks: Vec::new(),
             spans: vec![NativeHighlightSpan {
                 start: 0,
                 end: MAX_HIGHLIGHT_UTF16 as u32 + 1,
@@ -938,6 +1061,7 @@ mod tests {
         .is_err());
 
         let overlapping = NativeComputeReply {
+            blocks: Vec::new(),
             spans: vec![
                 NativeHighlightSpan {
                     start: 1,
@@ -959,6 +1083,7 @@ mod tests {
         .is_err());
 
         let too_many = NativeComputeReply {
+            blocks: Vec::new(),
             spans: (0..=MAX_HIGHLIGHT_SPANS)
                 .map(|index| NativeHighlightSpan {
                     start: index as u32,
@@ -975,6 +1100,7 @@ mod tests {
         .is_err());
 
         let over_count = NativeComputeReply {
+            blocks: Vec::new(),
             count: Some(MAX_RESULT_COUNT as u32 + 1),
             ..reply.clone()
         };
@@ -985,6 +1111,7 @@ mod tests {
         .is_err());
 
         let output_without_handle = NativeComputeReply {
+            blocks: Vec::new(),
             output_spans: vec![NativeHighlightSpan {
                 start: 0,
                 end: 1,
@@ -1219,5 +1346,33 @@ mod tests {
             serde_json::from_value::<NativeDocument>(Value::Object(Default::default())).unwrap(),
             NativeDocument::default()
         );
+    }
+
+    #[test]
+    fn declarative_blocks_enforce_shapes_and_limits() {
+        let reply: NativeComputeReply = serde_json::from_value(json!({
+            "blocks": [
+                {"type": "metrics", "title": "Stats", "items": [{"label": "Words", "value": "42"}]},
+                {"type": "key_value", "items": [{"label": "Format", "value": "JSON"}]},
+                {"type": "table", "columns": ["Key", "Value"], "rows": [["a", "1"]]},
+                {"type": "callout", "tone": "info", "message": "Ready"},
+                {"type": "badges", "items": ["utf-8", "valid"]},
+                {"type": "text", "title": "Note", "content": "line 1\nline 2", "monospace": true}
+            ]
+        }))
+        .unwrap();
+        assert!(reply.validate().is_ok());
+
+        let ragged: NativeComputeReply = serde_json::from_value(json!({
+            "blocks": [{"type": "table", "columns": ["A", "B"], "rows": [["only-one"]]}]
+        }))
+        .unwrap();
+        assert!(ragged.validate().is_err());
+
+        let empty_callout: NativeComputeReply = serde_json::from_value(json!({
+            "blocks": [{"type": "callout", "tone": "warning", "message": "   "}]
+        }))
+        .unwrap();
+        assert!(empty_callout.validate().is_err());
     }
 }

@@ -79,8 +79,8 @@ fn v3_k09_text_pad_core_route_discard_confirm_and_session_cleanup(cx: &mut TestA
     });
     sync_test_viewport_to_desired(cx, window, &view);
     render_and_update(cx, window, |window, _cx| {
-        assert_eq!(window.viewport_size(), gpui_kit::size(px(808.), px(558.)));
-        assert!(window.try_find("web-list-footer").is_some());
+        assert_eq!(window.viewport_size(), gpui_kit::size(px(808.), px(252.5)));
+        assert!(window.try_find("web-list-footer").is_none());
     });
 }
 

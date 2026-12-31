@@ -7,6 +7,8 @@ import re
 import struct
 import subprocess
 
+from check_fonts import check_fonts
+
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -17,6 +19,7 @@ def require_windows_x64(executable: Path) -> None:
             offset, = struct.unpack_from('<I', header, 60)
             binary.seek(offset)
             if binary.read(6) == b'PE\0\0\x64\x86':
+                check_fonts(executable)
                 return
     raise ValueError('expected a Windows x64 Portable Executable')
 

@@ -19,7 +19,7 @@ local QA resources under `Contents/Resources/QA/`.
 The normal installed app can remain in `/Applications`. Run the test app from
 its unpacked `.app` path and keep its state under a separate directory.
 The QA scripts require Python 3.10+ and Git. Desktop automation additionally
-requires the Swift command line tools and an unlocked test desktop.
+uses the signed Rust adapter in `Contents/Helpers/mac-desktop` and requires an unlocked test desktop.
 
 ```bash
 QA="Anywhere-test.app/Contents/Resources/QA"

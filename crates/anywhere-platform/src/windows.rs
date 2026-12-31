@@ -1,16 +1,9 @@
 mod applications;
 mod clipboard;
 mod context;
-mod everything;
 mod file_search;
 mod menu;
 mod shell;
-mod windows_search;
-
-pub(crate) use file_search::{
-    DEFAULT_ENGINE as DEFAULT_FILE_SEARCH_ENGINE,
-    SUPPORTED_ENGINES as SUPPORTED_FILE_SEARCH_ENGINES,
-};
 
 use crate::{
     ApplicationCatalog, ApplicationHost, ApplicationInfo, BundleApplication, ClipboardHost,
@@ -171,11 +164,11 @@ impl FileSearchHost for WindowsPlatform {
     }
 
     fn supported_file_search_engines(&self) -> &'static [crate::FileSearchEngine] {
-        file_search::SUPPORTED_ENGINES
+        crate::supported_file_search_engines()
     }
 
     fn default_file_search_engine(&self) -> crate::FileSearchEngine {
-        file_search::DEFAULT_ENGINE
+        crate::default_file_search_engine()
     }
 
     fn search_provisional(

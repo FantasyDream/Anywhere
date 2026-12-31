@@ -1,7 +1,6 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-source scripts/env.sh
 
 python3 scripts/generate-design-tokens.py --check
 python3 scripts/generate-gpui-localizations.py --check

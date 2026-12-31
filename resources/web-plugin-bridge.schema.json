@@ -25,25 +25,6 @@
         "additionalProperties": false,
         "properties": {
           "method": {
-            "const": "lifecycle.ready",
-            "type": "string"
-          },
-          "params": {
-            "additionalProperties": false,
-            "properties": null,
-            "type": "object"
-          }
-        },
-        "required": [
-          "method",
-          "params"
-        ],
-        "type": "object"
-      },
-      {
-        "additionalProperties": false,
-        "properties": {
-          "method": {
             "const": "state.subscribe",
             "type": "string"
           },
@@ -483,44 +464,6 @@
         "additionalProperties": false,
         "properties": {
           "method": {
-            "const": "window.back",
-            "type": "string"
-          },
-          "params": {
-            "additionalProperties": false,
-            "properties": null,
-            "type": "object"
-          }
-        },
-        "required": [
-          "method",
-          "params"
-        ],
-        "type": "object"
-      },
-      {
-        "additionalProperties": false,
-        "properties": {
-          "method": {
-            "const": "window.close",
-            "type": "string"
-          },
-          "params": {
-            "additionalProperties": false,
-            "properties": null,
-            "type": "object"
-          }
-        },
-        "required": [
-          "method",
-          "params"
-        ],
-        "type": "object"
-      },
-      {
-        "additionalProperties": false,
-        "properties": {
-          "method": {
             "const": "url.open",
             "type": "string"
           },
@@ -586,32 +529,6 @@
                 "format": "uint",
                 "minimum": 0,
                 "type": "integer"
-              }
-            },
-            "required": [
-              "handle"
-            ],
-            "type": "object"
-          }
-        },
-        "required": [
-          "method",
-          "params"
-        ],
-        "type": "object"
-      },
-      {
-        "additionalProperties": false,
-        "properties": {
-          "method": {
-            "const": "preview.open",
-            "type": "string"
-          },
-          "params": {
-            "additionalProperties": false,
-            "properties": {
-              "handle": {
-                "type": "string"
               }
             },
             "required": [
@@ -914,7 +831,6 @@
         "title": "Nullable_WebCurrentApp"
       },
       "roles": [
-        "webview",
         "background",
         "resolver"
       ],
@@ -953,7 +869,6 @@
         "title": "Nullable_WebCurrentApp"
       },
       "roles": [
-        "webview",
         "background",
         "resolver"
       ],
@@ -970,7 +885,6 @@
         ]
       },
       "roles": [
-        "webview",
         "background"
       ],
       "timeoutMs": 5000
@@ -983,7 +897,6 @@
         "type": "null"
       },
       "roles": [
-        "webview",
         "background"
       ],
       "timeoutMs": 5000
@@ -1141,7 +1054,6 @@
         "title": "WebInput"
       },
       "roles": [
-        "webview",
         "background",
         "resolver"
       ],
@@ -1155,7 +1067,6 @@
         "type": "string"
       },
       "roles": [
-        "webview",
         "background",
         "resolver"
       ],
@@ -1169,7 +1080,6 @@
         "type": "null"
       },
       "roles": [
-        "webview",
         "background"
       ],
       "timeoutMs": 5000
@@ -1378,32 +1288,7 @@
         "type": "object"
       },
       "roles": [
-        "webview",
         "background"
-      ],
-      "timeoutMs": 5000
-    },
-    "lifecycle.ready": {
-      "permission": null,
-      "result": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "title": "null",
-        "type": "null"
-      },
-      "roles": [
-        "webview"
-      ],
-      "timeoutMs": 5000
-    },
-    "preview.open": {
-      "permission": "preview.open",
-      "result": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "title": "null",
-        "type": "null"
-      },
-      "roles": [
-        "webview"
       ],
       "timeoutMs": 5000
     },
@@ -1423,7 +1308,6 @@
         "type": "object"
       },
       "roles": [
-        "webview",
         "background"
       ],
       "timeoutMs": 5000
@@ -1436,7 +1320,6 @@
         "type": "string"
       },
       "roles": [
-        "webview",
         "background"
       ],
       "timeoutMs": 5000
@@ -1492,7 +1375,6 @@
         "type": "object"
       },
       "roles": [
-        "webview",
         "background"
       ],
       "timeoutMs": 5000
@@ -1675,7 +1557,6 @@
         "type": "object"
       },
       "roles": [
-        "webview",
         "background",
         "resolver"
       ],
@@ -1859,7 +1740,6 @@
         "type": "object"
       },
       "roles": [
-        "webview",
         "background",
         "resolver"
       ],
@@ -1872,7 +1752,6 @@
         "title": "AnyValue"
       },
       "roles": [
-        "webview",
         "background"
       ],
       "timeoutMs": 5000
@@ -1885,7 +1764,6 @@
         "type": "null"
       },
       "roles": [
-        "webview",
         "background"
       ],
       "timeoutMs": 5000
@@ -1898,7 +1776,6 @@
         "type": "null"
       },
       "roles": [
-        "webview",
         "background"
       ],
       "timeoutMs": 5000
@@ -1919,7 +1796,6 @@
         "type": "object"
       },
       "roles": [
-        "webview",
         "background"
       ],
       "timeoutMs": 5000
@@ -1932,7 +1808,6 @@
         "type": "null"
       },
       "roles": [
-        "webview",
         "background"
       ],
       "timeoutMs": 5000
@@ -1945,7 +1820,6 @@
         "type": "null"
       },
       "roles": [
-        "webview",
         "background"
       ],
       "timeoutMs": 5000
@@ -1958,7 +1832,6 @@
         "type": "null"
       },
       "roles": [
-        "webview",
         "background"
       ],
       "timeoutMs": 5000
@@ -1989,7 +1862,6 @@
         "type": "object"
       },
       "roles": [
-        "webview",
         "background"
       ],
       "timeoutMs": 5000
@@ -2002,34 +1874,9 @@
         "type": "null"
       },
       "roles": [
-        "webview",
         "background"
       ],
       "timeoutMs": 30000
-    },
-    "window.back": {
-      "permission": null,
-      "result": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "title": "null",
-        "type": "null"
-      },
-      "roles": [
-        "webview"
-      ],
-      "timeoutMs": 5000
-    },
-    "window.close": {
-      "permission": null,
-      "result": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "title": "null",
-        "type": "null"
-      },
-      "roles": [
-        "webview"
-      ],
-      "timeoutMs": 5000
     }
   },
   "protocol": 2,

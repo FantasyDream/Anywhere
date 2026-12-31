@@ -13,7 +13,7 @@ Anywhere 是一个桌面启动器。按快捷键查看当前应用可用的操�
 
 在全局搜索中输入「文件搜索」或「JSON Workspace」，用方向键选择并按 Enter 打开。使用当前应用模式可查看可用菜单和与上下文匹配的动作。菜单不可用时仍可搜索其他动作。
 
-[使用指南](docs/usage.md) · [Windows](docs/windows.md) · [开发与构建](docs/development.md) · [文档目录](docs/README.md)
+[当前实现](docs/current-implementation.md) · [使用指南](docs/usage.md) · [Windows](docs/windows.md) · [开发与构建](docs/development.md) · [文档目录](docs/README.md)
 
 ## 参与项目
 

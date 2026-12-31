@@ -385,23 +385,6 @@ pub(super) fn notify_accessibility_display_changed() {
     });
 }
 
-#[cfg(feature = "legacy-webview")]
-pub(super) fn configure_webview_builder<'a>(
-    builder: wry::WebViewBuilder<'a>,
-) -> wry::WebViewBuilder<'a> {
-    use wry::WebViewBuilderExtWindows as _;
-    builder.with_https_scheme(true)
-}
-
-#[cfg(feature = "legacy-webview")]
-pub(super) fn web_document_origin(canonical_origin: &str) -> String {
-    if let Some(host) = canonical_origin.strip_prefix("anywhere-plugin://") {
-        format!("https://anywhere-plugin.{host}")
-    } else {
-        canonical_origin.to_owned()
-    }
-}
-
 pub(super) fn default_product_paths(
     executable: &std::path::Path,
 ) -> anyhow::Result<(std::path::PathBuf, std::path::PathBuf)> {

@@ -47,17 +47,9 @@ run([
 run(['npm', 'test'], text_transform)
 run(['npm', 'run', 'build'], text_transform)
 text_tool = ROOT / 'plugins/examples/web-text'
+run(['node', 'build.mjs'], text_tool)
 csv_tool = ROOT / 'plugins/examples/selected-csv'
-for directory in [text_tool, csv_tool]:
-    (directory / 'dist/sdk/mock.js').unlink(missing_ok=True)
-    shutil.copytree(sdk / 'dist',
-                    directory / 'dist/sdk',
-                    dirs_exist_ok=True,
-                    ignore=shutil.ignore_patterns('*.map', '*.d.ts', 'mock.js'))
-    shutil.copytree(sdk / 'styles',
-                    directory / 'dist/sdk/styles',
-                    dirs_exist_ok=True,
-                    ignore=shutil.ignore_patterns('fonts', 'fonts.css'))
+run(['node', 'build.mjs'], csv_tool)
 issue_tool = ROOT / 'plugins/examples/issue-link'
 run(['node', 'build.mjs'], issue_tool)
 snippets_tool = ROOT / 'plugins/examples/quick-snippets'
@@ -69,9 +61,7 @@ run([
 ], background_tool)
 run(['npm', 'run', 'check'], background_tool)
 run(['npm', 'run', 'build'], background_tool)
-for directory in [
-        text_tool, background_tool, issue_tool, snippets_tool, csv_tool
-]:
+for directory in [background_tool, issue_tool, snippets_tool, csv_tool]:
     manifest = json.loads(
         (directory / 'manifest.json').read_text(encoding='utf-8'))
     destination = OUT / (manifest['id'] + '.awplugin')
@@ -79,7 +69,7 @@ for directory in [
         'node', sdk / 'tools/anywhere-plugin.mjs', 'pack', directory,
         '--output', destination
     ], ROOT)
-for directory in [json_tool, text_transform]:
+for directory in [json_tool, text_transform, text_tool]:
     manifest = json.loads(
         (directory / 'manifest.json').read_text(encoding='utf-8'))
     destination = NATIVE_OUT / (manifest['id'] + '.awplugin')

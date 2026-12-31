@@ -5,6 +5,7 @@ from collections import Counter
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 import hashlib
+import zipfile
 import json
 import os
 from pathlib import Path
@@ -28,7 +29,6 @@ BUILD = Path(
         'ANYWHERE_ACCEPTANCE_BUILD',
         str(Path.cwd() / 'build' if PACKAGED else ROOT / 'build'),
     )).resolve()
-NATIVE = HERE / 'MacDesktop.swift'
 PACKAGE_MANIFEST = (json.loads(
     (HERE.parent /
      'manifest.json').read_text(encoding='utf-8')) if PACKAGED else None)
@@ -53,7 +53,7 @@ SETTINGS_MARKERS = (
     ('File Search', '文件搜索'),
     ('Record clipboard history', '记录剪贴板历史'),
     ('All sources', '全部来源'),
-    ('Saved Directories',),
+    ('Saved Directories', '已保存的目录'),
 )
 FILE_SEARCH_PLACEHOLDERS = ['搜索文件和文件夹…', 'Search files and folders…']
 CLIPBOARD_SEARCH_PLACEHOLDERS = ['搜索剪贴板历史…', 'Search clipboard history…']
@@ -275,6 +275,25 @@ def app_environment():
     }
 
 
+def macos_tool(name, run_dir):
+    """A test package already carries its signed adapter. Build only in a checkout."""
+    if PACKAGED:
+        binary = ROOT.parents[1] / 'Helpers' / name
+    else:
+        tools = ROOT / 'scripts/macos-tools'
+        target = tools / 'target'
+        command([
+            'cargo', 'build', '--locked', '--manifest-path',
+            tools / 'Cargo.toml', '--target-dir', target, '--bin', name
+        ],
+                timeout=600,
+                log=run_dir / f'{name}-build.log')
+        binary = target / 'debug' / name
+    if not binary.is_file() or not os.access(binary, os.X_OK):
+        raise Blocked(f'Missing macOS test tool: {binary}')
+    return binary
+
+
 class NativeBridge:
     """Keep Vision warmed and bound every request, including native IPC."""
 
@@ -282,13 +301,7 @@ class NativeBridge:
         if platform.system() != 'Darwin':
             raise Blocked(
                 'The macOS adapter requires an interactive macOS host.')
-        binary = run_dir / 'mac-desktop'
-        command([
-            'xcrun', 'swiftc', '-parse-as-library', '-target',
-            f'{platform.machine()}-apple-macos15.0', NATIVE, '-o', binary
-        ],
-                timeout=90,
-                log=run_dir / 'swift.log')
+        binary = macos_tool('mac-desktop', run_dir)
         self._stderr = (run_dir / 'desktop.log').open('ab')
         try:
             self._process = subprocess.Popen([str(binary)],
@@ -1437,10 +1450,12 @@ def settings_defaults(case):
                     role='AXCheckBox').get('value') != '1':
         raise ProductFailure('Clipboard text capture default is not on')
 
-    case.open_settings_category(['功能', 'Features'], ['Saved Directories'])
-    for label in ('Git', 'URL', 'App History', 'Browser Workbench'):
-        if case.control(labels=[label], role='AXCheckBox').get('value') != '1':
-            raise ProductFailure(f'Feature default is off: {label}')
+    case.open_settings_category(['功能', 'Features'],
+                                ['Saved Directories', '已保存的目录'])
+    for labels in (['Git'], ['URL'], ['App History',
+                                      '应用历史'], ['Browser Workbench', '浏览器']):
+        if case.control(labels=labels, role='AXCheckBox').get('value') != '1':
+            raise ProductFailure(f'Feature default is off: {labels}')
     case.note('fresh_defaults', 'verified')
 
 
@@ -1708,28 +1723,36 @@ def native_text_pad(case):
 
 def web_package_cancel_and_approve(case):
     case.launch()
-    package = BUILD / 'web-examples' / 'dev.example.text-pad.awplugin'
-    case.step('Import Text Pad and cancel the review')
+    package = BUILD / 'web-examples' / 'dev.example.quick-snippets.awplugin'
+    digest = hashlib.sha256(b'anywhere-web-package-v1\0')
+    with zipfile.ZipFile(package) as archive:
+        for name in sorted(archive.namelist()):
+            data = archive.read(name)
+            path = name.encode('utf-8')
+            digest.update(len(path).to_bytes(8, 'little') + path)
+            digest.update(
+                len(data).to_bytes(8, 'little') + hashlib.sha256(data).digest())
+    expected = digest.hexdigest()
+    case.step('Import Quick Snippets and cancel the review')
     open_plugin_review(case, 'web', package)
     case.wait_ocr_text([
-        'Text Pad', 'dev.example.text-pad', '1.1.1', 'b74a6ea4dc5e549f',
-        'core.text'
+        'Quick Snippets', 'dev.example.quick-snippets', '1.0.0', expected[:16]
     ])
     case.press_control(['取消', 'Cancel'], role='AXButton')
     wait_for(lambda: case.ask('has-control', labels=['导入', 'Import']),
              lambda state: state.get('present'), STEP_TIMEOUT,
              'Web tool manager did not return after cancel')
-    if case.ask('ocr-window', labels=['Text Pad']).get('matches'):
+    if case.ask('ocr-window', labels=['Quick Snippets']).get('matches'):
         raise ProductFailure(
-            'Cancelled Text Pad appeared in the installed list')
+            'Cancelled Quick Snippets appeared in the installed list')
     receipts_path = case.data / 'web-packages' / 'receipts.json'
     if receipts_path.is_file():
         receipts = json.loads(receipts_path.read_text(encoding='utf-8'))
         entries = receipts.get('receipts', receipts)
-        if 'dev.example.text-pad' in entries:
+        if 'dev.example.quick-snippets' in entries:
             raise ProductFailure('Cancelled package left a receipt')
 
-    case.step('Import Text Pad again and approve it')
+    case.step('Import Quick Snippets again and approve it')
     case.press_control(['导入', 'Import'], role='AXButton')
     choose_panel_path(case, package)
     wait_for(
@@ -1738,14 +1761,15 @@ def web_package_cancel_and_approve(case):
                          role='AXButton'), lambda state: state.get('present'),
         STEP_TIMEOUT, 'Second review page did not appear')
     approve_plugin_review(case)
-    case.wait_ocr_text(['Text Pad'])
+    case.wait_ocr_text(['Quick Snippets'])
     wait_for(lambda: receipts_path.is_file(), bool, STEP_TIMEOUT,
              'Web package receipt was not written')
     receipts = json.loads(receipts_path.read_text(encoding='utf-8'))
-    receipt = receipts.get('receipts', receipts).get('dev.example.text-pad', {})
+    receipt = receipts.get('receipts',
+                           receipts).get('dev.example.quick-snippets', {})
     if not receipt.get('enabled'):
         raise ProductFailure(f'Web package receipt is not enabled: {receipt!r}')
-    if not receipt.get('digest', '').startswith('b74a6ea4dc5e549f'):
+    if receipt.get('digest') != expected:
         raise ProductFailure(f'Unexpected web package digest: {receipt!r}')
     case.note('web_package_receipt', receipt.get('digest'))
 
@@ -2335,7 +2359,7 @@ SCENARIOS = {
     'NATIVE-007':
         ('native Text Pad sample, multi-draft tab and discard confirmation',
          native_text_pad),
-    'PKG-002': ('Web package review cancel then approve without WebView host',
+    'PKG-002': ('Quick Snippets review cancel then approve',
                 web_package_cancel_and_approve),
     'FILE-001': ('File Search entry, no implicit scan and parent query return',
                  file_search_entry),
