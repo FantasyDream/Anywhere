@@ -1,0 +1,21 @@
+crates/anywhere-gpui/src/platform/mod.rs
+  s_efd7cb027a0862::t_f30de7121c40c8 656-658
+crates/anywhere-gpui/src/platform/windows/backdrop.rs
+  s_efd7cb027a0862::t_d846c010b82ce3 12
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "5d8612e9d057629dca9f869633255b1d2d0cf4a0",
+  "prompts": {},
+  "sessions": {
+    "s_efd7cb027a0862": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2cb2e-228a-75b1-b0b7-8bf2e47a3d16",
+        "model": "vercel/deepseek/deepseek-v4.1-flash-1214"
+      },
+      "human_author": "diwen.zhang <diwen.zhang@lkcoffee.com>"
+    }
+  }
+}
