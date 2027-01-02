@@ -1,0 +1,14 @@
+crates/anywhere-gpui/src/platform/windows/package_handoff.rs
+  h_1cd0f22fd6a213 7,18-20,22-26,29-34,40-86,92,124
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "4646622c928525fee3e5db0f62a0b5e153c2838d",
+  "prompts": {},
+  "humans": {
+    "h_1cd0f22fd6a213": {
+      "author": "diwen.zhang <diwen.zhang@lkcoffee.com>"
+    }
+  }
+}
