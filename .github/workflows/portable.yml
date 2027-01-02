@@ -181,7 +181,7 @@ jobs:
           dotnet tool install wix --version 6.0.2 --tool-path build/wix
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & ./build/wix/wix.exe extension add -g WixToolset.UI.wixext/6.0.2
-      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3
+      - uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
