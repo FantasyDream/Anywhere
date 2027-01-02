@@ -574,7 +574,6 @@ pub(super) fn should_dismiss() -> bool {
     let foreground = unsafe { GetForegroundWindow() };
     window(crate::PRODUCT_NAME).is_some_and(|window| {
         (unsafe { IsWindowVisible(window.hwnd) != 0 })
-            && !preview::owns_foreground(foreground)
             && process_id(foreground).is_some_and(|pid| pid != std::process::id())
     })
 }

@@ -4,6 +4,7 @@ use std::{
     ffi::OsString,
     fs::{File, OpenOptions},
     io::{Read, Write},
+    mem::size_of,
     os::windows::{
         ffi::{OsStrExt, OsStringExt},
         io::{AsRawHandle, FromRawHandle},
@@ -14,26 +15,81 @@ use std::{
 };
 use tokio::sync::mpsc;
 use windows_sys::Win32::{
-    Foundation::{GetLastError, LocalFree, ERROR_PIPE_CONNECTED, INVALID_HANDLE_VALUE},
+    Foundation::{
+        CloseHandle, GetLastError, LocalFree, ERROR_PIPE_CONNECTED, HANDLE, INVALID_HANDLE_VALUE,
+    },
     Security::{
-        Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1},
-        SECURITY_ATTRIBUTES,
+        Authorization::{
+            ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
+            SDDL_REVISION_1,
+        },
+        GetTokenInformation, TokenUser, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER,
     },
     Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_INBOUND},
-    System::Pipes::{
-        ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PeekNamedPipe,
-        PIPE_READMODE_MESSAGE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_MESSAGE,
+    System::{
+        Pipes::{
+            ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PeekNamedPipe,
+            PIPE_READMODE_MESSAGE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_MESSAGE,
+        },
+        Threading::{GetCurrentProcess, OpenProcessToken},
     },
 };
 
 const MAX_BYTES: usize = 64 * 1024;
+
+fn current_user_sid() -> Option<String> {
+    let mut token: HANDLE = null_mut();
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0
+        || token.is_null()
+    {
+        return None;
+    }
+    struct TokenGuard(HANDLE);
+    impl Drop for TokenGuard {
+        fn drop(&mut self) {
+            unsafe { CloseHandle(self.0) };
+        }
+    }
+    let _guard = TokenGuard(token);
+    let mut needed = 0u32;
+    unsafe { GetTokenInformation(token, TokenUser, null_mut(), 0, &mut needed) };
+    if needed == 0 || needed > 4096 {
+        return None;
+    }
+    let mut buffer = vec![0usize; (needed as usize).div_ceil(size_of::<usize>())];
+    if unsafe {
+        GetTokenInformation(
+            token,
+            TokenUser,
+            buffer.as_mut_ptr().cast(),
+            needed,
+            &mut needed,
+        )
+    } == 0
+    {
+        return None;
+    }
+    let user = unsafe { &*(buffer.as_ptr().cast::<TOKEN_USER>()) };
+    let mut wide_sid: *mut u16 = null_mut();
+    if unsafe { ConvertSidToStringSidW(user.User.Sid, &mut wide_sid) } == 0 || wide_sid.is_null() {
+        return None;
+    }
+    let mut len = 0usize;
+    while len < 256 && unsafe { *wide_sid.add(len) } != 0 {
+        len += 1;
+    }
+    let slice = unsafe { std::slice::from_raw_parts(wide_sid, len) };
+    let sid = String::from_utf16(slice).ok();
+    unsafe { LocalFree(wide_sid.cast()) };
+    sid
+}
 
 fn pipe_name(sid: &str) -> String {
     format!(r"\\.\pipe\dev.anywhere.launcher.handoff.{sid}")
 }
 
 pub(super) fn send(path: &Path) -> bool {
-    let Some(sid) = super::preview::current_user_sid() else {
+    let Some(sid) = current_user_sid() else {
         return false;
     };
     if !is_local_package(path) {
@@ -65,7 +121,7 @@ pub(super) fn send(path: &Path) -> bool {
 }
 
 pub(super) fn listen(sender: mpsc::Sender<PathBuf>) {
-    let Some(sid) = super::preview::current_user_sid() else {
+    let Some(sid) = current_user_sid() else {
         return;
     };
     let pipe = match create_pipe(&sid) {
