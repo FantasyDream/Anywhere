@@ -1,0 +1,72 @@
+crates/anywhere-core/src/application/settings_service.rs
+  h_1cd0f22fd6a213 82,303-326,368-380,448-460
+crates/anywhere-core/src/core/action/capabilities.rs
+  h_1cd0f22fd6a213 92-98
+crates/anywhere-core/src/features/catalog.rs
+  h_1cd0f22fd6a213 192-194
+crates/anywhere-core/src/features/catalog_generated.rs
+  h_1cd0f22fd6a213 56,60-73,90-91
+crates/anywhere-core/src/features/host_services.rs
+  h_1cd0f22fd6a213 33-34
+crates/anywhere-core/src/features/mod.rs
+  h_1cd0f22fd6a213 30-31
+crates/anywhere-core/src/features/services.rs
+  h_1cd0f22fd6a213 3-6,13,26,76-84
+crates/anywhere-core/src/features/snippets/mod.rs
+  h_1cd0f22fd6a213 1-428
+crates/anywhere-core/src/features/snippets/registration.rs
+  h_1cd0f22fd6a213 1-5
+crates/anywhere-core/src/features/snippets/service.rs
+  h_1cd0f22fd6a213 1-203
+crates/anywhere-core/src/features/snippets/template.rs
+  h_1cd0f22fd6a213 1-183
+crates/anywhere-core/src/features/system_commands/mod.rs
+  h_1cd0f22fd6a213 1-322
+crates/anywhere-core/src/features/system_commands/registration.rs
+  h_1cd0f22fd6a213 1-7
+crates/anywhere-core/tests/mvp/extension_lifecycle.rs
+  h_1cd0f22fd6a213 75,105-110
+crates/anywhere-gpui/src/l10n/generated.rs
+  h_1cd0f22fd6a213 3965-3978,3980
+crates/anywhere-gpui/src/launcher/presentation.rs
+  h_1cd0f22fd6a213 452-456
+crates/anywhere-gpui/src/launcher/view/candidate_row.rs
+  h_1cd0f22fd6a213 433-436
+crates/anywhere-gpui/src/launcher/view/settings/features.rs
+  h_1cd0f22fd6a213 21-22
+crates/anywhere-platform/Cargo.toml
+  h_1cd0f22fd6a213 55
+crates/anywhere-platform/src/lib.rs
+  h_1cd0f22fd6a213 34-45
+crates/anywhere-platform/src/macos/mod.rs
+  h_1cd0f22fd6a213 187-189
+crates/anywhere-platform/src/macos/shell.rs
+  h_1cd0f22fd6a213 39-85
+crates/anywhere-platform/src/traits.rs
+  h_1cd0f22fd6a213 243-247
+crates/anywhere-platform/src/windows.rs
+  h_1cd0f22fd6a213 238-241
+crates/anywhere-platform/src/windows/shell.rs
+  h_1cd0f22fd6a213 2,15,27-28,353-375
+docs/catalog.md
+  h_1cd0f22fd6a213 25-26
+docs/current-implementation.md
+  h_1cd0f22fd6a213 61
+docs/usage.md
+  h_1cd0f22fd6a213 29-30
+resources/localization/app_en.arb
+  h_1cd0f22fd6a213 925-927
+resources/localization/app_zh.arb
+  h_1cd0f22fd6a213 925-927
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "9662e2590adb5948899a1137f18ce6d7e2f26f05",
+  "prompts": {},
+  "humans": {
+    "h_1cd0f22fd6a213": {
+      "author": "diwen.zhang <diwen.zhang@lkcoffee.com>"
+    }
+  }
+}
