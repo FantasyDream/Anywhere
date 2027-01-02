@@ -240,6 +240,11 @@ pub trait ResourceOpener: Send + Sync {
     fn supports_obsidian_vault_open(&self) -> bool {
         true
     }
+
+    /// Execute one allowlisted OS-level system command (lock, sleep display, OS settings).
+    fn run_system_command(&self, _command: crate::SystemCommand) -> Result<()> {
+        bail!("system command is not supported on this platform")
+    }
 }
 
 /// Accessibility and menu-bar discovery and activation.

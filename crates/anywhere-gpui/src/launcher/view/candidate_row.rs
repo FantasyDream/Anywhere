@@ -430,7 +430,10 @@ fn candidate_kind_badge(kind: CandidateKind, locale: Locale) -> String {
 fn primary_row_label(row: &LauncherRow, locale: Locale) -> String {
     if row.command_id.as_deref() == Some("core.files.search") {
         l10n::search(locale)
-    } else if row.command_id.as_deref() == Some("core.calculator.copy") {
+    } else if matches!(
+        row.command_id.as_deref(),
+        Some("core.calculator.copy" | "core.snippets.copy" | "core.system.copy_local_ip")
+    ) {
         l10n::copy(locale)
     } else if row.is_menu || matches!(row.kind, CandidateKind::File | CandidateKind::Application) {
         l10n::open(locale)

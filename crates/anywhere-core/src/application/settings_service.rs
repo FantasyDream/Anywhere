@@ -79,6 +79,7 @@ impl SettingsService {
         let storage_path = legacy_path.with_file_name("extension-storage.sqlite3");
         let storage = ModuleStorageHost::open(&storage_path).map_err(|e| format!("{e:#}"));
         let mut services = FeatureServices::new(binding(&storage));
+        let _ = services.refresh_snippets(snippets_binding(&storage));
         let clipboard = Arc::new(crate::features::clipboard::service::HistoryService::new(
             crate::persistence::clipboard::SqliteHistoryRepository::open(
                 &legacy_path.with_file_name("clipboard-history.sqlite3"),
@@ -299,6 +300,30 @@ impl SettingsService {
                 }
             }
         }
+        if self.native.policy.is_enabled("snippets") {
+            if let Ok(host) = &self.storage {
+                if let Err(e) = host.reopen() {
+                    self.storage = Err(format!("{e:#}"));
+                }
+            } else {
+                self.storage =
+                    ModuleStorageHost::open(&self.storage_path).map_err(|e| format!("{e:#}"));
+            }
+            match self
+                .services
+                .refresh_snippets(snippets_binding(&self.storage))
+            {
+                Ok(()) => {
+                    self.data_errors.remove("snippets");
+                }
+                Err(e) => {
+                    self.data_errors.insert(
+                        "snippets".into(),
+                        format!("Snippet data unavailable: {e:#}. Repair data and Refresh."),
+                    );
+                }
+            }
+        }
     }
     /// Refresh preference files and business data. Does not discover or bind code.
     pub fn refresh(&mut self, app: &Application) -> Result<Vec<ModuleStatus>> {
@@ -331,6 +356,19 @@ impl SettingsService {
             match self
                 .services
                 .refresh_saved_directories(binding(&self.storage))
+            {
+                Ok(()) => {
+                    self.data_errors.remove(&status.id);
+                }
+                Err(e) => {
+                    self.data_errors.insert(status.id.clone(), format!("{e:#}"));
+                }
+            }
+        }
+        if enabled && status.id == "snippets" {
+            match self
+                .services
+                .refresh_snippets(snippets_binding(&self.storage))
             {
                 Ok(()) => {
                     self.data_errors.remove(&status.id);
@@ -403,6 +441,19 @@ fn binding(
                 grant.require(anywhere_protocol::extension::ExtensionCapability::Storage)
             })
             .and_then(|_| host.bind("saved_directories"))
+            .map_err(|e| format!("{e:#}"))
+    })
+}
+
+fn snippets_binding(
+    storage: &Result<ModuleStorageHost, String>,
+) -> Result<Arc<dyn crate::core::storage::ExtensionStorage>, String> {
+    storage.as_ref().map_err(Clone::clone).and_then(|host| {
+        crate::features::host_services::grant(crate::features::snippets::descriptor())
+            .and_then(|grant| {
+                grant.require(anywhere_protocol::extension::ExtensionCapability::Storage)
+            })
+            .and_then(|_| host.bind("snippets"))
             .map_err(|e| format!("{e:#}"))
     })
 }

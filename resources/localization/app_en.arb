@@ -922,5 +922,7 @@
   "workspaceInputPlaceholder": "Paste or type text here",
   "workspaceOutputPlaceholder": "Run to see the result here",
   "workspaceFormulaPlaceholder": "Enter an expression",
-  "calculatorTitle": "Calculator & Converter"
+  "calculatorTitle": "Calculator & Converter",
+  "snippetsTitle": "Snippets",
+  "systemCommandsTitle": "System Commands"
 }

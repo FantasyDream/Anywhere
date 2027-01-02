@@ -31,6 +31,18 @@ pub(crate) mod editor_bridge;
 pub(crate) mod editor_context;
 pub mod file_search;
 pub mod process;
+/// Cross-platform OS-level system commands with narrow, safe semantics.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SystemCommand {
+    LockScreen,
+    SleepDisplay,
+    OpenSystemSettings,
+    OpenNetworkSettings,
+    OpenBluetoothSettings,
+    OpenDisplaySettings,
+    OpenSoundSettings,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileSearchHit {
     pub path: PathBuf,

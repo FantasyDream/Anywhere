@@ -449,6 +449,11 @@ pub(crate) fn action_icon_appearance(key: &str, kind: CandidateKind) -> RowIconA
         "copy-short-commit" => stamped_icon(IconName::GitCommitHorizontal, theme::icon_coral, "…"),
         "search" => plain_icon(IconName::Search, theme::icon_neutral),
         "calculator" => stamped_icon(IconName::Command, theme::icon_amber, "="),
+        "snippet" => plain_icon(IconName::FileText, theme::icon_purple),
+        "system-lock" | "system-settings" => plain_icon(IconName::Settings, theme::icon_neutral),
+        "system-display" => plain_icon(IconName::AppWindow, theme::icon_blue),
+        "system-network" | "system-bluetooth" => plain_icon(IconName::Globe, theme::icon_blue),
+        "system-sound" => plain_icon(IconName::SlidersHorizontal, theme::icon_green),
         "file-search" => plain_icon(IconName::FileSearch, theme::icon_blue),
         "clipboard" => plain_icon(IconName::Clipboard, theme::icon_neutral),
         "clipboard-history" => {

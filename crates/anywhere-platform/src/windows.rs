@@ -235,6 +235,10 @@ impl ResourceOpener for WindowsPlatform {
     fn supports_obsidian_vault_open(&self) -> bool {
         false
     }
+
+    fn run_system_command(&self, command: crate::SystemCommand) -> Result<()> {
+        shell::run_system_command(command)
+    }
 }
 
 impl MenuHost for WindowsPlatform {

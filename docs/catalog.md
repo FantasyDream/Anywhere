@@ -22,6 +22,8 @@
 - [developer](../crates/anywhere-core/src/features/developer/registration.rs)
 - [git](../crates/anywhere-core/src/features/git/registration.rs)
 - [saved_directories](../crates/anywhere-core/src/features/saved_directories/registration.rs)
+- [snippets](../crates/anywhere-core/src/features/snippets/registration.rs)
+- [system_commands](../crates/anywhere-core/src/features/system_commands/registration.rs)
 - [text_pad](../crates/anywhere-core/src/features/text_pad/registration.rs)
 - [url](../crates/anywhere-core/src/features/url/registration.rs)
 

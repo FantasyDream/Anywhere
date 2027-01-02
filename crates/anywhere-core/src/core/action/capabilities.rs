@@ -89,4 +89,11 @@ impl<'a, P: ?Sized> HostServices<'a, P> {
         self.grant.require(ExtensionCapability::ProcessStart)?;
         Ok(request)
     }
+    pub fn run_system_command(&self, command: anywhere_platform::SystemCommand) -> Result<()>
+    where
+        P: ResourceOpener,
+    {
+        self.grant.require(ExtensionCapability::ProcessStart)?;
+        self.platform.run_system_command(command)
+    }
 }

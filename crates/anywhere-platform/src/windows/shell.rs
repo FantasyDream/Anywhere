@@ -1,5 +1,5 @@
 use crate::ApplicationInfo;
-use anyhow::{bail, ensure, Result};
+use anyhow::{bail, ensure, Context as _, Result};
 use std::{
     ffi::{OsStr, OsString},
     os::windows::ffi::{OsStrExt, OsStringExt},
@@ -12,6 +12,7 @@ use windows_sys::Win32::{
     Foundation::{CloseHandle, FILETIME, HANDLE, HWND},
     System::{
         Com::{CoInitializeEx, CoTaskMemFree, CoUninitialize, COINIT_APARTMENTTHREADED},
+        Shutdown::LockWorkStation,
         SystemInformation::GetSystemDirectoryW,
         Threading::{
             GetProcessTimes, OpenProcess, QueryFullProcessImageNameW, CREATE_NEW_CONSOLE,
@@ -23,7 +24,8 @@ use windows_sys::Win32::{
             Common::ITEMIDLIST, SHOpenFolderAndSelectItems, SHParseDisplayName, ShellExecuteW,
         },
         WindowsAndMessaging::{
-            GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId, SW_SHOWNORMAL,
+            GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId, PostMessageW,
+            HWND_BROADCAST, SC_MONITORPOWER, SW_SHOWNORMAL, WM_SYSCOMMAND,
         },
     },
 };
@@ -347,4 +349,27 @@ pub(super) fn open_url_in_browser_profile(
     }
     command.arg("--").arg(url).spawn()?;
     Ok(())
+}
+
+pub(super) fn run_system_command(command: crate::SystemCommand) -> Result<()> {
+    use crate::SystemCommand;
+    match command {
+        SystemCommand::LockScreen => {
+            if unsafe { LockWorkStation() } == 0 {
+                return Err(std::io::Error::last_os_error()).context("failed to lock workstation");
+            }
+            Ok(())
+        }
+        SystemCommand::SleepDisplay => {
+            let posted =
+                unsafe { PostMessageW(HWND_BROADCAST, WM_SYSCOMMAND, SC_MONITORPOWER as usize, 2) };
+            ensure!(posted != 0, "failed to turn off display");
+            Ok(())
+        }
+        SystemCommand::OpenSystemSettings => open(OsStr::new("ms-settings:")),
+        SystemCommand::OpenNetworkSettings => open(OsStr::new("ms-settings:network")),
+        SystemCommand::OpenBluetoothSettings => open(OsStr::new("ms-settings:bluetooth")),
+        SystemCommand::OpenDisplaySettings => open(OsStr::new("ms-settings:display")),
+        SystemCommand::OpenSoundSettings => open(OsStr::new("ms-settings:sound")),
+    }
 }

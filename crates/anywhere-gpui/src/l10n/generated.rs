@@ -3962,5 +3962,19 @@ pub fn calculator_title(locale: Locale) -> String {
     }
 }
 
+pub fn snippets_title(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Snippets".to_string(),
+        Locale::Zh => "常用文本片段".to_string(),
+    }
+}
+
+pub fn system_commands_title(locale: Locale) -> String {
+    match locale {
+        Locale::En => "System Commands".to_string(),
+        Locale::Zh => "系统快捷指令".to_string(),
+    }
+}
+
 /// Stable message count for generated-resource verification.
-pub const MESSAGE_COUNT: usize = 535;
+pub const MESSAGE_COUNT: usize = 537;

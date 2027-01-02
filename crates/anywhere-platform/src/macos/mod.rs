@@ -184,6 +184,9 @@ impl ResourceOpener for MacOsPlatform {
     fn open_url_in_application(&self, application: &Path, url: &str) -> Result<()> {
         shell::open_url_in_application(application, url)
     }
+    fn run_system_command(&self, command: crate::SystemCommand) -> Result<()> {
+        shell::run_system_command(command)
+    }
     fn open_file(&self, path: &Path) -> Result<()> {
         shell::open_file(path)
     }

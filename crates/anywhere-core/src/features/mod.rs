@@ -27,6 +27,8 @@ pub mod git;
 pub(crate) mod host_services;
 pub mod module;
 pub mod saved_directories;
+pub mod snippets;
+pub mod system_commands;
 pub mod url;
 pub use module::{builtin_contributions, BuiltinFeature, FeatureBindings};
 

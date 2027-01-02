@@ -53,10 +53,24 @@ mod registration_7 {
     include!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/",
-        "src/features/text_pad/registration.rs"
+        "src/features/snippets/registration.rs"
     ));
 }
 mod registration_8 {
+    include!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/",
+        "src/features/system_commands/registration.rs"
+    ));
+}
+mod registration_9 {
+    include!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/",
+        "src/features/text_pad/registration.rs"
+    ));
+}
+mod registration_10 {
     include!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/",
@@ -73,4 +87,6 @@ const BUILTIN_FEATURE_GROUPS: &[&[BuiltinFeatureRegistration]] = &[
     registration_6::REGISTRATIONS,
     registration_7::REGISTRATIONS,
     registration_8::REGISTRATIONS,
+    registration_9::REGISTRATIONS,
+    registration_10::REGISTRATIONS,
 ];

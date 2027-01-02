@@ -30,6 +30,8 @@ fn approved(id: &str) -> &'static [Capability] {
         ],
         "text_pad" => &[Capability::RenderUi, Capability::ClipboardWrite],
         "calculator" => &[Capability::ClipboardWrite],
+        "snippets" => &[Capability::Storage, Capability::ClipboardWrite],
+        "system_commands" => &[Capability::ProcessStart, Capability::ClipboardWrite],
         _ => &[],
     }
 }

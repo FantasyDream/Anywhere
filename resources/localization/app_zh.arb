@@ -922,5 +922,7 @@
   "workspaceInputPlaceholder": "在此粘贴或输入文本",
   "workspaceOutputPlaceholder": "运行后在此显示结果",
   "workspaceFormulaPlaceholder": "输入表达式",
-  "calculatorTitle": "计算器与单位换算"
+  "calculatorTitle": "计算器与单位换算",
+  "snippetsTitle": "常用文本片段",
+  "systemCommandsTitle": "系统快捷指令"
 }

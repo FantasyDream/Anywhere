@@ -189,7 +189,9 @@ mod tests {
                 "application_history",
                 "browser",
                 "text_pad",
-                "calculator"
+                "calculator",
+                "snippets",
+                "system_commands"
             ]
         );
         for (entry, module) in BUILTIN_FEATURES.iter().zip(modules) {

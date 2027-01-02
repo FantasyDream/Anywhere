@@ -36,6 +36,53 @@ pub(super) fn open_url(value: &str) -> Result<()> {
     workspace_open(OsStr::new(url.as_str()), false, None, 0)
 }
 
+pub(super) fn run_system_command(command: crate::SystemCommand) -> Result<()> {
+    use crate::SystemCommand;
+    match command {
+        SystemCommand::LockScreen => {
+            let cgsession = Path::new(
+                "/System/Library/CoreServices/Menu Extras/User.menu/Contents/Resources/CGSession",
+            );
+            if cgsession.is_file() {
+                std::process::Command::new(cgsession)
+                    .arg("-suspend")
+                    .spawn()?;
+            } else {
+                std::process::Command::new("/usr/bin/pmset")
+                    .arg("displaysleepnow")
+                    .spawn()?;
+            }
+            Ok(())
+        }
+        SystemCommand::SleepDisplay => {
+            std::process::Command::new("/usr/bin/pmset")
+                .arg("displaysleepnow")
+                .spawn()?;
+            Ok(())
+        }
+        SystemCommand::OpenSystemSettings => open_settings_uri("x-apple.systempreferences:"),
+        SystemCommand::OpenNetworkSettings => {
+            open_settings_uri("x-apple.systempreferences:com.apple.Network-Settings.extension")
+        }
+        SystemCommand::OpenBluetoothSettings => {
+            open_settings_uri("x-apple.systempreferences:com.apple.BluetoothSettings")
+        }
+        SystemCommand::OpenDisplaySettings => {
+            open_settings_uri("x-apple.systempreferences:com.apple.Displays-Settings.extension")
+        }
+        SystemCommand::OpenSoundSettings => {
+            open_settings_uri("x-apple.systempreferences:com.apple.Sound-Settings.extension")
+        }
+    }
+}
+
+fn open_settings_uri(uri: &str) -> Result<()> {
+    std::process::Command::new("/usr/bin/open")
+        .arg(uri)
+        .spawn()?;
+    Ok(())
+}
+
 pub(super) fn open_file(path: &Path) -> Result<()> {
     if !path.is_file() {
         bail!("file no longer exists: {}", path.display());

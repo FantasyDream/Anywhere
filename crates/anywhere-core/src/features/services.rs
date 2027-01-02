@@ -1,12 +1,16 @@
 //! App-owned, typed service bindings. Modules cannot access the host database.
 use crate::{
-    core::storage::ExtensionStorage, features::saved_directories::service::SavedDirectoriesService,
+    core::storage::ExtensionStorage,
+    features::{
+        saved_directories::service::SavedDirectoriesService, snippets::service::SnippetsService,
+    },
 };
 use anyhow::Result;
 use std::sync::Arc;
 
 pub struct FeatureServices {
     saved_directories: Arc<SavedDirectoriesService>,
+    snippets: Arc<SnippetsService>,
     clipboard: Arc<crate::features::clipboard::service::HistoryService>,
     application_history: Option<Arc<crate::features::application_history::service::HistoryService>>,
     browser: Option<Arc<crate::features::browser::service::BrowserWorkbenchService>>,
@@ -19,6 +23,7 @@ impl FeatureServices {
             application_history: None,
             browser: None,
             saved_directories: Arc::new(SavedDirectoriesService::pending(storage)),
+            snippets: Arc::new(SnippetsService::pending(Err("not bound".into()))),
             clipboard: Arc::new(crate::features::clipboard::service::HistoryService::new(
                 Err("not bound".into()),
             )),
@@ -67,6 +72,15 @@ impl FeatureServices {
         storage: Result<Arc<dyn ExtensionStorage>, String>,
     ) -> Result<()> {
         self.saved_directories.refresh_binding(storage)
+    }
+    pub(crate) fn snippets(&self) -> Arc<SnippetsService> {
+        self.snippets.clone()
+    }
+    pub(crate) fn refresh_snippets(
+        &self,
+        storage: Result<Arc<dyn ExtensionStorage>, String>,
+    ) -> Result<()> {
+        self.snippets.refresh_binding(storage)
     }
 }
 
