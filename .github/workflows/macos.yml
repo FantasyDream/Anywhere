@@ -85,7 +85,7 @@ jobs:
           python-version: '3.12'
       - name: Download matching plugin SDK for the test package
         if: '!inputs.release_candidate'
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: Anywhere-plugin-sdk-${{ github.sha }}
           path: build/plugin-sdk
