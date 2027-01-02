@@ -17,6 +17,7 @@ impl LauncherView {
                     "application_history" => l10n::app_history(self.locale),
                     "browser" => l10n::browser_workbench(self.locale),
                     "text_pad" => l10n::text_pad_title(self.locale),
+                    "calculator" => l10n::calculator_title(self.locale),
                     _ => feature.name.clone(),
                 };
                 let accessibility = title.clone();

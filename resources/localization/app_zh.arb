@@ -921,5 +921,6 @@
   "savedDirectories": "已保存的目录",
   "workspaceInputPlaceholder": "在此粘贴或输入文本",
   "workspaceOutputPlaceholder": "运行后在此显示结果",
-  "workspaceFormulaPlaceholder": "输入表达式"
+  "workspaceFormulaPlaceholder": "输入表达式",
+  "calculatorTitle": "计算器与单位换算"
 }

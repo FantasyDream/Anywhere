@@ -188,7 +188,8 @@ mod tests {
                 "clipboard",
                 "application_history",
                 "browser",
-                "text_pad"
+                "text_pad",
+                "calculator"
             ]
         );
         for (entry, module) in BUILTIN_FEATURES.iter().zip(modules) {

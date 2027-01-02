@@ -17,6 +17,7 @@
 
 - [application_history](../crates/anywhere-core/src/features/application_history/registration.rs)
 - [browser](../crates/anywhere-core/src/features/browser/registration.rs)
+- [calculator](../crates/anywhere-core/src/features/calculator/registration.rs)
 - [clipboard](../crates/anywhere-core/src/features/clipboard/registration.rs)
 - [developer](../crates/anywhere-core/src/features/developer/registration.rs)
 - [git](../crates/anywhere-core/src/features/git/registration.rs)

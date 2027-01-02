@@ -448,6 +448,7 @@ pub(crate) fn action_icon_appearance(key: &str, kind: CandidateKind) -> RowIconA
         ),
         "copy-short-commit" => stamped_icon(IconName::GitCommitHorizontal, theme::icon_coral, "…"),
         "search" => plain_icon(IconName::Search, theme::icon_neutral),
+        "calculator" => stamped_icon(IconName::Command, theme::icon_amber, "="),
         "file-search" => plain_icon(IconName::FileSearch, theme::icon_blue),
         "clipboard" => plain_icon(IconName::Clipboard, theme::icon_neutral),
         "clipboard-history" => {

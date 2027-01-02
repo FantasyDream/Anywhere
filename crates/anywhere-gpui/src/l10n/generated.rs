@@ -3955,5 +3955,12 @@ pub fn workspace_formula_placeholder(locale: Locale) -> String {
     }
 }
 
+pub fn calculator_title(locale: Locale) -> String {
+    match locale {
+        Locale::En => "Calculator & Converter".to_string(),
+        Locale::Zh => "计算器与单位换算".to_string(),
+    }
+}
+
 /// Stable message count for generated-resource verification.
-pub const MESSAGE_COUNT: usize = 534;
+pub const MESSAGE_COUNT: usize = 535;
