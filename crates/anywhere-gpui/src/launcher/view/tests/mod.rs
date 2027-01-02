@@ -4731,8 +4731,8 @@ fn launcher_notice_uses_bounded_height_and_never_overlaps_rows(cx: &mut TestAppC
     let notice = visual.update(|window, _| window.find("launcher-notice").bounds());
     let result = visual.update(|window, _| window.find("candidate-0").bounds());
     assert_eq!(notice.size.height, px(metrics::NOTICE_MAX_HEIGHT));
-    assert!(notice.top() >= header.bottom());
-    assert!(result.top() >= notice.bottom());
+    assert!(result.top() >= header.bottom());
+    assert!(notice.top() >= result.bottom());
 }
 
 #[gpui_kit::test]

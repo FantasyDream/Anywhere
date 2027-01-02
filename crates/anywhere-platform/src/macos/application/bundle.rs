@@ -1,5 +1,5 @@
-use super::super::aliases::well_known_aliases;
 use super::names::names_for_languages;
+use crate::aliases::well_known_aliases;
 use crate::BundleApplication;
 use anyhow::{bail, Result};
 use objc2::rc::autoreleasepool;

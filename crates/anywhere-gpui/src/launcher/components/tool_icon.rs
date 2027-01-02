@@ -1,6 +1,6 @@
 //! Unified cross-platform monochrome line icon mapping shared by tool strips,
 //! navigation, and action descriptors.
-use gpui_kit::{assets::IconName, component::Icon, px, Hsla, Styled as _};
+use gpui_kit::assets::IconName;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum ToolIconKind {
@@ -63,9 +63,4 @@ impl ToolIconKind {
 
     #[allow(non_upper_case_globals)]
     const BlocksFallback: Self = Self::Packages;
-}
-
-#[allow(dead_code)]
-pub fn tool_icon(kind: ToolIconKind, size: f32, color: Hsla) -> Icon {
-    Icon::new(kind.icon_name()).size(px(size)).text_color(color)
 }

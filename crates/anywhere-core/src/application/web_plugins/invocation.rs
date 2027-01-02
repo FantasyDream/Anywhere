@@ -160,19 +160,6 @@ impl WebPluginService {
         }
     }
 
-    /// An explicitly opened window gets its own document, origin, RPC state and
-    /// cancellation. Only the previously approved invocation input is copied,
-    /// and standalone windows are available for all active Web plugins (built-in
-    /// and third-party).
-    pub(crate) fn tool_window(
-        &mut self,
-        _document: &WebDocumentBinding,
-        _session_id: SessionId,
-        _revision: Revision,
-    ) -> Result<(Self, String)> {
-        anyhow::bail!("Legacy Web plugins are disabled in this WebView-free build")
-    }
-
     /// Native view disposal may arrive after a reload/resume has rebound the same
     /// invocation. Only its current document generation can end the retained page.
     pub fn close_document(&mut self, binding: &WebDocumentBinding) {

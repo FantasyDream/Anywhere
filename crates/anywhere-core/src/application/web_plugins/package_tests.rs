@@ -742,22 +742,4 @@ async fn standalone_tool_window_allows_builtin_and_third_party_web_plugins() {
         .start(builtin_cmd, &ctx, session_id, 0, None, "test")
         .expect_err("legacy webview builtin must be rejected");
     assert!(err.to_string().contains("WebView-free"));
-
-    let third_action = registry
-        .get("web:dev.example.third-party-pad:open")
-        .unwrap();
-    let crate::core::action::descriptor::ActionExecutor::WebCommand(third_cmd) =
-        &third_action.executor
-    else {
-        panic!("expected third-party Web command");
-    };
-    let third_invocation = start(&mut app.web_plugins.lock().unwrap(), third_cmd, &ctx);
-    let third_binding = app
-        .bind_web_document(&third_invocation, WebPlatform::Macos)
-        .unwrap();
-    let err = app
-        .tool_window(&third_binding)
-        .err()
-        .expect("standalone web tool windows are disabled");
-    assert!(err.to_string().contains("WebView-free"));
 }

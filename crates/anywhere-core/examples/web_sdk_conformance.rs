@@ -1,4 +1,4 @@
-//! Development-only stdin harness for SDK/Rust conformance. No real OS clipboard or files.
+//! Development-only harness for API 2 plugin/Rust conformance. No real OS clipboard or files.
 use anyhow::{Context, Result};
 use anywhere_core::{
     application::web_plugins::*,
@@ -13,13 +13,9 @@ use anywhere_platform::{
 use anywhere_protocol::{web_plugin::WebPlatform, HostView};
 use serde_json::{json, Value};
 use std::{
-    io::{BufRead, Cursor, Write},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
-
-#[path = "web_sdk_conformance/json.rs"]
-mod json_workspace;
 
 struct SyntheticPlatform(Mutex<String>);
 impl ApplicationCatalog for SyntheticPlatform {}
@@ -63,33 +59,7 @@ impl ResourceOpener for SyntheticPlatform {
 impl MenuHost for SyntheticPlatform {}
 impl GitHost for SyntheticPlatform {}
 impl anywhere_platform::BrowserWorkbenchHost for SyntheticPlatform {}
-fn source(binding: &WebDocumentBinding) -> WebMessageSource<'_> {
-    WebMessageSource {
-        runtime_id: binding.runtime_id(),
-        document_epoch: binding.document_epoch(),
-        origin: binding.origin(),
-        main_frame: true,
-    }
-}
-fn package() -> Result<anywhere_plugin::web::VerifiedWebPackage> {
-    let manifest = json!({"schemaVersion":1,"id":"dev.example.conformance","name":"Conformance","version":"1.0.0","apiVersion":"2","platforms":["macos"],"background":{"entry":"dist/background.js","resolvers":[]},"permissions":[{"name":"clipboard.readText"},{"name":"clipboard.writeText"},{"name":"storage.local"},{"name":"context.currentApp"}],"commands":[{"id":"open","title":"Conformance","runtime":"background","entrypoint":"workspace"}]});
-    let mut zip = zip::ZipWriter::new(Cursor::new(vec![]));
-    for (name, bytes) in [
-        ("manifest.json", serde_json::to_vec(&manifest)?),
-        (
-            "dist/background.js",
-            b"export function workspace() {}".to_vec(),
-        ),
-    ] {
-        zip.start_file(
-            name,
-            zip::write::SimpleFileOptions::default()
-                .compression_method(zip::CompressionMethod::Stored),
-        )?;
-        zip.write_all(&bytes)?;
-    }
-    anywhere_plugin::web::VerifiedWebPackage::read(Cursor::new(zip.finish()?.into_inner()))
-}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
@@ -98,82 +68,10 @@ async fn main() -> Result<()> {
             "--import" => check_runtime_import(Path::new(path)),
             "--background" => check_background(Path::new(path)).await,
             "--list" => check_list(Path::new(path)).await,
-            "--json" => json_workspace::check(Path::new(path)).await,
             _ => anyhow::bail!("unknown harness mode"),
         };
     }
-    anyhow::ensure!(
-        args.is_empty(),
-        "expected --import PACKAGE, --background PACKAGE, --list PACKAGE, --json PACKAGE or no arguments"
-    );
-    let app = Application::new(
-        Arc::new(SyntheticPlatform(Mutex::new("synthetic clipboard".into()))),
-        ActionRegistry::default(),
-        Box::<MemoryUsage>::default(),
-        vec![],
-    );
-    app.configure_web_storage(ModuleStorageHost::memory()?)?;
-    let package = package()?;
-    let approval = WebPackageApproval {
-        plugin_id: package.manifest().id.clone(),
-        content_digest: package.digest().into(),
-        permissions: package.manifest().permissions.clone(),
-        source_id: "synthetic-test-only".into(),
-    };
-    app.publish_web_catalog(WebPluginCatalog::prepare(
-        WebPlatform::Macos,
-        [(&package, approval)],
-    )?)?;
-    let state = app.activate().await?.context("activation failed")?;
-    let state = app
-        .update_input(state.session_id, "Conformance".into(), 1)
-        .await?
-        .context("query failed")?;
-    let candidate = state
-        .candidates
-        .iter()
-        .find(|c| c.command_id.as_deref() == Some("web:dev.example.conformance:open"))
-        .context("missing fixture action")?;
-    let result = app
-        .execute(state.session_id, 1, candidate.id.clone())
-        .await?;
-    let Some(HostView::WebPlugin { invocation_id }) = result.view else {
-        anyhow::bail!("fixture invocation failed");
-    };
-    let mut binding = app.bind_web_document(&invocation_id, WebPlatform::Macos)?;
-    println!("{}", json!({"kind":"ready"}));
-    std::io::stdout().flush()?;
-    for line in std::io::stdin().lock().lines() {
-        let line = line?;
-        let input: Value = serde_json::from_str(&line)?;
-        let response = match input["kind"].as_str() {
-            Some("call") => {
-                app.dispatch_web_message(
-                    &binding,
-                    source(&binding),
-                    input["frame"].as_str().context("missing frame")?,
-                )
-                .await
-            }
-            Some("hide") => {
-                app.suspend_session(1).await?;
-                println!("{}", json!({"kind":"hidden"}));
-                std::io::stdout().flush()?;
-                continue;
-            }
-            Some("reload") => {
-                binding = app.bind_web_document(&invocation_id, WebPlatform::Macos)?;
-                println!("{}", json!({"kind":"reloaded"}));
-                std::io::stdout().flush()?;
-                continue;
-            }
-            _ => anyhow::bail!("unknown test harness command"),
-        };
-        let output = json!({"kind":"reply","frame":response});
-        println!("{output}");
-        std::io::stdout().flush()?;
-    }
-    Ok(())
+    anyhow::bail!("expected --import PACKAGE, --background PACKAGE or --list PACKAGE")
 }
 
 fn check_runtime_import(path: &Path) -> Result<()> {

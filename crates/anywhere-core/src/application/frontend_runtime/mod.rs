@@ -10,17 +10,13 @@ mod packages;
 mod settings;
 
 use crate::application::{
-    native_plugins::NativePackageStore,
-    settings_service::SettingsService,
-    web_plugins::{WebDocumentBinding, WebPackageStore},
-    Application,
+    native_plugins::NativePackageStore, settings_service::SettingsService,
+    web_plugins::WebPackageStore, Application,
 };
 use crate::features::{
     application_history::service::HistoryService, browser::service::BrowserWorkbenchService,
     clipboard::service::HistoryService as ClipboardService,
 };
-use anyhow::Result;
-pub use documents::WebDocumentView;
 pub use error::{RuntimeError, RuntimeErrorKind, RuntimeResult};
 pub use packages::{NativePackageOperation, WebPackageOperation};
 use std::{
@@ -58,11 +54,10 @@ struct SharedServices {
     paths: RuntimePaths,
 }
 
-/// One window's application session and active Web document.
+/// One window's application session and shared process services.
 pub struct ApplicationRuntime {
     application: Arc<Application>,
     shared: Arc<SharedServices>,
-    document: Mutex<Option<WebDocumentBinding>>,
 }
 
 impl ApplicationRuntime {
@@ -70,21 +65,7 @@ impl ApplicationRuntime {
         Self {
             application,
             shared,
-            document: Default::default(),
         }
-    }
-
-    pub fn tool_window(
-        &self,
-        handle: &str,
-    ) -> Result<(Arc<Self>, Arc<anywhere_protocol::LauncherState>, String)> {
-        let document = self.document(handle)?;
-        let (application, state, invocation) = self.application.tool_window(&document)?;
-        Ok((
-            Arc::new(Self::new_window(application, self.shared.clone())),
-            state,
-            invocation,
-        ))
     }
 
     pub fn clipboard(&self) -> Arc<ClipboardService> {

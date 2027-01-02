@@ -46,11 +46,14 @@ impl IconLoader {
 
 #[derive(Default)]
 pub(super) struct PreviewState {
-    pub(super) host: Option<PreviewHost>,
+    pub(super) content: Option<super::preview_content::BuiltinPreview>,
+    pub(super) active_resource_id: Option<String>,
+    pub(super) scroll: ScrollHandle,
     pub(super) busy: bool,
     pub(super) generation: u64,
     pub(super) request_generation: u64,
     pub(super) open: bool,
+    pub(super) load_task: Option<gpui_kit::Task<()>>,
     pub(super) selection_task: Option<gpui_kit::Task<()>>,
 }
 

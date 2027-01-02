@@ -40,13 +40,16 @@ class CodeStyleSourcesTests(unittest.TestCase):
 
     def test_handwritten_dist_and_new_tool_configs_are_checked(self):
         groups = self.discover({
-            'plugins/examples/web-text/dist/main.js': 'const text = "hi";\n',
-            '.prettierrc.cjs': 'module.exports = {};\n',
-            'scripts/new.py': 'print("hi")\n',
+            'plugins/examples/custom-sample/dist/main.js':
+                'const text = "hi";\n',
+            '.prettierrc.cjs':
+                'module.exports = {};\n',
+            'scripts/new.py':
+                'print("hi")\n',
         })
         self.assertEqual(
             groups['web'],
-            ['.prettierrc.cjs', 'plugins/examples/web-text/dist/main.js'])
+            ['.prettierrc.cjs', 'plugins/examples/custom-sample/dist/main.js'])
         self.assertEqual(groups['python'], ['scripts/new.py'])
 
     def test_px_literal_budget_allows_reduction_and_rejects_growth(self):

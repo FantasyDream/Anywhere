@@ -2,7 +2,7 @@
 use crate::application::{
     native_plugins::NativePluginBroker,
     session::{model::LauncherSession, resolver::Resolver},
-    web_plugins::{WebDocumentBinding, WebPluginBroker},
+    web_plugins::WebPluginBroker,
     Application,
 };
 use anyhow::{ensure, Result};
@@ -169,26 +169,6 @@ impl Application {
             self.resolver.recompute_current(session_id);
         }
         self.refresh_app_actions(session_id, None);
-    }
-
-    pub(in crate::application) fn tool_window(
-        &self,
-        document: &WebDocumentBinding,
-    ) -> Result<(Arc<Self>, Arc<anywhere_protocol::LauncherState>, String)> {
-        let parent = self.tool_window_parent()?;
-        let id = parent.state.session_id;
-        let (web, invocation) =
-            self.web_plugins
-                .tool_window(document, id, parent.state.revision)?;
-        let resolver = self.init_tool_window_resolver(&parent, id, parent.state.input.clone())?;
-        let child = self.spawn_tool_window_child(
-            resolver,
-            web,
-            NativePluginBroker::new(self.platform.clone()),
-        );
-        drop(parent);
-        let state = child.session()?.state.clone();
-        Ok((child, state, invocation))
     }
 
     pub fn standalone_tool_session(&self) -> Result<(Arc<Self>, SessionId)> {

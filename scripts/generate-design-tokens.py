@@ -160,27 +160,6 @@ def render(spec):
     rust += [
         '}',
         '',
-        'impl Palette {',
-        f'    pub fn web_variables(&self) -> [(&\'static str, u32); {len(palette_roles)}] {{',
-        '        [',
-    ]
-    for key in palette_roles:
-        name, field = json.dumps(css_name(key)), rust_field(key)
-        entry = f'            ({name}, self.{field}),'
-        if len(entry.strip()) <= 65:
-            rust.append(entry)
-        else:
-            rust.extend([
-                '            (',
-                f'                {name},',
-                f'                self.{field},',
-                '            ),',
-            ])
-    rust += [
-        '        ]',
-        '    }',
-        '}',
-        '',
         'pub mod colors {',
         '    use super::Palette;',
         '',
@@ -189,28 +168,7 @@ def render(spec):
     ]
     for key in fixed_roles:
         rust.append(f'        pub {rust_field(key)}: u32,')
-    contrast_fixed_roles = list(spec['contrast']['fixed'])
-    rust += [
-        '    }',
-        '',
-        '    impl FixedColors {',
-        f'        pub fn web_contrast_variables(&self) -> [(&\'static str, u32); {len(contrast_fixed_roles)}] {{',
-        '            [',
-    ]
-    for key in contrast_fixed_roles:
-        name = json.dumps(css_name(key))
-        field = f'self.{rust_field(key)}'
-        assignment = f'                ({name}, {field}),'
-        if len(assignment) <= 80:
-            rust.append(assignment)
-        else:
-            rust += [
-                '                (',
-                f'                    {name},',
-                f'                    {field},',
-                '                ),',
-            ]
-    rust += ['            ]', '        }', '    }', '']
+    rust += ['    }', '']
 
     def append_struct_const(const_name,
                             struct_name,

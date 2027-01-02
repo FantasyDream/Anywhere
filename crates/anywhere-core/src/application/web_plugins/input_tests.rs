@@ -5,7 +5,6 @@ use serde_json::json;
 
 fn json_package() -> anywhere_plugin::web::VerifiedWebPackage {
     // Synthetic API 2 Web package coverage for the current inputMatchers protocol.
-    // The built JSON example is exercised separately by web_sdk_conformance --json.
     let mut manifest: serde_json::Value =
         serde_json::from_str(include_str!("fixtures/web-json-input-matchers.json")).unwrap();
     manifest.as_object_mut().unwrap().remove("entry");

@@ -54,7 +54,7 @@ fn preview_responses_are_rejected_after_close_selection_revision_or_page_changes
 }
 
 #[gpui_kit::test]
-fn native_preview_close_revokes_an_in_flight_update(cx: &mut TestAppContext) {
+fn preview_close_revokes_an_in_flight_update(cx: &mut TestAppContext) {
     let (_window, view) = open_view(cx);
     let (sender, receiver) = tokio::sync::oneshot::channel();
     update_view(cx, &view, |view, cx| {
@@ -64,16 +64,7 @@ fn native_preview_close_revokes_an_in_flight_update(cx: &mut TestAppContext) {
         view.preview.open = true;
         view.preview.generation = 42;
         view.poll_preview(receiver, cx);
-        view.apply_preview_poll(
-            42,
-            &PreviewPoll::Closed {
-                resource_id: "old panel".to_owned(),
-                application_active: true,
-            },
-            None,
-            Some("old panel".to_owned()),
-            cx,
-        );
+        view.close_preview(cx);
         view.notice = Some("panel closed".to_owned());
     });
     sender
@@ -87,12 +78,12 @@ fn native_preview_close_revokes_an_in_flight_update(cx: &mut TestAppContext) {
     read_view(cx, &view, |view, _| {
         assert_eq!(view.notice.as_deref(), Some("panel closed"));
         assert!(!view.preview.open);
-        assert!(view.preview.host.is_none());
+        assert!(view.preview.content.is_none());
     });
 }
 
 #[gpui_kit::test]
-fn closing_a_prepared_preview_cancels_the_queued_native_show(cx: &mut TestAppContext) {
+fn closing_a_prepared_preview_cancels_the_queued_load(cx: &mut TestAppContext) {
     let (_window, view) = open_view(cx);
     update_view(cx, &view, |view, cx| {
         view.screen = Screen::Clipboard;
@@ -114,14 +105,70 @@ fn closing_a_prepared_preview_cancels_the_queued_native_show(cx: &mut TestAppCon
             cx,
         );
         view.close_preview(cx);
-        view.notice = Some("closed before native show".to_owned());
+        view.notice = Some("closed before load".to_owned());
     });
     cx.run_until_parked();
     read_view(cx, &view, |view, _| {
-        assert_eq!(view.notice.as_deref(), Some("closed before native show"));
+        assert_eq!(view.notice.as_deref(), Some("closed before load"));
         assert!(!view.preview.open);
         assert!(!view.preview.busy);
-        assert!(view.preview.host.is_none());
+        assert!(view.preview.content.is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn builtin_preview_loads_and_renders_text_and_directory_without_native_host(
+    cx: &mut TestAppContext,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let file_path = dir.path().join("notes.rs");
+    std::fs::write(&file_path, "fn main() {\n    println!(\"hello\");\n}\n").unwrap();
+    let (window, view) = open_view(cx);
+    update_view(cx, &view, |view, cx| {
+        view.screen = Screen::FileSearch;
+        view.model.rows = vec![file_row("notes", "notes.rs")].into();
+        view.model.selected = 0;
+        view.model.revision = 1;
+        view.file_search.browsing = true;
+        let request = PreviewRequest {
+            generation: view.preview.request_generation,
+            session_generation: view.live_state.generation,
+            screen: view.screen,
+            target: PreviewTarget::File {
+                candidate_id: "notes".to_owned(),
+                revision: 1,
+            },
+        };
+        view.show_preview(
+            crate::host::PreviewFile {
+                id: "preview-1".to_owned(),
+                paths: vec![file_path.to_string_lossy().into_owned()],
+                title: "notes.rs".to_owned(),
+            },
+            request,
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    let mut visual = VisualTestContext::from_window(window, cx);
+    visual.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("builtin-preview-panel").is_some());
+        assert!(window.try_find("builtin-preview-scroll").is_some());
+        assert!(window.try_find("builtin-preview-close").is_some());
+    });
+    read_view(cx, &view, |view, _| {
+        assert!(view.preview.open);
+        assert_eq!(
+            view.preview.active_resource_id.as_deref(),
+            Some("preview-1")
+        );
+        assert!(view
+            .preview
+            .content
+            .as_ref()
+            .and_then(|content| content.copyable_text())
+            .is_some_and(|text| text.contains("println!")));
     });
 }
 

@@ -1,4 +1,5 @@
 mod applications;
+mod browser;
 mod clipboard;
 mod context;
 mod file_search;
@@ -64,12 +65,20 @@ impl ApplicationHost for WindowsPlatform {
         Ok(true)
     }
 
+    fn application_icon(&self, path: &str, size: u32) -> Result<Option<Vec<u8>>> {
+        applications::icon_png(path, size)
+    }
+
     fn application_icon_bgra(&self, path: &str, size: u32) -> Result<Option<crate::RawIconImage>> {
         applications::icon(path, size)
     }
 
     fn file_icon_bgra(&self, path: &str, size: u32) -> Result<Option<crate::RawIconImage>> {
         applications::icon(path, size)
+    }
+
+    fn application_version(&self, bundle_id: &str) -> Option<String> {
+        applications::application_version(bundle_id)
     }
 
     fn web_platform_id(&self) -> Option<&'static str> {
@@ -250,6 +259,25 @@ impl GitHost for WindowsPlatform {}
 impl crate::BrowserWorkbenchHost for WindowsPlatform {
     fn browser_user_data_roots(&self, browser: crate::BrowserKind) -> Vec<PathBuf> {
         crate::browser::default_user_data_roots(browser)
+    }
+
+    fn browser_running_instances(
+        &self,
+        browser: crate::BrowserKind,
+    ) -> Result<Vec<crate::RunningBrowserInstance>> {
+        browser::running_instances(browser)
+    }
+
+    fn browser_live_tabs(&self, browser: crate::BrowserKind) -> Result<crate::BrowserTabsSnapshot> {
+        browser::live_tabs(browser)
+    }
+
+    fn activate_browser_tab(&self, target: &crate::BrowserTabTarget) -> Result<()> {
+        browser::activate_tab(target)
+    }
+
+    fn close_browser_tab(&self, target: &crate::BrowserTabTarget) -> Result<()> {
+        browser::close_tab(target)
     }
 
     fn open_url_in_browser_profile(

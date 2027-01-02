@@ -1,12 +1,25 @@
-//! Standard Win32 menu bars on the exact window captured at activation.
-use super::shell::captured_application_window;
+//! Standard Win32 menu bars with UI Automation fallback for modern Windows apps.
+use super::shell::{captured_application_window, Apartment};
 use crate::{ApplicationInfo, DiscoveredMenuItem, MenuDiscovery, MenuLocator};
-use anyhow::{ensure, Context as _, Result};
+use anyhow::{bail, ensure, Context as _, Result};
 use std::{
     collections::HashMap,
     mem::size_of,
     ptr::null_mut,
     time::{Duration, Instant},
+};
+use windows::Win32::{
+    Foundation::HWND as WinHwnd,
+    System::{
+        Com::{CoCreateInstance, CLSCTX_INPROC_SERVER},
+        Variant::VARIANT,
+    },
+    UI::Accessibility::{
+        CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationExpandCollapsePattern,
+        IUIAutomationInvokePattern, TreeScope_Children, TreeScope_Descendants,
+        UIA_ControlTypePropertyId, UIA_ExpandCollapsePatternId, UIA_InvokePatternId,
+        UIA_MenuBarControlTypeId, UIA_MenuControlTypeId, UIA_MenuItemControlTypeId,
+    },
 };
 use windows_sys::Win32::Foundation::{HWND, LPARAM};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
@@ -20,6 +33,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 const MAX_MENU_DEPTH: usize = 8;
 const MAX_MENU_ITEMS: usize = 512;
 const COMMAND_PREFIX: &str = "win32.command:";
+const UIA_MENU_PREFIX: &str = "uia.menu:";
 const MENU_INITIALIZATION_TIMEOUT: Duration = Duration::from_millis(350);
 
 pub(super) fn discover(application: &ApplicationInfo) -> Result<MenuDiscovery> {
@@ -30,6 +44,9 @@ pub(super) fn discover(application: &ApplicationInfo) -> Result<MenuDiscovery> {
         return Ok(MenuDiscovery::Ready(Vec::new()));
     }
     let root = unsafe { GetMenu(window) };
+    if root.is_null() {
+        return discover_uia(application, window);
+    }
     initialize_menu_tree(
         application,
         window,
@@ -52,6 +69,14 @@ pub(super) fn perform(application: &ApplicationInfo, locator: &MenuLocator) -> R
     );
     let window =
         captured_application_window(application).context("menu window no longer exists")?;
+    if locator
+        .identifiers
+        .last()
+        .and_then(Option::as_deref)
+        .is_some_and(|id| id.starts_with(UIA_MENU_PREFIX))
+    {
+        return perform_uia(application, window, locator);
+    }
     let root = unsafe { GetMenu(window) };
     let deadline = Instant::now() + MENU_INITIALIZATION_TIMEOUT;
     initialize_menu_tree(application, window, root, deadline)?;
@@ -192,6 +217,321 @@ fn find_command<'a>(items: &'a [MenuEntry], locator: &MenuLocator) -> Option<&'a
             && item.discovery.menu_path == locator.titles
             && item.discovery.identifiers == locator.identifiers
     })
+}
+
+fn discover_uia(application: &ApplicationInfo, window: HWND) -> Result<MenuDiscovery> {
+    let Ok(_apartment) = Apartment::open() else {
+        return Ok(MenuDiscovery::Ready(Vec::new()));
+    };
+    let Ok(automation): windows::core::Result<IUIAutomation> =
+        (unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) })
+    else {
+        return Ok(MenuDiscovery::Ready(Vec::new()));
+    };
+    let Ok(root) = (unsafe { automation.ElementFromHandle(WinHwnd(window)) }) else {
+        return Ok(MenuDiscovery::Ready(Vec::new()));
+    };
+    let Ok(bar_condition) = (unsafe {
+        automation.CreatePropertyCondition(
+            UIA_ControlTypePropertyId,
+            &VARIANT::from(UIA_MenuBarControlTypeId.0),
+        )
+    }) else {
+        return Ok(MenuDiscovery::Ready(Vec::new()));
+    };
+    let Ok(bars) = (unsafe { root.FindAll(TreeScope_Descendants, &bar_condition) }) else {
+        return Ok(MenuDiscovery::Ready(Vec::new()));
+    };
+    let deadline = Instant::now() + MENU_INITIALIZATION_TIMEOUT;
+    let mut items = Vec::new();
+    let count = unsafe { bars.Length() }.unwrap_or(0).max(0);
+    for index in 0..count.min(8) {
+        if Instant::now() >= deadline {
+            return Ok(MenuDiscovery::TimedOut);
+        }
+        let Ok(bar) = (unsafe { bars.GetElement(index) }) else {
+            continue;
+        };
+        let auto_id = unsafe { bar.CurrentAutomationId() }
+            .map(|value| value.to_string())
+            .unwrap_or_default();
+        if auto_id.eq_ignore_ascii_case("SystemMenuBar") {
+            continue;
+        }
+        collect_uia_menu_children(
+            &automation,
+            &bar,
+            &mut Vec::new(),
+            &mut Vec::new(),
+            0,
+            deadline,
+            &mut items,
+        );
+        if items.len() >= MAX_MENU_ITEMS {
+            break;
+        }
+    }
+    if captured_application_window(application) != Some(window)
+        || unsafe { IsWindowEnabled(window) } == 0
+    {
+        return Ok(MenuDiscovery::Unavailable);
+    }
+    Ok(MenuDiscovery::Ready(items))
+}
+
+fn collect_uia_menu_children(
+    automation: &IUIAutomation,
+    container: &IUIAutomationElement,
+    path: &mut Vec<String>,
+    identifiers: &mut Vec<Option<String>>,
+    depth: usize,
+    deadline: Instant,
+    out: &mut Vec<DiscoveredMenuItem>,
+) {
+    if depth >= MAX_MENU_DEPTH || out.len() >= MAX_MENU_ITEMS || Instant::now() >= deadline {
+        return;
+    }
+    let Ok(item_condition) = (unsafe {
+        automation.CreatePropertyCondition(
+            UIA_ControlTypePropertyId,
+            &VARIANT::from(UIA_MenuItemControlTypeId.0),
+        )
+    }) else {
+        return;
+    };
+    let Ok(children) = (unsafe { container.FindAll(TreeScope_Children, &item_condition) }) else {
+        return;
+    };
+    let count = unsafe { children.Length() }.unwrap_or(0).max(0);
+    for index in 0..count {
+        if out.len() >= MAX_MENU_ITEMS || Instant::now() >= deadline {
+            break;
+        }
+        let Ok(child) = (unsafe { children.GetElement(index) }) else {
+            continue;
+        };
+        let title = unsafe { child.CurrentName() }
+            .map(|name| name.to_string())
+            .unwrap_or_default()
+            .trim()
+            .to_owned();
+        if title.is_empty() {
+            continue;
+        }
+        let enabled = unsafe { child.CurrentIsEnabled() }.is_ok_and(|value| value.as_bool());
+        let shortcut = unsafe { child.CurrentAcceleratorKey() }
+            .ok()
+            .map(|value| value.to_string().trim().to_owned())
+            .filter(|value| !value.is_empty());
+        let auto_id = unsafe { child.CurrentAutomationId() }
+            .ok()
+            .map(|value| value.to_string().trim().to_owned())
+            .filter(|value| !value.is_empty());
+        let identifier = Some(match auto_id {
+            Some(id) => format!("{UIA_MENU_PREFIX}id:{id}"),
+            None => format!("{UIA_MENU_PREFIX}pos:{index}"),
+        });
+
+        path.push(title.clone());
+        identifiers.push(identifier);
+
+        let before = out.len();
+        collect_uia_submenu_children(
+            automation,
+            &child,
+            path,
+            identifiers,
+            depth + 1,
+            deadline,
+            out,
+        );
+        let has_children = out.len() > before;
+        let can_invoke = unsafe {
+            child
+                .GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)
+                .is_ok()
+        };
+        let can_expand = unsafe {
+            child
+                .GetCurrentPatternAs::<IUIAutomationExpandCollapsePattern>(
+                    UIA_ExpandCollapsePatternId,
+                )
+                .is_ok()
+        };
+        if !has_children && (can_invoke || (depth == 0 && can_expand)) {
+            out.push(DiscoveredMenuItem {
+                title,
+                menu_path: path.clone(),
+                identifiers: identifiers.clone(),
+                shortcut,
+                enabled,
+            });
+        }
+
+        path.pop();
+        identifiers.pop();
+    }
+}
+
+fn collect_uia_submenu_children(
+    automation: &IUIAutomation,
+    item: &IUIAutomationElement,
+    path: &mut Vec<String>,
+    identifiers: &mut Vec<Option<String>>,
+    depth: usize,
+    deadline: Instant,
+    out: &mut Vec<DiscoveredMenuItem>,
+) {
+    collect_uia_menu_children(automation, item, path, identifiers, depth, deadline, out);
+    if out.len() >= MAX_MENU_ITEMS || Instant::now() >= deadline {
+        return;
+    }
+    let Ok(menu_condition) = (unsafe {
+        automation.CreatePropertyCondition(
+            UIA_ControlTypePropertyId,
+            &VARIANT::from(UIA_MenuControlTypeId.0),
+        )
+    }) else {
+        return;
+    };
+    let Ok(menus) = (unsafe { item.FindAll(TreeScope_Children, &menu_condition) }) else {
+        return;
+    };
+    let count = unsafe { menus.Length() }.unwrap_or(0).max(0);
+    for index in 0..count {
+        if let Ok(menu) = unsafe { menus.GetElement(index) } {
+            collect_uia_menu_children(automation, &menu, path, identifiers, depth, deadline, out);
+        }
+    }
+}
+
+fn perform_uia(application: &ApplicationInfo, window: HWND, locator: &MenuLocator) -> Result<()> {
+    ensure!(!locator.titles.is_empty(), "empty menu locator");
+    let _apartment = Apartment::open()?;
+    let automation: IUIAutomation =
+        unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) }
+            .context("Windows UI Automation is unavailable")?;
+    let root = unsafe { automation.ElementFromHandle(WinHwnd(window)) }
+        .context("menu window is unavailable to UI Automation")?;
+    let bar_condition = unsafe {
+        automation.CreatePropertyCondition(
+            UIA_ControlTypePropertyId,
+            &VARIANT::from(UIA_MenuBarControlTypeId.0),
+        )
+    }
+    .context("could not build menu bar query")?;
+    let bars = unsafe { root.FindAll(TreeScope_Descendants, &bar_condition) }
+        .context("could not inspect menu bars")?;
+    let count = unsafe { bars.Length() }.unwrap_or(0).max(0);
+    for index in 0..count.min(8) {
+        let Ok(bar) = (unsafe { bars.GetElement(index) }) else {
+            continue;
+        };
+        let auto_id = unsafe { bar.CurrentAutomationId() }
+            .map(|value| value.to_string())
+            .unwrap_or_default();
+        if auto_id.eq_ignore_ascii_case("SystemMenuBar") {
+            continue;
+        }
+        if let Some(target) = find_uia_menu_element(&automation, &bar, locator, 0) {
+            ensure!(
+                captured_application_window(application) == Some(window)
+                    && unsafe { IsWindowEnabled(window) } != 0,
+                "menu window changed or is unavailable"
+            );
+            ensure!(
+                unsafe { target.CurrentIsEnabled() }.is_ok_and(|value| value.as_bool()),
+                "menu command is disabled"
+            );
+            if let Ok(invoke) = unsafe {
+                target.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)
+            } {
+                unsafe { invoke.Invoke() }.context("failed to invoke UI Automation menu item")?;
+                return Ok(());
+            }
+            if let Ok(expand) = unsafe {
+                target.GetCurrentPatternAs::<IUIAutomationExpandCollapsePattern>(
+                    UIA_ExpandCollapsePatternId,
+                )
+            } {
+                unsafe { expand.Expand() }.context("failed to open UI Automation menu item")?;
+                return Ok(());
+            }
+            bail!("menu command does not support invocation");
+        }
+    }
+    bail!("menu command changed or is unavailable")
+}
+
+fn find_uia_menu_element(
+    automation: &IUIAutomation,
+    container: &IUIAutomationElement,
+    locator: &MenuLocator,
+    depth: usize,
+) -> Option<IUIAutomationElement> {
+    let expected_title = locator.titles.get(depth)?;
+    let expected_id = locator.identifiers.get(depth).and_then(Option::as_deref);
+    let item_condition = unsafe {
+        automation.CreatePropertyCondition(
+            UIA_ControlTypePropertyId,
+            &VARIANT::from(UIA_MenuItemControlTypeId.0),
+        )
+    }
+    .ok()?;
+    let children = unsafe { container.FindAll(TreeScope_Children, &item_condition) }.ok()?;
+    let count = unsafe { children.Length() }.unwrap_or(0).max(0);
+    for index in 0..count {
+        let Ok(child) = (unsafe { children.GetElement(index) }) else {
+            continue;
+        };
+        let title = unsafe { child.CurrentName() }
+            .map(|name| name.to_string())
+            .unwrap_or_default()
+            .trim()
+            .to_owned();
+        if &title != expected_title {
+            continue;
+        }
+        let auto_id = unsafe { child.CurrentAutomationId() }
+            .ok()
+            .map(|value| value.to_string().trim().to_owned())
+            .filter(|value| !value.is_empty());
+        let actual_id = match auto_id {
+            Some(id) => format!("{UIA_MENU_PREFIX}id:{id}"),
+            None => format!("{UIA_MENU_PREFIX}pos:{index}"),
+        };
+        if let Some(expected_id) = expected_id {
+            if expected_id != actual_id {
+                continue;
+            }
+        }
+        if depth + 1 == locator.titles.len() {
+            return Some(child);
+        }
+        if let Some(found) = find_uia_menu_element(automation, &child, locator, depth + 1) {
+            return Some(found);
+        }
+        if let Ok(menu_condition) = unsafe {
+            automation.CreatePropertyCondition(
+                UIA_ControlTypePropertyId,
+                &VARIANT::from(UIA_MenuControlTypeId.0),
+            )
+        } {
+            if let Ok(menus) = unsafe { child.FindAll(TreeScope_Children, &menu_condition) } {
+                let menu_count = unsafe { menus.Length() }.unwrap_or(0).max(0);
+                for menu_index in 0..menu_count {
+                    if let Ok(menu) = unsafe { menus.GetElement(menu_index) } {
+                        if let Some(found) =
+                            find_uia_menu_element(automation, &menu, locator, depth + 1)
+                        {
+                            return Some(found);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    None
 }
 
 #[derive(Clone, Copy)]

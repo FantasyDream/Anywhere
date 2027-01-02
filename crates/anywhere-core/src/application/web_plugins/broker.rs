@@ -55,16 +55,6 @@ impl WebPluginBroker {
         Ok(())
     }
 
-    pub(in crate::application) fn tool_window(
-        &self,
-        binding: &WebDocumentBinding,
-        session: anywhere_protocol::SessionId,
-        revision: anywhere_protocol::Revision,
-    ) -> anyhow::Result<(Self, String)> {
-        let (web, invocation) = self.lock()?.tool_window(binding, session, revision)?;
-        Ok((Self(Arc::new(Mutex::new(web))), invocation))
-    }
-
     pub(in crate::application) fn retain_tool_window_catalog(
         &self,
         catalog: &super::WebPluginCatalog,

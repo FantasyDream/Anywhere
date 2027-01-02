@@ -36,12 +36,12 @@ Third-party packages have two current paths. Native packages use API 1 with host
 | Matching, ranking or scopes | `anywhere-search`, `core/action/matcher.rs`, `core/ranking/usage.rs` and `core/search/`. Empty action lists rank by Usage, recency, relevance and stable ID. Keyword, file and history lists keep separate contracts. GPUI filters the chosen scope and limits visible rows. |
 | Catalogs, applications or shortcuts | `features/catalog.rs`, `features/module.rs`, `features/contribution.rs`, `application/catalog/features.rs`, `applications.rs`, `shortcuts.rs` and `app_actions.rs`. `features/app_actions/` owns Current App menu construction. |
 | Action execution | `application/execution/request.rs` freezes candidate, target, source and authorization before queueing. `request/worker.rs` runs blocking work, Web or process handoff and Usage recording. `execute.rs`, `objects.rs` and `history_objects.rs` map results. |
-| File search or preview | `features/filesystem/scan.rs` and `scan/` own query lifetime, scope, records, traversal, budgets, progress and pagination. `result_store.rs` performs external sorting. `application/files/workspace.rs` and `preview.rs` gate enrichment and preview. Preview bridges live in `anywhere-gpui/src/platform/`. |
+| File search or preview | `features/filesystem/scan.rs` and `scan/` own query lifetime, scope, records, traversal, budgets, progress and pagination. `result_store.rs` performs external sorting. `application/files/workspace.rs` and `preview.rs` gate enrichment and preview. Built-in cross-platform GPUI previews live in `anywhere-gpui/src/launcher/view/preview.rs` and `preview_content.rs`. |
 | History, clipboard or browser | Domain code is in `features/clipboard/`, `features/application_history/` and `features/browser/`. Matching `application/` directories coordinate them. `persistence/` owns their stores. Launcher Usage, application history and clipboard history remain separate. |
 | Settings or native effects | `launcher/view/settings/` and `settings/` own drafts and decisions. `host/runtime/settings.rs`, `host/preferences.rs`, `native_window.rs`, `hotkeys.rs`, `login_item.rs` and `directory_access.rs` apply saved values. `host/runtime_support.rs` projects domain values into GPUI state. |
 | Native plugins | `anywhere-protocol/src/native_plugin.rs` and `native_bridge.rs`, `anywhere-plugin/src/native/`, `application/native_plugins/` and `persistence/native_packages.rs`. Use `launcher/view/plugin_workspace/` for pages, `launcher/view/web/native_*.rs` for package management and `host/runtime/native.rs` or `plugin_workspace.rs` for requests. |
 | API 2 background/list plugins | `anywhere-protocol/src/web_plugin.rs` and `web_bridge.rs`, `application/web_plugins/`, `launcher/view/web/`, `web_list/` and `host/runtime/web.rs`. |
-| Platform behavior | Add narrow capabilities to `anywhere-platform/src/traits.rs` and implement them under `src/macos/` or `src/windows/`. GPUI-only window, tray, material, identity and preview bridges stay under `crates/anywhere-gpui/src/platform/`. |
+| Platform behavior | Add narrow capabilities to `anywhere-platform/src/traits.rs` and implement them under `src/macos/` or `src/windows/`. GPUI-only window, tray, material and identity bridges stay under `crates/anywhere-gpui/src/platform/`. |
 
 New first-party tools register a compiled feature and route a typed `HostView::NativeTool` through the existing catalog and GPUI interfaces. Unknown or ambiguous tool IDs are rejected. Shared lock poisoning policy lives in `core/sync.rs`. Production code must not call `.lock().unwrap()` or `.expect()`.
 
@@ -72,4 +72,4 @@ scripts/check.sh
 git diff --check
 ```
 
-Automated checks do not establish physical focus, IME, material, permission or Quick Look behavior. Record native manual verification separately from automated results.
+Automated checks do not establish physical focus, IME, material, permission or UIA desktop behavior. Record native manual verification separately from automated results.

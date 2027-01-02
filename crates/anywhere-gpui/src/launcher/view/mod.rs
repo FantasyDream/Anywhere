@@ -22,7 +22,7 @@ use crate::{
         HotKeyController, LiveLauncher, ShortcutCatalogAction, UiLanguage, UiTextScale, UiTheme,
     },
     l10n::{self, Locale},
-    platform::{open_privacy_settings, PreviewHost, PreviewPoll, PrivacySettingsPane},
+    platform::{open_privacy_settings, PrivacySettingsPane},
     settings::{SettingsCategory, SettingsModel},
     ui::{design_tokens::metrics, styles::AppStyle as _, theme, LAUNCHER_WIDTH},
     PRODUCT_NAME,
@@ -87,6 +87,7 @@ mod page_state;
 mod plugin_workspace;
 use plugin_workspace::PluginWorkspacePane;
 mod preview;
+mod preview_content;
 mod screen_routes;
 mod settings;
 mod state;
@@ -431,27 +432,6 @@ struct PreviewRequest {
     session_generation: u64,
     screen: Screen,
     target: PreviewTarget,
-}
-
-enum PreviewReservation {
-    Ready(PreviewHost, u64),
-    Busy,
-    Stale,
-}
-
-fn preview_error_message(locale: Locale, error: &anyhow::Error) -> String {
-    #[cfg(windows)]
-    if let Some(error) = error.downcast_ref::<crate::platform::WindowsPreviewError>() {
-        return match error {
-            crate::platform::WindowsPreviewError::NotRunning => {
-                l10n::windows_quick_look_unavailable(locale)
-            }
-            crate::platform::WindowsPreviewError::ExistingWindow => {
-                l10n::windows_quick_look_existing_window(locale)
-            }
-        };
-    }
-    l10n::preview_unavailable_with(locale, &format!("{error:#}"))
 }
 
 fn privacy_pane_for_capture(

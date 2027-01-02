@@ -136,8 +136,8 @@
   --aw-keycap-padding-y: 3px;
   --aw-page-header-height: 72px;
   --aw-page-toolbar-height: 36px;
-  --aw-notice-min-height: 44px;
-  --aw-notice-max-height: 96px;
+  --aw-notice-min-height: 36px;
+  --aw-notice-max-height: 88px;
   --aw-title-bar-inset: 28px;
   --aw-page-heading-size: 21px;
   --aw-page-mode-size: 10px;
@@ -196,8 +196,8 @@
   --aw-search-reflow-text-reserve: 252px;
   --aw-search-compact-text-reserve: 180px;
   --aw-settings-copy-min-width: 180px;
-  --aw-notice-text-reserve: 47px;
-  --aw-notice-line-height: 1.2;
+  --aw-notice-text-reserve: 56px;
+  --aw-notice-line-height: 1.4;
   --aw-row-keycap-icon-size: 12px;
   --aw-settings-action-height: 36px;
   --aw-empty-state-min-height: 180px;

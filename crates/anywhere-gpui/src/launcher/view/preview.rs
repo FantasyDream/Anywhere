@@ -139,89 +139,22 @@ impl LauncherView {
         request: PreviewRequest,
         cx: &mut Context<Self>,
     ) {
+        if !self.preview_request_is_current(&request) {
+            release_preview_request(self.live.as_deref(), &preview.id);
+            return;
+        }
         self.notice = None;
-        tracing::debug!(
-            preview_id = %preview.id,
-            path_count = preview.paths.len(),
-            "quick_look_show_started"
-        );
-        let owner_title = if self.screen == Screen::ClipboardShelf {
-            crate::CLIPBOARD_SHELF_TITLE.into()
-        } else if self.kind == ViewKind::ToolWindow {
-            crate::platform::tool_window_owner_key(self.window_handle)
-        } else {
-            crate::PRODUCT_NAME.into()
-        };
+        self.preview.busy = true;
+        self.preview.generation = self.preview.generation.wrapping_add(1);
+        let generation = self.preview.generation;
         let live = self.live.clone();
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            // AppKit's shared Quick Look panel pumps its event loop while showing.
-            // Keep that call outside the mutable GPUI app borrow held by `update`.
-            cx.background_executor()
-                .timer(std::time::Duration::from_millis(0))
+        let preview_for_load = preview.clone();
+        let task = cx.spawn(async move |this, cx| {
+            let loaded = cx
+                .background_executor()
+                .spawn(async move { preview_content::load_builtin_preview(&preview_for_load) })
                 .await;
-            let (mut host, generation) = loop {
-                let reservation = this.update(cx, |this, cx| {
-                    if !this.preview_request_is_current(&request) {
-                        return Ok(PreviewReservation::Stale);
-                    }
-                    if this.preview.busy {
-                        return Ok(PreviewReservation::Busy);
-                    }
-                    this.preview.busy = true;
-                    if this.preview.host.is_none() {
-                        this.preview.host = Some(PreviewHost::new()?);
-                    }
-                    let host =
-                        this.preview.host.take().ok_or_else(|| {
-                            anyhow::anyhow!("Quick Look host was not initialized")
-                        })?;
-                    this.preview.generation = this.preview.generation.wrapping_add(1);
-                    this.preview.open = false;
-                    cx.notify();
-                    Ok(PreviewReservation::Ready(host, this.preview.generation))
-                });
-                match reservation {
-                    Ok(Ok(PreviewReservation::Ready(host, generation))) => {
-                        break (host, generation)
-                    }
-                    Ok(Ok(PreviewReservation::Stale)) => {
-                        release_preview_request(live.as_deref(), &preview.id);
-                        return;
-                    }
-                    Ok(Ok(PreviewReservation::Busy)) => {
-                        cx.background_executor()
-                            .timer(std::time::Duration::from_millis(1))
-                            .await;
-                    }
-                    Err(_) => {
-                        release_preview_request(live.as_deref(), &preview.id);
-                        return;
-                    }
-                    Ok(Err(error)) => {
-                        release_preview_request(live.as_deref(), &preview.id);
-                        let _ = this.update(cx, |this, cx| {
-                            this.preview.busy = false;
-                            if this.preview_request_is_current(&request) {
-                                this.set_notice(
-                                    preview_error_message(this.locale, &error),
-                                    components::NoticeKind::Error,
-                                );
-                            }
-                            cx.notify();
-                        });
-                        return;
-                    }
-                }
-            };
-            let result = host.show(preview.id.clone(), &preview.paths, &owner_title);
-            let owns_panel = host.owns_panel();
-            tracing::debug!(
-                preview_id = %preview.id,
-                success = result.is_ok(),
-                "quick_look_show_finished"
-            );
-            let mut reserved_host = Some(host);
+            let mut loaded = Some(loaded);
             let applied = this
                 .update(cx, |this, cx| {
                     if generation != this.preview.generation
@@ -229,242 +162,66 @@ impl LauncherView {
                     {
                         return false;
                     }
-                    this.preview.host = reserved_host.take();
-                    this.apply_preview_show_result(&preview, &result, owns_panel, cx);
-                    true
+                    this.preview.busy = false;
+                    this.preview.load_task = None;
+                    match loaded.take() {
+                        Some(Ok(content)) => {
+                            if let Some(previous) =
+                                this.preview.active_resource_id.replace(preview.id.clone())
+                            {
+                                if previous != preview.id {
+                                    release_preview_request(this.live.as_deref(), &previous);
+                                }
+                            }
+                            if let Some(live) = this.live.as_ref() {
+                                live.retain_preview(preview.id.clone());
+                            }
+                            this.preview.scroll = ScrollHandle::new();
+                            this.preview.content = Some(content);
+                            this.preview.open = true;
+                            this.resize_current_window(cx);
+                            cx.notify();
+                            true
+                        }
+                        Some(Err(error)) => {
+                            this.set_notice(
+                                l10n::preview_unavailable_with(this.locale, &format!("{error:#}")),
+                                components::NoticeKind::Error,
+                            );
+                            cx.notify();
+                            false
+                        }
+                        None => false,
+                    }
                 })
                 .unwrap_or(false);
-            if result.is_err() {
-                if let Some(live) = &live {
-                    live.release_preview(preview.id);
-                }
-            }
             if !applied {
-                let resource_id = reserved_host.as_mut().and_then(|host| host.close());
-                if let Some(live) = &live {
-                    for id in resource_id.into_iter().chain(result.ok().flatten()) {
-                        live.release_preview(id);
-                    }
-                }
-                let _ = this.update(cx, |this, cx| {
-                    this.preview.host = reserved_host.take();
-                    this.preview.busy = false;
-                    cx.notify();
-                });
+                release_preview_request(live.as_deref(), &preview.id);
             }
-        })
-        .detach();
-    }
-
-    fn apply_preview_show_result(
-        &mut self,
-        preview: &crate::host::PreviewFile,
-        result: &anyhow::Result<Option<String>>,
-        owns_panel: bool,
-        cx: &mut Context<Self>,
-    ) {
-        self.preview.busy = false;
-        match result {
-            Ok(previous) => {
-                self.preview.open = true;
-                if let Some(live) = self.live.clone() {
-                    if let Some(previous) = previous {
-                        live.release_preview(previous.clone());
-                    }
-                    live.retain_preview(preview.id.clone());
-                }
-                self.set_notice(
-                    l10n::previewing_title(self.locale, &preview.title),
-                    components::NoticeKind::Info,
-                );
-                self.start_preview_monitor(self.preview.generation, cx);
-            }
-            Err(error) => {
-                self.preview.open = owns_panel;
-                if owns_panel {
-                    self.start_preview_monitor(self.preview.generation, cx);
-                }
-                self.set_notice(
-                    preview_error_message(self.locale, error),
-                    components::NoticeKind::Error,
-                );
-            }
-        }
+        });
+        self.preview.load_task = Some(task);
         cx.notify();
-        self.refresh_current_window(cx);
-        tracing::debug!(
-            preview_id = %preview.id,
-            preview_open = self.preview.open,
-            "quick_look_state_applied"
-        );
-    }
-
-    pub(super) fn start_preview_monitor(&mut self, generation: u64, cx: &mut Context<Self>) {
-        let window_handle = self.window_handle;
-        cx.spawn(async move |this, cx| loop {
-            cx.background_executor()
-                .timer(std::time::Duration::from_millis(100))
-                .await;
-            let host = this
-                .update(cx, |this, _cx| this.reserve_preview_for_poll(generation))
-                .ok()
-                .flatten();
-            let Some(mut host) = host else {
-                let continue_polling = this
-                    .update(cx, |this, _cx| {
-                        generation == this.preview.generation
-                            && (this.preview.busy || this.preview.host.is_some())
-                    })
-                    .unwrap_or(false);
-                if !continue_polling {
-                    break;
-                }
-                continue;
-            };
-            let poll = host.poll();
-            let resource_id = matches!(poll, PreviewPoll::Closed { .. })
-                .then(|| host.close())
-                .flatten();
-            let mut reserved_host = Some(host);
-            let state = this
-                .update(cx, |this, cx| {
-                    this.apply_preview_poll(
-                        generation,
-                        &poll,
-                        reserved_host.take(),
-                        resource_id.clone(),
-                        cx,
-                    )
-                })
-                .ok()
-                .flatten();
-            let Some(restore_input) = state else {
-                if let Some(mut host) = reserved_host.take() {
-                    let stale_resource_id = host.close();
-                    let _ = this.update(cx, |this, cx| {
-                        this.finish_preview_close(Some(host), stale_resource_id, cx);
-                    });
-                }
-                break;
-            };
-            if let Some(input) = restore_input {
-                let _ = window_handle.update(cx, |_, window, cx| {
-                    input.update(cx, |input, cx| input.focus(window, cx));
-                });
-            }
-            if !matches!(poll, PreviewPoll::Open) {
-                break;
-            }
-        })
-        .detach();
-    }
-
-    pub(super) fn reserve_preview_for_poll(&mut self, generation: u64) -> Option<PreviewHost> {
-        if generation != self.preview.generation || self.preview.busy {
-            return None;
-        }
-        let host = self.preview.host.take()?;
-        self.preview.busy = true;
-        Some(host)
-    }
-
-    pub(super) fn apply_preview_poll(
-        &mut self,
-        generation: u64,
-        poll: &PreviewPoll,
-        host: Option<PreviewHost>,
-        resource_id: Option<String>,
-        cx: &mut Context<Self>,
-    ) -> Option<Option<Entity<InputState>>> {
-        if generation != self.preview.generation {
-            let (host, closed_id) = match host {
-                Some(mut host) => {
-                    let closed = host.close().or(resource_id);
-                    (Some(host), closed)
-                }
-                None => (None, resource_id),
-            };
-            self.finish_preview_close(host, closed_id, cx);
-            return None;
-        }
-        self.preview.host = host;
-        self.preview.busy = false;
-        match poll {
-            PreviewPoll::Open => Some(None),
-            PreviewPoll::Closed {
-                resource_id: active_resource_id,
-                application_active,
-            } => {
-                self.preview.request_generation = self.preview.request_generation.wrapping_add(1);
-                debug_assert_eq!(resource_id.as_ref(), Some(active_resource_id));
-                if let (Some(live), Some(resource_id)) = (self.live.clone(), resource_id.as_ref()) {
-                    live.release_preview(resource_id.clone());
-                }
-                self.preview.open = false;
-                self.notice = None;
-                cx.notify();
-                self.refresh_current_window(cx);
-                let restore = application_active
-                    .then(|| self.active_editor_input().cloned())
-                    .flatten();
-                Some(restore)
-            }
-        }
     }
 
     pub(super) fn close_preview(&mut self, cx: &mut Context<Self>) -> bool {
         self.preview.request_generation = self.preview.request_generation.wrapping_add(1);
         let was_open = self.preview.open;
+        let was_busy = self.preview.busy;
         self.preview.generation = self.preview.generation.wrapping_add(1);
-        let generation = self.preview.generation;
         self.preview.open = false;
-        if was_open {
-            self.notice = None;
-            cx.notify();
-            self.refresh_current_window(cx);
-        }
-        let view = cx.entity();
-        cx.spawn(async move |_, cx| {
-            // `hide` and `makeKeyAndOrderFront` may synchronously restore AppKit
-            // focus, so perform them after the current GPUI update has ended.
-            // Keep the host alive until cleanup even if the shelf window closes.
-            cx.background_executor()
-                .timer(std::time::Duration::from_millis(0))
-                .await;
-            let host = view.update(cx, |this, _cx| this.reserve_preview_for_close(generation));
-            if let Some(mut host) = host {
-                let resource_id = host.close();
-                view.update(cx, |this, cx| {
-                    this.finish_preview_close(Some(host), resource_id, cx);
-                });
-            }
-        })
-        .detach();
-        was_open
-    }
-
-    pub(super) fn reserve_preview_for_close(&mut self, generation: u64) -> Option<PreviewHost> {
-        if generation != self.preview.generation || self.preview.busy {
-            return None;
-        }
-        let host = self.preview.host.take()?;
-        self.preview.busy = true;
-        Some(host)
-    }
-
-    pub(super) fn finish_preview_close(
-        &mut self,
-        host: Option<PreviewHost>,
-        resource_id: Option<String>,
-        cx: &mut Context<Self>,
-    ) {
-        self.preview.host = host;
         self.preview.busy = false;
-        if let (Some(live), Some(resource_id)) = (self.live.clone(), resource_id) {
-            live.release_preview(resource_id);
+        self.preview.load_task = None;
+        self.preview.selection_task = None;
+        self.preview.content = None;
+        if let Some(resource_id) = self.preview.active_resource_id.take() {
+            release_preview_request(self.live.as_deref(), &resource_id);
         }
-        cx.notify();
-        self.refresh_current_window(cx);
+        if was_open || was_busy {
+            self.notice = None;
+            self.resize_current_window(cx);
+            cx.notify();
+        }
+        was_open
     }
 
     pub(super) fn handle_preview_keystroke(

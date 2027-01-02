@@ -1,6 +1,5 @@
 pub(super) mod glass;
 pub(super) mod login_item;
-pub(super) mod preview;
 
 use super::{PlatformEvent, StatusItemAction, StatusItemHost, StatusMenuLabels};
 use block2::RcBlock;

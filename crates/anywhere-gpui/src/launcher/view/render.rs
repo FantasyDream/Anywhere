@@ -150,6 +150,7 @@ impl Render for LauncherView {
                 },
             )
             .children(self.render_home_overlay(cx))
+            .children(self.render_preview_overlay(cx))
             .children(self.render_web_host_interaction(cx))
             .when(
                 self.is_settings_surface() && self.settings_editor.close_pending,
@@ -161,12 +162,19 @@ impl Render for LauncherView {
                     components::NoticeKind::Success => theme::success(),
                     components::NoticeKind::Warning => theme::warning(),
                     components::NoticeKind::Error => theme::danger(),
-                    components::NoticeKind::Info => theme::accent(),
+                    components::NoticeKind::Info | components::NoticeKind::Progress => {
+                        theme::accent()
+                    }
+                };
+                let bottom_offset = if self.screen == Screen::Launcher && self.notice.is_some() {
+                    self.launcher_notice_height() + metrics::SPACE_MD
+                } else {
+                    metrics::SPACE_XL
                 };
                 element.child(
                     div()
                         .absolute()
-                        .bottom(px(metrics::SPACE_XL))
+                        .bottom(px(bottom_offset))
                         .left_0()
                         .right_0()
                         .flex()

@@ -49,66 +49,6 @@ pub struct Palette {
     pub commit_ink: u32,
 }
 
-impl Palette {
-    pub fn web_variables(&self) -> [(&'static str, u32); 44] {
-        [
-            ("--aw-window", self.window),
-            ("--aw-primary", self.primary),
-            ("--aw-secondary", self.secondary),
-            ("--aw-muted", self.muted),
-            ("--aw-accent", self.accent),
-            ("--aw-warning", self.warning),
-            ("--aw-danger", self.danger),
-            ("--aw-success", self.success),
-            ("--aw-field", self.field),
-            ("--aw-card", self.card),
-            ("--aw-hover", self.hover),
-            ("--aw-selected-surface", self.selected_surface),
-            ("--aw-button-selection", self.button_selection),
-            ("--aw-border", self.border),
-            ("--aw-divider", self.divider),
-            ("--aw-selection-outline", self.selection_outline),
-            ("--aw-selected-border", self.selected_border),
-            ("--aw-keycap-surface", self.keycap_surface),
-            ("--aw-keycap-border", self.keycap_border),
-            ("--aw-text-selection", self.text_selection),
-            ("--aw-sidebar", self.sidebar),
-            ("--aw-sidebar-selection", self.sidebar_selection),
-            ("--aw-control-border", self.control_border),
-            ("--aw-action-surface", self.action_surface),
-            ("--aw-action-menu-surface", self.action_menu_surface),
-            ("--aw-action-menu-selection", self.action_menu_selection),
-            (
-                "--aw-action-menu-selection-ink",
-                self.action_menu_selection_ink,
-            ),
-            ("--aw-editor-surface", self.editor_surface),
-            ("--aw-elevated", self.elevated),
-            ("--aw-result-surface", self.result_surface),
-            ("--aw-result-surface-selected", self.result_surface_selected),
-            ("--aw-icon-blue", self.icon_blue),
-            ("--aw-icon-green", self.icon_green),
-            ("--aw-icon-coral", self.icon_coral),
-            ("--aw-icon-purple", self.icon_purple),
-            ("--aw-icon-amber", self.icon_amber),
-            ("--aw-icon-pink", self.icon_pink),
-            ("--aw-icon-neutral", self.icon_neutral),
-            ("--aw-result-selected-primary", self.result_selected_primary),
-            (
-                "--aw-result-selected-secondary",
-                self.result_selected_secondary,
-            ),
-            (
-                "--aw-result-selected-indicator",
-                self.result_selected_indicator,
-            ),
-            ("--aw-result-selected-hover", self.result_selected_hover),
-            ("--aw-commit-surface", self.commit_surface),
-            ("--aw-commit-ink", self.commit_ink),
-        ]
-    }
-}
-
 pub mod colors {
     use super::Palette;
 
@@ -139,19 +79,6 @@ pub mod colors {
         pub on_dark_selection_outline: u32,
         pub on_dark_control_border: u32,
         pub on_dark_divider: u32,
-    }
-
-    impl FixedColors {
-        pub fn web_contrast_variables(&self) -> [(&'static str, u32); 3] {
-            [
-                ("--aw-on-dark-control-border", self.on_dark_control_border),
-                (
-                    "--aw-on-dark-selection-outline",
-                    self.on_dark_selection_outline,
-                ),
-                ("--aw-on-dark-divider", self.on_dark_divider),
-            ]
-        }
     }
 
     pub const OPAQUE_DARK: Palette = Palette {
@@ -676,8 +603,8 @@ pub mod metrics {
     pub const KEYCAP_PADDING_Y: f32 = 3.0;
     pub const PAGE_HEADER_HEIGHT: f32 = 72.0;
     pub const PAGE_TOOLBAR_HEIGHT: f32 = 36.0;
-    pub const NOTICE_MIN_HEIGHT: f32 = 44.0;
-    pub const NOTICE_MAX_HEIGHT: f32 = 96.0;
+    pub const NOTICE_MIN_HEIGHT: f32 = 36.0;
+    pub const NOTICE_MAX_HEIGHT: f32 = 88.0;
     pub const TITLE_BAR_INSET: f32 = 28.0;
     pub const PAGE_HEADING_SIZE: f32 = 21.0;
     pub const PAGE_MODE_SIZE: f32 = 10.0;
@@ -736,8 +663,8 @@ pub mod metrics {
     pub const SEARCH_REFLOW_TEXT_RESERVE: f32 = 252.0;
     pub const SEARCH_COMPACT_TEXT_RESERVE: f32 = 180.0;
     pub const SETTINGS_COPY_MIN_WIDTH: f32 = 180.0;
-    pub const NOTICE_TEXT_RESERVE: f32 = 47.0;
-    pub const NOTICE_LINE_HEIGHT: f32 = 1.2;
+    pub const NOTICE_TEXT_RESERVE: f32 = 56.0;
+    pub const NOTICE_LINE_HEIGHT: f32 = 1.4;
     pub const ROW_KEYCAP_ICON_SIZE: f32 = 12.0;
     pub const SETTINGS_ACTION_HEIGHT: f32 = 36.0;
     pub const EMPTY_STATE_MIN_HEIGHT: f32 = 180.0;

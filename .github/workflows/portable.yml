@@ -91,12 +91,12 @@ jobs:
       - name: Check Windows GPUI and platform targets
         run: |
           cargo clippy -p anywhere-gpui -p anywhere-platform --all-targets --locked -- -D warnings
-      - name: Verify Windows default build is WebView-free
+      - name: Verify Windows default build is WebView-free and QuickLook-free
         shell: pwsh
         run: |
           $tree = cargo tree --locked -p anywhere-gpui --target x86_64-pc-windows-msvc -e normal | Out-String
-          if ($tree -match 'gpui-webview|wry|webview2-com') {
-            throw "Unexpected WebView dependency in default Windows build: $tree"
+          if ($tree -match 'gpui-webview|wry|webview2-com|quicklook') {
+            throw "Unexpected WebView or native QuickLook dependency in default Windows build: $tree"
           }
 
       - name: Run shared Core and GPUI regressions

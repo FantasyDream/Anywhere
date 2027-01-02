@@ -3,7 +3,6 @@
 //! Each capability is its own module, and the `Platform` impl below is only a delegation
 //! layer: it holds no logic, so a change to how Git is run or how an icon is read touches one
 //! file and cannot reach the others.
-mod aliases;
 mod application;
 mod automation;
 mod ax;

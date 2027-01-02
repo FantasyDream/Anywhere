@@ -8,7 +8,9 @@
 
 ```sh
 scripts/build-macos.sh
-open build/Anywhere.app
+# 本地打包并覆盖安装到 /Applications/Anywhere.app（同时清理 build 目录的重复 LaunchServices 注册）
+scripts/install-macos.sh
+open /Applications/Anywhere.app
 ```
 
 [构建脚本](../scripts/build-gpui.sh)编译 release 二进制，复制资源并校验 App 签名。测试包使用 `scripts/package-macos-test.sh build/Anywhere.app`。PKG 和 DMG 由 [安装包脚本](../scripts/package-macos-release.sh)生成，签名和公证条件见脚本及[公证工具](../scripts/notarize-macos.sh)。本地开发签名不能证明公证状态。
@@ -55,7 +57,7 @@ scripts/check-gpui.sh
 scripts/check.sh
 ```
 
-最后两项在 macOS 上运行。GPUI 检查覆盖资源、格式、测试和 Clippy。完整检查还覆盖打包脚本、工作区、插件 SDK 和示例。macOS 桌面自动化入口是 [run.py](../scripts/desktop-acceptance/run.py)，可用 `python3 scripts/desktop-acceptance/run.py list` 查看已实现的场景。在专用交互桌面执行 `python3 scripts/desktop-acceptance/run.py run --all --app /Applications/Anywhere.app --sha256 <64位SHA-256>` 可批量运行脚本场景；运行前会保存并临时切换到 ABC 输入法，结束后恢复原输入法与剪贴板，并在 `build/desktop-acceptance-*` 下输出 `report.json` 与 `report.md`。`run --all` 的通过状态仅覆盖列出的脚本。Windows 测试包提供隔离启动、样例生成和包自检。实机输入法、系统权限和窗口焦点需要在对应桌面验证。
+最后两项在 macOS 上运行。GPUI 检查覆盖资源、格式、测试和 Clippy。完整检查还覆盖打包脚本、工作区、插件 SDK 和示例。macOS 桌面自动化入口是 [run.py](../scripts/desktop-acceptance/run.py)，可用 `python3 scripts/desktop-acceptance/run.py list` 查看已实现的场景。在专用交互桌面执行 `python3 scripts/desktop-acceptance/run.py run --all --app /Applications/Anywhere.app --sha256 <64位SHA-256>` 可批量运行脚本场景；运行前会保存并临时切换到 ABC 输入法，结束后恢复原输入法与剪贴板，并在 `build/desktop-acceptance-*` 下输出 `report.json` 与 `report.md`。`run --all` 的通过状态仅覆盖列出的脚本。Windows 测试包提供隔离启动、样例生成和包自检。实机输入法、辅助功能授权与拒绝、前台应用切换、真实菜单执行、Finder/Explorer 选区、浏览器隐私窗口与标签页重排/关闭、窗口焦点及截图权限需要在对应桌面单独验证。
 
 ### 单独运行工具集成测试
 
@@ -75,7 +77,7 @@ cargo test --locked -p anywhere-core --test mvp -- --ignored --test-threads=1
 | 功能注册 | `cargo run -p anywhere-core --example generate_feature_catalog --locked` |
 | 设计变量、文件类型、运行策略 | 分别运行 scripts 下的 generate-design-tokens.py、generate-file-types.py、generate-runtime-policies.py |
 | resources/localization | 运行 generate-native-localizations.py 和 generate-gpui-localizations.py |
-| 插件协议 | 按 [check.sh](../scripts/check.sh) 中的 generate_web_plugin_schema、generate_native_plugin_schema 和两个 SDK contract 命令生成，更新时去掉末尾的 `-- --check` |
+| 插件协议 | 按 [check.sh](../scripts/check.sh) 中的 `generate_web_plugin_schema`、`generate_native_plugin_schema`、`generate_web_path_folding` 和两个 SDK contract 命令生成，更新时去掉末尾的 `-- --check` |
 | 内置 JSON Workspace | `python3 scripts/build-web-examples.py --sync-builtin`，再执行 `scripts/check-native-examples.sh` |
 
 编译时嵌入的插件包、协议文件和资源需要随源码保留。Cargo 输出在 target，安装包与临时验证文件在 build。清理前先保存需要留存的本地数据。

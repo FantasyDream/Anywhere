@@ -520,11 +520,11 @@
    "unit": "px"
   },
   "noticeMinHeight": {
-   "value": 44,
+   "value": 36,
    "unit": "px"
   },
   "noticeMaxHeight": {
-   "value": 96,
+   "value": 88,
    "unit": "px"
   },
   "titleBarInset": {
@@ -760,11 +760,11 @@
    "unit": "px"
   },
   "noticeTextReserve": {
-   "value": 47,
+   "value": 56,
    "unit": "px"
   },
   "noticeLineHeight": {
-   "value": 1.2,
+   "value": 1.4,
    "unit": "number"
   },
   "rowKeycapIconSize": {

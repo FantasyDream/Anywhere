@@ -1,7 +1,6 @@
 pub(crate) mod capabilities;
 mod keyboard;
 mod material;
-mod preview;
 #[cfg(windows)]
 mod windows;
 
@@ -182,9 +181,6 @@ pub use material::{
 pub(crate) use material::{native_surfaces, set_application_appearance, NativeSurfaces};
 #[cfg(test)]
 pub(crate) use material::{set_material_environment_for_test, test_material_lock};
-#[cfg(windows)]
-pub(crate) use preview::WindowsPreviewError;
-pub use preview::{PreviewHost, PreviewPoll};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PlatformEvent {
@@ -389,8 +385,6 @@ pub fn show_main_window_after_launch() {
 
 pub fn hide_main_window() {
     #[cfg(target_os = "macos")]
-    preview::dismiss_quick_look(crate::PRODUCT_NAME);
-    #[cfg(target_os = "macos")]
     macos::hide_main_window();
     #[cfg(windows)]
     windows::hide_main_window();
@@ -468,6 +462,7 @@ platform_fn! {
 platform_fn! {
     pub fn configure_tasks_window(title: &str) -> bool {
         macos: macos::configure_tasks_window(title),
+        windows: windows::configure_settings_window(title),
         other: false,
     }
 }
@@ -478,6 +473,7 @@ platform_fn! {
             configure_tasks_window,
             "tasks_window_configuration_failed",
         ),
+        windows: { let _ = windows::configure_settings_window(title); },
         other: (),
     }
 }
@@ -1020,9 +1016,6 @@ impl Drop for StatusItemHost {
     }
 }
 
-/// Keeps the exact system WebView dependencies visible to native integration
-/// tests even when a test target only exercises the surrounding platform layer.
-#[allow(dead_code)]
 #[cfg(test)]
 mod tests {
     use super::*;

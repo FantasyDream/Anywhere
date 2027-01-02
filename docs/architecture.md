@@ -65,7 +65,7 @@ flowchart TD
 | `features/filesystem/` | 扫描寿命、范围检查、记录格式、遍历、字节预算、进度、分页和连续外部排序 |
 | `features/` | 应用、文本、文件、URL、Git、开发动作、Current App 动作、剪贴板、应用历史和浏览器等领域 |
 | `persistence/` | Usage、设置、剪贴板、应用历史、浏览器历史、模块 KV、Web 与原生插件包的有界存储 |
-| `application/frontend_runtime/` | 进程级共享服务、设置、包存储、每窗口 Application 与 Web 文档所有权 |
+| `application/frontend_runtime/` | 进程级共享服务、设置、包存储、每窗口 Application 与 `WebList` 路由 |
 | `application/application_history/` | 应用历史来源目录、定义校验、受限转换脚本和对象动作编排 |
 | `features/app_actions/` | 当前应用菜单的发现、目录和动作转换 |
 
@@ -73,7 +73,7 @@ flowchart TD
 
 ## GPUI 页面与宿主桥
 
-`launcher/view/mod.rs` 是页面路由和跨页状态入口。当前页面包括 Launcher、File Search、Clipboard、Clipboard Shelf、Application History、Browser Workbench、Tasks、Web Packages、Web Tool、Web List、Plugin Workspace、Unsupported Tool 和 Settings。每个工具在独立子目录中并置模型、控制器、交互与渲染。`page_state.rs` 提供共享搜索状态，`state.rs` 提供预览、图标、滚动和窗口驻留状态，`settings/` 保存草稿、确认、保存与关闭决策。
+`launcher/view/mod.rs` 是页面路由和跨页状态入口。当前页面包括 Launcher、File Search、Clipboard、Clipboard Shelf、Application History、Browser Workbench、Tasks、Web Packages、Web List、Plugin Workspace、Text Pad、Unsupported Tool 和 Settings。每个工具在独立子目录中并置模型、控制器、交互与渲染。`page_state.rs` 提供共享搜索状态，`state.rs` 提供内置预览、图标、滚动和窗口驻留状态，`preview.rs` 与 `preview_content.rs` 提供双平台统一的纯 Rust / GPUI 内置文件与剪贴板预览，`settings/` 保存草稿、确认、保存与关闭决策。启动器的执行中进度与告警反馈通过列表底部的轻量化状态栏呈现，避免挤动候选结果。
 
 `launcher/model.rs` 与 `presentation.rs` 负责快照到行的投影，`components/` 提供共享控件。工具栏、快捷键、焦点和 IME 路由分别位于 `actions.rs`、`keyboard.rs`、`editor.rs` 与 `input.rs`。新第一方工具通过静态注册和 `HostView::NativeTool` 进入页面。
 
@@ -81,11 +81,11 @@ flowchart TD
 
 主窗口、剪贴板浮窗、任务窗口与独立工具在创建和外观变化时调用 `platform::sync_product_backdrop`。macOS 26 及以上通过运行时查找 `NSGlassEffectView`，把一个可随窗口缩放的玻璃视图放在 GPUI 后方。挂载成功后 GPUI 使用 `Transparent`，保留根视图的可读性底色。旧版系统、挂载失败和 Windows 沿用 `Blurred`。减少透明度或增强对比度时移除玻璃并使用 `Opaque`。切换材质不更换内容视图或输入响应者。
 
-macOS 的系统调用和桌面验收工具由 Rust 实现。各模块职责、测试映射和桌面验证范围见 [macOS 平台迁移说明](../crates/anywhere-platform/PORTING.md)。
+macOS 与 Windows 的平台适配与桌面验收工具均由 Rust 实现，不再包含自有 Objective-C、Swift 或 WebView 桥接。
 
-`platform/` 持有 macOS AppKit、状态栏、材质、Quick Look、登录项和 Windows 托盘、窗口、材质、预览与注册表适配。`launcher/view/web/` 持有包管理审批状态，不再挂载 WebView。
+`platform/` 仅保留最小的系统集成边界：macOS AppKit 窗口、状态栏、材质、登录项，以及 Windows 托盘、窗口、材质、登录项与单实例交接。所有页面、弹窗、状态提示和文件/剪贴板预览均由纯 GPUI 渲染。`launcher/view/web/` 持有包管理审批状态，不再挂载 WebView。
 
-设计值来自 `resources/design-tokens.json`，文件类型来自 `resources/file-types.json`，文案来自 `resources/localization/`。Rust 投影、Web CSS 和目录产物由生成器维护，手写源码不直接修改生成结果。
+设计值来自 `resources/design-tokens.json`，文件类型来自 `resources/file-types.json`，文案来自 `resources/localization/`。Rust 投影、SDK 样式令牌与目录产物由生成器维护，手写源码不直接修改生成结果。
 
 ## 插件运行时
 
@@ -93,7 +93,7 @@ macOS 的系统调用和桌面验收工具由 Rust 实现。各模块职责、�
 
 原生插件使用 API 1 清单。`application/native_plugins/packages.rs` 管理审批、启停、回滚和目录发布，`catalog.rs` 注册类型化 Context、命令与解析器。`service.rs` 为每次调用持有授权、会话和包摘要。`buffers.rs` 保存按 session、page 与 generation 隔离的有界文本，`workspace.rs` 用纯 Rust 管理草稿、公式、请求令牌和复制资格。`runtime.rs` 在单事件 QuickJS VM 中执行处理器，文本只通过宿主回调与不透明 `TextHandle` 流转。`launcher/view/plugin_workspace/` 提供通用原生工作台与编辑器适配，不创建 WebView。
 
-API 2 插件由 `application/web_plugins/` 管理包授权、Context 投影、Rust capability broker、一次性 QuickJS 后台命令和 `WebList`，`launcher/view/web_list/` 渲染宿主列表。`legacy-webview` 已完全移除，历史 `runtime: "webview"` 命令会被拒绝执行。`Screen::WebPackages` 的 Web 与 Native 两个页签共用列表与卸载确认。刷新列表时按包 ID 保留选中项，安装来源标识或摘要变化会取消待确认的卸载操作。
+API 2 插件由 `application/web_plugins/` 管理包授权、Context 投影、Rust capability broker、一次性 QuickJS 后台命令和 `WebList`，`launcher/view/web_list/` 渲染宿主列表。`legacy-webview` 已完全移除，历史 `runtime: "webview"` 命令会被拒绝执行。`Screen::WebPackages` 的 All、Web 与 Native 三个页签共用列表与卸载确认。刷新列表时按包 ID 保留选中项，安装来源标识或摘要变化会取消待确认的卸载操作。
 
 两条路径都经过摘要校验、安装授权、执行代次和显式能力代理。第三方 Context 类型使用 `plugin.<package-id>.*`。脚本输出不会获得原生文件资格。Web 文档通过 Rust 签发的调用句柄访问，原生文本通过宿主 buffer scope 访问。包停用、更新、卸载、窗口换代或会话过期后，旧回复、旧句柄和旧动作令牌都不能影响当前状态。
 
@@ -103,5 +103,5 @@ API 2 插件由 `application/web_plugins/` 管理包授权、Context 投影、Ru
 - 每个异步结果在发布前核对 Session、revision、snapshot 游标和目录版本。每个动作在执行前核对授权、候选、来源与目标版本。
 - 文件、目录、工作区文件和远程 URI 保持不同对象类型。歧义应用或多个工作区根不能被静默猜测。
 - Launcher Usage、应用历史和剪贴板历史是三份独立数据，不合并为全局活动日志。
-- 窗口关闭动作先清理预览、Web 文档或插件工作区，再隐藏窗口。迟到回调不能操作已替换的页面或文档。
+- 窗口关闭动作先清理内置预览、宿主列表或插件工作区，再隐藏窗口。迟到回调不能操作已替换的页面或会话。
 - 所有不可信边界数据先进入 Rust 验证。插件权限、路径范围和资源预算由宿主所有者签发并复验。

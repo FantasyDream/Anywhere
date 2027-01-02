@@ -17,7 +17,7 @@ pub use footer::footer_bar;
 pub use modal::{dialog_navigation_hint, modal_frame, modal_shell_scaled};
 #[cfg(test)]
 #[allow(unused_imports)]
-pub use tool_icon::{tool_icon, ToolIconKind};
+pub use tool_icon::ToolIconKind;
 
 mod highlight;
 mod hud_toast;
@@ -205,9 +205,65 @@ pub fn empty_state(
 pub enum NoticeKind {
     #[default]
     Info,
+    Progress,
     Warning,
     Error,
     Success,
+}
+
+/// Visual tokens `(accent_ink, surface_bg, border_color)` for a notice kind.
+pub fn notice_style(kind: NoticeKind) -> (Hsla, Hsla, Hsla) {
+    match kind {
+        NoticeKind::Progress => (
+            theme::secondary(),
+            theme::control_surface().opacity(0.45),
+            theme::divider(),
+        ),
+        NoticeKind::Info => (
+            theme::secondary(),
+            theme::control_surface(),
+            theme::divider(),
+        ),
+        NoticeKind::Warning => (
+            theme::warning(),
+            theme::warning().opacity(0.08),
+            theme::warning().opacity(0.24),
+        ),
+        NoticeKind::Error => (
+            theme::danger(),
+            theme::danger().opacity(0.09),
+            theme::danger().opacity(0.26),
+        ),
+        NoticeKind::Success => (
+            theme::success(),
+            theme::success().opacity(0.08),
+            theme::success().opacity(0.22),
+        ),
+    }
+}
+
+pub fn notice_leading_indicator(kind: NoticeKind, scale: f32) -> AnyElement {
+    use gpui_kit::component::{spinner::Spinner, Sizable as _};
+    let (color, _, _) = notice_style(kind);
+    match kind {
+        NoticeKind::Progress => Spinner::new().xsmall().color(color).into_any_element(),
+        NoticeKind::Info => Icon::new(gpui_kit::assets::IconName::Info)
+            .size(px(metrics::ICON_SIZE * scale))
+            .text_color(color)
+            .into_any_element(),
+        NoticeKind::Warning => Icon::new(gpui_kit::assets::IconName::TriangleAlert)
+            .size(px(metrics::ICON_SIZE * scale))
+            .text_color(color)
+            .into_any_element(),
+        NoticeKind::Error => Icon::new(gpui_kit::assets::IconName::CircleX)
+            .size(px(metrics::ICON_SIZE * scale))
+            .text_color(color)
+            .into_any_element(),
+        NoticeKind::Success => Icon::new(gpui_kit::assets::IconName::CircleCheck)
+            .size(px(metrics::ICON_SIZE * scale))
+            .text_color(color)
+            .into_any_element(),
+    }
 }
 
 pub fn notice(message: impl Into<SharedString>, kind: NoticeKind) -> AnyElement {
@@ -219,35 +275,39 @@ pub fn notice_at_scale(
     kind: NoticeKind,
     scale: f32,
 ) -> AnyElement {
-    let (color, icon) = match kind {
-        NoticeKind::Info => (theme::accent(), gpui_kit::assets::IconName::Info),
-        NoticeKind::Warning => (theme::warning(), gpui_kit::assets::IconName::TriangleAlert),
-        NoticeKind::Error => (theme::danger(), gpui_kit::assets::IconName::CircleX),
-        NoticeKind::Success => (theme::success(), gpui_kit::assets::IconName::CircleCheck),
+    let (_, surface, border) = notice_style(kind);
+    let line_height = px(metrics::CAPTION_SIZE * metrics::NOTICE_LINE_HEIGHT * scale);
+    let text_color = if kind == NoticeKind::Progress {
+        theme::secondary()
+    } else {
+        theme::primary()
     };
     div()
         .w_full()
-        .px(px(10.))
-        .py(px(8.))
+        .px(px(metrics::SPACE_MD))
+        .py(px(metrics::SPACE_SM))
         .flex()
         .items_start()
-        .gap(px(9.))
+        .gap(px(metrics::SPACE_SM))
         .rounded(px(metrics::CONTROL_RADIUS))
-        .bg(color.opacity(0.07))
+        .bg(surface)
+        .border(px(metrics::DIVIDER_WIDTH))
+        .border_color(border)
         .child(
-            Icon::new(icon)
-                .size(px(metrics::ICON_SIZE * scale))
-                .text_color(color),
+            div()
+                .flex_none()
+                .h(line_height)
+                .flex()
+                .items_center()
+                .child(notice_leading_indicator(kind, scale)),
         )
         .child(
             div()
                 .flex_1()
                 .min_w(px(0.))
-                .text_size(px(metrics::LABEL_SIZE * scale))
-                .line_height(px(metrics::LABEL_SIZE
-                    * metrics::NOTICE_LINE_HEIGHT
-                    * scale))
-                .text_color(theme::primary())
+                .text_size(px(metrics::CAPTION_SIZE * scale))
+                .line_height(line_height)
+                .text_color(text_color)
                 .child(message.into()),
         )
         .into_any_element()

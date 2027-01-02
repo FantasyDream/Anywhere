@@ -374,6 +374,40 @@ fn element_belongs_to_window(
     false
 }
 
+pub(super) fn browser_window_url(automation: &IUIAutomation, hwnd: HWND) -> Option<String> {
+    let window = unsafe { automation.ElementFromHandle(hwnd) }.ok()?;
+    let condition = unsafe {
+        automation.CreatePropertyCondition(
+            UIA_ControlTypePropertyId,
+            &VARIANT::from(UIA_EditControlTypeId.0),
+        )
+    }
+    .ok()?;
+    let edits = unsafe { window.FindAll(TreeScope_Descendants, &condition) }.ok()?;
+    let count = unsafe { edits.Length() }.unwrap_or(0);
+    let mut address = None;
+    for index in 0..count.min(MAX_BROWSER_EDIT_CONTROLS) {
+        let Ok(element) = (unsafe { edits.GetElement(index) }) else {
+            continue;
+        };
+        if !is_browser_address_control(automation, &element, hwnd) {
+            continue;
+        }
+        if address.replace(element).is_some() {
+            return None;
+        }
+    }
+    let address = address?;
+    // An active edit can hold an unsubmitted URL or search text.
+    if unsafe { address.CurrentHasKeyboardFocus() }.map_or(true, |focused| focused.as_bool()) {
+        return None;
+    }
+    let value_pattern: IUIAutomationValuePattern =
+        unsafe { address.GetCurrentPatternAs(UIA_ValuePatternId) }.ok()?;
+    let raw = unsafe { value_pattern.CurrentValue() }.ok()?;
+    normalize_browser_url(&raw.to_string())
+}
+
 pub(super) fn browser_current_url(application: &ApplicationInfo) -> Result<Option<String>> {
     if !browser_supported(application) {
         return Ok(None);
@@ -387,50 +421,9 @@ pub(super) fn browser_current_url(application: &ApplicationInfo) -> Result<Optio
     else {
         return Ok(None);
     };
-    let Ok(window) = (unsafe { automation.ElementFromHandle(hwnd) }) else {
-        return Ok(None);
-    };
-    let Ok(condition) = (unsafe {
-        automation.CreatePropertyCondition(
-            UIA_ControlTypePropertyId,
-            &VARIANT::from(UIA_EditControlTypeId.0),
-        )
-    }) else {
-        return Ok(None);
-    };
-    let Ok(edits) = (unsafe { window.FindAll(TreeScope_Descendants, &condition) }) else {
-        return Ok(None);
-    };
-    let count = unsafe { edits.Length() }.unwrap_or(0);
-    let mut address = None;
-    for index in 0..count.min(MAX_BROWSER_EDIT_CONTROLS) {
-        let Ok(element) = (unsafe { edits.GetElement(index) }) else {
-            continue;
-        };
-        if !is_browser_address_control(&automation, &element, hwnd) {
-            continue;
-        }
-        if address.replace(element).is_some() {
-            return Ok(None);
-        }
-    }
-    let Some(address) = address else {
-        return Ok(None);
-    };
-    // An active edit can hold an unsubmitted URL or search text.
-    if unsafe { address.CurrentHasKeyboardFocus() }.map_or(true, |focused| focused.as_bool()) {
-        return Ok(None);
-    }
-    let Ok(value_pattern): windows::core::Result<IUIAutomationValuePattern> =
-        (unsafe { address.GetCurrentPatternAs(UIA_ValuePatternId) })
-    else {
-        return Ok(None);
-    };
-    let Ok(raw) = (unsafe { value_pattern.CurrentValue() }) else {
-        return Ok(None);
-    };
+    let url = browser_window_url(&automation, hwnd);
     foreground_window(application)?;
-    Ok(normalize_browser_url(&raw.to_string()))
+    Ok(url)
 }
 
 fn address_control_identity(

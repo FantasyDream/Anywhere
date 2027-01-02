@@ -27,8 +27,8 @@ mkdir -p \
   "$APP/Contents/MacOS" \
   "$APP/Contents/Resources/Licenses"
 cp target/release/anywhere-gpui "$APP/Contents/MacOS/Anywhere"
-if otool -L "$APP/Contents/MacOS/Anywhere" | grep -qi 'WebKit'; then
-  echo 'Unexpected WebKit linkage in WebView-free build.' >&2
+if otool -L "$APP/Contents/MacOS/Anywhere" | grep -qiE 'WebKit|QuickLook'; then
+  echo 'Unexpected WebKit or QuickLook linkage in pure-GPUI build.' >&2
   exit 1
 fi
 DSYM_SOURCE="target/release/anywhere-gpui.dSYM"

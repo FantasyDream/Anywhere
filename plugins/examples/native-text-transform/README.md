@@ -35,6 +35,6 @@ npm run build
 
 `build.mjs` 调用 `buildNativePlugin`，生成单一 `dist/plugin.js` 和 `manifest.json`。`npm test` 覆盖静态 Manifest（权限、模式、动作、防抖和隐藏 handler 字段）以及用模拟文本句柄调用 `plugin.__anywhereDispatch` 的 `open` / `compute` / `action` 信封。
 
-在仓库根执行 `python3 scripts/build-web-examples.py` 会同时构建 JSON Workspace 与 Text Transform，产物为 `build/native-examples/dev.example.native-text-transform.awplugin`。`scripts/check-native-examples.sh` 还会检查包内容并运行 Rust / QuickJS 一致性检查。
+在仓库根执行 `python3 scripts/build-web-examples.py` 会统一构建全部原生示例包（JSON Workspace、Text Transform、Web Text）与 API 2 示例包，产物为 `build/native-examples/dev.example.native-text-transform.awplugin`。`scripts/check-native-examples.sh` 还会检查包内容并运行 Rust / QuickJS 一致性检查。
 
 当前自动化验证使用合成宿主；macOS / Windows 实机 UI、IME、焦点、无障碍及性能验收仍待单独完成。更多约定见 [第三方插件开发指南](../../../docs/plugin-development.md)和 [原生桥接 schema](../../../resources/native-plugin-bridge.schema.json)；完整业务场景见 [JSON Workspace](../json-workspace/README.md)。

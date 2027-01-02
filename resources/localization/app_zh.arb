@@ -1,5 +1,4 @@
 {
-  "openToolWindowCopy": "在独立窗口打开副本",
   "toolAccessChanged": "工具访问设置已更改",
   "reopenToolAfterAccessChange": "请关闭此窗口，从搜索栏重新打开工具以使用当前设置。",
   "openToolWindow": "在独立窗口打开",
@@ -37,7 +36,13 @@
   "universalSearch": "全局搜索",
   "objectActionSearch": "搜索操作…",
   "objectActionTitle": "{target} 的操作",
-  "@objectActionTitle": {"placeholders": {"target": {"type": "String"}}},
+  "@objectActionTitle": {
+    "placeholders": {
+      "target": {
+        "type": "String"
+      }
+    }
+  },
   "navigationModes": "全局搜索 / 当前应用",
   "backToResults": "返回结果",
   "back": "返回",
@@ -75,7 +80,6 @@
   "searchAppsActions": "搜索应用和操作…",
   "searchFilesFolders": "搜索文件和文件夹…",
   "searchHistory": "搜索剪贴板历史…",
-  "findFilesFolders": "查找文件和文件夹",
   "noResults": "无结果",
   "copied": "已复制",
   "copyFailed": "复制失败，请重试。",
@@ -192,7 +196,6 @@
   "noDiagnosticOutput": "没有诊断输出。",
   "waitingForOutput": "正在等待输出…",
   "noStandardOutput": "没有标准输出。",
-  "followNewOutput": "跟随新输出",
   "jumpToLatestOutput": "跳到最新输出",
   "following": "跟随中",
   "latest": "最新",
@@ -202,7 +205,6 @@
   "failed": "失败",
   "stopped": "已停止",
   "noMatchingTasks": "没有匹配的任务",
-  "tasksKeepRunningWhenHidden": "隐藏窗口后任务继续运行",
   "allTasksFinished": "所有任务均已结束",
   "launcher": "启动器",
   "findATask": "查找任务…",
@@ -219,24 +221,20 @@
   "chooseAProjectBuildTestOrRun": "在启动器中选择项目的构建、测试或运行动作。",
   "anywhereActionShortcut": "Anywhere 动作快捷键",
   "notAvailableRightNow": "暂时不可用",
-  "searchThisFileType": "搜索此文件类型 · Tab / Shift+Tab",
   "findAppsAndActions": "查找应用和动作",
   "actionsForYourCurrentEnvironment": "当前环境的动作",
   "allActionsAvailableInTheCurrentApp": "当前应用环境中的所有可用动作",
-  "copyWithReturnHint": "复制 · ↵",
   "deleteEntry": "删除此记录",
   "noMatchingEntries": "没有匹配的记录",
   "noSavedEntries": "没有历史记录",
   "newlyCopiedItemsWillAppearHereRefresh": "新复制的内容会出现在这里。\n刷新以查看新记录。",
   "manageRecordingInSettingsClipboard": "在“设置 → 剪贴板”中管理记录。",
   "searchClipboard": "搜索剪贴板…",
-  "noSavedEntriesManageRecordingInSettings": "没有历史记录。\n请在“设置 → 剪贴板”中管理记录。",
   "actionFailed": "动作失败",
   "result": "结果",
   "scroll": "↑↓ 滚动",
   "tool": "工具",
   "backEsc": "返回 · Esc",
-  "reloadTool": "重新加载工具",
   "backToSearch": "返回搜索",
   "requestedAccess": "请求的权限",
   "noHostPermissions": "未请求宿主权限。",
@@ -255,11 +253,35 @@
   "importLocalNativePlugin": "导入本地原生插件",
   "background": "后台",
   "nativeRuntimeSummary": "{workspace} 个工作台命令、{background} 个后台命令、{resolvers} 个识别器",
-  "@nativeRuntimeSummary": {"placeholders": {"workspace": {"type": "String"}, "background": {"type": "String"}, "resolvers": {"type": "String"}}},
+  "@nativeRuntimeSummary": {
+    "placeholders": {
+      "workspace": {
+        "type": "String"
+      },
+      "background": {
+        "type": "String"
+      },
+      "resolvers": {
+        "type": "String"
+      }
+    }
+  },
   "nativePermissionHttps": "通过 HTTPS 向以下域名发送数据：{domains}",
-  "@nativePermissionHttps": {"placeholders": {"domains": {"type": "String"}}},
+  "@nativePermissionHttps": {
+    "placeholders": {
+      "domains": {
+        "type": "String"
+      }
+    }
+  },
   "nativePermissionStorage": "storage.local：{keys}",
-  "@nativePermissionStorage": {"placeholders": {"keys": {"type": "String"}}},
+  "@nativePermissionStorage": {
+    "placeholders": {
+      "keys": {
+        "type": "String"
+      }
+    }
+  },
   "uninstall": "卸载",
   "folder": "文件夹",
   "file": "文件",
@@ -268,7 +290,6 @@
   "presentation": "演示文稿",
   "archive": "压缩包",
   "font": "字体",
-  "captureOff": "已关闭 · 下次唤醒时生效",
   "captureNotRead": "上次唤醒时未采集",
   "captureReady": "已就绪 · 上次唤醒",
   "noItemsSelected": "未选择项目",
@@ -294,7 +315,6 @@
   "partialResults": "部分结果",
   "noMatchingFiles": "没有匹配的文件",
   "noContentActions": "此内容没有可用动作",
-  "searchingFiles": "正在搜索文件…",
   "typeFileName": "输入文件或文件夹名称开始搜索",
   "filePageLoadFailed": "未能加载更多文件，请重试。",
   "fileSearchIncompleteHelp": "请检查搜索位置能否访问，然后重试。",
@@ -305,14 +325,6 @@
   "contentActions": "此内容的动作",
   "clipboardSettingsFailed": "无法读取或更新剪贴板设置，请重试。",
   "historyOperationFailed": "操作未完成，请刷新后重试。",
-  "fileFoundCount": "找到 {count} 项",
-  "@fileFoundCount": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
   "searchIssues": "{count} 个问题",
   "@searchIssues": {
     "placeholders": {
@@ -410,27 +422,71 @@
   "pluginOpenUrl": "打开链接",
   "showLinkDetails": "展开完整地址",
   "showLinkQueryDetails": "展开完整地址（查询参数 {bytes} 字节）",
-  "@showLinkQueryDetails": {"placeholders": {"bytes": {"type": "String"}}},
+  "@showLinkQueryDetails": {
+    "placeholders": {
+      "bytes": {
+        "type": "String"
+      }
+    }
+  },
   "hideLinkDetails": "收起完整地址",
   "pluginReviewPending": "请先完成或取消当前插件审查。",
   "openApprovedTool": "立即打开",
   "pluginCommandCount": "{count} 条命令",
-  "@pluginCommandCount": {"placeholders": {"count": {"type": "String"}}},
+  "@pluginCommandCount": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
   "pluginBackgroundActivity": "后台活动 · {resolvers} 个解析器和 {actions} 条动作",
-  "@pluginBackgroundActivity": {"placeholders": {"resolvers": {"type": "String"}, "actions": {"type": "String"}}},
+  "@pluginBackgroundActivity": {
+    "placeholders": {
+      "resolvers": {
+        "type": "String"
+      },
+      "actions": {
+        "type": "String"
+      }
+    }
+  },
   "pluginAddedGrants": "新增权限\n{grants}",
-  "@pluginAddedGrants": {"placeholders": {"grants": {"type": "String"}}},
+  "@pluginAddedGrants": {
+    "placeholders": {
+      "grants": {
+        "type": "String"
+      }
+    }
+  },
   "pluginRemovedGrants": "移除权限\n{grants}",
-  "@pluginRemovedGrants": {"placeholders": {"grants": {"type": "String"}}},
+  "@pluginRemovedGrants": {
+    "placeholders": {
+      "grants": {
+        "type": "String"
+      }
+    }
+  },
   "pluginScopeChanged": "权限范围变化\n{old} → {new}",
-  "@pluginScopeChanged": {"placeholders": {"old": {"type": "String"}, "new": {"type": "String"}}},
+  "@pluginScopeChanged": {
+    "placeholders": {
+      "old": {
+        "type": "String"
+      },
+      "new": {
+        "type": "String"
+      }
+    }
+  },
   "pluginDataExternalRisk": "此插件能够读取本地数据，并可将数据加入请求您打开的链接。",
   "pluginAnyOriginRisk": "插件可请求打开任意 HTTP(S) 站点。",
   "pluginHttpRisk": "HTTP 站点可能通过未加密的连接传送链接内容。",
   "permissionOpenUrl": "经确认后打开以下站点的链接：{origins}",
   "@permissionOpenUrl": {
     "placeholders": {
-      "origins": { "type": "String" }
+      "origins": {
+        "type": "String"
+      }
     }
   },
   "permissionReadSelection": "读取选中的本地文件",
@@ -465,7 +521,6 @@
   "letterWithModifier": "请使用修饰键加字母键。",
   "reservedEditingShortcut": "此快捷键用于编辑或窗口操作，无法重新绑定。",
   "openSystemSettingsFailed": "无法打开系统设置，请手动打开。",
-  "shelfCopyAndReturnShort": "复制并返回",
   "shelfCopyAndReturn": "复制并返回原应用",
   "shelfDeleteTitle": "删除这条历史记录？",
   "shelfDeleteDescription": "仅删除这条已保存的历史记录。",
@@ -482,11 +537,9 @@
   "shelfReturnFailed": "已复制，但未能返回目标应用。请切换到该应用后粘贴。",
   "shelfReturnUnavailable": "已复制，原目标应用已不可用。请切换到需要的应用后粘贴。",
   "historyRecordingPaused": "历史记录已暂停采集，已有历史仍可使用。",
-  "pauseHistoryRecording": "暂时停止采集，保留已有历史",
   "resumeRecording": "恢复记录",
   "pauseFor": "暂停…",
   "pauseMinutes": "{minutes} 分钟",
-  "keepHistoryFor": "历史保留时间",
   "untilStorageLimit": "直到达到容量上限",
   "retentionDays": "{days} 天",
   "changeHistoryRetention": "更改历史保留时间？",
@@ -525,7 +578,6 @@
   "appHistorySources": "历史来源",
   "appHistorySourceDescription": "默认仅开启已安装应用的 Action，手动开关优先。可自定义历史文件路径，使用对应 Action 时才读取历史内容。",
   "appHistorySourcePath": "历史元数据文件路径",
-  "appHistoryEditPath": "编辑来源路径",
   "appHistoryUnconfigured": "暂无可用的历史文件，请在「设置 → 应用历史」中重新检测或指定自定义路径。",
   "appHistoryReadFailed": "部分来源暂时无法读取，请在「设置 → 应用历史」中检查所选文件。",
   "appHistoryBusy": "正在结束上一次历史操作，请稍后刷新重试。",
@@ -533,11 +585,7 @@
   "appHistoryDisabled": "应用历史已停用，可在「设置 → 功能」中启用。",
   "appHistoryOperationFailed": "历史操作未完成，请刷新列表后重试。",
   "appHistoryCopyTarget": "复制路径或 URI",
-  "appHistoryAutomatic": "正在使用自动检测的文件",
-  "appHistoryCustom": "正在使用自定义路径",
-  "appHistorySourceOff": "来源已关闭",
   "appHistoryNotDetected": "未自动找到文件，可填写自定义路径。",
-  "appHistoryUseAutomatic": "使用自动检测",
   "appHistorySaveCustom": "保存自定义路径",
   "appHistoryActionEnabled": "显示 Action",
   "appHistoryInstallation": "应用安装实例",
@@ -561,31 +609,6 @@
   "permissionInputWrite": "修改启动器搜索内容",
   "permissionFrontmostApp": "读取实时前台应用",
   "webPackageDamaged": "插件文件缺失或损坏。请恢复已批准版本，或卸载后重新导入。",
-  "webDocumentFailed": "无法打开 Web 文档：{error}",
-  "@webDocumentFailed": {
-    "placeholders": {
-      "error": {
-        "type": "String"
-      }
-    }
-  },
-  "webViewStartFailed": "无法启动 Web 视图：{error}",
-  "@webViewStartFailed": {
-    "placeholders": {
-      "error": {
-        "type": "String"
-      }
-    }
-  },
-  "webThemeFailed": "无法应用 Web 视图主题：{error}",
-  "@webThemeFailed": {
-    "placeholders": {
-      "error": {
-        "type": "String"
-      }
-    }
-  },
-  "hotkeyStateUnavailable": "快捷键设置暂时不可用，请重新打开应用后重试。",
   "loadMore": "加载更多",
   "searchDirectoriesAuthorized": "搜索目录已授权。",
   "dataDirectory": "数据目录",
@@ -596,10 +619,8 @@
   "searchEngineLightfind": "Lightfind",
   "searchEngineRipgrep": "Ripgrep",
   "directoryAccess": "目录访问权限",
-  "preparingDirectoryAccess": "正在准备目录访问权限…",
   "authorizedDirectories": "已授权目录",
   "authorizedDirectoriesHelp": "使用逗号或换行分隔绝对路径",
-  "readOnlyActionDetails": "由操作提供的只读详情",
   "unsupportedTool": "不支持的工具",
   "unsupportedToolDescription": "此操作请求了 GPUI 宿主中未注册的原生工具。",
   "toolId": "工具 ID",
@@ -631,14 +652,6 @@
     }
   },
   "noActionSelected": "当前没有选中的操作",
-  "previewingTitle": "正在预览 {title}",
-  "@previewingTitle": {
-    "placeholders": {
-      "title": {
-        "type": "String"
-      }
-    }
-  },
   "enableAction": "启用",
   "disableAction": "停用",
   "permissions": "权限",
@@ -646,10 +659,6 @@
   "webToolTitle": "Web 工具",
   "returnToLauncherAndTryAgain": "返回启动器后重试",
   "startingAnywhere": "Anywhere 仍在启动中…",
-  "startingWebTool": "正在启动 Web 工具…",
-  "webToolClosedUnexpectedly": "Web 工具意外关闭",
-  "webToolBackgroundFailed": "Web 工具无法应用背景",
-  "builtInFeatureDescription": "启用此内置功能",
   "webToolsSettingsDescription": "安装、审查权限、更新、回滚或移除安装包",
   "nativePluginsSettingsDescription": "安装、审查权限、更新、回滚或移除原生插件",
   "manageWebTools": "管理…",
@@ -672,8 +681,6 @@
   "openingWebTool": "正在打开 Web 工具…",
   "actionCompleted": "操作已完成",
   "previewUnavailableWith": "无法预览：{error}",
-  "windowsQuickLookUnavailable": "Windows 版 QuickLook 当前不可用。请确认它已运行，然后重试。",
-  "windowsQuickLookExistingWindow": "请关闭另一个 QuickLook 窗口，然后重试预览。",
   "@previewUnavailableWith": {
     "placeholders": {
       "error": {
@@ -729,7 +736,13 @@
   "searchDirectoryAuthorizationFailed": "搜索目录授权已失效或不可用，请重新授权这些目录。",
   "searchDirectoryUnavailable": "搜索目录不可用，请检查配置的路径。",
   "searchFilesFor": "在文件中搜索「{query}」",
-  "@searchFilesFor": {"placeholders": {"query": {"type": "String"}}},
+  "@searchFilesFor": {
+    "placeholders": {
+      "query": {
+        "type": "String"
+      }
+    }
+  },
   "shiftEnter": "Shift+Enter",
   "searchAllScopes": "切换到全部范围搜索",
   "settingsSaved": "已保存设置",
@@ -738,7 +751,13 @@
   "resetShortcut": "恢复默认快捷键",
   "cancelRecordingEsc": "按 Esc 取消",
   "pluginRemovalTitle": "移除「{name}」？",
-  "@pluginRemovalTitle": {"placeholders": {"name": {"type": "String"}}},
+  "@pluginRemovalTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "pluginRemovalDetail": "将移除已安装的插件及其权限。",
   "clipboardEntryDeleted": "已删除剪贴板条目",
   "copyDirectory": "复制目录",
@@ -746,7 +765,13 @@
   "selectedDirectory": "所选目录",
   "openWorkingDirectory": "打开工作目录",
   "clipboardPreviewPage": "预览第 {page} 页",
-  "@clipboardPreviewPage": {"placeholders": {"page": {"type": "int"}}},
+  "@clipboardPreviewPage": {
+    "placeholders": {
+      "page": {
+        "type": "int"
+      }
+    }
+  },
   "quickAdd": "添加条目",
   "sourceModeAutomatic": "自动",
   "sourceModeCustom": "自定义",
@@ -764,26 +789,74 @@
   "browserSearchHistoryPlaceholder": "搜索浏览历史...",
   "browserAllProfiles": "全部个人资料",
   "browserNotRunning": "{browser} 未运行",
-  "@browserNotRunning": {"placeholders": {"browser": {"type": "String"}}},
+  "@browserNotRunning": {
+    "placeholders": {
+      "browser": {
+        "type": "String"
+      }
+    }
+  },
   "browserNotRunningHint": "请启动 {browser} 以查看和切换已打开的标签页。",
-  "@browserNotRunningHint": {"placeholders": {"browser": {"type": "String"}}},
+  "@browserNotRunningHint": {
+    "placeholders": {
+      "browser": {
+        "type": "String"
+      }
+    }
+  },
   "browserPermissionDenied": "需要自动化权限",
   "browserPermissionDeniedHint": "请在“系统设置 -> 隐私与安全性 -> 自动化”中允许 Anywhere 控制 {browser}。",
-  "@browserPermissionDeniedHint": {"placeholders": {"browser": {"type": "String"}}},
+  "@browserPermissionDeniedHint": {
+    "placeholders": {
+      "browser": {
+        "type": "String"
+      }
+    }
+  },
   "browserTabsUnsupported": "当前平台不支持实时标签页管理",
   "browserTabsUnsupportedHint": "可使用上方的「书签」和「历史记录」在 {browser} 中搜索并打开页面。",
-  "@browserTabsUnsupportedHint": {"placeholders": {"browser": {"type": "String"}}},
+  "@browserTabsUnsupportedHint": {
+    "placeholders": {
+      "browser": {
+        "type": "String"
+      }
+    }
+  },
   "browserNoProfiles": "未找到 {browser} 个人资料",
-  "@browserNoProfiles": {"placeholders": {"browser": {"type": "String"}}},
+  "@browserNoProfiles": {
+    "placeholders": {
+      "browser": {
+        "type": "String"
+      }
+    }
+  },
   "browserNoProfilesHint": "在浏览器中建立个人资料并产生书签或历史记录后将自动显示。",
   "browserDisabledNotice": "{browser} 工作台已停用",
-  "@browserDisabledNotice": {"placeholders": {"browser": {"type": "String"}}},
+  "@browserDisabledNotice": {
+    "placeholders": {
+      "browser": {
+        "type": "String"
+      }
+    }
+  },
   "browserActivateTab": "切换到此标签页",
   "browserCloseTab": "关闭标签页",
   "browserCloseTabTitle": "关闭标签页「{title}」？",
-  "@browserCloseTabTitle": {"placeholders": {"title": {"type": "String"}}},
+  "@browserCloseTabTitle": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
   "browserCloseTabDetail": "仅关闭 {browser} 中的这一个标签页。",
-  "@browserCloseTabDetail": {"placeholders": {"browser": {"type": "String"}}},
+  "@browserCloseTabDetail": {
+    "placeholders": {
+      "browser": {
+        "type": "String"
+      }
+    }
+  },
   "browserTabClosed": "已关闭标签页",
   "browserOpenInProfile": "在来源个人资料中打开",
   "browserOpenInDefault": "在默认浏览器中打开",
@@ -795,36 +868,9 @@
   "browserIncognitoBadge": "无痕",
   "browserActiveTabBadge": "当前",
   "browserResultsTruncated": "仅显示前列匹配，请输入更精确关键词缩小范围",
-  "quickToolsTitle": "常用工具",
-  "allToolsTitle": "全部工具",
-  "editQuickTools": "编辑常用工具",
-  "editShort": "编辑",
-  "resetDefault": "恢复默认",
-  "doneLabel": "完成",
-  "recentUsed": "最近使用",
-  "suggestedLabel": "建议",
-  "moreLabel": "更多",
-  "alwaysShowQuickTools": "始终显示常用工具",
-  "compactMode": "精简模式",
-  "moveLeft": "向左移",
-  "moveRight": "向右移",
-  "removeFromQuickTools": "从常用工具中移除",
-  "pinToQuickTools": "固定到常用工具",
-  "pinnedToolsLimitHint": "已固定 {count} 项，先取消一项再添加",
-  "@pinnedToolsLimitHint": {"placeholders": {"count": {"type": "int"}}},
-  "pinnedToolsCount": "已固定 {count}/5",
-  "@pinnedToolsCount": {"placeholders": {"count": {"type": "int"}}},
   "selectHint": "选择",
   "confirmHint": "确认",
-  "reorderHint": "排序",
-  "pinHint": "固定",
-  "unpinHint": "取消固定",
-  "pinnedState": "已固定",
-  "unpinnedState": "未固定",
-  "toolSearchPlaceholder": "搜索应用、文件或操作…",
   "toolUnavailableMissing": "未安装或当前不可用",
-  "homePreferencesSaveFailed": "保存常用工具顺序失败",
-  "retryLabel": "重试",
   "openInJsonWorkspace": "在 JSON 工作台中打开",
   "textPadTitle": "文本草稿",
   "textPadPlaceholder": "输入或粘贴仅在当前会话保留的临时文本…",
@@ -833,11 +879,32 @@
   "textPadDiscardDetail": "你可以在关闭前复制正文，或继续编辑。",
   "textPadNewDraft": "新建草稿",
   "textPadDraftTab": "草稿 {index}",
-  "@textPadDraftTab": {"placeholders": {"index": {"type": "int"}}},
+  "@textPadDraftTab": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      }
+    }
+  },
   "textPadCloseTabTitle": "放弃草稿 {index}？",
-  "@textPadCloseTabTitle": {"placeholders": {"index": {"type": "int"}}},
+  "@textPadCloseTabTitle": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      }
+    }
+  },
   "textPadDiscardPendingTitle": "放弃 {count} 个未保存草稿？（当前：草稿 {index}）",
-  "@textPadDiscardPendingTitle": {"placeholders": {"count": {"type": "int"}, "index": {"type": "int"}}},
+  "@textPadDiscardPendingTitle": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "index": {
+        "type": "int"
+      }
+    }
+  },
   "textPadLimitExceeded": "草稿上限为 1 MiB，已拒绝本次写入以保留原文。",
   "textPadWindowCopyScope": "独立窗口副本（仅保留在当前会话内存）",
   "discardLabel": "放弃",
@@ -846,7 +913,6 @@
   "webHostDisabledNotice": "当前无网页版不包含旧版 WebView 宿主，无法打开传统网页插件",
   "allPackagesFilter": "全部",
   "kindAppBadge": "应用",
-  "kindToolBadge": "工具",
   "kindFileBadge": "文件",
   "kindActionBadge": "操作",
   "link": "链接",

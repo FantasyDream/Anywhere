@@ -344,7 +344,7 @@ impl LauncherView {
             [candidate] if !resolution.requires_choice => {
                 self.set_notice(
                     l10n::running_action(self.locale, &candidate.title),
-                    components::NoticeKind::Info,
+                    components::NoticeKind::Progress,
                 );
                 if let Some(live) = self.live.clone() {
                     let request = live.execute(resolution.state.revision, candidate.id.clone());

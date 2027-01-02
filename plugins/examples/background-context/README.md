@@ -1,7 +1,7 @@
 # Background Context example
 
 Build with `npm ci && npm run build`, then use the SDK packer and import the
-`.awplugin` through Settings → Web tools. `scripts/build-web-examples.py` also
+`.awplugin` through Settings → Features → Web tools → Manage…. `scripts/build-web-examples.py` also
 builds this example. No WebView, CSS, native code or runtime TypeScript compiler
 is involved.
 

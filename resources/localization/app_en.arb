@@ -1,5 +1,4 @@
 {
-  "openToolWindowCopy": "Open a Copy in Separate Window",
   "toolAccessChanged": "Tool access changed",
   "reopenToolAfterAccessChange": "Close this window and reopen the tool from search to use the current settings.",
   "openToolWindow": "Open in Separate Window",
@@ -37,7 +36,13 @@
   "universalSearch": "Universal Search",
   "objectActionSearch": "Search actions…",
   "objectActionTitle": "Actions for {target}",
-  "@objectActionTitle": {"placeholders": {"target": {"type": "String"}}},
+  "@objectActionTitle": {
+    "placeholders": {
+      "target": {
+        "type": "String"
+      }
+    }
+  },
   "navigationModes": "Global Search / Current App",
   "backToResults": "Back to results",
   "back": "Back",
@@ -75,7 +80,6 @@
   "searchAppsActions": "Search apps and actions…",
   "searchFilesFolders": "Search files and folders…",
   "searchHistory": "Search clipboard history…",
-  "findFilesFolders": "Find files and folders",
   "noResults": "No results",
   "copied": "Copied",
   "copyFailed": "Could not copy. Try again.",
@@ -192,7 +196,6 @@
   "noDiagnosticOutput": "No diagnostic output.",
   "waitingForOutput": "Waiting for output…",
   "noStandardOutput": "No standard output.",
-  "followNewOutput": "Follow new output",
   "jumpToLatestOutput": "Jump to latest output",
   "following": "Following",
   "latest": "Latest",
@@ -202,7 +205,6 @@
   "failed": "Failed",
   "stopped": "Stopped",
   "noMatchingTasks": "No matching tasks",
-  "tasksKeepRunningWhenHidden": "Tasks keep running when hidden",
   "allTasksFinished": "All tasks finished",
   "launcher": "Launcher",
   "findATask": "Find a task…",
@@ -219,24 +221,20 @@
   "chooseAProjectBuildTestOrRun": "Choose a project Build, Test or Run action in the Launcher.",
   "anywhereActionShortcut": "Anywhere action shortcut",
   "notAvailableRightNow": "Not available right now",
-  "searchThisFileType": "Search this file type · Tab / Shift+Tab",
   "findAppsAndActions": "Find apps and actions",
   "actionsForYourCurrentEnvironment": "Actions for your current environment",
   "allActionsAvailableInTheCurrentApp": "All actions available in the current app",
-  "copyWithReturnHint": "Copy · ↵",
   "deleteEntry": "Delete Entry",
   "noMatchingEntries": "No matching entries",
   "noSavedEntries": "No saved entries",
   "newlyCopiedItemsWillAppearHereRefresh": "Newly copied items will appear here.\nRefresh to see new copies.",
   "manageRecordingInSettingsClipboard": "Manage recording in Settings → Clipboard.",
   "searchClipboard": "Search clipboard…",
-  "noSavedEntriesManageRecordingInSettings": "No saved entries.\nManage recording in Settings → Clipboard.",
   "actionFailed": "Action failed",
   "result": "Result",
   "scroll": "↑↓ Scroll",
   "tool": "Tool",
   "backEsc": "Back · Esc",
-  "reloadTool": "Reload tool",
   "backToSearch": "Back to search",
   "requestedAccess": "Requested access",
   "noHostPermissions": "No Host permissions.",
@@ -255,11 +253,35 @@
   "importLocalNativePlugin": "Import a local native plugin",
   "background": "Background",
   "nativeRuntimeSummary": "{workspace} workspace commands, {background} background commands, {resolvers} resolvers",
-  "@nativeRuntimeSummary": {"placeholders": {"workspace": {"type": "String"}, "background": {"type": "String"}, "resolvers": {"type": "String"}}},
+  "@nativeRuntimeSummary": {
+    "placeholders": {
+      "workspace": {
+        "type": "String"
+      },
+      "background": {
+        "type": "String"
+      },
+      "resolvers": {
+        "type": "String"
+      }
+    }
+  },
   "nativePermissionHttps": "Send data over HTTPS to {domains}",
-  "@nativePermissionHttps": {"placeholders": {"domains": {"type": "String"}}},
+  "@nativePermissionHttps": {
+    "placeholders": {
+      "domains": {
+        "type": "String"
+      }
+    }
+  },
   "nativePermissionStorage": "storage.local: {keys}",
-  "@nativePermissionStorage": {"placeholders": {"keys": {"type": "String"}}},
+  "@nativePermissionStorage": {
+    "placeholders": {
+      "keys": {
+        "type": "String"
+      }
+    }
+  },
   "uninstall": "Uninstall",
   "folder": "Folder",
   "file": "File",
@@ -268,7 +290,6 @@
   "presentation": "Presentation",
   "archive": "Archive",
   "font": "Font",
-  "captureOff": "Off · applies on the next wake",
   "captureNotRead": "Not captured in the last wake",
   "captureReady": "Ready · last wake",
   "noItemsSelected": "No items selected",
@@ -294,7 +315,6 @@
   "partialResults": "Partial results",
   "noMatchingFiles": "No matching files",
   "noContentActions": "No actions for this content",
-  "searchingFiles": "Searching files…",
   "typeFileName": "Type a file or folder name to search",
   "filePageLoadFailed": "Could not load more files. Try again.",
   "fileSearchIncompleteHelp": "Check that you can access the search locations, then retry.",
@@ -305,14 +325,6 @@
   "contentActions": "Actions for this content",
   "clipboardSettingsFailed": "Clipboard settings could not be loaded or updated. Try again.",
   "historyOperationFailed": "The operation could not be completed. Refresh and try again.",
-  "fileFoundCount": "{count} found",
-  "@fileFoundCount": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
   "searchIssues": "{count, plural, =1{1 issue} other{{count} issues}}",
   "@searchIssues": {
     "placeholders": {
@@ -410,27 +422,71 @@
   "pluginOpenUrl": "Open link",
   "showLinkDetails": "Show full destination",
   "showLinkQueryDetails": "Show full destination ({bytes} query bytes)",
-  "@showLinkQueryDetails": {"placeholders": {"bytes": {"type": "String"}}},
+  "@showLinkQueryDetails": {
+    "placeholders": {
+      "bytes": {
+        "type": "String"
+      }
+    }
+  },
   "hideLinkDetails": "Hide full destination",
   "pluginReviewPending": "Finish or cancel the current package review first.",
   "openApprovedTool": "Open tool",
   "pluginCommandCount": "{count} commands",
-  "@pluginCommandCount": {"placeholders": {"count": {"type": "String"}}},
+  "@pluginCommandCount": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
   "pluginBackgroundActivity": "Background activity · {resolvers} resolvers and {actions} actions",
-  "@pluginBackgroundActivity": {"placeholders": {"resolvers": {"type": "String"}, "actions": {"type": "String"}}},
+  "@pluginBackgroundActivity": {
+    "placeholders": {
+      "resolvers": {
+        "type": "String"
+      },
+      "actions": {
+        "type": "String"
+      }
+    }
+  },
   "pluginAddedGrants": "New permissions\n{grants}",
-  "@pluginAddedGrants": {"placeholders": {"grants": {"type": "String"}}},
+  "@pluginAddedGrants": {
+    "placeholders": {
+      "grants": {
+        "type": "String"
+      }
+    }
+  },
   "pluginRemovedGrants": "Removed permissions\n{grants}",
-  "@pluginRemovedGrants": {"placeholders": {"grants": {"type": "String"}}},
+  "@pluginRemovedGrants": {
+    "placeholders": {
+      "grants": {
+        "type": "String"
+      }
+    }
+  },
   "pluginScopeChanged": "Changed scope\n{old} → {new}",
-  "@pluginScopeChanged": {"placeholders": {"old": {"type": "String"}, "new": {"type": "String"}}},
+  "@pluginScopeChanged": {
+    "placeholders": {
+      "old": {
+        "type": "String"
+      },
+      "new": {
+        "type": "String"
+      }
+    }
+  },
   "pluginDataExternalRisk": "This plugin can read local data and include it in a link it asks you to open.",
   "pluginAnyOriginRisk": "The plugin can request to open any HTTP(S) site.",
   "pluginHttpRisk": "An HTTP destination may send link details over an unencrypted connection.",
   "permissionOpenUrl": "Open a URL with confirmation at {origins}",
   "@permissionOpenUrl": {
     "placeholders": {
-      "origins": { "type": "String" }
+      "origins": {
+        "type": "String"
+      }
     }
   },
   "permissionReadSelection": "Read the selected local file",
@@ -465,7 +521,6 @@
   "letterWithModifier": "Use a letter key with a modifier.",
   "reservedEditingShortcut": "This shortcut is reserved for editing or window commands.",
   "openSystemSettingsFailed": "System Settings could not be opened. Open the system settings manually.",
-  "shelfCopyAndReturnShort": "Copy and return",
   "shelfCopyAndReturn": "Copy and return to app",
   "shelfDeleteTitle": "Remove this entry?",
   "shelfDeleteDescription": "Only this saved history entry will be removed.",
@@ -482,7 +537,6 @@
   "shelfReturnFailed": "Copied. Could not return to the app. Switch to it to paste.",
   "shelfReturnUnavailable": "Copied. The destination app is no longer available. Switch to an app to paste.",
   "historyRecordingPaused": "History recording is paused. Existing history is still available.",
-  "pauseHistoryRecording": "Pause without clearing saved history",
   "resumeRecording": "Resume",
   "pauseFor": "Pause…",
   "pauseMinutes": "{minutes} minutes",
@@ -493,7 +547,6 @@
       }
     }
   },
-  "keepHistoryFor": "Keep history for",
   "untilStorageLimit": "Until storage limit",
   "retentionDays": "{days, plural, =1{1 day} other{{days} days}}",
   "@retentionDays": {
@@ -525,7 +578,6 @@
   "appHistorySources": "History sources",
   "appHistorySourceDescription": "Actions default to on for installed apps and off for apps not found. Your switches take priority. History is read only when you use its action.",
   "appHistorySourcePath": "History metadata file path",
-  "appHistoryEditPath": "Edit source path",
   "appHistoryUnconfigured": "No history file is available. Check automatic detection or set a custom path in Settings → App History.",
   "appHistoryReadFailed": "Some sources could not be read. Check their files in Settings → App History.",
   "appHistoryBusy": "A previous history operation is finishing. Refresh to try again.",
@@ -533,11 +585,7 @@
   "appHistoryDisabled": "App History is disabled. Enable it in Settings → Features.",
   "appHistoryOperationFailed": "The history operation could not be completed. Refresh the list and try again.",
   "appHistoryCopyTarget": "Copy path or URI",
-  "appHistoryAutomatic": "Using an automatically detected file",
-  "appHistoryCustom": "Using your custom file path",
-  "appHistorySourceOff": "Source turned off",
   "appHistoryNotDetected": "No file found automatically. You can set a custom path.",
-  "appHistoryUseAutomatic": "Use automatic detection",
   "appHistorySaveCustom": "Save custom path",
   "appHistoryActionEnabled": "Show action",
   "appHistoryInstallation": "App installation",
@@ -561,31 +609,6 @@
   "permissionInputWrite": "Change Launcher search text",
   "permissionFrontmostApp": "Read the currently active application",
   "webPackageDamaged": "Package files are unavailable or damaged. Restore an approved version or uninstall and import again.",
-  "webDocumentFailed": "The Web document could not be opened: {error}",
-  "@webDocumentFailed": {
-    "placeholders": {
-      "error": {
-        "type": "String"
-      }
-    }
-  },
-  "webViewStartFailed": "The Web view could not start: {error}",
-  "@webViewStartFailed": {
-    "placeholders": {
-      "error": {
-        "type": "String"
-      }
-    }
-  },
-  "webThemeFailed": "The Web view theme could not be applied: {error}",
-  "@webThemeFailed": {
-    "placeholders": {
-      "error": {
-        "type": "String"
-      }
-    }
-  },
-  "hotkeyStateUnavailable": "Shortcut settings are temporarily unavailable. Reopen the app and try again.",
   "loadMore": "Load more",
   "searchDirectoriesAuthorized": "Search directories authorized.",
   "dataDirectory": "Data directory",
@@ -596,10 +619,8 @@
   "searchEngineLightfind": "Lightfind",
   "searchEngineRipgrep": "Ripgrep",
   "directoryAccess": "Directory access",
-  "preparingDirectoryAccess": "Preparing directory access…",
   "authorizedDirectories": "Authorized directories",
   "authorizedDirectoriesHelp": "Absolute paths separated by commas or new lines",
-  "readOnlyActionDetails": "Read-only details provided by the action",
   "unsupportedTool": "Unsupported tool",
   "unsupportedToolDescription": "This action requested a native tool that is not registered in the GPUI host.",
   "toolId": "Tool ID",
@@ -631,14 +652,6 @@
     }
   },
   "noActionSelected": "No action is selected",
-  "previewingTitle": "Previewing {title}",
-  "@previewingTitle": {
-    "placeholders": {
-      "title": {
-        "type": "String"
-      }
-    }
-  },
   "enableAction": "Enable",
   "disableAction": "Disable",
   "permissions": "Permissions",
@@ -646,10 +659,6 @@
   "webToolTitle": "Web Tool",
   "returnToLauncherAndTryAgain": "Return to the launcher and try again",
   "startingAnywhere": "Anywhere is still starting…",
-  "startingWebTool": "Starting Web tool…",
-  "webToolClosedUnexpectedly": "The Web tool closed unexpectedly",
-  "webToolBackgroundFailed": "The Web tool could not apply its background",
-  "builtInFeatureDescription": "Enable this built-in feature",
   "webToolsSettingsDescription": "Install, review permissions, update, roll back, or remove packages",
   "nativePluginsSettingsDescription": "Install, review permissions, update, roll back, or remove native plugins",
   "manageWebTools": "Manage…",
@@ -672,8 +681,6 @@
   "openingWebTool": "Opening the Web tool…",
   "actionCompleted": "Action completed",
   "previewUnavailableWith": "Preview is unavailable: {error}",
-  "windowsQuickLookUnavailable": "QuickLook for Windows is unavailable. Make sure it is running and try again.",
-  "windowsQuickLookExistingWindow": "Close the other QuickLook window and try the preview again.",
   "@previewUnavailableWith": {
     "placeholders": {
       "error": {
@@ -729,7 +736,13 @@
   "searchDirectoryAuthorizationFailed": "Search directory authorization expired or is unavailable. Authorize these directories again.",
   "searchDirectoryUnavailable": "A search directory is unavailable. Check the configured paths.",
   "searchFilesFor": "Search files for “{query}”",
-  "@searchFilesFor": {"placeholders": {"query": {"type": "String"}}},
+  "@searchFilesFor": {
+    "placeholders": {
+      "query": {
+        "type": "String"
+      }
+    }
+  },
   "shiftEnter": "Shift+Enter",
   "searchAllScopes": "Search all scopes",
   "settingsSaved": "Settings saved",
@@ -738,7 +751,13 @@
   "resetShortcut": "Restore default shortcut",
   "cancelRecordingEsc": "Press Esc to cancel",
   "pluginRemovalTitle": "Remove {name}?",
-  "@pluginRemovalTitle": {"placeholders": {"name": {"type": "String"}}},
+  "@pluginRemovalTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "pluginRemovalDetail": "This removes the installed plugin and its permissions.",
   "clipboardEntryDeleted": "Clipboard entry deleted",
   "copyDirectory": "Copy directory",
@@ -746,7 +765,13 @@
   "selectedDirectory": "Selected folder",
   "openWorkingDirectory": "Open working directory",
   "clipboardPreviewPage": "Preview page {page}",
-  "@clipboardPreviewPage": {"placeholders": {"page": {"type": "int"}}},
+  "@clipboardPreviewPage": {
+    "placeholders": {
+      "page": {
+        "type": "int"
+      }
+    }
+  },
   "quickAdd": "Add an item",
   "sourceModeAutomatic": "Automatic",
   "sourceModeCustom": "Custom",
@@ -764,26 +789,74 @@
   "browserSearchHistoryPlaceholder": "Search browsing history...",
   "browserAllProfiles": "All profiles",
   "browserNotRunning": "{browser} is not running",
-  "@browserNotRunning": {"placeholders": {"browser": {"type": "String"}}},
+  "@browserNotRunning": {
+    "placeholders": {
+      "browser": {
+        "type": "String"
+      }
+    }
+  },
   "browserNotRunningHint": "Launch {browser} to inspect and switch live tabs.",
-  "@browserNotRunningHint": {"placeholders": {"browser": {"type": "String"}}},
+  "@browserNotRunningHint": {
+    "placeholders": {
+      "browser": {
+        "type": "String"
+      }
+    }
+  },
   "browserPermissionDenied": "Automation permission required",
   "browserPermissionDeniedHint": "Allow Anywhere to control {browser} in System Settings -> Privacy & Security -> Automation.",
-  "@browserPermissionDeniedHint": {"placeholders": {"browser": {"type": "String"}}},
+  "@browserPermissionDeniedHint": {
+    "placeholders": {
+      "browser": {
+        "type": "String"
+      }
+    }
+  },
   "browserTabsUnsupported": "Live tabs unavailable on this platform",
   "browserTabsUnsupportedHint": "Use Bookmarks and History above to search and open pages in {browser}.",
-  "@browserTabsUnsupportedHint": {"placeholders": {"browser": {"type": "String"}}},
+  "@browserTabsUnsupportedHint": {
+    "placeholders": {
+      "browser": {
+        "type": "String"
+      }
+    }
+  },
   "browserNoProfiles": "No {browser} profiles found",
-  "@browserNoProfiles": {"placeholders": {"browser": {"type": "String"}}},
+  "@browserNoProfiles": {
+    "placeholders": {
+      "browser": {
+        "type": "String"
+      }
+    }
+  },
   "browserNoProfilesHint": "Bookmarks or browsing history appear after creating a browser profile.",
   "browserDisabledNotice": "Browser workbench is disabled for {browser}",
-  "@browserDisabledNotice": {"placeholders": {"browser": {"type": "String"}}},
+  "@browserDisabledNotice": {
+    "placeholders": {
+      "browser": {
+        "type": "String"
+      }
+    }
+  },
   "browserActivateTab": "Switch to Tab",
   "browserCloseTab": "Close Tab",
   "browserCloseTabTitle": "Close tab “{title}”?",
-  "@browserCloseTabTitle": {"placeholders": {"title": {"type": "String"}}},
+  "@browserCloseTabTitle": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
   "browserCloseTabDetail": "This closes only that single tab in {browser}.",
-  "@browserCloseTabDetail": {"placeholders": {"browser": {"type": "String"}}},
+  "@browserCloseTabDetail": {
+    "placeholders": {
+      "browser": {
+        "type": "String"
+      }
+    }
+  },
   "browserTabClosed": "Tab closed",
   "browserOpenInProfile": "Open in Profile",
   "browserOpenInDefault": "Open in Default Browser",
@@ -795,36 +868,9 @@
   "browserIncognitoBadge": "Incognito",
   "browserActiveTabBadge": "Active",
   "browserResultsTruncated": "Showing top matches; refine query to narrow down",
-  "quickToolsTitle": "Quick Tools",
-  "allToolsTitle": "All Tools",
-  "editQuickTools": "Edit Quick Tools",
-  "editShort": "Edit",
-  "resetDefault": "Reset Default",
-  "doneLabel": "Done",
-  "recentUsed": "Recent",
-  "suggestedLabel": "Suggested",
-  "moreLabel": "More",
-  "alwaysShowQuickTools": "Always show favorites",
-  "compactMode": "Compact Mode",
-  "moveLeft": "Move Left",
-  "moveRight": "Move Right",
-  "removeFromQuickTools": "Remove from Quick Tools",
-  "pinToQuickTools": "Pin to Quick Tools",
-  "pinnedToolsLimitHint": "{count} pinned. Unpin a tool to add another.",
-  "@pinnedToolsLimitHint": {"placeholders": {"count": {"type": "int"}}},
-  "pinnedToolsCount": "{count}/5 pinned",
-  "@pinnedToolsCount": {"placeholders": {"count": {"type": "int"}}},
   "selectHint": "Select",
   "confirmHint": "Confirm",
-  "reorderHint": "Reorder",
-  "pinHint": "Pin",
-  "unpinHint": "Unpin",
-  "pinnedState": "Pinned",
-  "unpinnedState": "Not pinned",
-  "toolSearchPlaceholder": "Search apps, files, or actions...",
   "toolUnavailableMissing": "Not installed or unavailable",
-  "homePreferencesSaveFailed": "Failed to save quick tools order",
-  "retryLabel": "Retry",
   "openInJsonWorkspace": "Open in JSON Workspace",
   "textPadTitle": "Text Pad",
   "textPadPlaceholder": "Write or paste temporary notes for this session…",
@@ -833,11 +879,32 @@
   "textPadDiscardDetail": "You can copy the text before closing, or continue editing.",
   "textPadNewDraft": "New draft",
   "textPadDraftTab": "Draft {index}",
-  "@textPadDraftTab": {"placeholders": {"index": {"type": "int"}}},
+  "@textPadDraftTab": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      }
+    }
+  },
   "textPadCloseTabTitle": "Discard draft {index}?",
-  "@textPadCloseTabTitle": {"placeholders": {"index": {"type": "int"}}},
+  "@textPadCloseTabTitle": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      }
+    }
+  },
   "textPadDiscardPendingTitle": "Discard {count} unsaved drafts? (Draft {index})",
-  "@textPadDiscardPendingTitle": {"placeholders": {"count": {"type": "int"}, "index": {"type": "int"}}},
+  "@textPadDiscardPendingTitle": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "index": {
+        "type": "int"
+      }
+    }
+  },
   "textPadLimitExceeded": "Draft limit is 1 MiB. Edit rejected to preserve existing text.",
   "textPadWindowCopyScope": "Independent window copy (not written to disk)",
   "discardLabel": "Discard",
@@ -846,7 +913,6 @@
   "webHostDisabledNotice": "Legacy Web plugins are disabled in this WebView-free build",
   "allPackagesFilter": "All",
   "kindAppBadge": "App",
-  "kindToolBadge": "Tool",
   "kindFileBadge": "File",
   "kindActionBadge": "Action",
   "link": "Link",

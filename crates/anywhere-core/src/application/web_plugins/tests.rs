@@ -661,7 +661,6 @@ async fn normal_window_document_survives_new_launcher_sessions_and_obeys_catalog
     let binding = app
         .bind_web_document(&invocation, WebPlatform::Macos)
         .unwrap();
-    assert!(app.tool_window(&binding).is_err());
     app.publish_web_catalog(Default::default()).unwrap();
     assert!(app.web_invocation(&binding, source(&binding)).is_err());
 }

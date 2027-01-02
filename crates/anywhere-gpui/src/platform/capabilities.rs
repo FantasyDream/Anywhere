@@ -2,6 +2,7 @@ use crate::l10n::{self, Locale};
 use anywhere_platform::FileSearchEngine;
 
 pub(crate) const DESKTOP_CONTEXT_CAPTURE: bool = cfg!(any(target_os = "macos", windows));
+pub(crate) const BROWSER_LIVE_TABS: bool = cfg!(any(target_os = "macos", windows));
 pub(crate) const WEB_TOOLS: bool = cfg!(any(target_os = "macos", windows));
 pub(crate) const NATIVE_PLUGINS: bool = cfg!(any(target_os = "macos", windows));
 pub(crate) const FILE_SEARCH_PRIVACY_SETTINGS: bool = cfg!(target_os = "macos");

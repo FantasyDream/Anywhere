@@ -24,7 +24,7 @@ python3 scripts/build-web-examples.py
 
 产物为 `build/native-examples/dev.anywhere.json-workspace.awplugin`；加 `--sync-builtin` 会同步内置原生包。`scripts/check-native-examples.sh` 会构建并检查原生示例包、核对内置包，再运行 Rust / QuickJS `native_sdk_conformance`。
 
-安装时核对名称、版本、包摘要与权限：`context.read` 包含 `core.text` 与插件自有类型 `plugin.dev.anywhere.json-workspace.json`；写入剪贴板需要 `clipboard.writeText`；读取缩进偏好需要 `storage.local` 的 `indent` 键。旧 Web 示例仍使用 Web SDK，与本原生包不是同一条运行路径。
+安装时核对名称、版本、包摘要与权限：`context.read` 包含 `core.text` 与插件自有类型 `plugin.dev.anywhere.json-workspace.json`；写入剪贴板需要 `clipboard.writeText`；读取缩进偏好需要 `storage.local` 的 `indent` 键。API 2 后台与列表插件使用 `@anywhere/sdk` 的后台/列表路径，与本原生工作台各自独立。
 
 ## 原生入口与工作台
 

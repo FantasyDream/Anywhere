@@ -21,21 +21,22 @@ Anywhere 是 macOS 15+ 与 Windows 11 x64 共用的 GPUI 桌面启动器。按�
 
 ## 平台适配现状
 
-第一方平台实现全部为 Rust，不再包含自有 Objective-C、Swift、C/C++ 桥或 AppleScript 源码。macOS 通过 `objc2` 直接调用 AppKit、Foundation、辅助功能与 Apple Event；Windows 通过 `windows` / `windows-sys` 调用 Win32、Shell、UIA 与注册表。桌面验收、截图和图标生成使用独立的 Rust 工具工作区 [scripts/macos-tools](../scripts/macos-tools/Cargo.toml)。迁移映射见 [PORTING.md](../crates/anywhere-platform/PORTING.md)。
+第一方平台实现全部为 Rust，不再包含自有 Objective-C、Swift、C/C++ 桥或 AppleScript 源码。macOS 通过 `objc2` 直接调用 AppKit、Foundation、辅助功能与 Apple Event；Windows 通过 `windows` / `windows-sys` 调用 Win32、Shell、UI Automation 与注册表。桌面验收、截图和图标生成使用独立的 Rust 工具工作区 [scripts/macos-tools](../scripts/macos-tools/Cargo.toml)。
 
 | 能力 | macOS | Windows |
 | --- | --- | --- |
-| 应用目录、启动、图标与版本 | 应用包扫描、复用运行实例、图标与版本读取 | 开始菜单快捷方式/可执行文件扫描、启动、图标 |
-| 当前应用与上下文 | 前台应用、Accessibility 菜单、Finder 选中项、选中文本、编辑器目录、浏览器当前 URL | 前台窗口、标准 Win32 菜单、Explorer 选中项、UIA 选中文本、编辑器目录、浏览器当前 URL |
+| 应用目录、启动、图标与版本 | 应用包扫描、复用运行实例、共享中英别名、PNG/BGRA 图标与版本读取 | 开始菜单/UWP/自定义路径扫描、启动、共享中英别名、PNG/BGRA 图标与 PE 文件版本读取 |
+| 当前应用与上下文 | 前台应用、Accessibility 菜单、Finder 选中项、选中文本、编辑器目录、浏览器当前 URL | 前台窗口、标准 Win32 菜单 + UI Automation 菜单回退、Explorer 选中项、UIA 选中文本、编辑器目录、浏览器当前 URL |
 | 文件搜索 | Lightfind（默认）与 Ripgrep，Core 校验范围并按预算遍历 | 同左 |
-| 文件预览 | 系统 Quick Look | 需要本机安装 QuickLook for Windows；未安装时不可用 |
+| 文件与剪贴板预览 | 跨平台纯 Rust / GPUI 内置预览（图片、文本/代码复制、目录、多文件与元数据） | 同左（无需安装第三方 QuickLook） |
 | 剪贴板 | 文本、文件、通用系统格式、权限与变更代次、历史 | 文本、文件、HTML、RTF、PNG/BMP、变更代次、历史 |
-| 浏览器工作台 | Chrome/Edge 书签、历史、Profile 打开；实时标签页列出、激活、关闭 | Chrome/Edge 书签、历史、Profile 打开；不提供实时标签页 |
+| 浏览器工作台 | Chrome/Edge 书签、历史、Profile 打开；Apple Event 实时标签页列出、激活、关闭 | Chrome/Edge 书签、历史、Profile 打开；UI Automation 实时标签页列出、激活、关闭 |
+| 终端打开 | 系统 Terminal | 优先 Windows Terminal（`wt.exe`），回退 PowerShell 7（`pwsh.exe`）与 `cmd.exe` |
 | 应用历史 | 内置来源读取与打开；可把 Obsidian 仓库投递到选定的 Obsidian 安装 | 内置来源读取与打开；Obsidian 仓库的精确安装投递暂不支持 |
-| 系统集成 | 状态栏菜单、登录项、全局快捷键、TCC 权限、安全作用域目录书签 | 托盘、注册表登录项、全局快捷键、单实例与安装包交接 |
-| 窗口材质 | macOS 26+ 尝试原生玻璃效果，失败或降低透明度时回退 GPUI `Blurred` / `Opaque` | 使用 GPUI 的窗口背景与不透明回退 |
+| 系统集成 | 状态栏菜单、登录项、全局快捷键、TCC 权限、安全作用域目录书签 | 托盘、注册表登录项、全局快捷键、任务/设置窗口样式、单实例与安装包交接 |
+| 窗口材质 | macOS 26+ 尝试原生玻璃效果，失败或降低透明度时回退 GPUI `Blurred` / `Opaque` | 使用 GPUI 的窗口背景、DWM 圆角/深色标题栏与不透明回退 |
 
-Windows 的已知差距主要是实时浏览器标签页、第三方自绘菜单发现、对外部 QuickLook 的依赖和 Obsidian 精确安装打开；其余核心功能与共享 GPUI 页面一致。
+双平台已统一核心界面、内置预览、共享应用别名、浏览器实时标签页与现代应用菜单发现；Windows 剩余已知差距主要是 Obsidian 仓库精确安装投递，以及非活动标签页在无浏览器扩展时受 UIA 限制仅展示标题（活动标签页同步展示 URL）。
 
 ## 运行架构
 
@@ -51,12 +52,12 @@ Rust Core 决定 Context、候选匹配与排序、授权、执行和持久化�
 
 ## 功能范围
 
-- **启动器与全局搜索**：空查询、最近项、常用、范围切换、当前应用动作、应用/动作/拼音匹配、键盘导航、返回与窗口驻留。
-- **当前应用**：菜单动作、选中文本、选定文件或目录、编辑器项目目录、浏览器当前页 URL；缺少系统权限或菜单不可读时降级，其余动作继续可用。
-- **文件搜索与预览**：授权根目录、文件类型筛选、分页、扫描预算、外部排序、可选隐藏文件与排除项；macOS 系统 Quick Look、Windows 外部 QuickLook。
-- **剪贴板历史与浮窗**：默认关闭，显式启用后本地保存；支持文本、文件列表和平台格式；主窗搜索、独立置顶浮窗连续复制与删除确认。
+- **启动器与全局搜索**：空查询、最近项、常用、范围切换、当前应用动作、应用/动作/拼音匹配、键盘导航、底部轻量化执行状态栏、返回与窗口驻留。
+- **当前应用**：菜单动作（macOS AX / Windows Win32 + UIA）、选中文本、选定文件或目录、编辑器项目目录、浏览器当前页 URL；缺少系统权限或菜单不可读时降级，其余动作继续可用。
+- **文件搜索与预览**：授权根目录、文件类型筛选、分页、扫描预算、外部排序、可选隐藏文件与排除项；双平台统一的纯 GPUI 内置预览面板（图片、文本/代码、目录、多文件与元数据）。
+- **剪贴板历史与浮窗**：默认关闭，显式启用后本地保存；支持文本、文件列表和平台格式；主窗搜索、内置预览、独立置顶浮窗连续复制与删除确认。
 - **应用历史**：内置来源清单、自定义路径、来源转换脚本、对象动作和打开方式；覆盖应用历史来源目录中的 IDE、编辑器与 Obsidian 等来源。
-- **浏览器工作台**：Chrome/Edge Profile、书签与历史；macOS 额外支持实时标签页操作。
+- **浏览器工作台**：Chrome/Edge Profile、书签、历史与实时标签页切换/关闭（macOS Apple Event / Windows UI Automation）。
 - **内置工具**：JSON Workspace（原生双栏工作台）、文本草稿（Text Pad）、原生插件工作台与插件管理。
 - **运行中任务**：后台命令状态、输出与停止，任务窗口与主窗共享运行时。
 - **设置**：快捷键、外观、文件搜索、剪贴板、应用历史、插件、权限与登录项等草稿、保存和回滚。
@@ -76,7 +77,7 @@ Rust Core 决定 Context、候选匹配与排序、授权、执行和持久化�
 - Launcher Usage、应用历史和剪贴板历史是三份独立数据；SQLite 与配置文件写入都有大小和并发边界。
 - Scope 只过滤动作，Context 决定适用性；多个候选目标、工作区根或应用副本不能被静默猜测。
 - 每个异步结果与执行动作都要核对会话、revision、候选、目标、来源和授权版本；迟到回复和旧文档回调不能影响当前窗口。
-- 文档预览、Web 文档、插件工作区在窗口关闭前清理；窗口隐藏超期后只保留会话快照并撤销执行资格。
+- 内置预览、宿主列表、插件工作区在窗口关闭前清理；窗口隐藏超期后只保留会话快照并撤销执行资格。
 - 所有外部包、协议输入与系统返回值先进入 Rust 校验；脚本不能直接获得任意路径、原生文件或 OS 权限。
 - 窗口、页面、设计令牌和字体均共用 GPUI 与资源定义；不同平台只保留系统交互、窗口和真实能力差异，不维护平台皮肤或页面副本。
 
@@ -96,11 +97,11 @@ scripts/check.sh
 
 ## 验证边界
 
-自动化检查覆盖工作区、Rust 单元/集成测试、平台测试、GPUI 测试、SDK 与打包脚本。macOS 桌面自动化入口为 [run.py](../scripts/desktop-acceptance/run.py)。Windows CI 还无法替代真实桌面的中文输入法、焦点切换、UIA 菜单覆盖、托盘、Acrylic、外部 QuickLook、多屏与权限场景验证；这些实机结果需要单独记录，不能以编译或单元测试代替。
+自动化检查覆盖工作区、Rust 单元/集成测试、平台测试、GPUI 测试、SDK 与打包脚本。macOS 桌面自动化入口为 [run.py](../scripts/desktop-acceptance/run.py)。Windows CI 还无法替代真实桌面的中文输入法、焦点切换、UIA 菜单与实时标签页覆盖、托盘、Acrylic、多屏与权限场景验证；这些实机结果需要单独记录，不能以编译或单元测试代替。
 
 ## 文档入口
 
 - [使用指南](usage.md) · [Windows 指南](windows.md)
-- [架构说明](architecture.md) · [macOS 平台迁移说明](../crates/anywhere-platform/PORTING.md) · [源码索引](catalog.md)
+- [架构说明](architecture.md) · [源码索引](catalog.md)
 - [开发与构建](development.md) · [代码规范](code-style.md)
 - [插件开发指南](plugin-development.md) · [编辑器扩展说明](../plugins/editor-companion/README.md)

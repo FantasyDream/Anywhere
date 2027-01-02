@@ -22,6 +22,36 @@ impl Drop for Bitmap {
     }
 }
 
+pub(in crate::windows) fn icon_png(target: &str, size: u32) -> Result<Option<Vec<u8>>> {
+    let Some(raw) = icon(target, size)? else {
+        return Ok(None);
+    };
+    let mut rgba = Vec::with_capacity(raw.bgra.len());
+    for [blue, green, red, alpha] in raw.bgra.as_chunks::<4>().0 {
+        let alpha_u16 = u16::from(*alpha);
+        let (r, g, b) = if alpha_u16 == 0 {
+            (0, 0, 0)
+        } else if alpha_u16 < 255 {
+            let unpremul = |c: u8| -> u8 {
+                u8::try_from((u16::from(c) * 255 + alpha_u16 / 2) / alpha_u16).unwrap_or(u8::MAX)
+            };
+            (unpremul(*red), unpremul(*green), unpremul(*blue))
+        } else {
+            (*red, *green, *blue)
+        };
+        rgba.extend_from_slice(&[r, g, b, *alpha]);
+    }
+    let mut out = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut out, raw.width, raw.height);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header()?;
+        writer.write_image_data(&rgba)?;
+    }
+    Ok(Some(out))
+}
+
 pub(in crate::windows) fn icon(target: &str, size: u32) -> Result<Option<RawIconImage>> {
     if !Path::new(target).is_absolute() && super::packaged_target(target).is_none() {
         return Ok(None);

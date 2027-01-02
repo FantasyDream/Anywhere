@@ -122,6 +122,27 @@ pub(super) fn process_matches_editor_app(
         && ext_created >= expected_created
 }
 
+pub(super) fn frontmost_executable_for_bundle(bundle_id: &str) -> Option<PathBuf> {
+    let window = unsafe { GetForegroundWindow() };
+    if window.is_null() {
+        return None;
+    }
+    let mut pid = 0;
+    let thread = unsafe { GetWindowThreadProcessId(window, &mut pid) };
+    if thread == 0 || pid == 0 {
+        return None;
+    }
+    let (path, _, alive) = query_process_identity(pid)?;
+    if !alive {
+        return None;
+    }
+    let matches = super::applications::canonical_bundle_id(&path) == Some(bundle_id)
+        || path
+            .to_str()
+            .is_some_and(|text| format!("windows.exe:{}", text.to_lowercase()) == bundle_id);
+    matches.then_some(path)
+}
+
 fn query_process_identity(pid: u32) -> Option<(PathBuf, u64, bool)> {
     let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
     if process.is_null() {
@@ -225,6 +246,23 @@ pub(super) fn open_terminal(path: &Path) -> Result<()> {
         path.is_absolute() && path.is_dir(),
         "directory no longer exists"
     );
+    let target = dunce::simplified(path);
+    if let Some(wt) = resolve_windows_terminal() {
+        if Command::new(wt).arg("-d").arg(target).spawn().is_ok() {
+            return Ok(());
+        }
+    }
+    if let Ok(pwsh) = which::which("pwsh.exe") {
+        if Command::new(pwsh)
+            .args(["-NoExit", "-WorkingDirectory"])
+            .arg(target)
+            .creation_flags(CREATE_NEW_CONSOLE)
+            .spawn()
+            .is_ok()
+        {
+            return Ok(());
+        }
+    }
     let mut system = vec![0_u16; 32_768];
     let length = unsafe { GetSystemDirectoryW(system.as_mut_ptr(), system.len() as u32) } as usize;
     ensure!(
@@ -234,10 +272,22 @@ pub(super) fn open_terminal(path: &Path) -> Result<()> {
     let command = PathBuf::from(OsString::from_wide(&system[..length])).join("cmd.exe");
     Command::new(command)
         .arg("/D")
-        .current_dir(dunce::simplified(path))
+        .current_dir(target)
         .creation_flags(CREATE_NEW_CONSOLE)
         .spawn()?;
     Ok(())
+}
+
+fn resolve_windows_terminal() -> Option<PathBuf> {
+    if let Ok(path) = which::which("wt.exe") {
+        return Some(path);
+    }
+    let local_app_data = std::env::var_os("LOCALAPPDATA")?;
+    let candidate = PathBuf::from(local_app_data)
+        .join("Microsoft")
+        .join("WindowsApps")
+        .join("wt.exe");
+    candidate.is_file().then_some(candidate)
 }
 
 pub(super) fn open_file_in_application(application: &Path, target: &Path) -> Result<()> {

@@ -152,14 +152,6 @@ pub(in crate::platform) fn install_platform_observers() -> tokio::sync::mpsc::Re
         {
             return event_ptr;
         }
-        let web_responder = first_responder
-            .as_ref()
-            .is_some_and(|responder| responder.class().name().to_string_lossy().starts_with("WK"));
-        if web_responder {
-            // WebKit must deliver Escape to the focused control first. The
-            // bootstrap forwards unhandled keys through document-bound IPC.
-            return event_ptr;
-        }
         if !window.styleMask().contains(NSWindowStyleMask::Closable) {
             return event_ptr;
         }

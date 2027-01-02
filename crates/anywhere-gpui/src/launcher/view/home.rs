@@ -66,39 +66,104 @@ impl LauncherView {
                     ),
             );
         }
-        if let Some(notice) = self.notice.clone() {
-            let notice_height = self.launcher_notice_height();
-            root = root.child(
-                div()
-                    .id("launcher-notice")
-                    .test_support()
-                    .h(px(notice_height))
-                    .flex_shrink_0()
-                    .px(px(metrics::SPACE_XL))
-                    .py(px(4.))
-                    .flex()
-                    .items_center()
-                    .child(
-                        div()
-                            .id("launcher-notice-scroll")
-                            .test_support()
-                            .size_full()
-                            .track_scroll(&self.scrolls.notice)
-                            .overflow_y_scroll()
-                            .child(components::notice_at_scale(
-                                notice,
-                                self.notice_kind,
-                                self.reading_scale(),
-                            ))
-                            .vertical_scrollbar(&self.scrolls.notice),
-                    ),
-            );
-        }
         if has_panel {
             let rows = self.render_launcher_rows(cx);
             root = root.child(div().flex_1().min_h_0().flex().flex_col().child(rows));
         }
+        if let Some(notice) = self.notice.clone() {
+            root = root.child(self.render_launcher_notice(notice, cx));
+        }
         root.into_any_element()
+    }
+
+    fn render_launcher_notice(&self, notice: String, cx: &Context<Self>) -> AnyElement {
+        let scale = self.reading_scale();
+        let notice_height = self.launcher_notice_height();
+        let (_, surface, border) = components::notice_style(self.notice_kind);
+        let line_height = px(metrics::CAPTION_SIZE * metrics::NOTICE_LINE_HEIGHT * scale);
+        let text_color = if self.notice_kind == components::NoticeKind::Progress {
+            theme::secondary()
+        } else {
+            theme::primary()
+        };
+        let dismissible = self.notice_kind != components::NoticeKind::Progress;
+        div()
+            .id("launcher-notice")
+            .test_support()
+            .h(px(notice_height))
+            .w_full()
+            .flex_shrink_0()
+            .border_t(px(metrics::DIVIDER_WIDTH))
+            .border_color(border)
+            .bg(surface)
+            .child(
+                div()
+                    .id("launcher-notice-scroll")
+                    .test_support()
+                    .size_full()
+                    .track_scroll(&self.scrolls.notice)
+                    .overflow_y_scroll()
+                    .child(
+                        div()
+                            .w_full()
+                            .min_h_full()
+                            .px(px(metrics::SPACE_XL))
+                            .py(px(metrics::SPACE_SM))
+                            .flex()
+                            .items_center()
+                            .gap(px(metrics::SPACE_SM))
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .h(line_height)
+                                    .flex()
+                                    .items_center()
+                                    .child(components::notice_leading_indicator(
+                                        self.notice_kind,
+                                        scale,
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .text_size(px(metrics::CAPTION_SIZE * scale))
+                                    .line_height(line_height)
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(text_color)
+                                    .child(notice),
+                            )
+                            .when(dismissible, |row| {
+                                row.child(
+                                    div()
+                                        .id("launcher-notice-dismiss")
+                                        .test_support()
+                                        .role(gpui_kit::Role::Button)
+                                        .aria_label(l10n::close(self.locale))
+                                        .flex_none()
+                                        .p(px(metrics::SPACE_XS))
+                                        .rounded(px(metrics::CONTROL_RADIUS))
+                                        .cursor_pointer()
+                                        .text_color(theme::muted())
+                                        .hover(|style| {
+                                            style.bg(theme::hover()).text_color(theme::primary())
+                                        })
+                                        .child(
+                                            Icon::new(IconName::X)
+                                                .size(px(metrics::ROW_KEYCAP_ICON_SIZE * scale)),
+                                        )
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.clear_notice();
+                                            this.return_to_search_input(window, cx);
+                                            this.resize_current_window(cx);
+                                            cx.notify();
+                                        })),
+                                )
+                            }),
+                    )
+                    .vertical_scrollbar(&self.scrolls.notice),
+            )
+            .into_any_element()
     }
 
     fn render_launcher_scope_bar(&self, cx: &Context<Self>) -> AnyElement {

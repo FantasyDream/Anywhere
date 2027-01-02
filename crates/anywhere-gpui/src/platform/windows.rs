@@ -2,7 +2,6 @@ mod backdrop;
 mod icon;
 pub(super) mod login_item;
 mod package_handoff;
-pub(super) mod preview;
 mod tray;
 
 pub(super) use tray::Tray;

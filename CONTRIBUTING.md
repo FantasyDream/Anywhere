@@ -11,7 +11,7 @@
 ## 实现约定
 
 - 按[代码规范](docs/code-style.md)使用 Google / 官方语言规则，首次开发安装隔离的规范工具。机械格式迁移与功能改动分开提交。
-- Rust Core 管模型与算法；Feature 管领域；Application 管编排；GPUI 管呈现；AppKit / Quick Look / WebKit 专属实现留在适配层。
+- Rust Core 管模型与算法；Feature 管领域；Application 管编排；GPUI 管呈现与内置预览；AppKit 与 Win32 / UIA 专属系统集成留在平台适配层。
 - 第一方功能通过静态贡献注册；第三方工具使用[插件 SDK](docs/plugin-development.md)。
 - 保持 ActionId / CandidateId、Session / Revision、取消、执行资格、权限和资源预算的既有契约。身份迁移须保留旧数据的恢复路径。
 - UI 复用设计 tokens、共享组件与本地化资源；新文案同时提供中英文。外部名称、用户内容和执行地址不翻译。

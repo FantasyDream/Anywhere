@@ -42,15 +42,16 @@ pub struct BrowserPageModel {
 
 impl Default for BrowserPageModel {
     fn default() -> Self {
+        let supports_live_tabs = crate::platform::capabilities::BROWSER_LIVE_TABS;
         Self {
             session_id: None,
             browser: BrowserKind::Chrome,
-            mode: if cfg!(target_os = "macos") {
+            mode: if supports_live_tabs {
                 BrowserWorkbenchMode::Tabs
             } else {
                 BrowserWorkbenchMode::Bookmarks
             },
-            supports_live_tabs: cfg!(target_os = "macos"),
+            supports_live_tabs,
             profile_id: None,
             profiles: Vec::new(),
             query: String::new(),

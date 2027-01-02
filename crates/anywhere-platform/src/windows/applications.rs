@@ -1,6 +1,6 @@
 mod icon;
 
-pub(super) use icon::icon;
+pub(super) use icon::{icon, icon_png};
 
 use super::shell::{self, Apartment};
 use crate::{BundleApplication, InstalledApplications};
@@ -13,7 +13,10 @@ use std::{
 use windows::{
     core::{Interface, PCWSTR, PWSTR},
     Win32::{
-        Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT,
+        Storage::FileSystem::{
+            GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
+            FILE_ATTRIBUTE_REPARSE_POINT, VS_FIXEDFILEINFO,
+        },
         System::Com::{
             CoCreateInstance, CoTaskMemFree, IPersistFile, CLSCTX_INPROC_SERVER, STGM_READ,
         },
@@ -96,18 +99,28 @@ fn packaged_entries() -> windows::core::Result<Vec<BundleApplication>> {
             continue;
         };
         let name = take_shell_string(name).to_string_lossy().into_owned();
-        let aliases = id
+        let mut aliases: Vec<String> = id
             .split_once('!')
             .and_then(|(family, _)| family.rsplit_once('_'))
             .map(|(package, _)| package.trim_start_matches("Microsoft.").to_owned())
             .into_iter()
             .collect();
-        applications.push(entry(
+        let canonical = packaged_canonical_bundle_id(id);
+        if let Some(canonical) = canonical {
+            aliases.extend(
+                crate::aliases::well_known_aliases(canonical)
+                    .iter()
+                    .map(|alias| (*alias).to_owned()),
+            );
+        }
+        let mut app = entry(
             format!("windows.aumid:{}", id.to_ascii_lowercase()),
             name,
             path,
             aliases,
-        ));
+        );
+        app.canonical_bundle_id = canonical.map(str::to_owned);
+        applications.push(app);
     }
     Ok(applications)
 }
@@ -235,6 +248,83 @@ pub(super) fn resolve_launch_executable(path: &Path) -> anyhow::Result<PathBuf> 
     anyhow::bail!("application target is not a launchable executable")
 }
 
+fn packaged_canonical_bundle_id(aumid: &str) -> Option<&'static str> {
+    let lower = aumid.to_ascii_lowercase();
+    if lower.starts_with("microsoft.windowsterminal_") {
+        Some("com.microsoft.WindowsTerminal")
+    } else if lower.starts_with("microsoft.windowscalculator_") {
+        Some("com.microsoft.Calculator")
+    } else if lower.starts_with("microsoft.windowsnotepad_") {
+        Some("com.microsoft.Notepad")
+    } else if lower.starts_with("microsoft.windows.photos_") {
+        Some("com.apple.Photos")
+    } else if lower.starts_with("windows.immersivecontrolpanel_") {
+        Some("com.apple.systemsettings")
+    } else {
+        None
+    }
+}
+
+pub(super) fn application_version(bundle_id: &str) -> Option<String> {
+    let path = resolve_executable_for_bundle_id(bundle_id)?;
+    let wide = shell::wide(path.as_os_str()).ok()?;
+    let mut handle = 0_u32;
+    let size = unsafe { GetFileVersionInfoSizeW(PCWSTR(wide.as_ptr()), Some(&mut handle)) };
+    if size == 0 || size > 4 * 1024 * 1024 {
+        return None;
+    }
+    let mut buffer = vec![0_u8; size as usize];
+    unsafe {
+        GetFileVersionInfoW(
+            PCWSTR(wide.as_ptr()),
+            Some(handle),
+            size,
+            buffer.as_mut_ptr().cast(),
+        )
+    }
+    .ok()?;
+    let query = shell::wide(std::ffi::OsStr::new("\\")).ok()?;
+    let mut value = std::ptr::null_mut();
+    let mut value_len = 0_u32;
+    if !unsafe {
+        VerQueryValueW(
+            buffer.as_ptr().cast(),
+            PCWSTR(query.as_ptr()),
+            &mut value,
+            &mut value_len,
+        )
+    }
+    .as_bool()
+        || value.is_null()
+        || (value_len as usize) < std::mem::size_of::<VS_FIXEDFILEINFO>()
+    {
+        return None;
+    }
+    let info = unsafe { std::ptr::read_unaligned(value.cast::<VS_FIXEDFILEINFO>()) };
+    let major = (info.dwFileVersionMS >> 16) & 0xffff;
+    let minor = info.dwFileVersionMS & 0xffff;
+    let build = (info.dwFileVersionLS >> 16) & 0xffff;
+    let revision = info.dwFileVersionLS & 0xffff;
+    Some(format!("{major}.{minor}.{build}.{revision}"))
+}
+
+fn resolve_executable_for_bundle_id(bundle_id: &str) -> Option<PathBuf> {
+    if let Some(raw_path) = bundle_id.strip_prefix("windows.exe:") {
+        let candidate = PathBuf::from(raw_path);
+        if candidate.is_absolute() && candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    if let Some(path) = shell::frontmost_executable_for_bundle(bundle_id) {
+        return Some(path);
+    }
+    let installed = discover(&start_menu_roots(), &[]);
+    let app = installed.applications.into_iter().find(|app| {
+        app.bundle_id == bundle_id || app.canonical_bundle_id.as_deref() == Some(bundle_id)
+    })?;
+    resolve_launch_executable(Path::new(&app.path?)).ok()
+}
+
 pub(super) fn canonical_bundle_id(executable: &Path) -> Option<&'static str> {
     let stem = executable.file_stem()?.to_str()?.to_ascii_lowercase();
     match stem.as_str() {
@@ -245,6 +335,8 @@ pub(super) fn canonical_bundle_id(executable: &Path) -> Option<&'static str> {
         "windsurf" => Some("com.exafunction.windsurf"),
         "chrome" => Some("com.google.Chrome"),
         "msedge" => Some("com.microsoft.edgemac"),
+        "firefox" => Some("org.mozilla.firefox"),
+        "brave" => Some("com.brave.Browser"),
         "obsidian" => Some("md.obsidian"),
         "sublime_text" => Some("com.sublimetext.4"),
         "idea64" | "idea" => Some("com.jetbrains.intellij"),
@@ -258,6 +350,22 @@ pub(super) fn canonical_bundle_id(executable: &Path) -> Option<&'static str> {
         "rubymine64" | "rubymine" => Some("com.jetbrains.rubymine"),
         "datagrip64" | "datagrip" => Some("com.jetbrains.datagrip"),
         "studio64" => Some("com.google.android.studio"),
+        "wechat" | "weixin" => Some("com.tencent.xinWeChat"),
+        "qq" => Some("com.tencent.qq"),
+        "dingtalk" => Some("com.alibaba.DingTalkMac"),
+        "lark" | "feishu" => Some("com.lark.suite"),
+        "telegram" => Some("ru.keepcoder.Telegram"),
+        "slack" => Some("com.tinyspeck.slackmacgap"),
+        "notion" => Some("notion.id"),
+        "zoom" => Some("us.zoom.xos"),
+        "winword" => Some("com.microsoft.Word"),
+        "excel" => Some("com.microsoft.Excel"),
+        "powerpnt" => Some("com.microsoft.Powerpoint"),
+        "wt" | "windowsterminal" => Some("com.microsoft.WindowsTerminal"),
+        "pwsh" | "powershell" => Some("com.microsoft.PowerShell"),
+        "notepad" => Some("com.microsoft.Notepad"),
+        "calc" | "calculatorapp" => Some("com.microsoft.Calculator"),
+        "explorer" => Some("com.microsoft.Explorer"),
         _ => None,
     }
 }
@@ -305,6 +413,11 @@ pub(super) fn discover(start_menu: &[PathBuf], custom: &[PathBuf]) -> InstalledA
         if let Some((identity, target_name)) = identity {
             if let Some(canonical) = canonical_bundle_id(Path::new(&identity.target)) {
                 application.canonical_bundle_id = Some(canonical.to_owned());
+                application.aliases.extend(
+                    crate::aliases::well_known_aliases(canonical)
+                        .iter()
+                        .map(|alias| (*alias).to_owned()),
+                );
                 if claimed_bundle_ids.insert(canonical) {
                     application.bundle_id = canonical.to_owned();
                 }

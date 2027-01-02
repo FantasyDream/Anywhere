@@ -1,5 +1,6 @@
 use super::*;
 use crate::application::settings_service::SettingsChange;
+use anyhow::Result;
 use anywhere_platform::Platform;
 use std::path::Path;
 
@@ -379,18 +380,4 @@ fn runtime_paths_are_explicit() {
         paths.bundled_plugin_directory,
         PathBuf::from("/tmp/plugins")
     );
-}
-
-#[tokio::test]
-async fn web_ui_disabled_rejects_web_documents_while_preserving_packages() {
-    let dir = tempfile::tempdir().unwrap();
-    let paths = RuntimePaths::new(dir.path().join("data"), dir.path().join("plugins"));
-    let runtime =
-        ApplicationRuntime::open_with_platform(paths, Arc::new(WebQuietPlatform)).unwrap();
-    let err = runtime
-        .open_web_document("invocation-ignored", None)
-        .await
-        .expect_err("web document must fail when web UI is disabled");
-    assert!(err.to_string().contains("WebView-free"));
-    assert!(runtime.web_package_statuses().is_ok());
 }

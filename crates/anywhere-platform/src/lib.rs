@@ -2,6 +2,7 @@
 //!
 //! Every capability has an explicitly unsupported default so test doubles compile
 //! without implementing unused methods; macOS implements the ones the product uses.
+pub(crate) mod aliases;
 pub mod browser;
 pub mod clipboard;
 pub mod lightfind_backend;

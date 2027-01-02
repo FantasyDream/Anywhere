@@ -63,7 +63,7 @@ impl LauncherView {
             if row.enabled {
                 self.set_notice(
                     l10n::running_action(self.locale, &row.title),
-                    components::NoticeKind::Info,
+                    components::NoticeKind::Progress,
                 );
                 let receiver = live.execute(self.model.revision, row.id.to_string());
                 self.poll_action_result(receiver, cx);

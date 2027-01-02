@@ -95,6 +95,7 @@ impl LauncherView {
             self.home_state.overlay,
             crate::launcher::home_tools::HomeOverlay::None
         ) || self.model.object_actions_active
+            || self.preview.open
             || self.web_surface.interaction.is_some()
         {
             max_height
@@ -170,11 +171,11 @@ impl LauncherView {
         let Some(notice) = self.notice.as_deref() else {
             return;
         };
-        // Remove the launcher inset, notice padding, status icon and its gap.
+        // Remove the launcher footer insets, status indicator, dismiss control, and gaps.
         let width = (window.viewport_size().width
             - px(2. * metrics::SPACE_XL + metrics::NOTICE_TEXT_RESERVE))
         .max(px(1.));
-        let font_size = px(metrics::LABEL_SIZE * self.reading_scale());
+        let font_size = px(metrics::CAPTION_SIZE * self.reading_scale());
         let lines = window.text_system().shape_text(
             SharedString::from(notice),
             font_size,
@@ -191,8 +192,9 @@ impl LauncherView {
         let measured = lines.map_or(line_height, |lines| {
             lines.iter().map(|line| line.size(line_height).height).sum()
         });
-        self.measured_notice_height = (measured.as_f32() + 2. * metrics::SPACE_MD)
-            .clamp(metrics::NOTICE_MIN_HEIGHT, metrics::NOTICE_MAX_HEIGHT);
+        self.measured_notice_height =
+            (measured.as_f32() + 2. * metrics::SPACE_SM + metrics::DIVIDER_WIDTH)
+                .clamp(metrics::NOTICE_MIN_HEIGHT, metrics::NOTICE_MAX_HEIGHT);
     }
 
     pub(super) fn set_notice(&mut self, message: impl Into<String>, kind: components::NoticeKind) {

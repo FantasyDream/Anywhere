@@ -136,7 +136,6 @@ class DesignTokenTests(unittest.TestCase):
         self.assertIn('pub const HEADING_WEIGHT: f32 = 600.0;', rust)
         self.assertIn('pub const TEXT: u32 = colors::OPAQUE_DARK.primary;',
                       rust)
-        self.assertIn('pub fn web_variables(&self)', rust)
         self.assertIn('pub const FONT_UI: &str = ".SystemUIFont";', rust)
         self.assertIn('pub mod desktop {', rust)
         self.assertIn('pub const LIGHT: DesktopPalette = DesktopPalette {',
