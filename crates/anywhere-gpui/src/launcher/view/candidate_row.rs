@@ -106,6 +106,7 @@ pub(super) fn build_candidate_display_row(
     selected: bool,
     scale: f32,
 ) -> components::ListRow {
+    let is_calculator = row.command_id.as_deref() == Some("core.calculator.copy");
     let mut item = components::ListRow::new(id)
         .density(components::RowDensity::Regular)
         .text_scale(scale)
@@ -113,8 +114,10 @@ pub(super) fn build_candidate_display_row(
         .aria_label(row.title.clone())
         .leading(display.icon)
         .title(row.title.clone())
-        .title_highlight_query(query.to_owned())
         .title_tooltip(row.title.clone());
+    if !is_calculator {
+        item = item.title_highlight_query(query.to_owned());
+    }
     if let Some(source) = display.source_label {
         item = item.source_label(source);
     }
@@ -427,6 +430,8 @@ fn candidate_kind_badge(kind: CandidateKind, locale: Locale) -> String {
 fn primary_row_label(row: &LauncherRow, locale: Locale) -> String {
     if row.command_id.as_deref() == Some("core.files.search") {
         l10n::search(locale)
+    } else if row.command_id.as_deref() == Some("core.calculator.copy") {
+        l10n::copy(locale)
     } else if row.is_menu || matches!(row.kind, CandidateKind::File | CandidateKind::Application) {
         l10n::open(locale)
     } else {
@@ -434,7 +439,64 @@ fn primary_row_label(row: &LauncherRow, locale: Locale) -> String {
     }
 }
 
+fn extract_hex_color_rgba(row: &LauncherRow) -> Option<u32> {
+    let candidates = [Some(row.title.as_ref()), row.subtitle.as_deref()];
+    for text in candidates.into_iter().flatten() {
+        for token in text.split(|c: char| c.is_whitespace() || c == '·') {
+            let Some(hex) = token.strip_prefix('#') else {
+                continue;
+            };
+            if hex.len() == 6 && hex.chars().all(|c| c.is_ascii_hexdigit()) {
+                if let Ok(rgb) = u32::from_str_radix(hex, 16) {
+                    return Some((rgb << 8) | 0xff);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn calculator_leading_tile(row: &LauncherRow, selected: bool) -> AnyElement {
+    if let Some(rgba) = extract_hex_color_rgba(row) {
+        return div()
+            .id("calculator-color-swatch")
+            .test_support()
+            .flex_none()
+            .size(px(metrics::ROW_ICON_SLOT))
+            .rounded(px(metrics::ICON_PLATE_RADIUS))
+            .bg(gpui_kit::rgba(rgba))
+            .border(px(metrics::DIVIDER_WIDTH))
+            .border_color(theme::control_border())
+            .into_any_element();
+    }
+    let subtitle = row.subtitle.as_deref().unwrap_or_default();
+    let symbol = if subtitle.contains('→') {
+        "⇄"
+    } else if subtitle.starts_with("UUID") {
+        "#"
+    } else {
+        "="
+    };
+    let ink = if selected {
+        theme::result_detail_ink(selected)
+    } else {
+        theme::icon_amber()
+    };
+    components::row_leading_tile(
+        selected,
+        div()
+            .body_text()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(ink)
+            .child(symbol),
+    )
+    .into_any_element()
+}
+
 fn row_icon(cache: &mut ApplicationIconCache, row: &LauncherRow, selected: bool) -> AnyElement {
+    if row.command_id.as_deref() == Some("core.calculator.copy") {
+        return calculator_leading_tile(row, selected);
+    }
     if row.kind == CandidateKind::Application {
         let cache_key = row.icon_identity.as_deref().unwrap_or(&row.id);
         if let Some(image) = cache.get(cache_key) {

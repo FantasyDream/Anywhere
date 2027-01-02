@@ -1,5 +1,6 @@
-//! Built-in instant calculator and converter feature (math, radix, units, timestamps, colors).
+//! Built-in instant calculator and converter feature (math, bitwise, radix, units, timestamps, colors, UUID).
 pub mod engine;
+mod units;
 
 use crate::{
     core::{
@@ -23,7 +24,7 @@ use crate::{
 };
 use anyhow::Result;
 use anywhere_platform::Platform;
-use anywhere_protocol::extension::ExtensionCapability as Capability;
+use anywhere_protocol::{extension::ExtensionCapability as Capability, TEXT};
 use std::sync::Arc;
 
 pub const COPY_RESULT: &str = "core.calculator.copy";
@@ -120,11 +121,26 @@ impl CandidateSource for CalculatorSource {
     }
 
     fn candidates(&self, search: &SearchContext<'_>) -> Vec<Candidate> {
-        if search.scope_id.is_some() || search.query.is_empty() {
+        if search.scope_id.is_some() {
             return vec![];
         }
-        let Some(result) = engine::evaluate(&search.query.raw_input) else {
-            return vec![];
+        let (result, source) = if !search.query.is_empty() {
+            let Some(result) = engine::evaluate(&search.query.raw_input) else {
+                return vec![];
+            };
+            (result, ContextSource::UserInput)
+        } else {
+            let Some(selected) = search
+                .contexts
+                .iter()
+                .find(|ctx| ctx.type_id == TEXT && ctx.source == ContextSource::SelectedText)
+            else {
+                return vec![];
+            };
+            let Some(result) = engine::evaluate_selection(&selected.value.shared_text()) else {
+                return vec![];
+            };
+            (result, ContextSource::SelectedText)
         };
         let ranking = search.ranking;
         let matcher = ActionMatcher::new(
@@ -137,7 +153,7 @@ impl CandidateSource for CalculatorSource {
         let context = ResolvedContext::new(
             CALC_RESULT_CONTEXT,
             ContextValue::Text(result.copy_value.into()),
-            ContextSource::UserInput,
+            source,
             "calculator",
         );
         let mut candidates = matcher.match_actions(&Query::parse(""), &[context]);
@@ -158,7 +174,7 @@ mod tests {
     use crate::core::search::candidate_source::SourceRanking;
 
     #[test]
-    fn source_emits_top_candidate_for_expressions_and_skips_plain_words() {
+    fn source_emits_top_candidate_for_expressions_and_selected_text() {
         let mut services = FeatureServices::new(Err("test-no-storage".into()));
         let bindings = Feature.bind_services(&mut services).unwrap();
         let source = &bindings.sources.synchronous[0];
@@ -177,6 +193,23 @@ mod tests {
             results[0].presentation.command_id.as_deref(),
             Some(COPY_RESULT)
         );
+
+        let empty = Query::parse("");
+        let selected = ResolvedContext::new(
+            TEXT,
+            ContextValue::Text("2斤 转 kg".into()),
+            ContextSource::SelectedText,
+            "test",
+        );
+        let from_selection = source.candidates(&SearchContext {
+            query: &empty,
+            contexts: &[selected],
+            scope_id: None,
+            ranking: SourceRanking::default(),
+            should_continue: None,
+        });
+        assert_eq!(from_selection.len(), 1);
+        assert_eq!(from_selection[0].presentation.title, "1 kg");
 
         let word = Query::parse("firefox");
         assert!(source

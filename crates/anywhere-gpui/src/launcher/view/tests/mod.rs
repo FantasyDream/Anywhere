@@ -5280,3 +5280,28 @@ fn v4_scope_tab_wraps_without_intercepting_cursor_keys(cx: &mut TestAppContext) 
         }
     });
 }
+
+#[gpui_kit::test]
+fn calculator_color_row_renders_live_swatch_and_copy_primary_action(cx: &mut TestAppContext) {
+    let (window, view) = open_view(cx);
+    update_view(cx, &view, |view, cx| {
+        view.model.set_query("#2869bf".to_owned());
+        let mut row = file_row("calc-0", "rgb(40, 105, 191)");
+        row.command_id = Some("core.calculator.copy".into());
+        row.subtitle = Some("#2869BF · hsl(214, 65%, 45%)".into());
+        row.subtitle_is_path = false;
+        row.icon = "calculator".into();
+        row.kind = CandidateKind::Action;
+        row.file_kind = None;
+        view.model.rows = vec![row].into();
+        view.model.selected = 0;
+        cx.notify();
+    });
+    sync_test_viewport_to_desired(cx, window, &view);
+    let mut visual = VisualTestContext::from_window(window, cx);
+    visual.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("candidate-0").is_some());
+        assert!(window.try_find("calculator-color-swatch").is_some());
+    });
+}
