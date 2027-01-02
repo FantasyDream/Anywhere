@@ -1,0 +1,40 @@
+crates/anywhere-core/src/features/calculator/engine.rs
+  h_1cd0f22fd6a213 1-989
+crates/anywhere-core/src/features/calculator/mod.rs
+  h_1cd0f22fd6a213 1-192
+crates/anywhere-core/src/features/calculator/registration.rs
+  h_1cd0f22fd6a213 1-5
+crates/anywhere-core/src/features/catalog.rs
+  h_1cd0f22fd6a213 191-192
+crates/anywhere-core/src/features/catalog_generated.rs
+  h_1cd0f22fd6a213 21,28,35,42,49,53-59,75
+crates/anywhere-core/src/features/host_services.rs
+  h_1cd0f22fd6a213 32
+crates/anywhere-core/src/features/mod.rs
+  h_1cd0f22fd6a213 12
+crates/anywhere-core/tests/mvp/extension_lifecycle.rs
+  h_1cd0f22fd6a213 75,104
+crates/anywhere-gpui/src/l10n/generated.rs
+  h_1cd0f22fd6a213 3958-3964,3966
+crates/anywhere-gpui/src/launcher/presentation.rs
+  h_1cd0f22fd6a213 451
+crates/anywhere-gpui/src/launcher/view/settings/features.rs
+  h_1cd0f22fd6a213 20
+docs/catalog.md
+  h_1cd0f22fd6a213 20
+resources/localization/app_en.arb
+  h_1cd0f22fd6a213 924-925
+resources/localization/app_zh.arb
+  h_1cd0f22fd6a213 924-925
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b975301f656c6a13c0bcc14312ea5abe4c6f23bb",
+  "prompts": {},
+  "humans": {
+    "h_1cd0f22fd6a213": {
+      "author": "diwen.zhang <diwen.zhang@lkcoffee.com>"
+    }
+  }
+}
