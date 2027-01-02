@@ -1,0 +1,27 @@
+crates/anywhere-core/src/application/frontend_runtime/documents.rs
+  s_22d5d6a1794a1a::t_45de3e732c2acc 1-2
+crates/anywhere-core/src/application/frontend_runtime/mod.rs
+  s_22d5d6a1794a1a::t_1a6b04e0fab6f2 13-14,57
+crates/anywhere-gpui/src/host/runtime/settings.rs
+  s_22d5d6a1794a1a::t_15b58a1eadc909 2
+crates/anywhere-gpui/src/launcher/components/tool_icon.rs
+  s_22d5d6a1794a1a::t_f1faa6c246baee 3
+scripts/generate-design-tokens.py
+  s_22d5d6a1794a1a::t_af8711a21be09b 171
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "118817b7017a0e3a9c60cf3e73a4632c40ad5732",
+  "prompts": {},
+  "sessions": {
+    "s_22d5d6a1794a1a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2d461-cd25-7b92-8405-b27047a757e9",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "diwen.zhang <diwen.zhang@lkcoffee.com>"
+    }
+  }
+}
